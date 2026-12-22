@@ -662,6 +662,8 @@ def recognise(drawing, wall_height: float = 3000.0) -> dict:
             used.setdefault(id(prim), "window symbol")
         elif role == "column" or (prim["type"] == "insert" and _COLUMN_BLOCK.search(prim.get("name") or "")):
             used.setdefault(id(prim), "column block")
+        elif role == "space":
+            used.setdefault(id(prim), "room boundary")
         elif role == "stair":
             used.setdefault(id(prim), "stair linework")
         elif role == "axis":
@@ -686,15 +688,38 @@ def recognise(drawing, wall_height: float = 3000.0) -> dict:
             used.setdefault(id(prim), "reference linework")
         elif role == "frame":
             used.setdefault(id(prim), "sheet frame")
-    openings = _doors(drawing, door_layers) + _windows(drawing, window_layers)
-    openings = _attach_hosts(walls + plates, openings)
-    columns = _columns(drawing, column_layers)
-    stairs = _stairs(drawing, stair_layers)
+    # A BIM model does not draw its walls as two faces: it hands over the element itself.
+    # Where those outlines are present they are the elements, and the rules that read a
+    # drawing's symbols are not run over them - a door read twice is a wall with two holes
+    # where the drawing has one.
+    suspects = []
+    bim = _bim_elements(drawing)
+    if bim["walls"] or bim["columns"] or bim["openings"]:
+        walls = walls + bim["walls"]
+        columns = bim["columns"]
+        stairs = bim["stairs"]
+        # A slab's bounding outline is the whole floor plate, not a wall line: drawn as a
+        # plate it covers the plan it is the floor of. The slabs are counted, not drawn as
+        # slab edges, and the floor plate the page draws comes from the walls' own extent.
+        openings = _attach_hosts(walls + plates, bim["openings"])
+    else:
+        openings = _doors(drawing, door_layers) + _windows(drawing, window_layers)
+        openings = _attach_hosts(walls + plates, openings)
+        columns = _columns(drawing, column_layers)
+        stairs = _stairs(drawing, stair_layers)
     curved = _curved(drawing, cut_wall_layers)
     rooms = _rooms(segs)
+    slabs = []
+    if bim["walls"] or bim["columns"] or bim["openings"]:
+        slabs = bim["slabs"]
+        # A model names its rooms; a drawing leaves them to be closed from the walls.
+        rooms = bim["rooms"]
+        suspects = _implausible(walls)
     grid = _grid(drawing, axis_layers)
 
     counts = {
+        "suspects": len(suspects),
+        "slabs": len(slabs),
         "walls": len(walls),
         "plates": len(plates),
         "openings": len(openings),
@@ -716,6 +741,8 @@ def recognise(drawing, wall_height: float = 3000.0) -> dict:
         "rooms": rooms,
         "grid": grid,
         "counts": counts,
+        "suspects": suspects,
+        "slabs": slabs,
         "ledger": _ledger(drawing, used),
         "wall_height": wall_height,
         "layers_used": {"wall": sorted(cut_wall_layers), "door": sorted(door_layers),
@@ -727,3 +754,191 @@ def recognise(drawing, wall_height: float = 3000.0) -> dict:
 def _is_cut(name: str) -> bool:
     from .drawing import is_cut_layer
     return is_cut_layer(name)
+
+def _bim_elements(drawing):
+    """Elements from a model's own outlines: a wall's solid, a column's section, an opening.
+
+    A DXF draws a wall as two faces and the reader pairs them. A BIM model hands over the
+    element itself, so there are no faces to pair and nothing for that rule to find: the
+    walls were in the file and the count said zero. Here the outline is the element - a wall
+    becomes its centreline and its thickness, a column its section, a slab its edge, and an
+    opening is placed on the wall it sits in.
+    """
+    found = {"walls": [], "columns": [], "plates": [], "stairs": [], "openings": [], "rooms": [],
+             "slabs": []}
+    for prim in drawing.prims:
+        if prim.get("type") != "poly" or not prim.get("closed"):
+            continue
+        # Only a model's own elements. A drawing also has closed outlines - a column drawn as
+        # a square, a room boundary - and reading those as BIM elements would count every
+        # column twice and every wall twice. The IFC read names its layers `IFC/<type>`, and
+        # that name is the evidence this is a model, not a drawing.
+        if not (prim.get("layer") or "").startswith("IFC/"):
+            continue
+        role = drawing.layers.get(prim["layer"], {}).get("role")
+        if role not in ("wall", "column", "slab", "stair", "door", "window", "space"):
+            continue
+        pts = prim.get("pts") or []
+        if len(pts) < 3:
+            continue
+        xs = [p[0] for p in pts]
+        ys = [p[1] for p in pts]
+        x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+        width, depth = x1 - x0, y1 - y0
+        if width <= 0 or depth <= 0:
+            continue
+        cx, cy = (x0 + x1) / 2.0, (y0 + y1) / 2.0
+        handle = prim.get("handle") or ""
+        if role == "wall":
+            path_points, thickness = _wall_path(pts)
+            if len(path_points) < 2:
+                continue
+            if thickness <= 0:
+                # An outline whose area does not divide into a thickness is still a wall; it
+                # is drawn at the common wall thickness rather than dropped from the count.
+                thickness = 200.0
+            start, end = path_points[0], path_points[-1]
+            found["walls"].append({"id": handle or f"ifc-wall-{len(found['walls'])}",
+                                   "start": [round(start[0], 1), round(start[1], 1)],
+                                   "end": [round(end[0], 1), round(end[1], 1)],
+                                   "path": [[round(x, 1), round(y, 1)] for x, y in path_points],
+                                   "thickness": round(thickness, 1), "layer": prim["layer"],
+                                   "form": "bim outline", "source": "ifc"})
+        elif role == "column":
+            found["columns"].append({"center": [round(cx, 1), round(cy, 1)],
+                                     "width": round(width, 1), "depth": round(depth, 1),
+                                     "block": handle, "layer": prim["layer"]})
+        elif role == "slab":
+            # A slab is a floor plate, not a wall line: it is carried with its own outline and
+            # its own area, and drawn as its outline rather than as an edge along a box.
+            found["slabs"].append({"id": handle or f"ifc-slab-{len(found['slabs'])}",
+                                   "bbox": [round(x0, 1), round(y0, 1), round(x1, 1), round(y1, 1)],
+                                   "area": round(_polygon_area(pts) / 1e6, 2),
+                                   "outline": [[round(x, 1), round(y, 1)] for x, y in pts],
+                                   "layer": prim["layer"], "source": "ifc"})
+        elif role == "space":
+            # A model names its rooms. A drawing leaves you to close them from the walls.
+            found["rooms"].append({"bbox": [round(x0, 1), round(y0, 1), round(x1, 1), round(y1, 1)],
+                                   "area": round(width * depth / 1e6, 2), "layer": prim["layer"]})
+        elif role == "stair":
+            found["stairs"].append({"bbox": [round(x0, 1), round(y0, 1), round(x1, 1), round(y1, 1)],
+                                    "width": round(min(width, depth), 1),
+                                    "length": round(max(width, depth), 1),
+                                    "treads": 0, "layer": prim["layer"]})
+        else:
+            found["openings"].append({"id": handle or f"ifc-opening-{len(found['openings'])}",
+                                      "kind": "door" if role == "door" else "window",
+                                      "center": [round(cx, 1), round(cy, 1)],
+                                      "width": round(width if role == "door" else width, 1),
+                                      "layer": prim["layer"], "source": "ifc",
+                                      "symbol": None, "host": None, "offset": None})
+    return found
+
+def _axis_of(points):
+    """A wall's centreline and thickness from its own outline, not from a box around it.
+
+    A wall that runs at an angle has a bounding box the size of the room it crosses. Taking
+    that box as the wall drew two enormous walls across a building that has none: the plan
+    said 146 walls and showed two. The longest edge of the outline is the wall's direction;
+    the area over that length is its thickness; and the centreline is that edge moved in by
+    half the thickness.
+    """
+    best = (0.0, None, None)
+    for index, point in enumerate(points):
+        following = points[(index + 1) % len(points)]
+        length = math.hypot(following[0] - point[0], following[1] - point[1])
+        if length > best[0]:
+            best = (length, point, following)
+    length, a, b = best
+    if not a or length <= 0:
+        return (0.0, 0.0), (0.0, 0.0), 0.0
+    area = 0.0
+    for index, point in enumerate(points):
+        following = points[(index + 1) % len(points)]
+        area += point[0] * following[1] - following[0] * point[1]
+    area = abs(area) / 2.0
+    thickness = area / length if length else 0.0
+    cx = sum(p[0] for p in points) / len(points)
+    cy = sum(p[1] for p in points) / len(points)
+    midx, midy = (a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0
+    ux, uy = (b[0] - a[0]) / length, (b[1] - a[1]) / length
+    nx, ny = -uy, ux
+    sign = 1.0 if ((cx - midx) * nx + (cy - midy) * ny) >= 0 else -1.0
+    shift = thickness / 2.0 * sign
+    return ((midx + nx * shift, midy + ny * shift),
+            (midx + nx * shift + ux * length, midy + ny * shift + uy * length),
+            thickness)
+
+def _wall_path(points):
+    """A wall's centreline, following its outline round every corner it turns.
+
+    A wall is not always one straight run: an L-shaped wall's outline has six corners, and a
+    box around it is a rectangle the size of the corner it turns. The outline of a wall is
+    two faces with end caps, so the vertex opposite each vertex across the outline is the
+    other face: the midpoints between them are the wall's centreline, corner for corner.
+    """
+    ring = [tuple(p) for p in points]
+    if len(ring) > 1 and math.hypot(ring[0][0] - ring[-1][0], ring[0][1] - ring[-1][1]) < 1e-6:
+        ring = ring[:-1]
+    if len(ring) < 4:
+        return [ring[0], ring[-1]], 0.0
+    if len(ring) % 2:
+        # An odd outline is not two faces with caps; the longest edge is still the run of the
+        # wall, so the centreline is that edge moved in by half its thickness.
+        start, end, thickness = _axis_of(ring)
+        return [start, end], thickness
+    half = len(ring) // 2
+    middle = [((ring[i][0] + ring[i + half][0]) / 2.0, (ring[i][1] + ring[i + half][1]) / 2.0)
+              for i in range(half)]
+    area = 0.0
+    for index, point in enumerate(ring):
+        following = ring[(index + 1) % len(ring)]
+        area += point[0] * following[1] - following[0] * point[1]
+    area = abs(area) / 2.0
+    # Mean width, not area over the centreline: a wall outline that carries a large void is
+    # not a band, and area over one run of it reported a 44 m thick wall. Twice the area over
+    # the perimeter is the width of the band that has the same area and the same edge.
+    perimeter = sum(math.hypot(ring[(i + 1) % len(ring)][0] - ring[i][0],
+                               ring[(i + 1) % len(ring)][1] - ring[i][1])
+                    for i in range(len(ring)))
+    thickness = 2.0 * area / perimeter if perimeter > 0 else 0.0
+    return middle, thickness
+
+def _implausible(walls):
+    """Walls whose size does not fit the drawing, named rather than drawn as if it did.
+
+    A wall several times longer than the building is not a wall to draw quietly: it is a
+    question about the file, and a reader that is more accurate than the person checking it
+    has to say so where they can see it. The measure is the drawing's own median wall, so the
+    test travels to any drawing.
+    """
+    if len(walls) < 8:
+        return []
+    lengths = sorted(_path_length(w) for w in walls)
+    thicknesses = sorted(w["thickness"] for w in walls)
+    middle = lengths[len(lengths) // 2] or 1.0
+    typical = thicknesses[len(thicknesses) // 2] or 1.0
+    out = []
+    for wall in walls:
+        length = _path_length(wall)
+        if length > middle * 6:
+            out.append({"id": wall["id"],
+                        "why": f"length {length / 1000:.1f} m is {length / middle:.0f}x the median wall"})
+        elif wall["thickness"] > typical * 4:
+            out.append({"id": wall["id"],
+                        "why": f"thickness {wall['thickness']:.0f} mm is {wall['thickness'] / typical:.0f}x the median"})
+    return out
+
+def _path_length(wall):
+    """The wall's own length, along every corner it turns - not the gap between its ends."""
+    path = wall.get("path") or [wall["start"], wall["end"]]
+    return sum(math.hypot(path[i + 1][0] - path[i][0], path[i + 1][1] - path[i][1])
+               for i in range(len(path) - 1))
+
+def _polygon_area(points):
+    """A closed outline's area, in the drawing's own units."""
+    total = 0.0
+    for index, point in enumerate(points):
+        following = points[(index + 1) % len(points)]
+        total += point[0] * following[1] - following[0] * point[1]
+    return abs(total) / 2.0

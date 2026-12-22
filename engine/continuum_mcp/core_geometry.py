@@ -18,6 +18,8 @@ What it refuses, and why the refusal is the point:
 """
 from __future__ import annotations
 
+import json
+import tempfile
 import time
 from pathlib import Path
 
@@ -137,6 +139,9 @@ def read_drawing(path: str, wall_height: float = 3000.0, svg_path: str | None = 
     named = (path or "").strip()
     if not named:
         raise GeometryRefused("no_path", "no drawing was named: call /v1/geometry?path=<file>")
+    cached = _cache_get(named, wall_height, include_svg)
+    if cached is not None:
+        return cached
     try:
         built, drawing, plan = build_model(named, wall_height=wall_height, svg_path=svg_path,
                                            pdf_scale=pdf_scale, keep=True)
@@ -156,17 +161,6 @@ def read_drawing(path: str, wall_height: float = 3000.0, svg_path: str | None = 
     # the page draws what the drawing has.
 
     verdict = classify(drawing, plan)
-    model = {"schema": built["schema"], "units": built["units"], "levels": built["levels"],
-             "walls": built["walls"], "openings": built["openings"], "columns": built["columns"],
-             "stairs": built["stairs"], "curved_walls": built["curved_walls"],
-             "rooms": built["rooms"], "grid": built["grid"], "counts": counts,
-             "kind": built["kind"], "confidence": built["confidence"], "evidence": built["evidence"]}
-    check = {
-        "walls": counts.get("walls", 0), "openings": counts.get("openings", 0),
-        "columns": counts.get("columns", 0), "stairs": counts.get("stairs", 0),
-        "openings_without_host": counts.get("openings_without_host", 0),
-        "ok": True,
-    }
     notes = list(built.get("notes") or [])
     if counts.get("walls", 0) == 0 and counts.get("columns", 0) == 0:
         drawn = sorted(((value, key) for key, value in (built.get("ledger") or {}).get("named", {}).items()),
@@ -175,7 +169,26 @@ def read_drawing(path: str, wall_height: float = 3000.0, svg_path: str | None = 
             f"{Path(named).name} was read as {'an' if built['kind'][:1] in 'aeiou' else 'a'} {built['kind']} drawing and holds no walls and no "
             f"columns. What it is made of: "
             + (", ".join(f"{count} {name}" for count, name in drawn) or "primitives the ledger names") + ".")
-    return {
+    # Every element the reader measured goes out in the model, not only the ones the page
+    # happened to draw first. A count on the frame that is missing from the JSON is a number
+    # nobody downstream can check - the plates, the ledger, the suspects and the notes are
+    # part of the reading, so they are part of the answer.
+    model = {"schema": built["schema"], "units": built["units"], "levels": built["levels"],
+             "walls": built["walls"], "plates": built.get("plates") or [],
+             "openings": built["openings"], "columns": built["columns"],
+             "stairs": built["stairs"], "curved_walls": built["curved_walls"],
+             "slabs": built.get("slabs") or [],
+             "rooms": built["rooms"], "grid": built["grid"], "counts": counts,
+             "ledger": built.get("ledger"), "suspects": built.get("suspects") or [],
+             "notes": notes, "wall_height": built.get("wall_height"),
+             "kind": built["kind"], "confidence": built["confidence"], "evidence": built["evidence"]}
+    check = {
+        "walls": counts.get("walls", 0), "openings": counts.get("openings", 0),
+        "columns": counts.get("columns", 0), "stairs": counts.get("stairs", 0),
+        "openings_without_host": counts.get("openings_without_host", 0),
+        "ok": True,
+    }
+    answer = {
         "ok": True,
         "path": str(Path(named)),
         "name": Path(named).stem,
@@ -198,3 +211,65 @@ def read_drawing(path: str, wall_height: float = 3000.0, svg_path: str | None = 
         "plan_svg": plan_svg(model, drawing) if include_svg else None,
         "read_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     }
+    _cache_put(named, wall_height, include_svg, answer)
+    return answer
+
+# A drawing is read once. The second open of the same file is the same answer, and re-reading
+# a 85 MB IFC to get it costs five seconds of a person's day every time they look at it. The
+# key is the file itself - path, size, modification time - so a changed drawing is read again
+# and a changed answer is never served.
+_CACHE_DIR = Path(tempfile.gettempdir()) / "continuum-geometry-cache"
+
+
+def _reader_stamp() -> str:
+    """The reader's own last change, so an answer drawn by older code is never served.
+
+    A cache keyed on the file alone hands back the drawing as the previous version of the
+    reader drew it - which is how a fix looks like it did nothing. The reader's files are the
+    other half of the key.
+    """
+    here = Path(__file__).resolve()
+    folder = here.parent / "reader"
+    stamps = []
+    # This file draws the answer together with the reader, so its own change counts too.
+    for file in [here] + sorted(folder.glob("*.py")):
+        try:
+            stamps.append(int(file.stat().st_mtime))
+        except OSError:
+            continue
+    return str(max(stamps) if stamps else 0)
+
+
+def _cache_key(path: str, wall_height: float, include_svg: bool) -> str:
+    import hashlib
+
+    stat = Path(path).stat()
+    raw = (f"{Path(path).resolve()}|{stat.st_size}|{int(stat.st_mtime)}|{wall_height}|"
+           f"{include_svg}|{_reader_stamp()}")
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
+
+
+def _cache_get(path: str, wall_height: float, include_svg: bool) -> dict | None:
+    try:
+        key = _cache_key(path, wall_height, include_svg)
+    except OSError:
+        return None
+    file = _CACHE_DIR / f"{key}.json"
+    if not file.exists():
+        return None
+    try:
+        answer = json.loads(file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    answer["cached"] = True
+    return answer
+
+
+def _cache_put(path: str, wall_height: float, include_svg: bool, answer: dict) -> None:
+    try:
+        key = _cache_key(path, wall_height, include_svg)
+        _CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        stored = {k: v for k, v in answer.items() if k != "plan_svg" or include_svg}
+        (_CACHE_DIR / f"{key}.json").write_text(json.dumps(stored), encoding="utf-8")
+    except (OSError, TypeError, ValueError):
+        pass

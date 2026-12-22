@@ -73,6 +73,11 @@ def _item_geometry(item, depth=0):
             import math
             r = float(profile.Radius)
             points = [(r * math.cos(2 * math.pi * i / 16), r * math.sin(2 * math.pi * i / 16)) for i in range(16)]
+        elif getattr(profile, "OverallWidth", None) and getattr(profile, "OverallDepth", None):
+            # Every I, L, T, U, C and Z profile carries its overall size. The plan wants the
+            # column's footprint, and the bounding rectangle of the section is that footprint.
+            x, y = float(profile.OverallWidth) / 2.0, float(profile.OverallDepth) / 2.0
+            points = [(-x, -y), (x, -y), (x, y), (-x, y), (-x, -y)]
         else:
             return None, f"profile {profile.is_a()}"
         if len(points) < 3:
@@ -81,7 +86,18 @@ def _item_geometry(item, depth=0):
         return {"footprint": [[p[0] + origin[0], p[1] + origin[1]] for p in points],
                 "z0": round(origin[2], 1), "z1": round(origin[2] + float(item.Depth), 1),
                 "method": "extruded profile"}, None
-    if kind in ("IFCFACETEDBREP", "IFCADVANCEDBREP", "IFCMANIFOLDSOLIDBREP", "IFCPOLYGONALFACESET",
+    if kind in ("IFCTRIANGULATEDFACESET", "IFCTRIANGULATEDFACESETWITHNORMALS", "IFCPOLYGONALFACESET"):
+        # A mesh: the vertices are the geometry, and their bounding rectangle is the plan
+        # outline. The file may carry thousands of triangles per element, which is why the
+        # reader takes the box rather than the triangles.
+        coordinates = getattr(item, "Coordinates", None)
+        rows = getattr(coordinates, "CoordList", None) or []
+        points = [(float(r[0]), float(r[1]), float(r[2]) if len(r) > 2 else 0.0) for r in rows]
+        if not points:
+            return None, f"{item.is_a()} with no coordinates"
+        zs = [p[2] for p in points]
+        return _bbox_footprint([(p[0], p[1]) for p in points], min(zs), max(zs)), None
+    if kind in ("IFCFACETEDBREP", "IFCADVANCEDBREP", "IFCMANIFOLDSOLIDBREP",
                 "IFCSHELLBASEDSURFACEMODEL", "IFCFACETEDBREPWITHVOIDS"):
         points = []
         shell = getattr(item, "Outer", None)

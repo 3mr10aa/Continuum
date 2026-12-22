@@ -32,6 +32,8 @@ CURVED = "#c9761f"
 GRID = "#e8c9a0"
 PLATE_FILL = "#e8dcc0"
 PLATE_LINE = "#8a6d1f"
+ROOM_FILL = "#cfd8e3"   # a named room, from the model, under everything else
+ROOM_LINE = "#7f8fa3"
 #: The drawing underneath the model: every layer, thin, so coverage is visible.
 _LINEWORK = {"wall": "#c8c8c8", "column": "#c8c8c8", "door": "#9fb8d8", "window": "#9fb8d8",
              "glass": "#7fa8cf", "aluminium": "#8f7fbf", "stair": "#d0a8c8", "fill": "#eef2f6",
@@ -98,6 +100,14 @@ def plan_svg(model: dict, drawing, width_px: int = 1800, title: str = "", frame:
     for stair in model.get("stairs") or []:
         x0s, y0s, x1s, y1s = stair["bbox"]
         boxes += [(x0s, y0s), (x1s, y1s)]
+    if any(str(layer).startswith("IFC/") for layer in (getattr(drawing, "layers", {}) or {})):
+        # A model carries site elements - a wall or a slab far from the building - and framing
+        # on everything makes the building a thumbnail in the corner. The rooms are where the
+        # building is, so the frame is the rooms.
+        rooms = model.get("rooms") or []
+        if rooms:
+            boxes = [(room["bbox"][0], room["bbox"][1]) for room in rooms]
+            boxes += [(room["bbox"][2], room["bbox"][3]) for room in rooms]
     if not boxes:
         extent = drawing.extent() or (0.0, 0.0, 1000.0, 1000.0)
         boxes = [(extent[0], extent[1]), (extent[2], extent[3])]
@@ -120,7 +130,18 @@ def plan_svg(model: dict, drawing, width_px: int = 1800, title: str = "", frame:
 
     # the sheet: every primitive the reader read, in its own layer's colour and weight
     layer_state = getattr(drawing, "layers", {}) or {}
+    # A BIM model carries thousands of solids - beams, proxies, the same wall twice - and
+    # drawing every one of them over the plan turns the plan into a stack of rectangles. The
+    # model's own elements are drawn below; from the file's own primitives only the rooms and
+    # the slab edges are drawn here, faint, because those are what a plan shows.
+    bim = any(str(layer).startswith("IFC/") for layer in layer_state)
+    late = []  # walls and columns, drawn after the fabric so nothing washes them out
     for prim in getattr(drawing, "prims", ()):
+        if bim:
+            upper = str(prim.get("layer") or "").upper()
+            if not any(kind in upper for kind in ("IFCSPACE", "IFCSLAB", "IFCWALL", "IFCCOLUMN",
+                                                  "IFCBUILDINGELEMENTPROXY", "IFCBEAM", "IFCMEMBER")):
+                continue
         state = layer_state.get(prim["layer"], {})
         colour = aci_to_rgb(state.get("color", 7))
         weight = state.get("lineweight", -3)
@@ -130,6 +151,36 @@ def plan_svg(model: dict, drawing, width_px: int = 1800, title: str = "", frame:
         pts = prim.get("pts") or []
         if prim["type"] in ("line", "poly") and len(pts) >= 2:
             points = " ".join(f"{x:.1f},{y:.1f}" for x, y in pts)
+            if bim:
+                # The model's own outline is the element: a curved wall drawn as its outline is
+                # a curved wall, and the same wall drawn as a centreline stroke of its own
+                # thickness is a disc. The outline is what the file carries, so it is what the
+                # plan shows.
+                faint = span * 0.0004
+                upper = str(prim.get("layer") or "").upper()
+                if "IFCSPACE" in upper:
+                    out.append(f'<polygon points="{points}" fill="{ROOM_FILL}" fill-opacity="0.16" '
+                               f'stroke="{ROOM_LINE}" stroke-width="{faint:.1f}" stroke-opacity="0.35"/>')
+                elif "IFCBEAM" in upper or "IFCMEMBER" in upper or "PROXY" in upper:
+                    # Beams and proxies are recorded, not drawn: a thousand faint outlines
+                    # over a plan of thin walls is what turned this frame into a haze.
+                    continue
+                elif "IFCWALL" in upper or "IFCCOLUMN" in upper:
+                    # A 150 mm wall on a 60 m building is two pixels: filled and outlined at a
+                    # floor width it reads as the wall it is, and it still cannot be mistaken
+                    # for a room boundary.
+                    # A wall 150 mm thick on a 60 m building is a fifth of a pixel: a floor of
+                    # three pixels is the drawing convention that keeps a wall readable
+                    # without claiming it is thicker than it is.
+                    # Six pixels at the sheet's own scale: 136 mm on a 60 m building is a
+                    # third of a pixel, and a wall that is not visible is not drawn.
+                    weight = max(faint, span * 0.006)
+                    late.append(f'<polygon points="{points}" fill="#5c5c5c" fill-opacity="0.9" '
+                                f'stroke="#2a2a2a" stroke-width="{weight:.1f}"/>')
+                else:
+                    out.append(f'<polygon points="{points}" fill="none" stroke="{PLATE_LINE}" '
+                               f'stroke-width="{faint:.1f}" stroke-opacity="0.45"/>')
+                continue
             if prim.get("fill"):
                 # a hatch is tone, not linework: a heavy fill turns a floor pattern into a block
                 out.append(f'<polygon points="{points}" fill="{colour}" fill-opacity="0.07" '
@@ -155,6 +206,7 @@ def plan_svg(model: dict, drawing, width_px: int = 1800, title: str = "", frame:
             out.append(f'<text x="{x:.1f}" y="{y:.1f}" font-family="DejaVu Sans, sans-serif" '
                        f'font-size="{height:.1f}" fill="{colour}"{spin}>{html.escape(text)}</text>')
 
+    out.extend(late)
     for line in model.get("grid") or []:
         if line["o"] == "H":
             out.append(f'<line x1="{line["a"]:.1f}" y1="{line["off"]:.1f}" x2="{line["b"]:.1f}" '
@@ -173,6 +225,8 @@ def plan_svg(model: dict, drawing, width_px: int = 1800, title: str = "", frame:
         fill, line = _fill_for(wall["layer"])
         if wall.get("form") == "closed_outline":
             fill, line = OUTLINE_FILL, OUTLINE_LINE
+        if str(wall.get("layer") or "").startswith("IFC/"):
+            continue  # already drawn from its own outline above, which is its real shape
         path = " ".join(f"{x:.1f},{y:.1f}" for x, y in polygon)
         out.append(f'<polygon points="{path}" fill="{fill}" fill-opacity="0.45" stroke="{line}" '
                    f'stroke-width="{span * 0.0005:.1f}"/>')

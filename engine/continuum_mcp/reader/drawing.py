@@ -261,19 +261,22 @@ def _from_ifc(path: Path) -> Drawing:
     except IfcReadError as exc:
         raise Refusal("read_failed", f"{path.name} could not be read: {exc}") from exc
     prims, layers = [], {}
-    for product in record.get("products") or ():
-        footprint = product.get("footprint") or []
-        if len(footprint) < 3:
-            continue
+    products = [p for p in (record.get("products") or ()) if len(p.get("footprint") or []) >= 3]
+    reclassified = _proxy_walls(products)
+    for product in products:
         layer = f"IFC/{product.get('type', 'element')}"
-        layers.setdefault(layer, {"role": _ifc_role(product.get("type"))})
+        if product.get("guid") in reclassified:
+            layer = "IFC/IFCWALL"
+        layers.setdefault(layer, {"role": _ifc_role(layer.split("/")[-1])})
         prims.append({"type": "poly", "layer": layer, "handle": product.get("guid") or "",
-                      "closed": True, "pts": [(p[0] * 1000.0, p[1] * 1000.0) for p in footprint]})
+                      "closed": True,
+                      "pts": [(q[0] * 1000.0, q[1] * 1000.0) for q in product["footprint"]]})
     if not prims:
         raise Refusal("no_geometry",
                       f"{path.name} opened as IFC but carries no product with a plan footprint")
     notes = ["IFC is read with IfcOpenShell; a product's plan footprint is its own solid's "
              "bounding footprint, not its axis"]
+    notes.extend(reclassified["notes"])
     meta = {"suffix": ".ifc", "insunits": 6, "units": "mm", "scale_mm": 1000.0,
             "sha256": _sha256(path), "unsupported": {}, "records_source": "IfcOpenShell"}
     return Drawing(path, prims, layers, meta, notes)
@@ -366,3 +369,72 @@ def _from_pdf(path: Path, scale: float | None) -> Drawing:
             "sha256": _sha256(path), "unsupported": {}, "records_source": "pdfplumber"}
     return Drawing(path, prims, layers, meta,
                    [f"PDF has no layers and no units; it was read at the scale you gave (1:{scale:g})"])
+
+def _proxy_walls(products):
+    """The elements the file does not call walls but that are walls, and the ones that are not.
+
+    Revit exports a lot of a building as IfcBuildingElementProxy and IfcBeam, so a reader that
+    takes the type at its word draws a school with almost no wall in it. A proxy is read as a
+    wall only when all three of these hold, and each one keeps something else out:
+
+    * it is long and thin - ten times longer than it is thick, and 80 to 600 mm thick - which
+      is a wall's shape and not a railing's, a bench's or a desk's;
+    * it touches another wall at one of its ends, within 500 mm: a wall stands in a building,
+      and a thin solid standing on its own is not one;
+    * no real IfcWall already occupies the same place, because then it is the same wall twice.
+
+    What was rejected is counted with its reason, so a person can see what the rule did.
+    """
+    boxes = {}
+    for product in products:
+        xs = [q[0] for q in product["footprint"]]
+        ys = [q[1] for q in product["footprint"]]
+        boxes[product.get("guid")] = (min(xs), min(ys), max(xs), max(ys),
+                                      product.get("type", "").upper())
+    true_walls = [b for b in boxes.values() if "WALL" in b[4]]
+    accepted, rejected = {}, {"shape": 0, "alone": 0, "duplicate": 0}
+    candidates = []
+    for guid, (x0, y0, x1, y1, kind) in boxes.items():
+        if "WALL" in kind:
+            continue
+        width, depth = x1 - x0, y1 - y0
+        if width <= 0 or depth <= 0:
+            continue
+        long_side, short_side = max(width, depth), min(width, depth) * 1000.0
+        if long_side / (short_side / 1000.0) < 10 or not 80 <= short_side <= 600:
+            rejected["shape"] += 1
+            continue
+        candidates.append((long_side, guid, x0, y0, x1, y1))
+
+    def near(box, others, reach):
+        for other in others:
+            if (box[0] - reach <= other[2] and other[0] <= box[2] + reach
+                    and box[1] - reach <= other[3] and other[1] <= box[3] + reach):
+                return True
+        return False
+
+    accepted_boxes = list(true_walls)
+    for long_side, guid, x0, y0, x1, y1 in sorted(candidates, reverse=True):
+        box = (x0, y0, x1, y1, "PROXY")
+        # A duplicate is the same wall twice: its middle sits inside a real wall's outline.
+        # Overlapping boxes are not duplicates - two walls meeting at a corner overlap.
+        centre = ((x0 + x1) / 2.0, (y0 + y1) / 2.0)
+        if any(wall[0] <= centre[0] <= wall[2] and wall[1] <= centre[1] <= wall[3]
+               for wall in true_walls):
+            rejected["duplicate"] += 1
+            continue
+        if not near(box, accepted_boxes, 0.5):
+            rejected["alone"] += 1
+            continue
+        accepted[guid] = box
+        accepted_boxes.append(box)
+
+    notes = []
+    if accepted:
+        notes.append(f"{len(accepted)} proxies are long thin solids that meet another wall and "
+                     f"are read as walls (10:1 or longer, 80-600 mm thick, touching within 500 mm)")
+    if any(rejected.values()):
+        notes.append(f"{rejected['shape']} proxies rejected for shape (not 10:1 or not 80-600 mm "
+                     f"thick), {rejected['alone']} for standing alone (no wall within 500 mm), "
+                     f"{rejected['duplicate']} as duplicates of a real IfcWall")
+    return {"notes": notes, **accepted}
