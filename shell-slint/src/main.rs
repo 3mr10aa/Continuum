@@ -181,6 +181,10 @@ slint::slint! {
 
     export struct Msg {
         mine: bool,
+        // The first line the program writes into a new conversation. It is not a message from
+        // the model and not a message from him, so it is not drawn as a bubble: the page draws
+        // it as the opening block, and it leaves as soon as the conversation has anything else.
+        opening: bool,
         text: string,
         model: string,
         tokens: int,
@@ -529,6 +533,10 @@ slint::slint! {
         callback core_wheel(dy: float, ctrl: bool, x: float, y: float);
         callback core_double(x: float, y: float);
         callback core_enter();
+        // The opening block: the line, its three offers, and which one was pressed.
+        in property <string> open-line: "";
+        in property <[string]> open-options: [];
+        callback opening_choose(int);
         callback core_mode(bool);
         callback core_flag(string);
         callback core_level(int);
@@ -1596,6 +1604,9 @@ slint::slint! {
                         : min(root.chat-scroll, max(0px, self.height - parent.height));
                 }
                 for m[i] in root.messages : Rectangle {
+                    // The opening is the page's block, not a bubble: it is drawn below, in the
+                    // middle of the empty column, and this row would be an empty pill.
+                    visible: !m.opening;
                     // The row is as tall as what it holds. It used to be a fixed 100px,
                     // so a long answer ran over the rows below it, and the model line -
                     // drawn at a fixed 78px from the top - sat inside the answer where
@@ -1883,6 +1894,58 @@ slint::slint! {
                 }
                 na := TouchArea {
                     clicked => { if (root.export-path != "") { root.copy_path(); } }
+                }
+            }
+        }
+
+        // ---- the opening: the first sentence of the product, in the middle of the page ----
+        // It used to be one more transcript row, so the first thing a person reads sat on the
+        // composer in 10 px dim grey - the smallest type on the page, in the place a message
+        // from someone else would sit. The line and its three offers are the page's own block
+        // now: centred in the empty space above the composer, in the app's own palette, and
+        // each offer is a pill that can be pressed. It goes the moment the conversation has
+        // anything else in it, because the opening is a way in, not a message to keep.
+        if root.screen == 0 && !root.menu-open && root.messages.length == 1 && root.messages[0].opening : Rectangle {
+            x: root.conv-x;
+            width: root.conv-w;
+            // The empty space runs from the top of the column to the composer; the block sits
+            // in the middle of it rather than on the box.
+            y: (parent.height - 96px) / 2 - self.height / 2;
+            height: open-col.preferred-height;
+            background: transparent;
+            open-col := VerticalLayout {
+                x: 20px;
+                width: parent.width - 40px;
+                spacing: 10px;
+                alignment: start;
+                Text {
+                    width: parent.width;
+                    text: root.open-line;
+                    color: root.ink;
+                    font-size: 17px;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+                for o[k] in root.open-options : Rectangle {
+                    width: parent.width;
+                    height: 42px;
+                    border-radius: 21px;
+                    background: oc.has-hover ? fill-strong : chip;
+                    border-width: 1px;
+                    border-color: hairline-strong;
+                    animate background { duration: 120ms; }
+                    Text {
+                        x: 16px;
+                        width: parent.width - 32px;
+                        height: parent.height;
+                        vertical-alignment: center;
+                        text: o;
+                        color: root.ink;
+                        font-size: 14px;
+                        horizontal-alignment: root.is-rtl ? right : left;
+                        overflow: elide;
+                    }
+                    oc := TouchArea { clicked => { root.opening_choose(k); } }
                 }
             }
         }
@@ -6933,6 +6996,7 @@ fn msg_from_saved(v: &serde_json::Value) -> Msg {
         .collect();
     Msg {
         mine: v.get("mine").and_then(|x| x.as_bool()).unwrap_or(false),
+        opening: v.get("opening").and_then(|x| x.as_bool()).unwrap_or(false),
         text: text.into(),
         model: v.get("model").and_then(|x| x.as_str()).unwrap_or("").into(),
         tokens: v.get("tokens").and_then(|x| x.as_i64()).unwrap_or(0) as i32,
@@ -6998,6 +7062,30 @@ fn reports_dir() -> std::path::PathBuf {
 /// The line the chat opens with, in his own words (21:52 EET 21 December, Telegram 210801749),
 /// and three things this build can actually do: a drawing read in the Core, the Arena, and a
 /// file in the workspace. Nothing is offered here that the program cannot do.
+/// The opening split into the line and the offers, so the page can draw the line as a
+/// sentence and each offer as something to press. The words are the ones `opening_text`
+/// writes, in the same order; only the "1) " in front of an offer is gone, because the pill
+/// is what says it is the first thing to press.
+fn opening_parts(text: &str) -> (String, Vec<String>) {
+    let mut lines = text.lines();
+    let head = lines.next().unwrap_or("").trim().to_string();
+    let offers = lines
+        .map(|l| l.trim())
+        .filter(|l| !l.is_empty())
+        .map(|l| {
+            let mut rest = l;
+            for mark in ["1)", "2)", "3)", "4)", "5)"] {
+                if let Some(after) = rest.strip_prefix(mark) {
+                    rest = after.trim();
+                    break;
+                }
+            }
+            rest.to_string()
+        })
+        .collect();
+    (head, offers)
+}
+
 fn opening_text(en: bool) -> String {
     if en {
         "Hello, I am Continuum, here to help you, engineer — where shall we start?\n\
@@ -8569,6 +8657,36 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
         });
     }
     {
+        // The opening block reads the same function that writes the line into a new
+        // conversation, so the block and the log cannot say two different things.
+        let (line, offers) = opening_parts(&opening_text(ui.get_lang().as_str() == "en"));
+        ui.set_open_line(line.into());
+        ui.set_open_options(
+            std::rc::Rc::new(slint::VecModel::from(
+                offers
+                    .iter()
+                    .map(|o| slint::SharedString::from(o.as_str()))
+                    .collect::<Vec<_>>(),
+            ))
+            .into(),
+        );
+        let ui_weak = ui.as_weak();
+        ui.on_opening_choose(move |i: i32| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            // Each offer is the press the tab itself would be: the picker for a drawing, the
+            // arena, the workspace. An offer that does nothing is worse than no offer.
+            match i {
+                0 => ui.invoke_core_open_pick(),
+                1 => ui.set_screen(5),
+                2 => {
+                    ui.set_screen(1);
+                    ui.invoke_workspace_load();
+                }
+                _ => {}
+            }
+        });
+    }
+    {
         let ui_weak = ui.as_weak();
         let st = state.clone();
         ui.on_core_size(move |w: f32, h: f32| {
@@ -9321,7 +9439,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let id = msg_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let opening = opening_text(ui.get_lang().as_str() == "en");
             append_chat(&serde_json::json!({ "id": id, "mine": false, "text": opening, "opening": true }));
-            rows.push(msg_from_saved(&serde_json::json!({ "id": id, "mine": false, "text": opening })));
+            rows.push(msg_from_saved(&serde_json::json!({ "id": id, "mine": false, "text": opening, "opening": true })));
         }
     }
 
@@ -9669,6 +9787,7 @@ fn main() -> Result<(), slint::PlatformError> {
             slint::Timer::single_shot(std::time::Duration::from_millis(at), move || {
                 let pics: Vec<Pic> = Vec::new();
                 rows_append.push(Msg {
+                    opening: false,
                     mine: false, text: text.clone().into(), model: "stub/model".into(),
                     tokens: 0, note: "".into(), image: "".into(),
                     picture: slint::Image::default(), blocks: rows_of(&text),
@@ -10014,7 +10133,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 "name": redact(&a.name), "kind": a.kind, "path": redact(&a.path),
             })).collect::<Vec<_>>(),
         }));
-        rows_for_send.push(Msg { mine: true, text: t.clone().into(), model: "".into(), tokens: 0, note: "".into(),
+        rows_for_send.push(Msg { mine: true, opening: false, text: t.clone().into(), model: "".into(), tokens: 0, note: "".into(),
                                  image: "".into(), picture: slint::Image::default(),
                                  blocks: rows_of(&t),
                                  pics: std::rc::Rc::new(slint::VecModel::from(pics)).into() });
@@ -10217,6 +10336,7 @@ fn main() -> Result<(), slint::PlatformError> {
                             "model": model, "tokens": tokens,
                         }));
                         vm.push(Msg {
+                            opening: false,
                             mine: false,
                             text: text.clone().into(),
                             model: model.clone().into(),
@@ -13037,6 +13157,7 @@ fn seed_chat(rows: &std::rc::Rc<slint::VecModel<Msg>>, v: &serde_json::Value) ->
                      p.name, p.kind, p.path, p.thumb.size().width, p.thumb.size().height);
         }
         rows.push(Msg {
+            opening: false,
             mine,
             text: text.into(),
             model: m.get("model").and_then(|x| x.as_str()).unwrap_or("").into(),
