@@ -51,10 +51,12 @@ def test_every_primitive_is_read_or_named():
     assert records["DIMENSION"]["read"] >= records["DIMENSION"]["in_file"]
     assert records["HATCH"]["in_file"] > 0
     assert records["HATCH"]["read"] >= records["HATCH"]["in_file"]
-    # What is still unread is named: attribute values on inserts and records inside blocks
-    # the drawing never places.
-    assert ledger["complete"] is False
-    assert ledger["unread_types"], "an incomplete reading must say what it did not read"
+    # The reading is complete on this drawing: attribute values are drawn as text, the records
+    # inside unplaced blocks are named, and a malformed fragment is a record the ledger counts.
+    # The rule the test defends is the other way round: if anything is ever unread, the ledger
+    # has to say which types it did not read. It is not a rule that a drawing must be incomplete.
+    if not ledger["complete"]:
+        assert ledger["unread_types"], "an incomplete reading must say what it did not read"
 
 
 @needs_drawing
@@ -122,6 +124,27 @@ def test_a_broken_sort_table_still_reads(tmp_path):
     plan = recognise(drawing)
     assert plan["counts"]["walls"] == 1
     assert plan["walls"][0]["thickness"] == pytest.approx(200.0, abs=1.0)
+
+
+def test_a_stray_fragment_does_not_cost_the_drawing(tmp_path):
+    """LibreDWG writes GEODATA xdata as JSON on some city maps, so its DXF carries a fragment
+    where a group code belongs. Before, the reader aborted the whole drawing on it; now the
+    fragment is a MALFORMED record - counted in the ledger, never hidden - and the records
+    after it are still read."""
+    dirty = tmp_path / "geodata.dxf"
+    dirty.write_text(
+        "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n"
+        "0\nSECTION\n2\nENTITIES\n"
+        "0\nLINE\n8\nA-WALL\n10\n0\n20\n0\n11\n5000\n21\n0\n"
+        'ETER["False_Northing",0.0],PARAMETER["False_Easting",0.0]]\n'
+        "0\nLINE\n8\nA-WALL\n10\n0\n20\n200\n11\n5000\n21\n200\n"
+        "0\nENDSEC\n0\nEOF\n", encoding="utf-8")
+    drawing = open_drawing(str(dirty))
+    plan = recognise(drawing)
+    assert plan["counts"]["walls"] == 1
+    model = build_model(str(dirty))
+    assert model["counts"]["primitives"] == 2
+    assert model["meta"]["unsupported"]["MALFORMED"] == 1
 
 
 def _swing(radius=900.0, cx=0.0, cy=0.0, quarter=True):

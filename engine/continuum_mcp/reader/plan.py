@@ -668,8 +668,14 @@ def _curved(drawing, wall_layers):
 
 
 # ------------------------------------------------------------------ rooms, grid, labels
-def _rooms(segs, min_area=1.0e6):
-    """Closed regions bounded by wall faces, with their area in mm²."""
+def _rooms(segs, min_area=1.0e6, bodies=()):
+    """Closed regions bounded by wall faces, with their area in mm².
+
+    A wall drawn as a closed rectangle - two faces and two end caps - polygonizes into a closed
+    region too, and calling that a room names the wall a room: seven walls came back as seven
+    rooms whose areas were the walls' own areas. A face that is a wall body's own rectangle is
+    the wall, not a space inside it.
+    """
     try:
         from shapely.geometry import LineString
         from shapely.ops import polygonize, unary_union
@@ -681,9 +687,21 @@ def _rooms(segs, min_area=1.0e6):
     if not lines:
         return []
     faces = list(polygonize(unary_union(lines)))
+    # Every wall body's own rectangle, so a closed wall is never mistaken for a room.
+    wall_rects = []
+    for body in bodies:
+        lo, hi = sorted((body["f1"], body["f2"]))
+        if body["o"] == "H":
+            wall_rects.append((body["a"], lo, body["b"], hi))
+        else:
+            wall_rects.append((lo, body["a"], hi, body["b"]))
     rooms = []
     for face in faces:
         if face.area < min_area:
+            continue
+        x0, y0, x1, y1 = face.bounds
+        if any(abs(x0 - rx0) <= 5 and abs(y0 - ry0) <= 5 and abs(x1 - rx1) <= 5
+               and abs(y1 - ry1) <= 5 for rx0, ry0, rx1, ry1 in wall_rects):
             continue
         x0, y0, x1, y1 = face.bounds
         # A room with no boundary is a room a page can only draw as a rectangle, and a room with
@@ -697,6 +715,40 @@ def _rooms(segs, min_area=1.0e6):
     rooms.sort(key=lambda r: -r["area"])
     for index, room in enumerate(rooms, start=1):
         room["id"] = f"R{index:03d}"
+    return rooms
+
+
+def _floor_rooms(drawing, floor_layers, min_area=1.0e6) -> list:
+    """Rooms from the floors the drawing draws: a closed floor boundary is the space itself.
+
+    A room closed out of the walls around it is derived, and it is right only when the walls
+    close. A floor is drawn as the space it covers, so its area is measured rather than
+    inferred - and a drawing that has floors and no closed wall loop had no rooms at all until
+    they were read from here.
+    """
+    rooms = []
+    for prim in drawing.prims:
+        if prim["layer"] not in floor_layers or prim["type"] != "poly" or not prim.get("closed"):
+            continue
+        pts = prim.get("pts") or []
+        if len(pts) < 3:
+            continue
+        area = 0.0
+        for index, (x1, y1) in enumerate(pts):
+            x2, y2 = pts[(index + 1) % len(pts)]
+            area += x1 * y2 - x2 * y1
+        area = abs(area) / 2.0
+        if area < min_area:
+            continue
+        xs = [p[0] for p in pts]
+        ys = [p[1] for p in pts]
+        rooms.append({"area": round(area / 1.0e6, 2),
+                      "bbox": [round(min(xs), 1), round(min(ys), 1),
+                               round(max(xs), 1), round(max(ys), 1)],
+                      "centroid": [round(sum(xs) / len(xs), 1), round(sum(ys) / len(ys), 1)],
+                      "boundary": [[round(x, 1), round(y, 1)] for x, y in pts],
+                      "source": "floor_boundary", "certainty": "measured",
+                      "prim": prim.get("id")})
     return rooms
 
 
@@ -1885,7 +1937,14 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         stairs = _stairs(drawing, stair_layers)
     curved = _curved(building, cut_wall_layers)
     _rooms.error = None
-    rooms = _rooms(segs)
+    rooms = _rooms(segs, bodies=bodies)
+    floor_rooms = _floor_rooms(building, {n for n, r in roles.items() if r == "floor"})
+    if floor_rooms:
+        # A floor is a space the drawing states; a room closed out of walls is one it implies.
+        # Both are reported, and the stated one is not displaced by the implied one.
+        seen = {(round(r["area"], 1), tuple(r["bbox"])) for r in floor_rooms}
+        rooms = floor_rooms + [r for r in rooms
+                               if (round(r["area"], 1), tuple(r["bbox"])) not in seen]
     slabs = []
     if bim["walls"] or bim["columns"] or bim["openings"]:
         slabs = bim["slabs"]

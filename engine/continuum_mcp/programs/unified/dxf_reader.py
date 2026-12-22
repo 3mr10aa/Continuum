@@ -9,6 +9,7 @@ silently dropped. DWG is handed to LibreDWG's `dwg2dxf` when it is on PATH.
 from __future__ import annotations
 
 import hashlib
+import os
 import io
 import struct
 import math
@@ -20,7 +21,11 @@ from pathlib import Path
 
 INSUNITS_TO_MM = {1: 25.4, 2: 304.8, 4: 1.0, 5: 10.0, 6: 1000.0, 14: 100.0}
 MAX_BYTES = 200 * 1024 * 1024
-MAX_ENTITIES = 300_000
+#: A memory guard, not a limit on what a drawing may contain: this machine holds about a
+#: million primitives, so a drawing that expands past the guard is refused by name instead of
+#: taking the process down with it. Raise it with READER_MAX_ENTITIES on a machine with more
+#: memory. A cap in the code refused a real city map, and a refusal is not a reading.
+MAX_ENTITIES = int(os.environ.get("READER_MAX_ENTITIES") or 600_000)
 MAX_DEPTH = 8
 #: How many hatch lines one drawing may carry. Past it a hatch keeps its boundary and the
 #: truncation is counted: a pattern scaled to a hairline must not turn a sheet into millions of
@@ -29,6 +34,8 @@ HATCH_LINE_BUDGET = 5000
 #: And how many one hatch may carry: a boundary a few millimetres across with a pattern scaled
 #: to it would otherwise ask for tens of thousands on its own.
 HATCH_LINES_PER_HATCH = 1500
+#: A DXF record type: the value that follows group code 0 (LINE, LWPOLYLINE, INSERT ...).
+_RECORD_TYPE = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
 IDENTITY = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)  # x' = a*x + c*y + e ; y' = b*x + d*y + f
 
 
@@ -109,15 +116,68 @@ def _records(text: str):
     stream = io.StringIO(text)
     number = 0
     current = None
-    for code_line in stream:
-        value_line = stream.readline()
+    pending = None
+    pending_value = None
+    while True:
+        code_line = pending if pending is not None else stream.readline()
+        pending = None
+        if not code_line:
+            break
+        value_line = pending_value if pending_value is not None else stream.readline()
+        pending_value = None
         if not value_line:
             break
         number += 2
         try:
             code = int(code_line.strip())
-        except ValueError as exc:
-            raise DxfError(f"line {number - 1}: expected a group code, got {code_line[:30]!r}") from exc
+        except ValueError:
+            # A converter can leave a stray fragment where a group code belongs: LibreDWG
+            # writes GEODATA xdata as JSON on some city maps, so a DXF it produced carries
+            # `... "False_Northing",0.0],PAR ...` in the middle of a record. One fragment
+            # must not cost the whole drawing. It is kept as a MALFORMED record - so the
+            # ledger counts it instead of hiding it - and the stream re-synchronises on the
+            # next line that is a group code. No copy of the file is made: the reader keeps
+            # its one-line-at-a-time memory profile.
+            if current is not None:
+                yield current
+                current = None
+            fragment = [code_line.strip()[:80]]
+            if value_line.strip() == "0":
+                # The fragment was one line: the line already read is the next record's group
+                # code, so the stream is aligned again and nothing else is lost.
+                following = stream.readline()
+                if following and _RECORD_TYPE.fullmatch(following.strip()):
+                    record = _Record("MALFORMED")
+                    record.data.append((999, code_line.strip()[:300]))
+                    yield record
+                    pending = value_line
+                    pending_value = following
+                    continue
+                fragment.append(value_line.strip()[:80])
+            else:
+                fragment.append(value_line.strip()[:80])
+            while True:
+                probe = stream.readline()
+                if not probe:
+                    break
+                if probe.strip() != "0":
+                    fragment.append(probe.strip()[:80])
+                    continue
+                # A record starts with group code 0 and an alphabetic type: that pair is the
+                # only place the stream can be picked up again without guessing.
+                following = stream.readline()
+                if not following:
+                    break
+                if _RECORD_TYPE.fullmatch(following.strip()):
+                    pending = probe
+                    pending_value = following
+                    break
+                fragment.append(probe.strip()[:80])
+                fragment.append(following.strip()[:80])
+            record = _Record("MALFORMED")
+            record.data.append((999, " ".join(fragment)[:300]))
+            yield record
+            continue
         value = value_line.rstrip("\r\n")
         if code == 0:
             if current is not None:
@@ -448,8 +508,9 @@ class _Expander:
         return entity
 
     def emit(self, entity):
-        if len(self.out) >= MAX_ENTITIES:
-            raise DxfError(f"drawing expands to more than {MAX_ENTITIES} entities")
+        if MAX_ENTITIES and len(self.out) >= MAX_ENTITIES:
+            raise DxfError(f"drawing expands to more than {MAX_ENTITIES} entities "
+                           f"(raise READER_MAX_ENTITIES on a machine with more memory)")
         self.out.append(entity)
 
     def walk(self, records, transform=IDENTITY, parent="", layer="", depth=0):

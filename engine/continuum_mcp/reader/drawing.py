@@ -43,6 +43,11 @@ _ROLE_RULES = (
                            r"|pencere|pencereler|ventana|ventanas|ventanario|ventanarios"
                            r"|janela|janelas|fenetre|fenêtre|fenetres|fenêtres"
                            r"|finestra|finestre|окн", re.I)),
+    # A floor is a space: its closed boundary is the room, measured, not a room inferred from
+    # the walls around it. A-FLOR, A-FLOOR, S-FLOR, PAV, and the same word in Arabic.
+    ("floor", re.compile(r"(^|[_.\-\s])(flor|floor|floors|slab|pav|pavimento|suelo|piso|boden)"
+                         r"([_.\-\s]|$)|a-flor|s-flor|أرضية|أرضيات|ارضية|ارضيات|zemin",
+                         re.I)),
     ("glass", re.compile(r"glass|verre|زجاج|vidrio|cristal|vidro|vetro|(^|[_.\-\s])glas([_.\-\s]|$)",
                          re.I)),
     ("aluminium", re.compile(r"alu|aluminium|aluminum|ألمنيوم|الومنيوم|aluminio|alumínio|alluminio",
