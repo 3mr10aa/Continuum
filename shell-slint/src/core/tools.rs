@@ -31,6 +31,9 @@ pub enum Sec {
     Scale,
     Aids,
     Building,
+    /// The rebar details: the rows a person detailing reinforcement reaches for. They sit
+    /// on their own tab, because a structural drawing's rebar is not a drawing tool.
+    Rebar,
 }
 
 impl Sec {
@@ -47,6 +50,7 @@ impl Sec {
             Sec::Scale => "السكيل",
             Sec::Aids => "أدوات الرسم",
             Sec::Building => "عناصر المبنى",
+            Sec::Rebar => "تفاصيل التسليح",
         }
     }
     /// The tool the section's rows come from, printed small at the far edge of the head
@@ -65,6 +69,7 @@ impl Sec {
             Sec::Scale => "",
             Sec::Aids => "GR",
             Sec::Building => "Revit",
+            Sec::Rebar => "Revit",
         }
     }
 
@@ -81,6 +86,7 @@ impl Sec {
             Sec::Scale => "Scale",
             Sec::Aids => "Drawing aids",
             Sec::Building => "Building elements",
+            Sec::Rebar => "Rebar details",
         }
     }
 }
@@ -93,6 +99,44 @@ pub fn badge(act: Act) -> &'static str {
         Act::MeasureDist => "بديل Revit: محاذي",
         Act::DimAligned => "بديل AutoCAD: مسافة",
         _ => "",
+    }
+}
+
+/// The glyph a row draws, as a number the page turns into a vector path. The paths live
+/// in the page (AppWindow's ToolGlyph), not in a font and not in a file beside the exe:
+/// an icon drawn from a path takes the theme's ink, stays sharp at any scale, and cannot
+/// arrive as a box nobody can read.
+pub fn icon(act: Act, key: &str) -> i32 {
+    match act {
+        Act::Line => 1,
+        Act::Polyline => 2,
+        Act::Circle => 3,
+        Act::Copy => 4,
+        Act::ScaleCmd => 5,
+        Act::Trim => 6,
+        Act::Mirror => 7,
+        Act::Erase => 8,
+        Act::ZoomIn | Act::ZoomOut | Act::ZoomAll | Act::ZoomWindow | Act::ZoomPrev
+        | Act::ZoomPicked => 13,
+        Act::Element => match key {
+            "CL" => 9,
+            "WN" => 10,
+            "LL" => 11,
+            "RM" => 12,
+            _ => 0,
+        },
+        Act::Rebar => match key {
+            "RB" => 14,
+            "BM" => 15,
+            "H90" | "H135" => 16,
+            "ST" => 17,
+            "CV" => 18,
+            "SP" => 19,
+            "BT" => 20,
+            "D8" | "D10" | "D12" | "D16" | "D20" | "D25" => 21,
+            _ => 0,
+        },
+        _ => 0,
     }
 }
 
@@ -160,6 +204,9 @@ pub enum Act {
     Element,
     /// A note row (text, room tag, category tag, detail line, level mark).
     Note,
+    /// A rebar row. Until the drawing editor exists every one of them is a definition in
+    /// the table that runs the general draw command, which is where a bar will be drawn.
+    Rebar,
 }
 
 /// Whether a row does something today, and if not, the sentence the command line says.
@@ -190,6 +237,7 @@ const NY_LAY2: &str = "التجميد والقفل محتاجين القارئ �
 const NY_UNIT: &str = "الوحدة في الشريط السفلي من الملف";
 const NY_ELEM: &str = "عناصر المبنى محتاجة محرر — مش متاحة بعد";
 const NY_NOTE: &str = "الكتابة على الرسمة محتاجة محرر — مش متاحة بعد";
+const NY_REBAR: &str = "تفاصيل التسليح محتاجة محرر الرسم — مش متاحة بعد";
 
 /// The table. Every row Amr named is here, with its shortcut, and with the truth about
 /// whether it runs.
@@ -261,6 +309,21 @@ pub const TOOLS: &[Tool] = &[
     Tool { sec: Sec::Building, act: Act::Element, ar: "منسوب", en: "Level", key: "LL", ready: Ready::NotYet(NY_ELEM) },
     Tool { sec: Sec::Building, act: Act::Element, ar: "محور", en: "Grid line", key: "GR", ready: Ready::NotYet(NY_ELEM) },
     Tool { sec: Sec::Building, act: Act::Element, ar: "أوضة", en: "Room", key: "RM", ready: Ready::NotYet(NY_ELEM) },
+    // ---- تفاصيل التسليح: the rows a person detailing reinforcement reaches for.
+    Tool { sec: Sec::Rebar, act: Act::Rebar, ar: "خط تسليح", en: "Rebar line", key: "RB", ready: Ready::NotYet(NY_REBAR) },
+    Tool { sec: Sec::Rebar, act: Act::Rebar, ar: "علامة سيخ", en: "Bar mark", key: "BM", ready: Ready::NotYet(NY_REBAR) },
+    Tool { sec: Sec::Rebar, act: Act::Rebar, ar: "خطاف 90°", en: "Hook 90", key: "H90", ready: Ready::NotYet(NY_REBAR) },
+    Tool { sec: Sec::Rebar, act: Act::Rebar, ar: "خطاف 135°", en: "Hook 135", key: "H135", ready: Ready::NotYet(NY_REBAR) },
+    Tool { sec: Sec::Rebar, act: Act::Rebar, ar: "كانة", en: "Stirrup", key: "ST", ready: Ready::NotYet(NY_REBAR) },
+    Tool { sec: Sec::Rebar, act: Act::Rebar, ar: "غطاء خرسانة", en: "Concrete cover", key: "CV", ready: Ready::NotYet(NY_REBAR) },
+    Tool { sec: Sec::Rebar, act: Act::Rebar, ar: "تباعد c/c", en: "Spacing c/c", key: "SP", ready: Ready::NotYet(NY_REBAR) },
+    Tool { sec: Sec::Rebar, act: Act::Rebar, ar: "جدول تسليح", en: "Bar schedule", key: "BT", ready: Ready::NotYet(NY_REBAR) },
+    Tool { sec: Sec::Rebar, act: Act::Rebar, ar: "قطر 8", en: "Bar 8", key: "D8", ready: Ready::NotYet(NY_REBAR) },
+    Tool { sec: Sec::Rebar, act: Act::Rebar, ar: "قطر 10", en: "Bar 10", key: "D10", ready: Ready::NotYet(NY_REBAR) },
+    Tool { sec: Sec::Rebar, act: Act::Rebar, ar: "قطر 12", en: "Bar 12", key: "D12", ready: Ready::NotYet(NY_REBAR) },
+    Tool { sec: Sec::Rebar, act: Act::Rebar, ar: "قطر 16", en: "Bar 16", key: "D16", ready: Ready::NotYet(NY_REBAR) },
+    Tool { sec: Sec::Rebar, act: Act::Rebar, ar: "قطر 20", en: "Bar 20", key: "D20", ready: Ready::NotYet(NY_REBAR) },
+    Tool { sec: Sec::Rebar, act: Act::Rebar, ar: "قطر 25", en: "Bar 25", key: "D25", ready: Ready::NotYet(NY_REBAR) },
 ];
 
 /// The scales the palette offers, AutoCAD's own list.

@@ -416,6 +416,11 @@ slint::slint! {
     // the machine does not know.
     export struct PalRow {
         head: bool,
+        // 0 a tool row, 1 a section head, 2 the scale control, 3 one scale in its list.
+        kind: int,
+        // The glyph the row draws, as the page's own vector path: 0 draws none.
+        icon: int,
+        icon2: int,
         // The tool a section's rows come from, printed small at the far edge of its head
         // row: AutoCAD, Revit, F3, LA, GR. The reference palette says where a row came
         // from, and a person reading it knows what he is looking at.
@@ -431,6 +436,39 @@ slint::slint! {
         ready2: bool,
         // A cross-reference the row carries, printed as a badge beside it.
         badge: string,
+    }
+
+    // A tool's glyph, drawn as a vector path inside the page: no icon font, no file beside
+    // the exe, no unicode character that may arrive as an empty box. It takes the theme's
+    // ink, so it is the same shape in the light page and the dark one, and a path has no
+    // size of its own: it stays sharp when the page scales. kind 0 draws nothing and keeps
+    // the row's spacing, so a row without a glyph still lines up with the ones that have one.
+    component ToolGlyph {
+        in property <int> kind: 0;
+        in property <brush> ink: transparent;
+        width: 14px;
+        height: 14px;
+        if kind == 1 : Path { viewport-width: 14px; viewport-height: 14px; commands: "M 2 12 L 12 2"; stroke: ink; stroke-width: 1.3px; fill: transparent; }
+        if kind == 2 : Path { viewport-width: 14px; viewport-height: 14px; commands: "M 2 11 L 5 4 L 9 10 L 13 3"; stroke: ink; stroke-width: 1.3px; fill: transparent; }
+        if kind == 3 : Path { viewport-width: 14px; viewport-height: 14px; commands: "M 2 7 A 5 5 0 1 0 12 7 A 5 5 0 1 0 2 7"; stroke: ink; stroke-width: 1.3px; fill: transparent; }
+        if kind == 4 : Path { viewport-width: 14px; viewport-height: 14px; commands: "M 2 2 L 9 2 L 9 9 L 2 9 Z M 6 6 L 13 6 L 13 13 L 6 13 Z"; stroke: ink; stroke-width: 1.1px; fill: transparent; }
+        if kind == 5 : Path { viewport-width: 14px; viewport-height: 14px; commands: "M 2 13 L 13 2 M 9 2 L 13 2 L 13 6 M 2 9 L 2 13 L 6 13"; stroke: ink; stroke-width: 1.2px; fill: transparent; }
+        if kind == 6 : Path { viewport-width: 14px; viewport-height: 14px; commands: "M 2 7 L 6 7 M 9 7 L 13 7 M 7 2 L 7 5 M 7 9 L 7 12"; stroke: ink; stroke-width: 1.3px; fill: transparent; }
+        if kind == 7 : Path { viewport-width: 14px; viewport-height: 14px; commands: "M 7 2 L 7 13 M 5 4 L 2 7 L 5 11 Z M 9 4 L 12 7 L 9 11 Z"; stroke: ink; stroke-width: 1.1px; fill: transparent; }
+        if kind == 8 : Path { viewport-width: 14px; viewport-height: 14px; commands: "M 3 3 L 12 12 M 12 3 L 3 12"; stroke: ink; stroke-width: 1.3px; fill: transparent; }
+        if kind == 9 : Path { viewport-width: 14px; viewport-height: 14px; commands: "M 5 4 L 10 4 L 10 11 L 5 11 Z"; fill: ink; stroke: transparent; }
+        if kind == 10 : Path { viewport-width: 14px; viewport-height: 14px; commands: "M 2 4 L 13 4 L 13 11 L 2 11 Z M 7 4 L 7 11"; stroke: ink; stroke-width: 1.1px; fill: transparent; }
+        if kind == 11 : Path { viewport-width: 14px; viewport-height: 14px; commands: "M 2 11 L 13 11 M 7 3 L 7 11 M 5 7 L 7 3 L 9 7"; stroke: ink; stroke-width: 1.2px; fill: transparent; }
+        if kind == 12 : Path { viewport-width: 14px; viewport-height: 14px; commands: "M 3 3 L 12 3 L 12 12 L 3 12 Z M 6 6 L 9 6 L 9 9 L 6 9 Z"; stroke: ink; stroke-width: 1.1px; fill: transparent; }
+        if kind == 13 : Path { viewport-width: 14px; viewport-height: 14px; commands: "M 2 6 A 4 4 0 1 0 10 6 A 4 4 0 1 0 2 6 M 9 9 L 13 13"; stroke: ink; stroke-width: 1.2px; fill: transparent; }
+        if kind == 14 : Path { viewport-width: 14px; viewport-height: 14px; commands: "M 2 10 L 12 4 M 2 6 L 2 10 M 12 4 L 12 8"; stroke: ink; stroke-width: 1.3px; fill: transparent; }
+        if kind == 15 : Path { viewport-width: 14px; viewport-height: 14px; commands: "M 3 3 L 11 3 L 11 11 L 3 11 Z M 5 7 L 9 7"; stroke: ink; stroke-width: 1.1px; fill: transparent; }
+        if kind == 16 : Path { viewport-width: 14px; viewport-height: 14px; commands: "M 3 3 L 3 10 L 11 10"; stroke: ink; stroke-width: 1.3px; fill: transparent; }
+        if kind == 17 : Path { viewport-width: 14px; viewport-height: 14px; commands: "M 4 3 L 11 3 L 11 11 L 4 11 Z"; stroke: ink; stroke-width: 1.2px; fill: transparent; }
+        if kind == 18 : Path { viewport-width: 14px; viewport-height: 14px; commands: "M 2 11 L 13 11 M 4 4 L 11 4"; stroke: ink; stroke-width: 1.2px; fill: transparent; }
+        if kind == 19 : Path { viewport-width: 14px; viewport-height: 14px; commands: "M 3 3 L 3 11 M 11 3 L 11 11 M 3 7 L 11 7"; stroke: ink; stroke-width: 1.2px; fill: transparent; }
+        if kind == 20 : Path { viewport-width: 14px; viewport-height: 14px; commands: "M 2 3 L 13 3 M 2 7 L 13 7 M 2 11 L 13 11 M 6 3 L 6 11"; stroke: ink; stroke-width: 1.1px; fill: transparent; }
+        if kind == 21 : Path { viewport-width: 14px; viewport-height: 14px; commands: "M 2 7 A 5 5 0 1 0 12 7 A 5 5 0 1 0 2 7 M 2 11 L 12 3"; stroke: ink; stroke-width: 1.2px; fill: transparent; }
     }
 
     export component AppWindow inherits Window {
@@ -593,6 +631,13 @@ slint::slint! {
         // The switch over the palette: 0 is the palette's own details, 1 the rebar details.
         callback pal_tab(tab: int);
         in-out property <int> pal-tab: 0;
+        // The scale dropdown: its list is open or it is not, and the sheet's own state
+        // decides whether it can be used at all.
+        callback pal_scale_open();
+        in-out property <bool> pal-scale-open: false;
+        in-out property <bool> scale-locked: true;
+        in-out property <string> scale-now: "1:50";
+        callback core_scale(index: int);
         callback core_aid(which: int);
         callback core_scale(i: int);
         callback core_look(docked: bool, bar_fixed: bool);
@@ -4042,10 +4087,10 @@ slint::slint! {
                         height: root.pal-rows.length * 21px;
                         for r[i] in root.pal-rows : Rectangle {
                             y: i * 21px; width: parent.width; height: 21px;
-                            background: (r.head || !r.ready) ? transparent : (rowtap1.has-hover || rowtap2.has-hover ? root.fill-hover : transparent);
+                            background: (r.kind != 0 || !r.ready) ? transparent : (rowtap1.has-hover || rowtap2.has-hover ? root.fill-hover : transparent);
                             // A head row: the tool the rows come from at the far edge, the
                             // section's name on the reading edge, and a hairline between them.
-                            if r.head : Text {
+                            if r.kind == 1 : Text {
                                 x: root.is-rtl ? 8px : parent.width - 52px;
                                 width: 44px; height: parent.height;
                                 vertical-alignment: center;
@@ -4054,7 +4099,7 @@ slint::slint! {
                                 horizontal-alignment: root.is-rtl ? left : right;
                                 overflow: clip;
                             }
-                            if r.head : Text {
+                            if r.kind == 1 : Text {
                                 x: root.is-rtl ? 54px : 8px;
                                 width: parent.width - 62px; height: parent.height;
                                 vertical-alignment: center;
@@ -4063,16 +4108,67 @@ slint::slint! {
                                 horizontal-alignment: root.is-rtl ? right : left;
                                 overflow: elide;
                             }
-                            if r.head : Rectangle {
+                            if r.kind == 1 : Rectangle {
                                 x: root.is-rtl ? 54px : 8px;
                                 y: parent.height - 6px;
                                 width: parent.width - 62px; height: 1px;
                                 background: root.hairline;
                             }
-                            // A tool row: two tools, each with its key on the outer edge and
-                            // its name on the inner one, so a long name never runs into its
-                            // own key and the two halves never meet.
-                            if !r.head : Text {
+                            // The scale: one control that says the sheet's scale, disabled
+                            // while the sheet is read only, with the reason written beside it.
+                            if r.kind == 2 : Rectangle {
+                                x: 6px; y: 2px; width: parent.width - 12px; height: 17px;
+                                border-radius: 5px;
+                                background: root.fill-rest;
+                                border-width: 1px; border-color: root.hairline;
+                                Text {
+                                    x: root.is-rtl ? 6px : parent.width - 22px;
+                                    width: 16px; height: parent.height;
+                                    vertical-alignment: center;
+                                    text: r.key; color: root.ink-muted; font-size: 7px;
+                                    horizontal-alignment: center;
+                                }
+                                Text {
+                                    x: root.is-rtl ? 24px : parent.width / 2;
+                                    width: parent.width / 2 - 30px; height: parent.height;
+                                    vertical-alignment: center;
+                                    text: r.ar;
+                                    color: root.scale-locked ? root.ink-muted : root.ink-body;
+                                    font-size: 10px;
+                                    horizontal-alignment: root.is-rtl ? right : left;
+                                    overflow: elide;
+                                }
+                                if root.scale-locked : Text {
+                                    x: root.is-rtl ? parent.width / 2 : 24px;
+                                    width: parent.width / 2 - 30px; height: parent.height;
+                                    vertical-alignment: center;
+                                    text: root.is-rtl ? "الشيت للقراءة فقط" : "sheet is read only";
+                                    color: root.ink-muted; font-size: 8px;
+                                    horizontal-alignment: root.is-rtl ? left : right;
+                                    overflow: clip;
+                                }
+                                TouchArea { clicked => { root.pal_scale_open(); } }
+                            }
+                            // One scale in the list: the current one marked, the rest a press away.
+                            if r.kind == 3 : Rectangle {
+                                x: 6px; y: 0px; width: parent.width - 12px; height: 19px;
+                                border-radius: 5px;
+                                background: r.ready ? root.fill-strong : transparent;
+                                Text {
+                                    x: 14px; width: parent.width - 20px; height: parent.height;
+                                    vertical-alignment: center;
+                                    text: r.ar;
+                                    color: r.ready ? root.ink-body : root.ink-muted;
+                                    font-size: 10px;
+                                    horizontal-alignment: root.is-rtl ? right : left;
+                                    overflow: elide;
+                                }
+                                TouchArea { clicked => { root.core_scale(i); } }
+                            }
+                            // A tool row: two tools, each with its glyph, its key on the outer
+                            // edge and its name on the inner one, so a long name never runs
+                            // into its own key and the two halves never meet.
+                            if r.kind == 0 : Text {
                                 x: root.is-rtl ? parent.width / 2 + 4px : 8px;
                                 width: 24px; height: parent.height;
                                 vertical-alignment: center;
@@ -4081,9 +4177,15 @@ slint::slint! {
                                 horizontal-alignment: root.is-rtl ? left : right;
                                 overflow: clip;
                             }
-                            if !r.head : Text {
-                                x: root.is-rtl ? parent.width / 2 + 30px : 34px;
-                                width: parent.width / 2 - 36px; height: parent.height;
+                            if r.kind == 0 : ToolGlyph {
+                                x: root.is-rtl ? parent.width / 2 + 28px : 30px;
+                                y: 3px;
+                                kind: r.icon;
+                                ink: r.ready ? root.ink-body : root.ink-muted;
+                            }
+                            if r.kind == 0 : Text {
+                                x: root.is-rtl ? parent.width / 2 + 46px : 48px;
+                                width: parent.width / 2 - 52px; height: parent.height;
                                 vertical-alignment: center;
                                 text: r.ar;
                                 color: r.ready ? root.ink-body : root.ink-muted;
@@ -4091,7 +4193,7 @@ slint::slint! {
                                 horizontal-alignment: root.is-rtl ? right : left;
                                 overflow: elide;
                             }
-                            if !r.head && r.badge != "" : Rectangle {
+                            if r.kind == 0 && r.badge != "" : Rectangle {
                                 x: root.is-rtl ? 8px : parent.width - 104px;
                                 y: 3px; width: 96px; height: 15px;
                                 border-radius: 4px;
@@ -4105,7 +4207,7 @@ slint::slint! {
                                     overflow: clip;
                                 }
                             }
-                            if !r.head && r.badge == "" : Text {
+                            if r.kind == 0 && r.badge == "" : Text {
                                 x: root.is-rtl ? 8px : parent.width - 32px;
                                 width: 24px; height: parent.height;
                                 vertical-alignment: center;
@@ -4114,9 +4216,15 @@ slint::slint! {
                                 horizontal-alignment: root.is-rtl ? left : right;
                                 overflow: clip;
                             }
-                            if !r.head && r.badge == "" : Text {
-                                x: root.is-rtl ? 34px : parent.width - 104px;
-                                width: parent.width / 2 - 36px; height: parent.height;
+                            if r.kind == 0 && r.badge == "" : ToolGlyph {
+                                x: root.is-rtl ? 32px : parent.width - 46px;
+                                y: 3px;
+                                kind: r.icon2;
+                                ink: r.ready2 ? root.ink-body : root.ink-muted;
+                            }
+                            if r.kind == 0 && r.badge == "" : Text {
+                                x: root.is-rtl ? 50px : parent.width - 104px;
+                                width: parent.width / 2 - 56px; height: parent.height;
                                 vertical-alignment: center;
                                 text: r.ar2;
                                 color: r.ready2 ? root.ink-body : root.ink-muted;
@@ -8167,6 +8275,11 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
     ui.set_stat_units(slint::SharedString::from(if units.is_empty() { "—".to_string() } else { units }));
     if ui.get_stat_scale().as_str().is_empty() {
         ui.set_stat_scale(core::tools::SCALES[7].into());
+        ui.set_scale_now(core::tools::SCALES[7].into());
+        // The sheet is read only until the drawing editor exists: the scale control says
+        // so beside itself instead of pretending to work. The day the sheet can change,
+        // this one line becomes the condition that decides it.
+        ui.set_scale_locked(true);
     }
     if c.picked.is_none() {
         ui.set_stat_coords(format!("x —   y —").into());
@@ -10035,22 +10148,22 @@ fn core_show_answer(
 /// The palette's rows: the eleven sections in Amr's order, every tool with the shortcut
 /// it answers to. A row that has no real execution today is marked, and the page dims it
 /// rather than letting it look like work.
-fn pal_rows(tab: i32) -> slint::ModelRc<PalRow> {
+fn pal_rows(tab: i32, scale_open: bool, scale_now: &str) -> slint::ModelRc<PalRow> {
     use core::tools::{Sec, TOOLS};
     let mut rows: Vec<PalRow> = Vec::new();
-    // The two tabs Amr asked for: the palette's own details, and the rebar details. A
-    // section belongs to exactly one of them, so nothing is listed twice and nothing is
-    // lost between them.
+    // The two tabs Amr asked for. The rebar tab is its own content - the rows a person
+    // detailing reinforcement reaches for - and the palette tab is everything else. A
+    // section belongs to exactly one of them, so nothing is listed twice.
     let rebar = tab == 1;
-    let order = [
-        Sec::Draw, Sec::Edit, Sec::Building, Sec::Snap, Sec::Layers, Sec::View,
-        Sec::Measure, Sec::Text, Sec::Back, Sec::Scale, Sec::Aids,
-    ];
+    let order: Vec<Sec> = if rebar {
+        vec![Sec::Rebar]
+    } else {
+        vec![
+            Sec::Draw, Sec::Edit, Sec::Building, Sec::Snap, Sec::Layers, Sec::View,
+            Sec::Measure, Sec::Text, Sec::Back, Sec::Scale, Sec::Aids,
+        ]
+    };
     for sec in order {
-        let in_rebar = matches!(sec, Sec::Building | Sec::Text);
-        if in_rebar != rebar {
-            continue;
-        }
         let tools: Vec<&'static core::tools::Tool> =
             TOOLS.iter().filter(|t| t.sec == sec).collect();
         if tools.is_empty() && sec != Sec::Scale {
@@ -10058,6 +10171,9 @@ fn pal_rows(tab: i32) -> slint::ModelRc<PalRow> {
         }
         rows.push(PalRow {
             head: true,
+            kind: 1,
+            icon: 0,
+            icon2: 0,
             tag: sec.source().into(),
             ar: sec.ar().into(),
             key: "".into(),
@@ -10070,23 +10186,44 @@ fn pal_rows(tab: i32) -> slint::ModelRc<PalRow> {
             badge: "".into(),
         });
         if sec == Sec::Scale {
-            // A scale is a fact about the sheet, and the sheet is not editable yet: the
-            // rows are listed and dimmed rather than offered as a control that does
-            // nothing. The status bar prints the scale the file states.
-            for s in core::tools::SCALES.iter() {
-                rows.push(PalRow {
-                    head: false,
-                    tag: "".into(),
-                    ar: (*s).into(),
-                    key: "".into(),
-                    act: "".into(),
-                    ready: false,
-                    ar2: "".into(),
-                    key2: "".into(),
-                    act2: "".into(),
-                    ready2: false,
-                    badge: "".into(),
-                });
+            // One control that says the sheet's scale, and its list under it when the
+            // sheet can be changed. The sheet is read only today, so the control is drawn
+            // disabled and says why beside it; the list is real for the day it is not.
+            rows.push(PalRow {
+                head: false,
+                kind: 2,
+                icon: 0,
+                icon2: 0,
+                tag: "".into(),
+                ar: scale_now.to_string().into(),
+                key: if scale_open { "▲" } else { "▼" }.into(),
+                act: "".into(),
+                ready: false,
+                ar2: "".into(),
+                key2: "".into(),
+                act2: "".into(),
+                ready2: false,
+                badge: "".into(),
+            });
+            if scale_open {
+                for (i, sc) in core::tools::SCALES.iter().enumerate() {
+                    rows.push(PalRow {
+                        head: false,
+                        kind: 3,
+                        icon: 0,
+                        icon2: 0,
+                        tag: "".into(),
+                        ar: (*sc).into(),
+                        key: "".into(),
+                        act: format!("SCALE#{i}").into(),
+                        ready: *sc == scale_now,
+                        ar2: "".into(),
+                        key2: "".into(),
+                        act2: "".into(),
+                        ready2: false,
+                        badge: "".into(),
+                    });
+                }
             }
             continue;
         }
@@ -10094,12 +10231,15 @@ fn pal_rows(tab: i32) -> slint::ModelRc<PalRow> {
             let a = pair[0];
             let b = pair.get(1).copied();
             // The act a press carries is the row's own name and key, not the enum alone:
-            // eight building rows share one act until the editor exists, and a press on
+            // the building rows share one act until the editor exists, and a press on
             // "أوضة" must not answer with "حيطة".
             let act_a = format!("{:?}#{}", a.act, a.key);
             let act_b = b.map(|t| format!("{:?}#{}", t.act, t.key)).unwrap_or_default();
             rows.push(PalRow {
                 head: false,
+                kind: 0,
+                icon: core::tools::icon(a.act, a.key),
+                icon2: b.map(|t| core::tools::icon(t.act, t.key)).unwrap_or(0),
                 tag: "".into(),
                 ar: a.ar.into(),
                 key: a.key.into(),
@@ -10338,7 +10478,7 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
         ui.set_bar_fixed(look.bar_fixed);
         let mut k = keys.lock().unwrap();
         k.look = look;
-        ui.set_pal_rows(pal_rows(ui.get_pal_tab()));
+        ui.set_pal_rows(pal_rows(ui.get_pal_tab(), ui.get_pal_scale_open(), &ui.get_scale_now()));
     }
     {
         let ui_weak = ui.as_weak();
@@ -10384,7 +10524,38 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
             ui.on_pal_tab(move |tab: i32| {
                 let Some(ui) = ui_weak.upgrade() else { return };
                 ui.set_pal_tab(tab);
-                ui.set_pal_rows(pal_rows(tab));
+                ui.set_pal_rows(pal_rows(tab, ui.get_pal_scale_open(), &ui.get_scale_now()));
+            });
+        }
+        {
+            // The scale control opens its own list. While the sheet is read only it does
+            // not open, because a list nobody can use is a control that lies.
+            let ui_weak = ui.as_weak();
+            ui.on_pal_scale_open(move || {
+                let Some(ui) = ui_weak.upgrade() else { return };
+                if ui.get_scale_locked() {
+                    return;
+                }
+                let open = !ui.get_pal_scale_open();
+                ui.set_pal_scale_open(open);
+                ui.set_pal_rows(pal_rows(ui.get_pal_tab(), open, &ui.get_scale_now()));
+            });
+        }
+        {
+            // One scale picked: the sheet's scale, the status bar and the control say the
+            // same number, and the list closes behind the press.
+            let ui_weak = ui.as_weak();
+            ui.on_core_scale(move |i: i32| {
+                let Some(ui) = ui_weak.upgrade() else { return };
+                if ui.get_scale_locked() {
+                    return;
+                }
+                let Some(sc) = core::tools::SCALES.get(i.max(0) as usize) else { return };
+                ui.set_scale_now((*sc).into());
+                ui.set_stat_scale((*sc).into());
+                ui.set_pal_scale_open(false);
+                ui.set_pal_rows(pal_rows(ui.get_pal_tab(), false, sc));
+                ui.set_cmd_note(format!("السكيل: {sc}").into());
             });
         }
         ui.on_core_tool(move |act: slint::SharedString| {
