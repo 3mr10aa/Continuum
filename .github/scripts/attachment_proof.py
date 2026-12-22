@@ -289,7 +289,7 @@ def main():
         page = geometry(base, token, kept)
         print("dwg: the page's own read of the kept file: "
               f"route={page.get('route')} counts={json.dumps(page.get('counts'), ensure_ascii=False)} "
-              f"unit_rule={(page.get('unit_rule') or {}).get('rule')!r}")
+              f"unit_rule={(page.get('units_detail') or {}).get('rule')!r}")
         if not (page.get("counts") or {}).get("walls"):
             raise Failure("the page's own route read the kept attachment and found no walls: "
                           f"{json.dumps(page.get('counts'), ensure_ascii=False)}")
