@@ -46,6 +46,50 @@ def watertight(faces):
     return all(v % 2 == 0 for v in edges.values()), sum(1 for v in edges.values() if v % 2)
 
 
+def write_glb(path, items, out_path):
+    """The same solids as the OBJ, as GLB: one mesh per element, one node, one scene."""
+    import struct
+    positions, meshes = [], []
+    for name, faces in items:
+        first_vertex = len(positions) // 3
+        for poly, _normal in faces:
+            for x, y, z in poly:
+                positions.extend([x, y, z])
+        meshes.append({"name": name, "first": first_vertex,
+                       "count": len(positions) // 3 - first_vertex})
+    primitives, accessors, views = [], [], []
+    blob = bytearray()
+    for mesh in meshes:
+        chunk = struct.pack("<" + "f" * (mesh["count"] * 3),
+                            *positions[mesh["first"] * 3:(mesh["first"] + mesh["count"]) * 3])
+        while len(blob) % 4:
+            blob.append(0)
+        views.append({"buffer": 0, "byteOffset": len(blob), "byteLength": len(chunk),
+                      "target": 34962})
+        blob.extend(chunk)
+        accessors.append({"bufferView": len(views) - 1, "componentType": 5126,
+                          "count": mesh["count"], "type": "VEC3",
+                          "min": [min(positions[mesh["first"] * 3 + i::3]) for i in range(3)],
+                          "max": [max(positions[mesh["first"] * 3 + i::3]) for i in range(3)]})
+        primitives.append({"attributes": {"POSITION": len(accessors) - 1}})
+    doc = {"asset": {"version": "2.0", "generator": "continuum reader"},
+           "scene": 0, "scenes": [{"nodes": list(range(len(primitives)))}],
+           "nodes": [{"mesh": i, "name": meshes[i]["name"]} for i in range(len(primitives))],
+           "meshes": [{"primitives": [primitives[i]]} for i in range(len(primitives))],
+           "accessors": accessors, "bufferViews": views,
+           "buffers": [{"byteLength": len(blob)}]}
+    while len(blob) % 4:
+        blob.append(0)
+    json_chunk = json.dumps(doc, separators=(",", ":")).encode()
+    while len(json_chunk) % 4:
+        json_chunk += b" "
+    total = 12 + 8 + len(json_chunk) + 8 + len(blob)
+    with open(out_path, "wb") as handle:
+        handle.write(struct.pack("<III", 0x46546C67, 2, total))
+        handle.write(struct.pack("<II", len(json_chunk), 0x4E4F534A)); handle.write(json_chunk)
+        handle.write(struct.pack("<II", len(blob), 0x004E4942)); handle.write(bytes(blob))
+
+
 def main(path, out_dir):
     answer = read_drawing(path)
     model, counts = answer["model"], answer["counts"]
@@ -78,6 +122,8 @@ def main(path, out_dir):
     with open(obj_path, "w") as h:
         h.write(f"# {stem}: {len(solids)} solids from the reader's own model\n")
         h.write("\n".join(lines) + "\n")
+    glb_path = os.path.join(out_dir, stem + ".glb")
+    write_glb(stem, [(i["id"], solids[index][0]) for index, i in enumerate(items)], glb_path)
     lines_path = os.path.join(out_dir, stem + ".lines.json")
     texts_path = os.path.join(out_dir, stem + ".texts.json")
     lines_obj = os.path.join(out_dir, stem + ".lines.obj")
@@ -111,6 +157,7 @@ def main(path, out_dir):
                 "texts": len(model.get("texts") or []),
                 "dropped": counts.get("dropped"),
                 "lines_file": lines_path, "texts_file": texts_path, "lines_obj": lines_obj,
+                "glb": glb_path,
                 "solids_watertight": sum(1 for i in items if i["watertight"]),
                 "solids_open": sum(1 for i in items if not i["watertight"]),
                 "items": items, "missing": missing}
