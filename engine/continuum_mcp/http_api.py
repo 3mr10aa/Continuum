@@ -2641,6 +2641,11 @@ SET_ASIDE_SAID = {
     "unreadable_text": "{name}: the text file arrived without its text, so it was left out",
     "too_large": "{name}: the files together are over the 8 MB limit, so it was left out",
     "not_an_object": "attachment {index}: it did not arrive as a file, so it was left out",
+    # The drawing the reader refused. The refusal's own words are used when it has them (they
+    # name the format and what to do instead); this is the sentence for the case where it does
+    # not, and the key has to exist: a missing reason used to come out of the route as a 404
+    # whose message was the KeyError's own repr, which is a page that says nothing to a person.
+    "drawing_read_failed": "{name}: the drawing could not be read, so it was left out",
 }
 
 
@@ -2733,8 +2738,9 @@ def _with_attachments(messages: list, attachments: list, session_id: str = "") -
     def put_aside(name: str, kind: str, reason: str, index: int = 0, said: str = "") -> None:
         # A refusal that already has the engine's own words - the drawing reader's, for one -
         # keeps them: they name the format and what to do instead.
-        text = said or SET_ASIDE_SAID[reason].format(name=name, kind=kind or "that kind of",
-                                                     index=index)
+        template = SET_ASIDE_SAID.get(reason) or SET_ASIDE_SAID["drawing_read_failed"] \
+            if kind in DRAWING_KINDS else SET_ASIDE_SAID.get(reason) or SET_ASIDE_SAID["unsupported_kind"]
+        text = said or template.format(name=name, kind=kind or "that kind of", index=index)
         set_aside.append({"name": name, "kind": kind, "reason": reason, "said": text})
 
     for index, item in enumerate(attachments):
