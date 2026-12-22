@@ -3179,6 +3179,18 @@ jobs:
               $installed[$rel] = $true
             }
           }
+          # Two kinds of file are not payload, and both were generated after the manifest was
+          # written: Python's own bytecode caches, created when the build runs the payload to
+          # photograph it, and install-complete.txt, which the setup itself writes at the end of
+          # an install (continuum.iss: SaveStringToFile('{app}\install-complete.txt')). They are
+          # dropped from both sides by what they are, not by a list of names: a cache and the
+          # setup's own marker can never be payload.
+          foreach ($k in @($listed.Keys)) {
+            if ($k -like '*__pycache__/*' -or $k -like '*.pyc') { $listed.Remove($k) }
+          }
+          foreach ($k in @($installed.Keys)) {
+            if ($k -like '*__pycache__/*' -or $k -like '*.pyc' -or $k -eq 'install-complete.txt') { $installed.Remove($k) }
+          }
           $missing = @($listed.Keys | Where-Object { -not $installed.ContainsKey($_) } | Sort-Object)
           $extra = @($installed.Keys | Where-Object { -not $listed.ContainsKey($_) } | Sort-Object)
           Write-Host ("payload manifest: {0} file(s); the setup installs {1} file(s)" -f $listed.Count, $installed.Count)
@@ -3192,6 +3204,13 @@ jobs:
           }
           if ($missing.Count -gt 0 -or $extra.Count -gt 0) {
             throw "the setup and the payload manifest disagree about $($missing.Count + $extra.Count) file(s)"
+          }
+          # The setup also installs four files from the repository root, and they can never be
+          # in a manifest of package\. Proved present here, so a missing one is a clear failure
+          # and not a silent gap.
+          foreach ($f in @('LICENSE', 'NOTICE', 'CREDITS.md', 'installer/payload-manifest.txt')) {
+            if (-not (Test-Path $f)) { throw "the setup installs $f and the tree does not carry it" }
+            Write-Host "  the setup also installs $f"
           }
           Write-Host 'the setup installs exactly the files the manifest names'
 
