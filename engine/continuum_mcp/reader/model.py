@@ -78,6 +78,13 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                  "symbol": o.get("symbol")}
                 for o in (other.get("openings") or [])]
             plan["recogniser"] = "programs/autodesk/tools/model.py"
+            # The counts were taken before the fallback ran, so they still say zero walls while
+            # the model carries twelve. A number on the page that disagrees with the model under
+            # it is worse than no number.
+            plan["counts"] = {**plan.get("counts", {}), "walls": len(plan["walls"]),
+                              "openings": len(plan["openings"]),
+                              "doors": sum(1 for o in plan["openings"] if o["kind"] == "door"),
+                              "windows": sum(1 for o in plan["openings"] if o["kind"] == "window")}
             drawing.notes.append(
                 f"{len(plan['walls'])} walls and {len(plan['openings'])} openings were read by "
                 f"programs/autodesk/tools/model.py: the page's own recogniser found none in this file")

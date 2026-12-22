@@ -8826,11 +8826,28 @@ fn core_show_answer(
                         // The frame wraps the whole sheet - its border, its title block, its
                         // north arrow - not only the plan drawn on it. A page that fits the
                         // plan crops the paper, and the paper is half of what a sheet is.
-                        if let Some((x0, y0, x1, y1)) = border {
+                        // The frame is the sheet's border unioned with the drawing itself: a
+                        // drawing that runs past its own border is not clipped to the border,
+                        // and a border with a margin is not thrown away. What is on the page is
+                        // inside the frame, always.
+                        let mut content: Option<(f32, f32, f32, f32)> = None;
+                        for shape in c.sheet.iter().filter(|s| s.pts.len() > 1) {
+                            for p in &shape.pts {
+                                content = Some(match content {
+                                    None => (p[0], p[1], p[0], p[1]),
+                                    Some((a, b, cc, d)) => (a.min(p[0]), b.min(p[1]), cc.max(p[0]), d.max(p[1])),
+                                });
+                            }
+                        }
+                        let frame = match (border, content) {
+                            (Some(b), Some(k)) => Some((b.0.min(k.0), b.1.min(k.1), b.2.max(k.2), b.3.max(k.3))),
+                            (b, k) => b.or(k),
+                        };
+                        if let Some((x0, y0, x1, y1)) = frame {
                             let (w, h) = ((x1 - x0).max(1.0), (y1 - y0).max(1.0));
                             c.plan_center = [(x0 + x1) / 2.0, (y0 + y1) / 2.0];
-                            c.plan_extents = [w * 1.02, h * 1.02];
-                            c.plan_span = w.max(h) * 1.02;
+                            c.plan_extents = [w * 1.05, h * 1.05];
+                            c.plan_span = w.max(h) * 1.05;
                             c.plan_zoom = 1.0;
                             c.pan = [0.0, 0.0];
                         } else if c.sheet.iter().any(|s| s.pts.len() > 1) {
