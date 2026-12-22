@@ -8337,6 +8337,180 @@ fn draw_cache_write(path: &str, value: &serde_json::Value) {
     }
 }
 
+/// The reader's own three files, drawn together: every line it measured, every word it read,
+/// and the solids it built. This is the sheet and the building in one place, from what the
+/// reader wrote down rather than from a second reading of the file.
+fn core_open_set(
+    ui: slint::Weak<AppWindow>,
+    st: std::sync::Arc<std::sync::Mutex<core::Core>>,
+    lines_path: String,
+    texts_path: String,
+    obj_path: String,
+) {
+    let started = std::time::Instant::now();
+    let lines = std::fs::read_to_string(&lines_path).unwrap_or_default();
+    let texts = std::fs::read_to_string(&texts_path).unwrap_or_default();
+    let obj = std::fs::read_to_string(&obj_path).unwrap_or_default();
+    let Some(ui) = ui.upgrade() else { return };
+    let mut c = lock_core(&st);
+    c.sheet.clear();
+    let rank_of = |role: &str| -> u8 {
+        match role {
+            "floor_covering" => 0,
+            "hatch" => 1,
+            "facade" => 2,
+            "axis" => 4,
+            "wall_face" => 5,
+            "opening_symbol" => 6,
+            "dimension" => 7,
+            "text" => 8,
+            _ => 3,
+        }
+    };
+    let ink = [0.86f32, 0.90, 0.95];
+    let mut drawn = 0usize;
+    if let Ok(list) = serde_json::from_str::<serde_json::Value>(&lines) {
+        if let Some(items) = list.as_array() {
+            for item in items {
+                let role = item.get("role").and_then(|x| x.as_str()).unwrap_or("other");
+                let mut pts: Vec<[f32; 2]> = Vec::new();
+                if let Some(list) = item.get("pts").and_then(|x| x.as_array()) {
+                    for p in list {
+                        if let Some(pair) = p.as_array() {
+                            let f = |i: usize| pair.get(i).and_then(|x| x.as_f64()).unwrap_or(0.0) as f32;
+                            pts.push([f(0), f(1)]);
+                        }
+                    }
+                }
+                if pts.len() < 2 {
+                    continue;
+                }
+                drawn += 1;
+                c.sheet.push(core::geom::SheetShape {
+                    pts,
+                    color: ink,
+                    weight: 0.25,
+                    closed: item.get("closed").and_then(|x| x.as_bool()).unwrap_or(false),
+                    rank: rank_of(role),
+                    label: String::new(),
+                    height: 0.0,
+                });
+            }
+        }
+    }
+    let mut words = 0usize;
+    if let Ok(list) = serde_json::from_str::<serde_json::Value>(&texts) {
+        if let Some(items) = list.as_array() {
+            for item in items {
+                let said = item.get("text").and_then(|x| x.as_str()).unwrap_or("");
+                let at = item.get("at").and_then(|x| x.as_array());
+                let (Some(at), false) = (at, said.trim().is_empty()) else { continue };
+                let f = |i: usize| at.get(i).and_then(|x| x.as_f64()).unwrap_or(0.0) as f32;
+                words += 1;
+                c.sheet.push(core::geom::SheetShape {
+                    pts: vec![[f(0), f(1)]],
+                    color: ink,
+                    weight: 0.0,
+                    closed: false,
+                    rank: 8,
+                    label: said.to_string(),
+                    height: item.get("height").and_then(|x| x.as_f64()).unwrap_or(200.0) as f32,
+                });
+            }
+        }
+    }
+    // The solids arrive as one file of groups, one group per element, and each group's name
+    // says what it is: a wall is red, a column and a stair yellow, a slab grey. One colour for
+    // the lot would be a box, not a building.
+    let mut verts: Vec<[f32; 3]> = Vec::new();
+    let mut groups: Vec<(String, Vec<Vec<usize>>)> = Vec::new();
+    for line in obj.lines() {
+        if let Some(rest) = line.strip_prefix("v ") {
+            let n: Vec<f32> = rest.split_whitespace().filter_map(|t| t.parse::<f32>().ok()).collect();
+            if n.len() >= 3 {
+                verts.push([n[0], n[1], n[2]]);
+            }
+        } else if let Some(rest) = line.strip_prefix("o ") {
+            groups.push((rest.trim().to_string(), Vec::new()));
+        } else if let Some(rest) = line.strip_prefix("f ") {
+            let idx: Vec<usize> = rest
+                .split_whitespace()
+                .filter_map(|t| t.split('/').next().and_then(|x| x.parse::<i64>().ok()))
+                .map(|i| if i > 0 { (i - 1) as usize } else { (verts.len() as i64 + i) as usize })
+                .collect();
+            if idx.len() >= 3 {
+                if let Some(last) = groups.last_mut() {
+                    last.1.push(idx);
+                }
+            }
+        }
+    }
+    let mut scene = core::geom::Scene::new();
+    for (name, faces_of) in &groups {
+        let low = name.to_lowercase();
+        let color = if low.starts_with("wall") {
+            core::geom::C_WALL
+        } else if low.starts_with("column") || low.starts_with("stair") {
+            core::geom::C_COLUMN
+        } else if low.starts_with("slab") || low.starts_with("floor") {
+            core::geom::C_SLAB
+        } else if low.starts_with("opening") || low.starts_with("door") || low.starts_with("window") {
+            core::geom::C_DOOR
+        } else {
+            core::geom::C_BEAM
+        };
+        let part = core::geom::scene_from_faces(&verts, faces_of, color);
+        let offset = scene.vertices.len() as u32;
+        scene.vertices.extend_from_slice(&part.vertices);
+        scene.indices.extend(part.indices.iter().map(|i| i + offset));
+    }
+    // Six indices are one quad, which is the unit the solids are written in.
+    let faces = scene.indices.len() / 6;
+    if faces > 0 {
+        c.scene = Some(scene);
+        c.loaded = true;
+        c.demo = false;
+        fit_plan_to_sheet(&mut c);
+        c.fit_camera();
+    }
+    c.status = trf(
+        format!("{drawn} خط · {words} نص · {faces} وش"),
+        format!("{drawn} lines · {words} texts · {faces} faces"),
+    )
+    .to_string();
+    c.note.clear();
+    c.note_detail.clear();
+    // Which of the two views the page opens on, the same way the ordinary open is told.
+    let want_3d = {
+        #[cfg(feature = "frames")]
+        {
+            std::env::var("PROTO_CORE_VIEW")
+                .map(|v| matches!(v.trim(), "3d" | "solid"))
+                .unwrap_or(false)
+        }
+        #[cfg(not(feature = "frames"))]
+        {
+            false
+        }
+    };
+    if want_3d {
+        c.mode_3d = true;
+    }
+    core_apply(&ui, &mut c);
+    if want_3d {
+        // The page's own switch, the one the button calls, so the frame is the view a person
+        // gets and not a flag set behind it. The state lock is released first: the switch takes
+        // it again, and holding it here would wait on itself for ever.
+        drop(c);
+        ui.invoke_core_mode(true);
+        ui.invoke_core_fit();
+        return;
+    }
+    println!("core set: lines={drawn} texts={words} faces={faces} mode3d={} in {} ms", want_3d, started.elapsed().as_millis());
+    #[cfg(feature = "frames")]
+    gate_counters(&c);
+}
+
 fn core_show_answer(
     ui: slint::Weak<AppWindow>,
     st: std::sync::Arc<std::sync::Mutex<core::Core>>,
@@ -12829,6 +13003,18 @@ fn main() -> Result<(), slint::PlatformError> {
     // gated, so gating the declaration reds the ordinary build with a name that does not
     // exist. The timer costs nothing until it is started, and only a frame starts it.
     let details_timer = std::rc::Rc::new(slint::Timer::default());
+    #[cfg(feature = "frames")]
+    if let (Ok(l), Ok(t), Ok(o)) = (
+        std::env::var("PROTO_CORE_SET_LINES"),
+        std::env::var("PROTO_CORE_SET_TEXTS"),
+        std::env::var("PROTO_CORE_SET_OBJ"),
+    ) {
+        let ui_weak = ui.as_weak();
+        let st = core_state.clone();
+        slint::Timer::single_shot(std::time::Duration::from_millis(400), move || {
+            core_open_set(ui_weak.clone(), st.clone(), l.clone(), t.clone(), o.clone());
+        });
+    }
     if let Ok(path) = std::env::var("PROTO_CORE_PATH") {
         let ui_weak = ui.as_weak();
         let st = core_state.clone();
