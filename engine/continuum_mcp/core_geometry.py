@@ -188,9 +188,12 @@ def read_drawing(path: str, wall_height: float = 3000.0, svg_path: str | None = 
         "openings_without_host": counts.get("openings_without_host", 0),
         "ok": True,
     }
+    if built.get("room_note"):
+        notes.append(built["room_note"])
     answer = {
         "ok": True,
         "path": str(Path(named)),
+        "route": _route_of(named),
         "name": Path(named).stem,
         "schema": built["schema"],
         "units": built["units"],
@@ -199,6 +202,13 @@ def read_drawing(path: str, wall_height: float = 3000.0, svg_path: str | None = 
         "evidence": built["evidence"],
         "discipline": verdict.get("discipline"),
         "model": model,
+        "draw": draw_items(drawing),
+        "draw_count": len(drawing.prims),
+        # A block reference is drawn by the primitives it expanded into, which are in the list
+        # themselves; the reference is counted here so the two numbers can be reconciled.
+        "draw_note": (f"{len(drawing.prims)} primitives read; the "
+                      f"{sum(1 for p in drawing.prims if p.get('type') == 'insert')} block "
+                      f"references among them are drawn by the primitives they expanded into"),
         "verify": check,
         "counts": counts,
         "unknown": [],
@@ -273,3 +283,66 @@ def _cache_put(path: str, wall_height: float, include_svg: bool, answer: dict) -
         (_CACHE_DIR / f"{key}.json").write_text(json.dumps(stored), encoding="utf-8")
     except (OSError, TypeError, ValueError):
         pass
+
+
+def _route_of(path: str) -> str:
+    """Which reading produced this answer: dxf, dwg through its converter, ifc, rvt or pdf."""
+    suffix = Path(path).suffix.lower().lstrip(".")
+    return {"dxf": "dxf", "dwg": "dwg via dwg2dxf", "ifc": "ifc via IfcOpenShell",
+            "rvt": "revit preview only", "pdf": "pdf vector"}.get(suffix, suffix or "unknown")
+
+# What each layer role is called on the sheet, in the vocabulary the page draws by.
+_DRAW_KIND = {
+    "wall": "wall_face", "door": "opening_symbol", "window": "opening_symbol",
+    "aluminium": "facade", "glass": "facade", "fill": "floor_covering",
+    "dimension": "dimension", "text": "text", "axis": "axis", "hatch": "hatch",
+    "column": "wall_face", "stair": "other", "steel": "other", "stone": "other",
+    "insulation": "other", "facing": "other", "detail": "other", "legend": "other",
+    "reference": "other", "frame": "other", "space": "other",
+}
+
+
+def draw_items(drawing) -> list[dict]:
+    """Every primitive the reader read, as something a page can draw.
+
+    The model carries the elements the reader recognised - walls, openings, columns. A sheet
+    also holds the things that are not elements: axis lines, dimensions, hatching, notes. A
+    page that draws only the elements shows an empty screen for a drawing of axes, and a
+    thinner drawing than the paper for everything else. This is the drawing itself, in the
+    smallest shape that still says what each piece is: kind, colour, weight, layer, geometry.
+    """
+    from .reader.render import aci_to_rgb
+
+    items = []
+    for prim in getattr(drawing, "prims", ()):
+        state = (drawing.layers or {}).get(prim.get("layer"), {})
+        role = state.get("role")
+        kind = _DRAW_KIND.get(role or "", "other")
+        if prim.get("type") == "text":
+            kind = "text"
+        elif prim.get("fill") and kind == "other":
+            kind = "hatch"
+        colour = aci_to_rgb(state.get("color", 7))
+        weight = state.get("lineweight", -3)
+        weight = float(weight) / 100.0 if isinstance(weight, int) and weight > 0 else 0.0
+        pts = prim.get("pts") or []
+        if prim.get("type") in ("line", "poly") and len(pts) >= 2:
+            items.append({"k": kind, "t": "poly" if prim.get("closed") else "line",
+                          "c": colour, "w": round(weight, 2), "l": prim.get("layer") or "",
+                          "p": [[round(x, 1), round(y, 1)] for x, y in pts]})
+        elif prim.get("type") == "circle" and prim.get("center"):
+            cx, cy = prim["center"]
+            items.append({"k": kind, "t": "circle", "c": colour, "w": round(weight, 2),
+                          "l": prim.get("layer") or "",
+                          "p": [[round(cx, 1), round(cy, 1), round(prim.get("r") or 0.0, 1)]]})
+        elif prim.get("type") == "text":
+            text = (prim.get("text") or "").strip()
+            if not text:
+                continue
+            at = pts[0] if pts else (0.0, 0.0)
+            items.append({"k": "text", "t": "text", "c": colour, "w": round(weight, 2),
+                          "l": prim.get("layer") or "",
+                          "p": [[round(at[0], 1), round(at[1], 1), round(prim.get("height") or 0.0, 1),
+                                 round(prim.get("rotation") or 0.0, 1)]],
+                          "s": text[:200]})
+    return items

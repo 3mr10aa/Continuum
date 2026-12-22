@@ -277,6 +277,16 @@ def _from_ifc(path: Path) -> Drawing:
     notes = ["IFC is read with IfcOpenShell; a product's plan footprint is its own solid's "
              "bounding footprint, not its axis"]
     notes.extend(reclassified["notes"])
+    # A product with no footprint is not silently dropped: it is counted, with the kinds that
+    # could not be turned into a plan outline, so the ledger cannot say "everything read" while
+    # a stair is missing from the drawing.
+    skipped = [p for p in (record.get("products") or ()) if len(p.get("footprint") or []) < 3]
+    if skipped:
+        kinds = sorted({str(p.get("type")) for p in skipped})
+        why = sorted({str(d) for p in skipped for d in (p.get("defeated") or [])})
+        notes.append(f"{len(skipped)} products carry no plan outline this build can read "
+                     f"({', '.join(kinds[:6])})"
+                     + (f"; what defeated them: {', '.join(why[:4])}" if why else ""))
     meta = {"suffix": ".ifc", "insunits": 6, "units": "mm", "scale_mm": 1000.0,
             "sha256": _sha256(path), "unsupported": {}, "records_source": "IfcOpenShell"}
     return Drawing(path, prims, layers, meta, notes)
