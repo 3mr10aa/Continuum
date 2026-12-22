@@ -246,6 +246,11 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
     # A wall is two faces paired; the faces are what a drawing carries and the wall is what it
     # means. Both numbers are reported, because two readers counting the same drawing must be
     # able to say which unit they are counting in.
+    # Two numbers, two meanings: how many primitives the file gave the reader, and how many
+    # items the page draws. The difference is what the solids claimed - a wall's faces, an
+    # opening's jambs - and reading one as the other is how a 243-item difference looks like
+    # 243 lost items.
+    counts["prims_total"] = len(drawing.prims)
     counts["wall_faces"] = sum(len(w.get("prims") or []) for w in walls)
     counts["solids"] = len(walls) + len(plates) + len(openings) + len(columns) + len(stairs)
     # Nothing may fall between the three lists: a primitive in none of them was dropped, and
