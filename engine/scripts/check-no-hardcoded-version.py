@@ -57,6 +57,10 @@ SPEC_VERSION_LITERALS = {
     # is read by the round-trip script from this one place. Left out of this list the guard
     # fails the build four minutes in, before anything is built.
     ("continuum_mcp/local_runtime/libredwg.py", "LIBREDWG_VERSION"),
+    # The Design Automation record's own format version: bumped when a field in a saved
+    # WorkItem changes meaning. It is the shape of a record on disk, not the product's
+    # number, and the product's number lives in version.txt alone.
+    ("continuum_mcp/da_core.py", "RECORD_VERSION"),
 }
 
 SKIP_DIRS = {".git", "__pycache__", "build", "dist", ".venv", "node_modules", "data", "models"}
