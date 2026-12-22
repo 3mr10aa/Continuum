@@ -8708,7 +8708,13 @@ fn core_show_answer(
                             .and_then(|x| x.as_array())
                             .map(|list| {
                                 list.iter()
-                                    .map(|l| l.get("name").and_then(|n| n.as_str()).unwrap_or("").to_string())
+                                    // The reader labels the paper it names no sheet for as
+                                    // "(no sheet)"; its elements are filed under no name at all,
+                                    // and that is the key the filter needs.
+                                    .map(|l| match l.get("name").and_then(|n| n.as_str()).unwrap_or("") {
+                                        n if n.starts_with('(') => String::new(),
+                                        n => n.to_string(),
+                                    })
                                     .collect::<Vec<String>>()
                             })
                             .unwrap_or_default();
