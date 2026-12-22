@@ -102,3 +102,59 @@ def test_a_broken_sort_table_still_reads(tmp_path):
     plan = recognise(drawing)
     assert plan["counts"]["walls"] == 1
     assert plan["walls"][0]["thickness"] == pytest.approx(200.0, abs=1.0)
+
+
+def _swing(radius=900.0, cx=0.0, cy=0.0, quarter=True):
+    """A door leaf's swing, flattened the way the DXF reader hands an ARC over: a poly."""
+    import math
+    steps = 10 if quarter else 12
+    end = math.pi / 2 if quarter else 2 * math.pi
+    pts = [(cx + radius * math.cos(end * i / (steps - 1)),
+            cy + radius * math.sin(end * i / (steps - 1))) for i in range(steps)]
+    return {"type": "poly", "layer": "0", "r": radius, "pts": pts}
+
+
+class _Named:
+    """Just enough of a Drawing for the swing rule: prims and their layer roles."""
+
+    def __init__(self, prims, layers=None):
+        self.prims = prims
+        self.layers = layers or {}
+
+
+def test_a_door_is_read_from_its_swing_when_no_layer_names_it():
+    """A plan in a language the role table has not met: the arc is the only thing saying door.
+
+    A layer called "0" says nothing, and a door drawn as lines and arcs read as no opening
+    at all - zero openings, zero rooms, a floor that never closed, over a drawing full of
+    doors. The radius the leaf was swung through is the opening, and the arc's two ends are
+    the jambs it was hung between.
+    """
+    from continuum_mcp.reader.plan import _doors_from_arcs
+
+    drawing = _Named([_swing(900.0), _swing(750.0, cx=4000.0)])
+    doors = _doors_from_arcs(drawing, set())
+    assert [d["width"] for d in doors] == [900.0, 750.0]
+    assert all(d["symbol"] == "door swing arc" for d in doors)
+
+
+def test_a_swing_on_a_named_door_layer_is_not_counted_twice():
+    from continuum_mcp.reader.plan import _doors_from_arcs
+
+    swing = _swing(900.0)
+    swing["layer"] = "A-DOOR"
+    drawing = _Named([swing], layers={"A-DOOR": {"role": "door"}})
+    assert _doors_from_arcs(drawing, {"A-DOOR"}) == []
+
+
+def test_a_circle_the_size_of_a_door_is_not_a_door():
+    """A table, a column, a tree: a full circle's ends meet, so it swings nothing."""
+    from continuum_mcp.reader.plan import _doors_from_arcs
+
+    assert _doors_from_arcs(_Named([_swing(900.0, quarter=False)]), set()) == []
+
+
+def test_a_leaf_outside_door_width_is_not_a_door():
+    from continuum_mcp.reader.plan import _doors_from_arcs
+
+    assert _doors_from_arcs(_Named([_swing(3000.0)]), set()) == []

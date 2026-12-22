@@ -359,6 +359,61 @@ def _doors(drawing, door_layers):
     return out
 
 
+
+# ------------------------------------------------- openings drawn as arcs
+#: A door leaf, in mm. Anything inside this band that is drawn as an arc of that radius is
+#: a door swing whatever the layer is called: the layer vocabulary is a drawing office's
+#: habit, and a plan in a language the table has not met yet carries the same swing arc.
+_DOOR_RADIUS = (600.0, 1300.0)
+
+
+def _circumcentre(a, b, c):
+    ax, ay = a; bx, by = b; cx, cy = c
+    d = 2.0 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by))
+    if abs(d) < 1e-9:
+        return None
+    ux = ((ax * ax + ay * ay) * (by - cy) + (bx * bx + by * by) * (cy - ay)
+          + (cx * cx + cy * cy) * (ay - by)) / d
+    uy = ((ax * ax + ay * ay) * (cx - bx) + (bx * bx + by * by) * (ax - cx)
+          + (cx * cx + cy * cy) * (bx - ax)) / d
+    return (ux, uy)
+
+
+def _doors_from_arcs(drawing, skip_layers):
+    """A door read from its swing arc: the hinge is the arc's centre, the leaf is its radius.
+
+    A plan that draws its doors as lines and arcs - no door block anywhere - read as zero
+    openings, zero rooms and a floor that was never closed, while the arcs that describe
+    every one of those doors sat in the file unread. The opening is the radius the drafter
+    swung the leaf through, and the arc's own two ends are the jambs it was hung between.
+
+    Primitives on a layer the role table already calls a door or a window are left alone:
+    they are read by name, and an arc read twice is one door counted as two.
+    """
+    out = []
+    for prim in drawing.prims:
+        if prim["layer"] in skip_layers:
+            continue
+        radius = prim.get("r") or 0.0
+        if not (_DOOR_RADIUS[0] <= radius <= _DOOR_RADIUS[1]):
+            continue
+        pts = prim.get("pts") or []
+        if prim["type"] not in ("arc", "poly") or len(pts) < 3:
+            continue
+        # A full circle is a column, a table or a tree, not a swing: its ends meet.
+        span = math.hypot(pts[0][0] - pts[-1][0], pts[0][1] - pts[-1][1])
+        if span < radius * 0.35:
+            continue
+        hinge = _circumcentre(pts[0], pts[len(pts) // 2], pts[-1]) or prim.get("center")
+        if not hinge:
+            continue
+        out.append({"kind": "door", "center": [round(hinge[0], 1), round(hinge[1], 1)],
+                    "width": round(radius, 1), "layer": prim["layer"],
+                    "symbol": "door swing arc", "pts": [tuple(pts[0]), tuple(pts[-1])],
+                    "_prim": prim})
+    return out
+
+
 def _windows(drawing, window_layers):
     """A window is a gap in a wall between two jambs: the window layer's paired ticks."""
     ticks = []
@@ -704,8 +759,16 @@ def recognise(drawing, wall_height: float = 3000.0) -> dict:
         # slab edges, and the floor plate the page draws comes from the walls' own extent.
         openings = _attach_hosts(walls + plates, bim["openings"])
     else:
-        openings = _doors(drawing, door_layers) + _windows(drawing, window_layers)
-        openings = _attach_hosts(walls + plates, openings)
+        named = _doors(drawing, door_layers) + _windows(drawing, window_layers)
+        # The swing arcs the layer names did not reach: a door is a door at 900 mm on any
+        # layer, and a drawing whose layers the table has never met is still a drawing.
+        arcs = _doors_from_arcs(drawing, door_layers | window_layers | cut_wall_layers
+                                | column_layers | stair_layers | axis_layers)
+        for swing in arcs:
+            prim = swing.pop("_prim", None)
+            if prim is not None:
+                used.setdefault(id(prim), "door swing arc")
+        openings = _attach_hosts(walls + plates, named + arcs)
         columns = _columns(drawing, column_layers)
         stairs = _stairs(drawing, stair_layers)
     curved = _curved(drawing, cut_wall_layers)
