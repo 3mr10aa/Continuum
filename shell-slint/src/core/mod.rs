@@ -254,6 +254,18 @@ impl Core {
 
     fn load_value(&mut self, value: &serde_json::Value, name: &str, path: &str, demo: bool) -> Result<(), String> {
         let model = model_json::parse(value)?;
+        // A file that states neither geometry nor a sheet is not a drawing: there is nothing
+        // to draw and no page to put it on, and a blank page is worse than a refusal because
+        // it looks like a successful read. A file that states a sheet is a page even when it
+        // holds no geometry yet - the sheet is what the person opened, and an empty sheet is
+        // a real sheet. The rule was decided on 22 December, in the Core's own lane.
+        let states_sheet = ["sheets", "layouts", "sheet_index"]
+            .iter()
+            .any(|k| value.get(*k).and_then(|v| v.as_array()).map(|a| !a.is_empty()).unwrap_or(false))
+            || value.get("sheet").map(|v| !v.is_null()).unwrap_or(false);
+        if model.elements.is_empty() && !states_sheet {
+            return Err("the file states no geometry and no sheet".to_string());
+        }
         let scene = geom::build_scene(&model);
         // A drawing with no walls in it is still a drawing. The reader was told to hand over
         // whatever the file holds, so the page draws what came instead of refusing it: an empty
@@ -1316,10 +1328,22 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_model_is_refused_rather_than_drawn() {
+    fn a_file_with_no_geometry_and_no_sheet_is_refused_rather_than_drawn() {
         let mut c = Core::default();
         let empty = serde_json::json!({"schema": "continuum/model-1", "units": "mm", "levels": []});
         assert!(c.load_value(&empty, "x", "", false).is_err());
+    }
+
+    #[test]
+    fn a_sheet_with_nothing_on_it_is_a_page_and_opens() {
+        // The other half of the rule: a file that states a sheet is a page, and an empty
+        // sheet is a real sheet. Refusing it would throw away the one thing the file says.
+        let mut c = Core::default();
+        let sheet_only = serde_json::json!({
+            "schema": "continuum/model-1", "units": "mm", "levels": [],
+            "sheets": ["AA4-F04-A01_100"]
+        });
+        assert!(c.load_value(&sheet_only, "x", "", false).is_ok());
     }
 
     #[test]

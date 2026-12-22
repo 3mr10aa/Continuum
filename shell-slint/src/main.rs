@@ -561,6 +561,7 @@ slint::slint! {
         // and its drafting aids. Every rule lives in core/tools.rs; this side draws what it
         // is told and hands every key over untouched, so a shortcut and a palette press
         // cannot disagree and a row that does nothing cannot look like work.
+        in-out property <bool> level-open: false;
         in property <bool> pal-docked: false;
         in property <bool> bar-fixed: true;
         in property <[PalRow]> pal-rows;
@@ -2356,6 +2357,78 @@ slint::slint! {
                     spacing: 14px;
                     alignment: start;
 
+                    // ---- النواة: where the palette sits and where the command line sits. Two
+                    // choices, both saved the moment they are pressed, and the Core page reads
+                    // them on its next frame. Form A docks the list and floats the line; form B
+                    // floats the list and fixes the line. B is the default: it is what was
+                    // chosen when the two were shown side by side.
+                    Rectangle {
+                        border-radius: 12px; background: panel;
+                        border-width: 1px; border-color: hairline;
+                        VerticalLayout {
+                            padding: 12px; spacing: 10px;
+                            Text {
+                                text: root.lang == "en" ? "Core: palette and command line" : "النواة: القايمة وسطر الأوامر";
+                                color: root.ink; font-size: 11.5px;
+                                horizontal-alignment: root.is-rtl ? right : left;
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Rectangle {
+                                    height: 30px; border-radius: 10px; horizontal-stretch: 1;
+                                    background: root.pal-docked ? accent : fill-rest;
+                                    border-width: 1px; border-color: hairline;
+                                    Text {
+                                        x: 0; y: 0; width: parent.width; height: parent.height;
+                                        vertical-alignment: center; horizontal-alignment: center;
+                                        text: root.lang == "en" ? "Palette docked" : "قايمة مثبتة";
+                                        color: root.pal-docked ? #ffffff : root.ink; font-size: 10.5px;
+                                    }
+                                    TouchArea { clicked => { root.core_look(true, root.bar-fixed); } }
+                                }
+                                Rectangle {
+                                    height: 30px; border-radius: 10px; horizontal-stretch: 1;
+                                    background: root.pal-docked ? fill-rest : accent;
+                                    border-width: 1px; border-color: hairline;
+                                    Text {
+                                        x: 0; y: 0; width: parent.width; height: parent.height;
+                                        vertical-alignment: center; horizontal-alignment: center;
+                                        text: root.lang == "en" ? "Palette floating" : "قايمة عايمة";
+                                        color: root.pal-docked ? root.ink : #ffffff; font-size: 10.5px;
+                                    }
+                                    TouchArea { clicked => { root.core_look(false, root.bar-fixed); } }
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Rectangle {
+                                    height: 30px; border-radius: 10px; horizontal-stretch: 1;
+                                    background: root.bar-fixed ? accent : fill-rest;
+                                    border-width: 1px; border-color: hairline;
+                                    Text {
+                                        x: 0; y: 0; width: parent.width; height: parent.height;
+                                        vertical-alignment: center; horizontal-alignment: center;
+                                        text: root.lang == "en" ? "Command bar fixed" : "سطر الأمر ثابت";
+                                        color: root.bar-fixed ? #ffffff : root.ink; font-size: 10.5px;
+                                    }
+                                    TouchArea { clicked => { root.core_look(root.pal-docked, true); } }
+                                }
+                                Rectangle {
+                                    height: 30px; border-radius: 10px; horizontal-stretch: 1;
+                                    background: root.bar-fixed ? fill-rest : accent;
+                                    border-width: 1px; border-color: hairline;
+                                    Text {
+                                        x: 0; y: 0; width: parent.width; height: parent.height;
+                                        vertical-alignment: center; horizontal-alignment: center;
+                                        text: root.lang == "en" ? "Command line floating" : "سطر الأمر عائم";
+                                        color: root.bar-fixed ? root.ink : #ffffff; font-size: 10.5px;
+                                    }
+                                    TouchArea { clicked => { root.core_look(root.pal-docked, false); } }
+                                }
+                            }
+                        }
+                    }
+
                     // ---- an update already on the disk. Quiet, one line, and it applies
                     // only when pressed: a declined prompt must never be a dead end.
                     if root.update-ready : Rectangle {
@@ -3443,37 +3516,60 @@ slint::slint! {
                 TouchArea { x: root.lang == "en" ? 49px : 3px; y: 3px; width: 44px; height: 26px; clicked => { if root.core-solid { root.core_flag("solid"); } } }
             }
 
-            // The level strip: outside the plan, one row per level, an eye per row.
+            // The levels: a chip that says which level the plan is on, and the list it opens.
+            // The list used to stand over the drawing the whole time, which is a panel eating
+            // the plan it is meant to serve. It is closed until it is asked for, and it opens
+            // under the chip that asked for it, so nothing covers the drawing that was not
+            // called. Each row keeps its eye and its own 40px, so no two rows sit on each other.
             if root.core-has-model && !root.core-profile && !root.core-clock : Rectangle {
-                x: !root.is-rtl ? root.col-x : root.col-x + root.col-w - 168px;
-                y: 100px; width: 168px; height: Math.min(parent.height - 124px, 6px + root.core-levels.length * 36px + 8px);
-                border-radius: 12px; background: #181818c7; border-width: 1px; border-color: #ffffff10;
-                Rectangle { x: 6px; y: 6px; width: parent.width - 12px; height: 2px; border-radius: 1px; background: #ffffff14; }
+                x: !root.is-rtl ? root.col-x : root.col-x + root.col-w - 156px;
+                y: 58px; width: 156px; height: 26px; border-radius: 9px;
+                background: root.level-open ? root.fill-hover : root.fill-rest;
+                border-width: 1px; border-color: root.hairline;
+                Text {
+                    x: 10px; y: 0; width: parent.width - 34px; height: parent.height;
+                    vertical-alignment: center; overflow: elide;
+                    text: root.stat-level == "" ? (root.lang == "en" ? "Level" : "المستوى") : root.stat-level;
+                    color: root.ink-body; font-size: 10.5px;
+                    horizontal-alignment: root.is-rtl ? right : left;
+                }
+                Text {
+                    x: parent.width - 22px; y: 0; width: 16px; height: parent.height;
+                    vertical-alignment: center; horizontal-alignment: center;
+                    text: root.level-open ? "▴" : "▾"; color: root.ink-muted; font-size: 9px;
+                }
+                TouchArea { clicked => { root.level-open = !root.level-open; } }
+            }
+            if root.level-open && root.core-has-model && !root.core-profile && !root.core-clock : Rectangle {
+                x: !root.is-rtl ? root.col-x : root.col-x + root.col-w - 156px;
+                y: 88px; width: 156px;
+                height: Math.min(parent.height - 200px, 10px + root.core-levels.length * 40px);
+                border-radius: 12px; background: root.pop-card;
+                border-width: 1px; border-color: root.hairline;
                 for lv[i] in root.core-levels : Rectangle {
-                    x: 6px; y: 12px + i * 36px; width: parent.width - 12px; height: 34px;
-                    border-radius: 10px; background: lv.active ? #ffffff0f : transparent;
+                    x: 6px; y: 6px + i * 40px; width: parent.width - 12px; height: 36px;
+                    border-radius: 9px; background: lv.active ? root.fill-hover : transparent;
                     Text {
-                        x: 8px; y: 4px; width: parent.width - 40px;
-                        text: lv.name; color: lv.active ? #ffffffff : #ffffffb8; font-size: 12px;
+                        x: 8px; y: 3px; width: parent.width - 34px;
+                        text: lv.name; color: lv.active ? root.ink : root.ink-body; font-size: 11px;
                         horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                     }
                     Text {
-                        x: 8px; y: 18px; width: parent.width - 40px;
-                        text: lv.elev; color: #ffffff7d; font-size: 9px;
+                        x: 8px; y: 19px; width: parent.width - 34px;
+                        text: lv.elev; color: root.ink-muted; font-size: 9px;
                         horizontal-alignment: root.is-rtl ? right : left;
                     }
                     // the eye: a ring with a pupil, filled when the level is on
                     Rectangle {
-                        x: !root.is-rtl ? parent.width - 26px : 12px; y: 12px; width: 12px; height: 8px;
+                        x: !root.is-rtl ? parent.width - 26px : 10px; y: 13px; width: 12px; height: 8px;
                         border-radius: 6px; border-width: 1.2px;
-                        border-color: lv.on ? #ffffffcc : #ffffff4d;
-                        background: lv.on ? #ffffff2e : transparent;
+                        border-color: lv.on ? root.ink-body : root.ink-muted;
+                        background: lv.on ? root.fill-hover : transparent;
                         TouchArea { clicked => { root.core_eye(i); } }
                     }
-                    // the accent on the reading edge of the level the plan is on
                     Rectangle {
-                        x: !root.is-rtl ? 0 : parent.width - 2px; y: 8px; width: 2px; height: 18px;
-                        border-radius: 1px; background: lv.active ? #4f8ef7ff : transparent;
+                        x: !root.is-rtl ? 0 : parent.width - 2px; y: 8px; width: 2px; height: 20px;
+                        border-radius: 1px; background: lv.active ? root.accent : transparent;
                     }
                     TouchArea { clicked => { root.core_level(i); } }
                 }
@@ -7887,16 +7983,16 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
     // The status bar's own facts, from the page's state and nowhere else: the level the
     // plan is on, the sheet, the zoom, and the file's own unit. A field with nothing
     // behind it says so rather than showing a zero that looks like a measurement.
-    ui.set_stat_level(format!("مستوى: {}", if c.plan_level.is_empty() { "—".to_string() } else { c.plan_level.clone() }).into());
+    ui.set_stat_level(if c.plan_level.is_empty() { "—".to_string() } else { c.plan_level.clone() }.into());
     let sheet = if c.sheets.is_empty() {
         "ورقة: —".to_string()
     } else {
         let name = c.sheets.get(c.sheet_i).cloned().unwrap_or_default();
-        format!("ورقة: {}/{} {}", c.sheet_i + 1, c.sheets.len(), name)
+        format!("{}/{} {}", c.sheet_i + 1, c.sheets.len(), name)
     };
     ui.set_stat_sheet(sheet.into());
     let z = if c.mode_3d { c.zoom } else { c.plan_zoom };
-    ui.set_stat_zoom(format!("زوم {:.2}×", z).into());
+    ui.set_stat_zoom(format!("{:.2}x", z).into());
     let units = c.model.as_ref().map(|m| m.units.clone()).unwrap_or_default();
     ui.set_stat_units(slint::SharedString::from(if units.is_empty() { "—".to_string() } else { units }));
     if ui.get_stat_scale().as_str().is_empty() {
