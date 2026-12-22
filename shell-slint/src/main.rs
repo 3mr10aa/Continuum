@@ -3450,8 +3450,12 @@ slint::slint! {
                     // bigger constant would cut the next longer name the same way.
                     x: lab.x * 1px - (lab.w / 2) * 1px;
                     y: lab.y * 1px - 8px;
-                    width: lab.w * 1px;
-                    text: lab.text; color: #f2f4f8cc; font-size: 10px; horizontal-alignment: center; overflow: elide;
+                    // The box is wider than the words it holds: a box the width of the words
+                    // elided them - RETRACTABLE SEATING came out RETRACTABLE... - and nothing
+                    // the file says is ever shortened. Too small to read is a reason to zoom,
+                    // never a reason to cut.
+                    width: (lab.w * 2.6) * 1px;
+                    text: lab.text; color: #f2f4f8cc; font-size: 10px; horizontal-alignment: center; overflow: clip;
                 }
                 TouchArea {
                     x: 0; y: 0; width: parent.width; height: parent.height;
