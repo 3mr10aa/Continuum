@@ -87,9 +87,11 @@ are already built are not thrown away. With both, a full build of the shell take
 minutes on one core and no longer dies.
 
 For the tests, the same two flags go on the whole profile, which does rebuild the dependencies
-once:
+once, and **no `--features frames`**: the frame feature compiles the screenshot fixtures into
+the crate, which makes the test binary big enough to be killed, and every test in `core/` runs
+without it. This is the setting, not a trick:
 
-    RUSTFLAGS="-C debuginfo=0 -C incremental=off" cargo test --features frames
+    RUSTFLAGS="-C debuginfo=0 -C incremental=off" cargo test
 
 A frame, for the record, is taken from a real run under a virtual display:
 

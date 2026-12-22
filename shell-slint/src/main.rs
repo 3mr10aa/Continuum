@@ -8008,7 +8008,7 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
     // behind it says so rather than showing a zero that looks like a measurement.
     ui.set_stat_level(if c.plan_level.is_empty() { "—".to_string() } else { c.plan_level.clone() }.into());
     let sheet = if c.sheets.is_empty() {
-        "ورقة: —".to_string()
+        "—".to_string()
     } else {
         let name = c.sheets.get(c.sheet_i).cloned().unwrap_or_default();
         format!("{}/{} {}", c.sheet_i + 1, c.sheets.len(), name)
