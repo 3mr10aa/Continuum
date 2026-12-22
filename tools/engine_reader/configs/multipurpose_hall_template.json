@@ -1,0 +1,22 @@
+{
+  "project": {
+    "name": "Multipurpose Hall - source plan template",
+    "discipline": "architectural",
+    "source_note": "The only numeric dimensions copied from the supplied 2D plan are the outer dimensions shown on the drawing. No heights or wall thicknesses are assumed.",
+    "source_dimensions_mm": {"length": 24500, "width": 15500},
+    "source_ratio_length_width": 1.5806451613
+  },
+  "units": "mm",
+  "levels": [{"name": "Level 1", "elevation_mm": 0, "elevation_status": "reference_only"}],
+  "elements": [],
+  "unresolved": [
+    {"parameter": "external_wall_thickness_mm", "scope": "perimeter walls", "reason": "not dimensioned in supplied image"},
+    {"parameter": "wall_height_mm", "scope": "all walls", "reason": "not provided by plan"},
+    {"parameter": "floor_slab_thickness_mm", "scope": "floor", "reason": "not provided by plan"},
+    {"parameter": "stage_elevation_and_thickness_mm", "scope": "stage", "reason": "not provided by plan"},
+    {"parameter": "stair_rise_run_and_count", "scope": "steps", "reason": "not adequately dimensioned in supplied image"},
+    {"parameter": "retractable_seating_geometry", "scope": "seating", "reason": "not dimensioned in supplied image"},
+    {"parameter": "sports_court_geometry", "scope": "court", "reason": "court marking dimensions need source specification"},
+    {"parameter": "door_dimensions_and_levels", "scope": "doors", "reason": "not fully dimensioned in supplied image"}
+  ]
+}

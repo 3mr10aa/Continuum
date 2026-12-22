@@ -1,0 +1,229 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://continuum.local/schemas/project.schema.json",
+  "title": "Continuum Parametric Reconstruction Project",
+  "type": "object",
+  "required": [
+    "project",
+    "units",
+    "elements"
+  ],
+  "properties": {
+    "project": {
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "discipline": {
+          "type": "string"
+        },
+        "source_note": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
+    "units": {
+      "const": "mm"
+    },
+    "levels": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "elevation_mm"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "elevation_mm": {
+            "type": "number"
+          }
+        },
+        "additionalProperties": true
+      }
+    },
+    "elements": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "type"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "type": {
+            "enum": [
+              "wall",
+              "floor",
+              "stage",
+              "stair",
+              "retractable_seating",
+              "court",
+              "wall_bars",
+              "door",
+              "window",
+              "equipment"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "base_z_mm": {
+            "type": "number"
+          },
+          "axis": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "number"
+              }
+            }
+          },
+          "polygon": {
+            "type": "array",
+            "minItems": 3,
+            "items": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "number"
+              }
+            }
+          },
+          "thickness_mm": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "height_mm": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "certainty": {
+            "enum": [
+              "observed",
+              "derived",
+              "inferred",
+              "assumed",
+              "approved"
+            ]
+          },
+          "approval_id": {
+            "type": "string"
+          },
+          "approved_by": {
+            "type": "string"
+          },
+          "approval_note": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": true
+      }
+    },
+    "unresolved": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "parameter"
+        ],
+        "properties": {
+          "parameter": {
+            "type": "string"
+          },
+          "element_id": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": true
+      }
+    },
+    "fidelity_tolerance_mm": {
+      "type": "number",
+      "minimum": 0
+    },
+    "fidelity_length_tolerance_mm": {
+      "type": "number",
+      "minimum": 0
+    },
+    "fidelity_area_tolerance_mm2": {
+      "type": "number",
+      "minimum": 0
+    },
+    "fidelity_iou_min": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "fidelity_line_corridor_mm": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "decision_log": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "action",
+          "certainty",
+          "reason"
+        ],
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "certainty": {
+            "enum": [
+              "observed",
+              "derived",
+              "inferred",
+              "assumed",
+              "approved"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "decision_id": {
+            "type": "string"
+          },
+          "approved_by": {
+            "type": "string"
+          },
+          "approval_note": {
+            "type": "string"
+          },
+          "before": {
+            "type": "object"
+          },
+          "after": {
+            "type": "object"
+          }
+        },
+        "additionalProperties": true
+      }
+    }
+  },
+  "additionalProperties": true
+}

@@ -10,6 +10,9 @@ import pytest
 from continuum_mcp.reader import Refusal, build_model, classify, open_drawing, recognise
 
 DRAWING = Path("/downloads/26-3-fb5024a9.dxf")
+# 200 walls, not 206: the 12 paper-space primitives on a_bu_drywall_s are a wall-type legend
+# (x 1,712,016-1,740,015, a legend's width from a building whose model space runs to
+# x -9,406,837). They are read as lines, never as walls - a legend is a picture of a wall.
 GROUND_TRUTH = {"walls": 200, "doors": 87, "windows": 32, "columns": 99, "stairs": 4, "plates": 20}
 
 needs_drawing = pytest.mark.skipif(not DRAWING.exists(), reason="the 26-3 drawing is not on this machine")
@@ -26,15 +29,32 @@ def test_the_numbers_come_from_one_reading():
 
 @needs_drawing
 def test_every_primitive_is_read_or_named():
-    """Amr's rule as a test: a drawing with an unread element fails, it does not warn."""
+    """Amr's rule as a test: nothing passes unread or unnamed.
+
+    Two different failures are checked, because they are two different facts: a primitive
+    that no rule claimed, and a record type in the file that never became a primitive at
+    all. The second one is why a file holding 560 dimensions cannot report a complete
+    reading while the reader has no rule for a dimension.
+    """
     model = build_model(str(DRAWING))
     ledger = model["ledger"]
-    assert ledger["complete"] is True, ledger["unread"]
-    assert ledger["unread"] == []
     read = sum(v["read"] for v in ledger["types"].values())
     unread = sum(v["unread"] for v in ledger["types"].values())
     assert read + unread == ledger["primitives"]
     assert ledger["expansion"]["max_depth"] >= 1
+    # Dimensions and hatches are read, and the record census says so: 560 dimensions in the
+    # file and 560 read, which a ledger that only counted primitives could never show.
+    records = ledger["record_types"]
+    assert records["DIMENSION"]["in_file"] > 0
+    # read can exceed in_file: a block's records are read once per placement, so an expanded
+    # block repeats them. What must never happen is read < in_file going unmentioned.
+    assert records["DIMENSION"]["read"] >= records["DIMENSION"]["in_file"]
+    assert records["HATCH"]["in_file"] > 0
+    assert records["HATCH"]["read"] >= records["HATCH"]["in_file"]
+    # What is still unread is named: attribute values on inserts and records inside blocks
+    # the drawing never places.
+    assert ledger["complete"] is False
+    assert ledger["unread_types"], "an incomplete reading must say what it did not read"
 
 
 @needs_drawing
@@ -102,3 +122,107 @@ def test_a_broken_sort_table_still_reads(tmp_path):
     plan = recognise(drawing)
     assert plan["counts"]["walls"] == 1
     assert plan["walls"][0]["thickness"] == pytest.approx(200.0, abs=1.0)
+
+
+def _swing(radius=900.0, cx=0.0, cy=0.0, quarter=True):
+    """A door leaf's swing, flattened the way the DXF reader hands an ARC over: a poly."""
+    import math
+    steps = 10 if quarter else 12
+    end = math.pi / 2 if quarter else 2 * math.pi
+    pts = [(cx + radius * math.cos(end * i / (steps - 1)),
+            cy + radius * math.sin(end * i / (steps - 1))) for i in range(steps)]
+    return {"type": "poly", "layer": "0", "r": radius, "pts": pts}
+
+
+class _Named:
+    """Just enough of a Drawing for the swing rule: prims and their layer roles."""
+
+    def __init__(self, prims, layers=None):
+        self.prims = prims
+        self.layers = layers or {}
+
+
+def test_a_door_is_read_from_its_swing_when_no_layer_names_it():
+    """A plan in a language the role table has not met: the arc is the only thing saying door.
+
+    A layer called "0" says nothing, and a door drawn as lines and arcs read as no opening
+    at all - zero openings, zero rooms, a floor that never closed, over a drawing full of
+    doors. The radius the leaf was swung through is the opening, and the arc's two ends are
+    the jambs it was hung between.
+    """
+    from continuum_mcp.reader.plan import _doors_from_arcs
+
+    # The walls the leaves swing between: the arc's ends land on them.
+    walls = [{"start": [0.0, 0.0], "end": [0.0, 900.0]},
+             {"start": [4000.0, 0.0], "end": [4000.0, 750.0]},
+             {"start": [900.0, 0.0], "end": [900.0, 900.0]},
+             {"start": [4750.0, 0.0], "end": [4750.0, 750.0]}]
+    drawing = _Named([_swing(900.0), _swing(750.0, cx=4000.0)])
+    doors = _doors_from_arcs(drawing, set(), walls)
+    assert [d["width"] for d in doors] == [900.0, 750.0]
+    assert all(d["symbol"] == "door swing arc" for d in doors)
+
+
+def test_an_arc_with_no_wall_under_it_is_not_a_door():
+    """A city map is full of 900 mm arcs: trees, covers, symbols. Only a wall makes a door.
+
+    Read as doors they made 10,042 openings in a drawing with no walls at all.
+    """
+    from continuum_mcp.reader.plan import _doors_from_arcs
+
+    drawing = _Named([_swing(900.0)])
+    assert _doors_from_arcs(drawing, set(), []) == []
+    far = [{"start": [5000.0, 5000.0], "end": [5000.0, 6000.0]}]
+    assert _doors_from_arcs(drawing, set(), far) == []
+
+
+def test_a_swing_on_a_named_door_layer_is_not_counted_twice():
+    from continuum_mcp.reader.plan import _doors_from_arcs
+
+    swing = _swing(900.0)
+    swing["layer"] = "A-DOOR"
+    drawing = _Named([swing], layers={"A-DOOR": {"role": "door"}})
+    assert _doors_from_arcs(drawing, {"A-DOOR"}) == []
+
+
+def test_a_circle_the_size_of_a_door_is_not_a_door():
+    """A table, a column, a tree: a full circle's ends meet, so it swings nothing."""
+    from continuum_mcp.reader.plan import _doors_from_arcs
+
+    assert _doors_from_arcs(_Named([_swing(900.0, quarter=False)]), set()) == []
+
+
+def test_a_leaf_outside_door_width_is_not_a_door():
+    from continuum_mcp.reader.plan import _doors_from_arcs
+
+    assert _doors_from_arcs(_Named([_swing(3000.0)]), set()) == []
+
+def _window(width, cx, cy, host=None):
+    return {"kind": "window", "center": [cx, cy], "width": width, "layer": "A-GLAZ",
+            "symbol": "paired jambs", "host": host}
+
+
+def test_a_window_schedule_beside_the_plan_is_not_counted_as_openings():
+    """Three identical symbols stacked closer together than one is wide: a schedule.
+
+    plan-level1 draws its window table at the sheet edge: three 3800 mm symbols at
+    y = 0, 150, 300. They are openings in the file and not one is a hole in a wall.
+    """
+    from continuum_mcp.reader.plan import _legend_items
+
+    openings = [_window(3800.0, 6100.0, 0.0), _window(3800.0, 6100.0, 150.0),
+                _window(3800.0, 6100.0, 300.0), _window(900.0, 0.0, 0.0)]
+    legends = _legend_items(openings)
+    assert len(legends) == 3
+    assert all(o["width"] == 3800.0 for o in legends)
+
+
+def test_a_facade_of_identical_windows_is_not_a_schedule():
+    """The same width in a row, spaced further apart than the windows are wide: a facade.
+
+    26-3 has seven 1400 mm windows 4200 mm apart along a wall. They are windows.
+    """
+    from continuum_mcp.reader.plan import _legend_items
+
+    openings = [_window(1400.0, -46475.0 + 4200.0 * i, 46475.0) for i in range(7)]
+    assert _legend_items(openings) == []

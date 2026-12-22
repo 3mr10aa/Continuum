@@ -37,29 +37,6 @@ class GeometryRefused(Exception):
         self.message = message
 
 
-# The formats that are real, and what stands between this machine and them.
-CLOUD_ONLY = {
-    ".dwg": (
-        "dwg_needs_cloud",
-        "A DWG is not read on this machine: this build has no local DWG reader. "
-        "A DWG is read through Autodesk Design Automation (an APS token and a network) "
-        "or through the Revit drawing server (Revit installed). Save it as DXF to open it here.",
-    ),
-    ".ifc": (
-        "ifc_needs_cloud",
-        "An IFC is not read on this machine: this build has no IFC reader. "
-        "IFC is read through Autodesk Model Derivative (an APS token and a network).",
-    ),
-    ".rvt": (
-        "rvt_needs_product",
-        "A Revit model is not read on this machine: the native Revit reader has never run "
-        "inside Revit and is marked NOT VERIFIED. It needs Revit installed.",
-    ),
-    ".dgn": (
-        "no_reader",
-        "A DGN is not read on this machine: this build has no reader for it.",
-    ),
-}
 
 
 # The reader's own patterns, imported rather than mirrored. They were copied here once, with
@@ -176,6 +153,10 @@ def read_drawing(path: str, wall_height: float = 3000.0, svg_path: str | None = 
     model = {"schema": built["schema"], "units": built["units"], "levels": built["levels"],
              "walls": built["walls"], "plates": built.get("plates") or [],
              "openings": built["openings"], "columns": built["columns"],
+             # Everything else the drawing has: the dimensions, the hatching, the court
+             # lines, the covering, the fixtures, the grid - and every text with its place.
+             # A model that carried only the structural elements was deleting the drawing.
+             "lines": built.get("lines") or [], "texts": built.get("texts") or [],
              "stairs": built["stairs"], "curved_walls": built["curved_walls"],
              "slabs": built.get("slabs") or [],
              "rooms": built["rooms"], "grid": built["grid"], "counts": counts,
@@ -204,7 +185,6 @@ def read_drawing(path: str, wall_height: float = 3000.0, svg_path: str | None = 
         "model": model,
         "draw": draw_items(drawing),
         "draw_count": len(drawing.prims),
-        "read_counts": getattr(drawing, "read_counts", None),
         # A block reference is drawn by the primitives it expanded into, which are in the list
         # themselves; the reference is counted here so the two numbers can be reconciled.
         "draw_note": (f"{len(drawing.prims)} primitives read; the "
@@ -241,13 +221,13 @@ def _reader_stamp() -> str:
     """
     here = Path(__file__).resolve()
     folder = here.parent / "reader"
+    # The DXF/DWG decode lives beside the reader, not in it: a cache keyed on the reader
+    # alone served answers decoded by the older decoder, which is how a fix looks like it
+    # did nothing (26-3 read 13,270 primitives from the cache and 13,286 from the code).
+    decoder = folder.parent / "programs" / "unified" / "dxf_reader.py"
     stamps = []
     # This file draws the answer together with the reader, so its own change counts too.
-    # The reader's own programs are the other half of the reading: a fix in the DXF reader is
-    # a different answer for the same file, and a cache keyed on the shell's files alone would
-    # serve the old answer for ever.
-    programs = here.parent / "programs" / "unified"
-    for file in [here] + sorted(folder.glob("*.py")) + sorted(programs.glob("*.py")):
+    for file in [here, decoder] + sorted(folder.glob("*.py")):
         try:
             stamps.append(int(file.stat().st_mtime))
         except OSError:
@@ -333,24 +313,21 @@ def draw_items(drawing) -> list[dict]:
         pts = prim.get("pts") or []
         if prim.get("type") in ("line", "poly") and len(pts) >= 2:
             items.append({"k": kind, "t": "poly" if prim.get("closed") else "line",
-                          "sp": prim.get("space") or "model",
                           "c": colour, "w": round(weight, 2), "l": prim.get("layer") or "",
                           "p": [[round(x, 1), round(y, 1)] for x, y in pts]})
         elif prim.get("type") == "circle" and prim.get("center"):
             cx, cy = prim["center"]
-            items.append({"k": kind, "t": "circle", "sp": prim.get("space") or "model",
-                          "c": colour, "w": round(weight, 2), "l": prim.get("layer") or "",
+            items.append({"k": kind, "t": "circle", "c": colour, "w": round(weight, 2),
+                          "l": prim.get("layer") or "",
                           "p": [[round(cx, 1), round(cy, 1), round(prim.get("r") or 0.0, 1)]]})
         elif prim.get("type") == "text":
             text = (prim.get("text") or "").strip()
             if not text:
                 continue
             at = pts[0] if pts else (0.0, 0.0)
-            items.append({"k": "text", "t": "text", "sp": prim.get("space") or "model",
-                          "c": colour, "w": round(weight, 2), "l": prim.get("layer") or "",
+            items.append({"k": "text", "t": "text", "c": colour, "w": round(weight, 2),
+                          "l": prim.get("layer") or "",
                           "p": [[round(at[0], 1), round(at[1], 1), round(prim.get("height") or 0.0, 1),
                                  round(prim.get("rotation") or 0.0, 1)]],
-                          # Not shortened: a note cut at two hundred characters is a note
-                          # the page states and the file does not say.
-                          "s": text})
+                          "s": text[:200]})
     return items

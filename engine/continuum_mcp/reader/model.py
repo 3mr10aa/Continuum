@@ -19,6 +19,89 @@ from .solid import view3d_svg
 SCHEMA = "canonical-bim/1"
 
 
+
+import re  # noqa: E402  (the height patterns sit above the rest of the imports)
+
+_HEIGHT_PATTERNS = (
+    # A level marker is signed and usually carries two decimals ("+18.00", "±0.00", "-0.20").
+    # A bare number is a dimension, not a height, and is left out.
+    ("level", re.compile(r"^\s*([±+\-]\s*\d+(?:[.,]\d{1,3})?)\s*$")),
+    # "7 m clear" is the clear height; "15 m internal" in the same sentence is the width. The
+    # keyword has to follow the metres, and "clear" is tried before the weaker words.
+    ("clear", re.compile(r"(?i)(\d+(?:[.,]\d+)?)\s*m\s+clear")),
+    ("clear", re.compile(r"(?i)(\d+(?:[.,]\d+)?)\s*m\s+(?:high|internal)")),
+    ("stage", re.compile(r"(?i)stage\s*(\d+(?:[.,]\d+)?)\s*m")),
+)
+
+
+def _heights(texts):
+    """Every height the drawing states, with the words it was read from and where it sits."""
+    found = []
+    for text in texts or ():
+        body = (text.get("text") or "").strip()
+        if not body or len(body) > 90:
+            continue
+        for kind, pattern in _HEIGHT_PATTERNS:
+            match = pattern.search(body)
+            if not match:
+                continue
+            try:
+                value = float(match.group(1).replace(",", ".").replace("±", "").replace("+", "").replace(" ", ""))
+            except (TypeError, ValueError):
+                continue
+            if kind != "level":
+                value *= 1000.0        # "7 m" is metres; the model is millimetres
+            found.append({"kind": kind, "value_mm": round(value, 1), "text": body,
+                          "at": [round(v, 1) for v in
+                                 (text.get("pts") or [text.get("at") or [0.0, 0.0]])[0][:2]]})
+            break
+    return found
+
+
+
+def _origin_suspects(prims):
+    """A primitive with a corner at the drawing's origin while it reaches far across the sheet.
+
+    That is not a shape a draughtsman draws: it is the signature of a transform that started
+    from an unset point, and it stretches any frame fitted to the content. Such a primitive is
+    marked and named, never passed on silently.
+    """
+    diagonals = []
+    for prim in prims or ():
+        points = prim.get("pts") or ()
+        if len(points) < 2:
+            continue
+        xs = [p[0] for p in points]
+        ys = [p[1] for p in points]
+        diagonals.append(math.hypot(max(xs) - min(xs), max(ys) - min(ys)))
+    if not diagonals:
+        return []
+    # The drawing's own origin corner is shared: several primitives meet at (0, 0) because that
+    # is where the building is. A corner no other primitive shares is the suspicious one.
+    touching = sum(1 for prim in prims or ()
+                   if any(abs(p[0]) < 1e-9 and abs(p[1]) < 1e-9 for p in (prim.get("pts") or ())))
+    if touching > 1:
+        return []
+    diagonals.sort()
+    median = diagonals[len(diagonals) // 2] or 1.0
+    found = []
+    for prim in prims or ():
+        points = prim.get("pts") or ()
+        if len(points) < 2:
+            continue
+        if not any(abs(p[0]) < 1e-9 and abs(p[1]) < 1e-9 for p in points):
+            continue
+        xs = [p[0] for p in points]
+        ys = [p[1] for p in points]
+        diagonal = math.hypot(max(xs) - min(xs), max(ys) - min(ys))
+        if diagonal > 10.0 * median:
+            prim["suspect_origin_vertex"] = True
+            found.append({"reason": "suspect_origin_vertex", "handle": prim.get("handle"),
+                          "layer": prim.get("layer"), "type": prim.get("type"),
+                          "diagonal_mm": round(diagonal, 1), "median_mm": round(median, 1)})
+    return found
+
+
 def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                 pdf_scale: float | None = None, keep: bool = False,
                 svg3d_path: str | None = None):
@@ -95,6 +178,7 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
               "form": w["form"], "path": w.get("path") or [w["start"], w["end"]],
               "length": w.get("length") or math.hypot(w["end"][0] - w["start"][0],
                                                       w["end"][1] - w["start"][1]),
+              "prims": w.get("prims") or [], "certainty": "observed",
               "source": {"layer": w["layer"], "form": w["form"]}}
              for w in plan["walls"]]
     openings = [{"id": f"{'D' if o['kind'] == 'door' else 'O'}{index:03d}",
@@ -102,21 +186,77 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                  "width": o["width"], "height": 2100.0 if o["kind"] == "door" else 1200.0,
                  "sill": 0.0 if o["kind"] == "door" else 900.0,
                  "center": o["center"], "layer": o["layer"], "symbol": o.get("symbol"),
+                 "prims": o.get("prims") or [], "certainty": "observed",
                  "source": {"layer": o["layer"], "symbol": o.get("symbol")}}
                 for index, o in enumerate(plan["openings"], start=1)]
     columns = [{"id": f"C{index:03d}", "level": "L1", "center": c["center"],
                 "width": c["width"], "depth": c["depth"], "height": wall_height,
-                "block": c["block"], "layer": c["layer"]}
+                "block": c["block"], "layer": c["layer"], "prims": c.get("prims") or [],
+               "certainty": "observed"}
                for index, c in enumerate(plan["columns"], start=1)]
-    stairs = [{"id": f"S{index:03d}", "bbox": s["bbox"], "width": s["width"],
+    stairs = [{"id": f"S{index:03d}", "prims": s.get("prims") or [], "certainty": "observed",
+               "bbox": s["bbox"], "width": s["width"],
                "length": s["length"], "treads": s["treads"]}
               for index, s in enumerate(plan["stairs"], start=1)]
 
-    plates = [{"id": p["id"], "kind": p.get("kind", "slab_edge"), "start": p["start"],
+    plates = [{"id": p["id"], "kind": p.get("kind", "slab_edge"), "prims": p.get("prims") or [],
+               "certainty": "observed",
+               "start": p["start"],
                "end": p["end"], "thickness": p["thickness"], "length": p["length"],
                "layer": p["layer"]} for p in plan.get("plates") or []]
+    legend_items = [{"id": f"G{index:03d}", "kind": "legend", "center": o["center"],
+                     "width": o["width"], "layer": o["layer"], "symbol": o.get("symbol"),
+                     "source": {"layer": o["layer"], "symbol": o.get("symbol")}}
+                    for index, o in enumerate(plan.get("legend_items") or [], start=1)]
+    # Everything in the file is in the model: what is not a solid is a line or a text.
+    # A model that keeps only the structural elements quietly deletes the drawing - the
+    # dimensions, the hatching, the court lines, the floor covering, the furniture, the grid.
+    modelled = set()
+    for group in (walls, plates, openings, columns, stairs, legend_items):
+        for element in group:
+            modelled.update(element.get("prims") or [])
+    lines, texts = [], []
+    for prim in drawing.prims:
+        pts = prim.get("pts") or []
+        role = (drawing.layers.get(prim["layer"]) or {}).get("role")
+        if prim["type"] == "text":
+            texts.append({"id": prim.get("id"), "text": prim.get("text") or "",
+                          "at": [round(pts[0][0], 1), round(pts[0][1], 1)] if pts else None,
+                          "height": prim.get("height"), "rotation": prim.get("rotation"),
+                          "layer": prim["layer"], "role": role})
+            continue
+        if prim.get("id") in modelled:
+            continue
+        if not pts:
+            centre = prim.get("center")
+            pts = [centre] if centre else []
+        if not pts:
+            continue
+        if prim.get("fill"):
+            kind = "hatch"
+        elif role == "dimension":
+            kind = "dimension"
+        elif role == "axis":
+            kind = "axis"
+        elif role == "fill":
+            kind = "covering"
+        else:
+            kind = f"{prim['type']}"
+        lines.append({"id": prim.get("id"), "k": kind, "type": prim["type"],
+                      "layer": prim["layer"], "role": role,
+                      "pts": [[round(x, 1), round(y, 1)] for x, y in pts],
+                      "r": prim.get("r"), "name": prim.get("name"),
+                      "closed": bool(prim.get("closed"))})
     counts = dict(plan["counts"])
     counts["plates"] = len(plates)
+    counts["legend_items"] = len(legend_items)
+    counts["lines"] = len(lines)
+    counts["texts"] = len(texts)
+    counts["solids"] = len(walls) + len(plates) + len(openings) + len(columns) + len(stairs)
+    # Nothing may fall between the three lists: a primitive in none of them was dropped, and
+    # a model with a dropped primitive is refused, not accepted with a note.
+    named = modelled | {t["id"] for t in texts} | {l["id"] for l in lines}
+    counts["dropped"] = sum(1 for prim in drawing.prims if prim.get("id") not in named)
     counts["openings_without_host"] = sum(1 for o in openings if not o["host"])
 
     model = {
@@ -131,12 +271,24 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         "walls": walls,
         "plates": plates,
         "openings": openings,
+        "legend_items": legend_items,
+        "lines": lines,
+        "texts": texts,
         "columns": columns,
         "stairs": stairs,
         "suspects": plan.get("suspects") or [],
         "slabs": plan.get("slabs") or [],
         "curved_walls": plan["curved_walls"],
-        "rooms": plan["rooms"],
+        # A room is not drawn as a room: it is closed out of the walls around it, so it is
+        # derived, not observed, and it carries that word wherever it is used.
+        # Heights written on the drawing: a level marker ("+18.00"), a clear height ("7 m clear"),
+        # a stage ("stage 1.0 m high"). They are read as text, so they are reported as text with
+        # the number taken out of them, and the number keeps the words it came from. A height
+        # nobody wrote is not guessed: the model carries what the drawing says and nothing else.
+        "heights": _heights(texts),
+        "origin_suspects": _origin_suspects(drawing.prims),
+        "rooms": [dict(room, id=room.get("id") or f"R{index:03d}", certainty=room.get("certainty") or "derived")
+                  for index, room in enumerate(plan["rooms"], start=1)],
         "grid": plan["grid"],
         "counts": counts,
         "ledger": plan["ledger"],

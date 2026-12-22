@@ -64,6 +64,22 @@ def _segments(entities, layer_re):
     return segs
 
 
+def model_from_path(path, height=3000.0) -> dict:
+    """A drawing file -> the model, read by the same reader the Core page reads it with.
+
+    There is one reader. A tool that built its own model from the same file would report a
+    different wall count for the same drawing - two answers to one question - and the person
+    looking at the page and the person calling the tool would each be sure the other was
+    wrong. The Autodesk tools take the reader's answer here, not a second opinion.
+
+    A raw entity list with no file behind it (a live AutoCAD session, a value handed in by
+    hand) has no path to read, and only that case still goes through `recognize`.
+    """
+    from ....core_geometry import read_drawing
+
+    return read_drawing(str(path), wall_height=height)["model"]
+
+
 def recognize(entities: list[dict], height=3000.0, t_min=50.0, t_max=600.0,
               level_name="Level 1", blocks: dict | None = None) -> dict:
     """Raw CAD entities -> canonical model. Walls from parallel line pairs."""

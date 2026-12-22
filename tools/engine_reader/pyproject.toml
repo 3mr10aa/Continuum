@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "continuum-engineering-reconstruction"
+version = "0.2.0"
+description = "Auditable 2D-to-3D architectural reconstruction foundation"
+readme = "README_AR.md"
+requires-python = ">=3.10"
+license = {text = "Proprietary project scaffold; third-party dependencies retain their own licenses"}
+authors = [{name = "Continuum Engineering"}]
+dependencies = [
+  "numpy>=1.24,<3",
+  "shapely>=2.0,<3",
+  "trimesh>=4.0,<5",
+  "ezdxf>=1.3,<2",
+  "opencv-python-headless>=4.8,<5"
+]
+
+[project.optional-dependencies]
+ifc = ["ifcopenshell>=0.8"]
+dev = ["pytest>=8", "ruff>=0.5", "mypy>=1.10"]
+
+[project.scripts]
+continuum-engine = "continuum_engine.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"

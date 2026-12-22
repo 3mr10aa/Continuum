@@ -26,18 +26,20 @@ SUPPORTED_SUFFIXES = (".dxf", ".dwg", ".ifc", ".rvt", ".pdf", ".png", ".jpg", ".
 #: which the ledger counts rather than hides.
 _ROLE_RULES = (
     ("wall", re.compile(r"(^|[_\-\s])(drywall|masonry|concrete|wall|walls|partition)([_\-\s]|$)"
-                        r"|a-wal|جدار|حوائط|حائط|مباني", re.I)),
+                        r"|a-wal|جدار|حوائط|حائط|مباني|duvar|duvarlar|dolgu", re.I)),
     ("column", re.compile(r"(^|[_\-\s])(col|cols|column|columns|stütze|stuetze)([_\-\s]|$)"
-                          r"|s-cols|عمود|أعمدة|اعمدة", re.I)),
-    ("door", re.compile(r"(^|[_\-\s])(door|doors|tür|tuer|dr)([_\-\s]|$)|a-door|باب|أبواب", re.I)),
-    ("window", re.compile(r"(^|[_\-\s])(window|windows|fenster|win)([_\-\s]|$)|a-glaz|شباك|نافذة", re.I)),
+                          r"|s-cols|عمود|أعمدة|اعمدة|kolon|kolonlar", re.I)),
+    ("door", re.compile(r"(^|[_\-\s])(door|doors|tür|tuer|dr)([_\-\s]|$)|a-door|باب|أبواب"
+                         r"|kapi|kapı|kapilar|kapılar", re.I)),
+    ("window", re.compile(r"(^|[_\-\s])(window|windows|fenster|win)([_\-\s]|$)|a-glaz|شباك|نافذة"
+                           r"|pencere|pencereler", re.I)),
     ("glass", re.compile(r"glass|verre|زجاج", re.I)),
     ("aluminium", re.compile(r"alu|aluminium|aluminum|ألمنيوم|الومنيوم", re.I)),
-    ("stair", re.compile(r"stair|stairs|treppe|سلم|سلالم|درج", re.I)),
-    ("axis", re.compile(r"axis|axes|raster|achse|محور|محاور", re.I)),
-    ("dimension", re.compile(r"dim|bem|بعد|أبعاد|ابعاد", re.I)),
-    ("fill", re.compile(r"floorcover|floor|boden|belag|hatch|fill|تغطية|أرضية", re.I)),
-    ("text", re.compile(r"text|lettering|beschrift|نص|كتابة", re.I)),
+    ("stair", re.compile(r"stair|stairs|treppe|سلم|سلالم|درج|merdiven", re.I)),
+    ("axis", re.compile(r"axis|axes|raster|achse|محور|محاور|(^|[_\-\s])aks([_\-\s]|$)", re.I)),
+    ("dimension", re.compile(r"dim|bem|بعد|أبعاد|ابعاد|ölçü|olcu", re.I)),
+    ("fill", re.compile(r"floorcover|floor|boden|belag|hatch|fill|تغطية|أرضية|tarama", re.I)),
+    ("text", re.compile(r"text|lettering|beschrift|نص|كتابة|metin", re.I)),
     ("frame", re.compile(r"frame|plankopf|rahmen|border|إطار", re.I)),
     ("steel", re.compile(r"steel|stahl|حديد", re.I)),
     ("stone", re.compile(r"naturalstone|stone|marmor|حجر|رخام", re.I)),
@@ -90,6 +92,12 @@ class Drawing:
     """One file, read: primitives in millimetres, the layer table, and what was refused."""
 
     def __init__(self, path: Path, prims: list, layers: dict, meta: dict, notes: list):
+        # Every primitive carries its own id from the moment it is read. A number on a page
+        # that cannot be traced back to the thing it was measured from is a number nobody can
+        # check, and "nothing was lost" cannot be answered by a count that never named what
+        # it counted.
+        for index, prim in enumerate(prims):
+            prim.setdefault("id", f"P{index:05d}")
         self.path = path
         self.prims = prims
         self.layers = layers
@@ -133,6 +141,119 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+#: What the reader turns into a primitive, or reads past on purpose. A type in neither set
+#: is in the file and not in the model: the ledger names it with its count rather than
+#: reporting a complete reading of a file part of which was never looked at.
+HANDLED_TYPES = frozenset((
+    "LINE", "LWPOLYLINE", "POLYLINE", "VERTEX", "SEQEND", "CIRCLE", "ARC", "ELLIPSE", "SPLINE",
+    "TEXT", "MTEXT", "ATTDEF", "ATTRIB", "INSERT", "POINT", "SOLID", "3DFACE", "TRACE",
+    "BLOCK", "ENDBLK", "SECTION", "ENDSEC", "EOF", "VIEWPORT",
+))
+#: A record name is letters and underscores. A value that drifted into the record position
+#: is not a type, and counting it would invent types the file does not hold.
+_RECORD_NAME = re.compile(r"[A-Z][A-Z_]{2,}$")
+#: Read past on purpose, each with the reason it is not a loss.
+READ_PAST_TYPES = {
+    "VIEWPORT": "a sheet viewport is a window onto the model, not geometry",
+    # SEQEND carries nothing: it ends the run of attributes that follow a block reference, and
+    # those attributes are read. Counting the terminator as unread would be counting a full stop.
+    "SEQEND": "ends a block's attribute run; the attributes themselves are read",
+}
+
+
+def entity_type_census(path: Path) -> dict:
+    """Every entity type the file's ENTITIES and BLOCKS sections hold, counted.
+
+    The decoder builds primitives from the types it knows, so a type it does not know leaves
+    no trace in the primitives and cannot be counted there. This pass reads the file's own
+    record names, before any rule, so the ledger can say "the file holds 560 DIMENSION and
+    this reader reads none of them" instead of calling the reading complete.
+
+    A DXF record is a group code line and a value line, in pairs. SECTION is followed by the
+    code "2" and then the section's name, which is why the section is read two lines later
+    rather than on the next line.
+    """
+    counts: dict[str, int] = {}
+    section = None
+    after_section = 0
+    previous = ""
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                value = line.strip()
+                if after_section == 1:
+                    after_section = 2          # the group code line that names the section
+                elif after_section == 2:
+                    section = value.upper()
+                    block = None          # a section boundary ends whatever block was open
+                    after_section = 0
+                elif previous == "0" and value:
+                    name = value.upper()
+                    if name == "SECTION":
+                        after_section = 1
+                    elif section in ("ENTITIES", "BLOCKS") and _RECORD_NAME.match(name):
+                        counts[name] = counts.get(name, 0) + 1
+                previous = value
+    except OSError:
+        return {}
+    return counts
+
+
+
+def unused_block_records(path: Path, placed) -> dict:
+    """Records that live in block definitions nothing ever places.
+
+    They are defined and not drawn: a legend the drawing carries but never puts on the sheet.
+    Counting them as "unread" would be calling an unused definition a reading failure, so they
+    are counted here and reported in their own column. `placed` is the set of block names the
+    reader actually expanded, which is the only definition of "on the sheet" that matters.
+    """
+    # `*Model_Space` and `*Paper_Space*` are the drawing's own spaces, not reusable blocks: the
+    # model space block repeats the ENTITIES section, and a layout block holds its sheet. They
+    # are never INSERTed, and counting their contents as unused would call the drawing unused.
+    placed = {name for name in (placed or ()) if not name.startswith("*")}
+    block_counts, block = {}, None
+    awaiting_name = False
+    previous = ""
+    section = None
+    after_section = 0
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                value = line.strip()
+                if after_section == 1:
+                    after_section = 2
+                elif after_section == 2:
+                    section = value.upper()
+                    after_section = 0
+                elif previous == "0" and value:
+                    name = value.upper()
+                    if name == "SECTION":
+                        after_section = 1
+                    elif section == "BLOCKS":
+                        if name == "BLOCK":
+                            awaiting_name = True
+                            block = None
+                        elif name == "ENDBLK":
+                            block = None
+                            awaiting_name = False
+                        elif block is not None and _RECORD_NAME.match(name):
+                            block_counts.setdefault(block, {})
+                            block_counts[block][name] = block_counts[block].get(name, 0) + 1
+                elif awaiting_name and previous == "2" and section == "BLOCKS":
+                    block = value
+                    awaiting_name = False
+                previous = value
+    except OSError:
+        return {}
+    unused = {}
+    for name, counts in block_counts.items():
+        if name in placed:
+            continue
+        for kind, count in counts.items():
+            unused[kind] = unused.get(kind, 0) + count
+    return unused
+
 def _roles_for(names) -> dict:
     return {name: {"role": layer_role(name)} for name in names}
 
@@ -165,12 +286,14 @@ def _from_dxf(path: Path) -> Drawing:
             "unsupported": read.get("unsupported") or {},
             "converted_from": "dwg" if path.suffix.lower() == ".dwg" else None,
             "records_source": read.get("records_source"),
-            "expansion": read.get("expansion") or {}}
-    drawing = Drawing(path, prims, layers, meta, notes)
-    # The four counts travel with the drawing: what the file holds, what its blocks expand to,
-    # what was cut into primitives, and what could not be drawn at all.
-    drawing.read_counts = read.get("read_counts")
-    return drawing
+            "expansion": read.get("expansion") or {},
+            "file_types": entity_type_census(path),
+            "read_by_kind": read.get("read_by_kind") or {},
+            "blocks_placed": sorted(read.get("block_names") or ()),
+            "unused_block_records": read.get("unused_block_records") or {},
+            "hatch": read.get("hatch") or {},
+            "layouts": read.get("layouts") or []}
+    return Drawing(path, prims, layers, meta, notes)
 
 
 def converter_roots(module_file: str, executable: str | None = None,

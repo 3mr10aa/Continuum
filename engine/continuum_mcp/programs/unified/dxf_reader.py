@@ -9,6 +9,7 @@ silently dropped. DWG is handed to LibreDWG's `dwg2dxf` when it is on PATH.
 from __future__ import annotations
 
 import hashlib
+import io
 import math
 import re
 import shutil
@@ -20,6 +21,13 @@ INSUNITS_TO_MM = {1: 25.4, 2: 304.8, 4: 1.0, 5: 10.0, 6: 1000.0, 14: 100.0}
 MAX_BYTES = 200 * 1024 * 1024
 MAX_ENTITIES = 300_000
 MAX_DEPTH = 8
+#: How many hatch lines one drawing may carry. Past it a hatch keeps its boundary and the
+#: truncation is counted: a pattern scaled to a hairline must not turn a sheet into millions of
+#: lines, and a reader that quietly stops is worse than one that says where it stopped.
+HATCH_LINE_BUDGET = 5000
+#: And how many one hatch may carry: a boundary a few millimetres across with a pattern scaled
+#: to it would otherwise ask for tens of thousands on its own.
+HATCH_LINES_PER_HATCH = 1500
 IDENTITY = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)  # x' = a*x + c*y + e ; y' = b*x + d*y + f
 
 
@@ -82,14 +90,27 @@ class _Record:
 
 
 def _records(text: str):
-    lines = text.splitlines()
+    """Group-code pairs, read as a stream.
+
+    `text.splitlines()` is a list of every line in the file: on an 80 MB DXF that is 9.7
+    million line objects, about half a gigabyte before a single record is built, and it is
+    what put a 14 MB DWG over a 2 GB machine's head. The lines are read one at a time here
+    instead - the same records, without the copy of the file that was only ever a means to
+    them.
+    """
+    stream = io.StringIO(text)
+    number = 0
     current = None
-    for i in range(0, len(lines) - 1, 2):
+    for code_line in stream:
+        value_line = stream.readline()
+        if not value_line:
+            break
+        number += 2
         try:
-            code = int(lines[i].strip())
+            code = int(code_line.strip())
         except ValueError as exc:
-            raise DxfError(f"line {i + 1}: expected a group code, got {lines[i][:30]!r}") from exc
-        value = lines[i + 1].rstrip("\r")
+            raise DxfError(f"line {number - 1}: expected a group code, got {code_line[:30]!r}") from exc
+        value = value_line.rstrip("\r\n")
         if code == 0:
             if current is not None:
                 yield current
@@ -98,6 +119,37 @@ def _records(text: str):
             current.data.append((code, value))
     if current is not None:
         yield current
+
+
+def _group_stream(records):
+    """`_group`, one record at a time.
+
+    The list version holds every record of the ENTITIES section in memory beside the
+    primitives they become. Nothing needs them after they are read, so they are handed on as
+    they are decoded: the same attachment of VERTEX/ATTRIB children to their parent, without
+    the second copy of the drawing.
+    """
+    pending = None
+    for r in records:
+        if pending is not None:
+            if r.kind in ("VERTEX", "ATTRIB"):
+                pending.children.append(r)
+                continue
+            if r.kind == "SEQEND":
+                yield pending
+                pending = None
+                continue
+            # The next entity is not this one's child: the parent is complete now, and only
+            # now - a primitive built before its vertices and attributes were attached is a
+            # polyline with no shape and a block reference with no text (16 of them on 26-3).
+            yield pending
+            pending = None
+        if r.kind == "POLYLINE" or (r.kind == "INSERT" and r.first(66, "0").strip() == "1"):
+            pending = r
+            continue
+        yield r
+    if pending is not None:
+        yield pending
 
 
 def _group(records):
@@ -219,11 +271,26 @@ def _primitive(r: _Record):
         if len(points) < 2:
             return None
         return {**base, "type": "poly", "pts": points, "closed": bool(int(r.num(70)) & 1), "approx": True}
+    if k == "POINT":
+        return {**base, "type": "point", "pts": [(r.num(10), r.num(20))]}
+    if k == "ATTDEF":
+        # A field definition carries a default (1), a prompt (3) and a tag (2). The prompt is
+        # what the program asks the draughtsman, never what the drawing shows: an empty default
+        # is an empty field, and putting the prompt on the sheet would invent text.
+        point = (r.num(10), r.num(20))
+        return {**base, "type": "text", "pts": [point], "text": (r.first(1, "") or "").strip(),
+                "height": r.num(40, 0.0), "rotation": r.num(50, 0.0),
+                "attdef": True, "tag": (r.first(2, "") or "").strip()}
     if k == "SOLID" or k == "TRACE":
         # A filled quadrilateral: four corners, the fourth repeated when the record is a triangle.
         points = [(r.num(10), r.num(20)), (r.num(11), r.num(21)), (r.num(12), r.num(22)), (r.num(13), r.num(23))]
         if points[2] == points[3]:
             points = points[:3]
+        # A SOLID written with one point has no shape: drawing it would put a phantom triangle
+        # at the origin, and returning it quietly would leave it in neither the model nor the
+        # ledger. It is refused here, so the reader names it as unsupported instead.
+        if len({tuple(round(v, 6) for v in p) for p in points}) < 3:
+            return None
         return {**base, "type": "poly", "pts": [mx(p) for p in points], "closed": True, "solid": True}
     if k == "LEADER":
         points, x = [], None
@@ -236,51 +303,68 @@ def _primitive(r: _Record):
             return None
         return {**base, "type": "poly", "pts": [mx(p) for p in points]}
     if k == "HATCH":
-        # A hatch's boundary is what it covers; its pattern lines and seed points are how it is
-        # filled. Only the boundary is read, and the record is left as soon as the seed points
-        # start (98) - reading past that mixes seed points into the outline and draws triangles
-        # that are not in the drawing.
-        points = []
-        # The record opens with the hatch's elevation point - group 10/20 at the plane the
-        # pattern is drawn on, which is (0,0) in almost every file. Read as a boundary vertex
-        # it puts a corner of the hatch at the drawing's origin, and every frame that holds the
-        # drawing then stretches to the origin too. It is a height, not a corner: skipped.
-        seen_elevation = False
-        for code, value in r.data:
-            if code in (97, 98):
-                break
-            if code == 10:
-                if not seen_elevation:
-                    seen_elevation = True
-                    continue
-                points.append([float(value), None])
-            elif code == 20 and points and points[-1][1] is None:
-                points[-1][1] = float(value)
-        points = [(p[0], p[1]) for p in points if p[1] is not None]
-        if len(points) < 3:
+        # A hatch's boundary is what it covers. The record starts with the hatch's own elevation
+        # point (10/20 before the path count) - reading that as a vertex put a phantom corner at
+        # the drawing's origin and stretched the sheet to it. The boundary starts after the path
+        # count (91) and each path's vertex count (93); everything after the seed points (98) is
+        # fill, not outline.
+        from ...reader import hatch as hatch_module
+
+        info = hatch_module.parse(r.data)
+        loop = max(info["loops"], key=len) if info["loops"] else []
+        if len(loop) < 3:
             return None
-        return {**base, "type": "poly", "pts": [mx(p) for p in points], "closed": True, "fill": True}
+        return {**base, "type": "poly", "pts": [mx(p) for p in loop], "closed": True,
+                "fill": True, "pattern": info["name"], "solid": info["solid"]}
+    if k == "VIEWPORT":
+        # A viewport is a window cut in the sheet: where it sits on the paper, how big it is,
+        # and what part of the model it shows. Without those numbers a sheet cannot be drawn at
+        # its own scale, which is how a 1:1000 sheet ends up drawn as a tiny model.
+        paper_height = r.num(41, 0.0)
+        model_height = r.num(45, 0.0)
+        return {**base, "type": "viewport", "pts": [(r.num(10), r.num(20))], "closed": True,
+                "paper_center_mm": [r.num(10), r.num(20)],
+                "paper_width_mm": r.num(40, 0.0), "paper_height_mm": paper_height,
+                "model_view_center_mm": [r.num(12), r.num(22)],
+                "model_view_height_mm": model_height,
+                "custom_scale_paper_to_model": (paper_height / model_height) if model_height else None,
+                "view_twist_deg": r.num(51, 0.0),
+                "clipping_boundary": (r.first(340, "") or "").strip() or None,
+                "viewport_id": int(r.num(69, 0)),
+                "frozen_layer_count": sum(1 for code, _ in r.data if code == 331)}
     if k in ("TEXT", "ATTRIB", "MTEXT"):
         raw = "".join(v for c, v in r.data if c in (3, 1)) if k == "MTEXT" else r.first(1, "")
-        point = (r.num(10), r.num(20))
+        # A text has two points in DXF: where its baseline starts (10) and where it is aligned
+        # (11). When 72/73/74 name an alignment, 11 is the one that says where the text sits,
+        # and it is the one used here; the other is kept on the primitive so a comparison with
+        # a reader that anchors on 10 can be reconciled instead of argued about. On 26-3 the
+        # difference is 1,497 mm on 22 legend texts.
+        insertion = (r.num(10), r.num(20))
+        point = insertion
+        aligned = None
         if k != "MTEXT" and r.first(11) is not None and (int(r.num(72)) or int(r.num(73) or r.num(74))):
             point = (r.num(11), r.num(21))
+            aligned = point
         text = _clean_text(raw)
         if not text:
             return None
-        return {**base, "type": "text", "pts": [point if k == "MTEXT" else mx(point)], "text": text,
-                "height": r.num(40, 0.0), "rotation": r.num(50, 0.0)}
+        prim = {**base, "type": "text", "pts": [point if k == "MTEXT" else mx(point)], "text": text,
+                "height": r.num(40, 0.0), "rotation": r.num(50, 0.0),
+                "insertion_pt": list(mx(insertion))}
+        if aligned is not None:
+            prim["align_pt"] = list(mx(aligned))
+        return prim
     return None
 
 
 class _Expander:
-    def __init__(self, blocks, include_paperspace=True):
+    def __init__(self, blocks):
         self.blocks = blocks
-        self.include_paperspace = include_paperspace
-        self._paper = False         # whether the record being walked sits on a sheet
-        self.paperspace = 0         # entities read from paper space
         self.out = []
         self.unsupported = {}
+        self.ignored = {}
+        self.read_by_kind = {}
+        self.hatch_counts = {"boundaries": 0, "lines_generated": 0, "capped": 0}
         self._extents = {}
         self.max_depth = 0          # how deep block references were expanded
         self.expanded = 0           # block references expanded
@@ -329,25 +413,34 @@ class _Expander:
     def emit(self, entity):
         if len(self.out) >= MAX_ENTITIES:
             raise DxfError(f"drawing expands to more than {MAX_ENTITIES} entities")
-        # Which space the entity is drawn in travels with it: the sheet is drawn from both
-        # spaces, and the building is built from the model space alone.
-        entity["space"] = "paper" if self._paper else "model"
         self.out.append(entity)
-        if self._paper:
-            self.paperspace += 1
 
-    def walk(self, records, transform=IDENTITY, parent="", layer="", depth=0, paper=False):
+    def walk(self, records, transform=IDENTITY, parent="", layer="", depth=0):
         for r in records:
-            # Group 67 says which space a record is drawn in: 1 is a sheet, 0 is the model.
-            # A printed sheet holds most of what a drawing shows - notes, the title block,
-            # dimensions placed on the sheet - so both spaces are read by default, and the
-            # count of what came from the sheet is kept so the two can be told apart.
-            here_paper = paper or r.first(67, "0").strip() == "1"
-            if here_paper and not self.include_paperspace:
-                continue  # paper space, only when the caller asked for the model alone
-            self._paper = here_paper
+            if r.first(67, "0").strip() == "1":
+                # Paper space is the sheet: the title block, the notes, the height the drawing
+                # declares ("7 m clear"), and the axis marks drawn on the sheet's own border.
+                # Only a VIEWPORT is a copy of the model rather than part of the drawing, and
+                # only that is left out - with its reason written down. Everything else is the
+                # drawing and goes in the model, marked as living on the sheet.
+                # A viewport is read now: it is the window that gives the sheet its scale.
+                # It is never a wall, a room or a solid - it is a window.
+                e = _primitive(r)
+                if e is not None:
+                    e["space"] = "paper"
+                    # A record on the sheet is read like any other: the sheet's own text and the
+                    # legend's circles are part of the drawing, so they are counted as read.
+                    self.read_by_kind[r.kind] = self.read_by_kind.get(r.kind, 0) + 1
+                    self.emit(e)
+                    continue
+                self.unsupported[r.kind] = self.unsupported.get(r.kind, 0) + 1
+                continue
+            if r.kind == "HATCH":
+                self.hatch(r, transform, parent, layer)
+                continue
             if r.kind == "INSERT":
-                self.insert(r, transform, parent, layer, depth, here_paper)
+                self.read_by_kind["INSERT"] = self.read_by_kind.get("INSERT", 0) + 1
+                self.insert(r, transform, parent, layer, depth)
                 continue
             if r.kind == "DIMENSION":
                 # A dimension is drawn by the anonymous block it names: the extension lines, the
@@ -362,7 +455,10 @@ class _Expander:
                     handle = r.first(5, "").strip() or f"d{len(self.out)}"
                     if parent:
                         handle = f"{parent}/{handle}"
-                    self.walk(records, transform, handle, layer, depth + 1, here_paper)
+                    self.walk(records, transform, handle, layer, depth + 1)
+                    # One dimension, however many lines and one text its block draws: the count
+                    # a reader compares is dimensions, not the pieces of one.
+                    self.read_by_kind["DIMENSION"] = self.read_by_kind.get("DIMENSION", 0) + 1
                     continue
                 self.unsupported["DIMENSION"] = self.unsupported.get("DIMENSION", 0) + 1
                 continue
@@ -370,6 +466,7 @@ class _Expander:
             if e is None:
                 self.unsupported[r.kind] = self.unsupported.get(r.kind, 0) + 1
                 continue
+            self.read_by_kind[r.kind] = self.read_by_kind.get(r.kind, 0) + 1
             if parent:
                 e["pts"] = [_apply(transform, p) for p in e["pts"]]
                 if "center" in e:
@@ -383,7 +480,48 @@ class _Expander:
                 e["handle"] = "g" + hashlib.sha1(repr((e["type"], e["pts"])).encode()).hexdigest()[:10]
             self.emit(e)
 
-    def insert(self, r, transform, parent, layer, depth, paper=False):
+    def hatch(self, r, transform, parent, layer):
+        """A hatch becomes the lines its pattern puts inside its boundary."""
+        from ...reader import hatch as hatch_module
+
+        info = hatch_module.parse(r.data)
+        loops = [[_apply(transform, point) for point in loop]
+                 for loop in info["loops"] if len(loop) >= 3]
+        base = {"layer": layer or r.first(8, "0").strip(), "closed": True,
+                "handle": r.first(5, "") or "", "parent": parent,
+                "pattern": info["name"], "solid": info["solid"],
+                "pattern_scale": info["scale"], "pattern_angle": info["angle_deg"]}
+        self.read_by_kind["HATCH"] = self.read_by_kind.get("HATCH", 0) + 1
+        self.hatch_counts["boundaries"] += len(loops)
+        if not info["solid"] and loops and self.hatch_counts["lines_generated"] < HATCH_LINE_BUDGET:
+            lines = hatch_module.generate(loops, info["pattern_lines"], info["scale"],
+                                          info["angle_deg"], info["double"],
+                                          limit=min(HATCH_LINES_PER_HATCH,
+                                                    HATCH_LINE_BUDGET - self.hatch_counts["lines_generated"]))
+            for index, segment in enumerate(lines):
+                self.emit({**base, "type": "hatch_line", "closed": False,
+                           "pts": [tuple(segment[0]), tuple(segment[1])],
+                           "handle": f"{base['handle']}/h{index}"})
+            self.hatch_counts["lines_generated"] += len(lines)
+            if len(lines) >= HATCH_LINES_PER_HATCH:
+                self.hatch_counts["capped"] += 1
+            if lines:
+                return
+        for index, loop in enumerate(loops):
+            self.emit({**base, "type": "poly", "pts": loop, "fill": bool(info["solid"]),
+                       "handle": f"{base['handle']}/b{index}"})
+
+    def insert(self, r, transform, parent, layer, depth):
+        # A block stands for something - a room, a door, a window type - and what it stands for
+        # is in the ATTRIB children the grouping attached to this INSERT. Reading them is the
+        # difference between "18 rooms" and "18 rooms called what".
+        attributes = {}
+        for child in getattr(r, "children", None) or ():
+            if child.kind == "ATTRIB":
+                tag = (child.first(2, "") or "").strip()
+                if tag:
+                    attributes[tag] = _clean_text(child.first(1, "") or "")
+                self.read_by_kind["ATTRIB"] = self.read_by_kind.get("ATTRIB", 0) + 1
         name = r.first(2, "").strip()
         self.expanded += 1
         self.block_names.add(name)
@@ -407,23 +545,26 @@ class _Expander:
                 scale_x, scale_y = math.hypot(m[0], m[1]), math.hypot(m[2], m[3])
                 key = handle if rows * columns == 1 else f"{handle}[{row},{column}]"
                 self.emit({"type": "insert", "name": name, "layer": own_layer, "handle": key,
-                           "closed": False, "parent": parent,
+                           "closed": False, "parent": parent, "attributes": dict(attributes),
                            "pts": [_apply(m, base)], "center": center,
                            "width": (extent[2] - extent[0]) * scale_x, "depth": (extent[3] - extent[1]) * scale_y,
                            "angle": math.atan2(m[1], m[0])})
                 if depth < MAX_DEPTH:
-                    self.walk(records, m, key, own_layer, depth + 1, paper)
+                    self.walk(records, m, key, own_layer, depth + 1)
         for attribute in r.children:
-            self.walk([attribute], transform, parent, layer, depth, paper)
+            self.walk([attribute], transform, parent, layer, depth)
 
 
 def records_of_text(text: str) -> dict:
     """Group-0 record counts by type, from DXF text: the file's own, or a converter's."""
     counts, section, named = {}, None, False
     structural = {"BLOCK", "ENDBLK", "SECTION", "ENDSEC", "EOF", "TABLE", "ENDTAB", "CLASS"}
-    lines = text.splitlines()
-    for i in range(0, len(lines) - 1, 2):
-        code, value = lines[i].strip(), lines[i + 1].strip()
+    stream = io.StringIO(text)
+    for code_line in stream:
+        value_line = stream.readline()
+        if not value_line:
+            break
+        code, value = code_line.strip(), value_line.strip()
         if code == "0":
             named = False
             if value == "SECTION":
@@ -489,18 +630,30 @@ class Unreadable(DxfError):
     exit_code = EXIT_REFUSED
 
 
-def read_dxf(path, unitless_mm: float = 1.0, include_paperspace: bool = True) -> dict:
+def read_dxf(path, unitless_mm: float = 1.0) -> dict:
     path = Path(path)
     if path.stat().st_size > MAX_BYTES:
         raise Unreadable("file larger than 200 MB")
     original = path.read_bytes()
+    digest = hashlib.sha256(original).hexdigest()
     converted = path.suffix.lower() == ".dwg"
     raw = _dwg_to_dxf(path) if converted else original
     if raw.startswith(b"AutoCAD Binary DXF"):
         raise Unreadable("binary DXF is not supported; save as ASCII DXF")
-    insunits, section, entity_records, blocks = 0, None, [], {}
+    # The bytes are not needed once they are text: a 14 MB DWG is an 80 MB DXF and a 230 MB
+    # string, and holding all three at once is what a 2 GB machine cannot do. The record
+    # counts are taken in the one pass that reads them, instead of decoding the whole file a
+    # second time for the count.
+    text = _decode(raw)
+    del raw, original
+    counted = {} if converted else None
+    structural = {"BLOCK", "ENDBLK", "SECTION", "ENDSEC", "EOF", "TABLE", "ENDTAB", "CLASS"}
+    insunits, section, blocks = 0, None, {}
     block = None
-    for r in _records(_decode(raw)):
+    # Pass one: the header's units, the blocks, and (for a DWG) the converter's own record
+    # counts. The blocks are what an INSERT is drawn by, so they have to be in hand before
+    # the entities that reference them are read - and they are small next to the entities.
+    for r in _records(text):
         if r.kind == "SECTION":
             section = r.first(2, "").strip()
             if section == "HEADER":
@@ -511,10 +664,10 @@ def read_dxf(path, unitless_mm: float = 1.0, include_paperspace: bool = True) ->
                     elif variable == "$INSUNITS" and code == 70:
                         insunits = int(value.strip())
             continue
+        if counted is not None and section in ("ENTITIES", "BLOCKS") and r.kind not in structural:
+            counted[r.kind] = counted.get(r.kind, 0) + 1
         if r.kind == "ENDSEC":
             section = None
-        elif section == "ENTITIES":
-            entity_records.append(r)
         elif section == "BLOCKS":
             if r.kind == "BLOCK":
                 block = (r.first(2, "").strip(), (r.num(10), r.num(20)), [])
@@ -523,8 +676,54 @@ def read_dxf(path, unitless_mm: float = 1.0, include_paperspace: bool = True) ->
                 block = None
             elif block:
                 block[2].append(r)
-    expander = _Expander(blocks, include_paperspace=include_paperspace)
-    expander.walk(_group(entity_records))
+    expander = _Expander(blocks)
+
+    def entities():
+        """The ENTITIES section, decoded as the expander asks for it."""
+        inside = None
+        for r in _records(text):
+            if r.kind == "SECTION":
+                inside = r.first(2, "").strip()
+                continue
+            if r.kind == "ENDSEC":
+                inside = None
+                continue
+            if inside == "ENTITIES":
+                yield r
+
+    expander.walk(_group_stream(entities()))
+    # A layout block is the sheet: the title block, the notes, the legend and the sheet's own
+    # axis marks. It is never INSERTed, so the walk above never reaches it, and leaving it out
+    # loses the paper space of every drawing whose sheet lives in a layout block rather than in
+    # the ENTITIES section. Its records are walked as paper space, and a record already read
+    # from ENTITIES (a handle seen twice) is not read again.
+    seen_handles = {prim.get("handle") for prim in expander.out if prim.get("handle")}
+    for block_name in sorted(blocks):
+        if not block_name.startswith("*Paper_Space"):
+            continue
+        before = len(expander.out)
+        expander.walk(list(blocks[block_name][1]))
+        for prim in expander.out[before:]:
+            prim["space"] = "paper"
+        kept = []
+        for prim in expander.out[before:]:
+            handle = prim.get("handle")
+            if handle and handle in seen_handles:
+                continue
+            if handle:
+                seen_handles.add(handle)
+            kept.append(prim)
+        expander.out[before:] = kept
+
+    # Blocks the drawing defines and never places: their records are defined, not drawn. They
+    # are counted here from the decoder's own block table, so a record is never attributed to a
+    # block by a second parser that could disagree with the one that read it.
+    unused_blocks = {}
+    for block_name, (_base, block_records) in blocks.items():
+        if block_name in expander.block_names or block_name.startswith("*"):
+            continue
+        for record in block_records:
+            unused_blocks[record.kind] = unused_blocks.get(record.kind, 0) + 1
     if not expander.out:
         raise Unreadable(f"{path.name}: no readable entities (is this an ASCII DXF?)")
     scale = INSUNITS_TO_MM.get(insunits)
@@ -537,25 +736,23 @@ def read_dxf(path, unitless_mm: float = 1.0, include_paperspace: bool = True) ->
         for key in ("r", "width", "depth", "height"):
             if key in e:
                 e[key] *= scale
-    # Four units, and each one keeps its own name. What the file holds is records; what the
-    # blocks expand to is expanded; what the reader cut into drawable primitives is primitives;
-    # and what a page puts on the screen is drawn. Comparing across the four is how a number
-    # that is right reads as a number that is missing.
-    records = len(entity_records) + sum(len(grouped) for (_, grouped) in blocks.values())
-    not_drawn = dict(sorted(expander.unsupported.items()))
-    return {"file": path.name, "sha256": hashlib.sha256(original).hexdigest(), "insunits": insunits,
-            "read_counts": {"records": records,
-                            "inserts": sum(1 for e in expander.out if e.get("type") == "insert"),
-                            "expanded": len(expander.out) + sum(not_drawn.values()),
-                            "primitives": len(expander.out),
-                            "not_drawn": sum(not_drawn.values()),
-                            "not_drawn_by_type": not_drawn},
-            "include_paperspace": include_paperspace, "paperspace_entities": expander.paperspace,
+        for key in ("insertion_pt", "align_pt"):
+            if key in e:
+                e[key] = [e[key][0] * scale, e[key][1] * scale]
+    return {"file": path.name, "sha256": digest, "insunits": insunits,
             "units_assumed": assumed, "scale_mm": scale, "entities": expander.out, "exit_code": EXIT_READ,
             "unsupported": dict(sorted(expander.unsupported.items())),
+            "ignored": dict(sorted(expander.ignored.items())),
+            "read_by_kind": dict(sorted(expander.read_by_kind.items())),
+            "block_names": sorted(expander.block_names),
+            "layouts": _layouts(_records(text)),
+            "hatch": {"boundaries": expander.hatch_counts["boundaries"],
+                      "lines_generated": expander.hatch_counts["lines_generated"],
+                      "hatches_capped": expander.hatch_counts["capped"]},
+            "unused_block_records": dict(sorted(unused_blocks.items(), key=lambda kv: -kv[1])),
             # A DWG is decoded by dwg2dxf first, so these are the converter's records, not the
             # DWG container's: the container declares no per-type count of its own.
-            "records": records_of_text(_decode(raw)) if converted else None,
+            "records": dict(sorted(counted.items())) if counted is not None else None,
             "records_source": (f"converted DXF from dwg2dxf ({_converter_version(shutil.which('dwg2dxf') or 'dwg2dxf')})"
                                if converted else "the file itself"),
             "expansion": {"max_depth": expander.max_depth, "blocks_expanded": expander.expanded,
@@ -569,6 +766,47 @@ def summarize(drawing: dict) -> dict:
         kinds[e["type"]] = kinds.get(e["type"], 0) + 1
     return {k: drawing[k] for k in ("file", "sha256", "insunits", "units_assumed", "scale_mm", "unsupported")} | {
         "entity_count": len(drawing["entities"]), "layers": dict(sorted(layers.items())), "types": kinds}
+
+
+def _layouts(records) -> list:
+    """The sheet definitions: name, tab order, paper size, and the units the plot uses.
+
+    A LAYOUT object carries no name of its own in these files (code 1 is empty), so the name
+    comes from the ACAD_LAYOUT dictionary, which maps each sheet's name to the layout's handle.
+    """
+    records = list(records)
+    names = {}
+    for record in records:
+        if record.kind != "DICTIONARY":
+            continue
+        pending = None
+        for code, value in record.data:
+            if code == 3:
+                pending = value
+            elif code in (350, 360) and pending:
+                names[str(value).strip().upper()] = pending
+                pending = None
+    found = []
+    for record in records:
+        if record.kind != "LAYOUT":
+            continue
+        handle = (record.first(5, "") or "").strip().upper()
+        try:
+            taborder = int(float(record.first(70, "0") or 0))
+        except (TypeError, ValueError):
+            taborder = 0
+        found.append({
+            "name": (record.first(1, "") or "").strip() or names.get(handle, ""),
+            "taborder": taborder,
+            "paper_size_name": (record.first(4, "") or "").strip(),
+            "paper_width_mm": record.num(44, 0.0),
+            "paper_height_mm": record.num(45, 0.0),
+            "plot_paper_units": record.num(147, 0.0) or None,
+            "coordinate_scale_to_mm": record.num(142, 0.0) or None,
+            "plot_scale_numerator": record.num(143, 0.0) or None,
+            "handle": (record.first(5, "") or "").strip(),
+        })
+    return found
 
 
 def read_layer_table(path) -> dict:

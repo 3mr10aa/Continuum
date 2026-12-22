@@ -48,7 +48,10 @@ def _segments(drawing, layers):
     for prim in drawing.prims:
         if prim["layer"] not in layers:
             continue
-        if prim["type"] not in ("line", "poly"):
+        # A hatch line is a fill, not an edge: on a wall layer (A-DUVAR-TARAMA is a hatch on a
+        # wall) its thousands of 45-degree lines paired into walls that are not there. Its
+        # boundary polygon is the fill too, and a fill is not a wall.
+        if prim["type"] not in ("line", "poly") or prim.get("fill") or prim.get("pattern") is not None:
             continue
         pts = prim.get("pts") or []
         closed = prim.get("closed") and len(pts) > 2
@@ -268,6 +271,9 @@ def _walls(segs):
             "thickness": body["t"],
             "length": round(body["b"] - body["a"], 1),
             "layer": body["layer"],
+            # The primitives this wall was measured from, by id: a wall you cannot trace back
+            # to the lines it came from is a number without a source.
+            "prims": [face.get("id") for face in body.get("faces") or [] if face.get("id")],
         }
         if _is_slab_edge(bodies, segs, body):
             entry["kind"] = "slab_edge"
@@ -354,9 +360,136 @@ def _doors(drawing, door_layers):
             width = max(max(xs) - min(xs), max(ys) - min(ys))
         out.append({"kind": "door", "center": [round(position[0], 1), round(position[1], 1)],
                     "width": round(width, 1), "layer": prim["layer"],
-                    "symbol": prim["type"],
+                    "symbol": prim["type"], "prims": [prim.get("id")],
                     "pts": [(round(x, 1), round(y, 1)) for x, y in pts] or [position]})
     return out
+
+
+
+# ------------------------------------------------- openings drawn as arcs
+#: A door leaf, in mm. Anything inside this band that is drawn as an arc of that radius is
+#: a door swing whatever the layer is called: the layer vocabulary is a drawing office's
+#: habit, and a plan in a language the table has not met yet carries the same swing arc.
+_DOOR_RADIUS = (600.0, 1300.0)
+
+
+def _circumcentre(a, b, c):
+    ax, ay = a; bx, by = b; cx, cy = c
+    d = 2.0 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by))
+    if abs(d) < 1e-9:
+        return None
+    ux = ((ax * ax + ay * ay) * (by - cy) + (bx * bx + by * by) * (cy - ay)
+          + (cx * cx + cy * cy) * (ay - by)) / d
+    uy = ((ax * ax + ay * ay) * (cx - bx) + (bx * bx + by * by) * (ax - cx)
+          + (cx * cx + cy * cy) * (bx - ax)) / d
+    return (ux, uy)
+
+
+
+def _point_to_segment(point, start, end):
+    """How far a point is from a wall face: the distance to the segment, not to its centre."""
+    px, py = point
+    ax, ay = start
+    bx, by = end
+    dx, dy = bx - ax, by - ay
+    length = dx * dx + dy * dy
+    if length <= 1e-12:
+        return math.hypot(px - ax, py - ay)
+    t = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / length))
+    return math.hypot(px - (ax + t * dx), py - (ay + t * dy))
+
+def _doors_from_arcs(drawing, skip_layers, walls=()):
+    """A door read from its swing arc: the hinge is the arc's centre, the leaf is its radius.
+
+    A plan that draws its doors as lines and arcs - no door block anywhere - read as zero
+    openings, zero rooms and a floor that was never closed, while the arcs that describe
+    every one of those doors sat in the file unread. The opening is the radius the drafter
+    swung the leaf through, and the arc's own two ends are the jambs it was hung between.
+
+    Primitives on a layer the role table already calls a door or a window are left alone:
+    they are read by name, and an arc read twice is one door counted as two.
+    """
+    out = []
+    for prim in drawing.prims:
+        if prim["layer"] in skip_layers:
+            continue
+        radius = prim.get("r") or 0.0
+        if not (_DOOR_RADIUS[0] <= radius <= _DOOR_RADIUS[1]):
+            continue
+        pts = prim.get("pts") or []
+        if prim["type"] not in ("arc", "poly") or len(pts) < 3:
+            continue
+        # A full circle is a column, a table or a tree, not a swing: its ends meet.
+        span = math.hypot(pts[0][0] - pts[-1][0], pts[0][1] - pts[-1][1])
+        if span < radius * 0.35:
+            continue
+        hinge = _circumcentre(pts[0], pts[len(pts) // 2], pts[-1]) or prim.get("center")
+        if not hinge:
+            continue
+        # A swing hangs between two wall faces. Without that, a 900 mm arc is a tree, a
+        # manhole cover, a table or a fan symbol - a city map carries thousands of them, and
+        # read as doors they made 10,042 openings in a drawing with no walls at all.
+        spans = [(tuple(w["start"]), tuple(w["end"])) for w in walls
+                 if w.get("start") and w.get("end")]
+        if not spans:
+            continue
+        if any(min(_point_to_segment(end, a, b) for a, b in spans) > 400.0
+               for end in (tuple(pts[0]), tuple(pts[-1]))):
+            continue
+        out.append({"kind": "door", "center": [round(hinge[0], 1), round(hinge[1], 1)],
+                    "width": round(radius, 1), "layer": prim["layer"],
+                    "symbol": "door swing arc", "prims": [prim.get("id")], "pts": [tuple(pts[0]), tuple(pts[-1])],
+                    "_prim": prim})
+    return out
+
+
+
+def _legend_items(openings, tol=25.0):
+    """The schedule a plan draws beside itself: identical symbols stacked in a row.
+
+    A sheet carries its window and door schedule next to the plan - the same symbol, the
+    same width, one under the other at a pitch far smaller than the symbol itself. They are
+    openings in the file and not one of them is a hole in a wall. Repetition alone is not
+    the sign: a facade of identical windows is also a row of identical widths, evenly
+    spaced - but a facade spaces its windows further apart than they are wide, and a
+    schedule stacks them closer together than they are wide. That ratio is what is measured
+    here, and nothing is taken out of the drawing to say it.
+    """
+    grouped = defaultdict(list)
+    for opening in openings:
+        if opening.get("host"):
+            continue
+        grouped[round((opening.get("width") or 0.0) / 10.0)].append(opening)
+    legends = []
+    for width_key, items in grouped.items():
+        if len(items) < 3:
+            continue
+        width = width_key * 10.0
+        for axis in (0, 1):
+            buckets = defaultdict(list)
+            for opening in items:
+                buckets[round(opening["center"][axis] / tol) * tol].append(opening)
+            for members in buckets.values():
+                if len(members) < 3:
+                    continue
+                ordered = sorted(members, key=lambda o: o["center"][1 - axis])
+                gaps = [b["center"][1 - axis] - a["center"][1 - axis]
+                        for a, b in zip(ordered, ordered[1:])]
+                if min(gaps) <= 0:
+                    continue
+                # Evenly spaced, and stacked closer together than one symbol is wide.
+                if max(gaps) - min(gaps) > tol:
+                    continue
+                if sum(gaps) / len(gaps) >= width * 0.5:
+                    continue
+                legends.extend(ordered)
+    seen, unique = set(), []
+    for opening in legends:
+        if id(opening) in seen:
+            continue
+        seen.add(id(opening))
+        unique.append(opening)
+    return unique
 
 
 def _windows(drawing, window_layers):
@@ -368,12 +501,27 @@ def _windows(drawing, window_layers):
         pts = prim.get("pts") or []
         if prim["type"] == "insert":
             ticks.append({"insert": True, "center": pts[0] if pts else (0, 0),
-                          "width": prim.get("width") or 0.0, "layer": prim["layer"]})
+                          "width": prim.get("width") or 0.0, "layer": prim["layer"],
+                          "prim": prim.get("id")})
         elif len(pts) == 2 and not prim.get("arc"):
             (x1, y1), (x2, y2) = pts[0], pts[-1]
             ticks.append({"insert": False, "center": ((x1 + x2) / 2.0, (y1 + y2) / 2.0),
-                          "span": ((x1, y1), (x2, y2)), "layer": prim["layer"]})
-    pairs, used = [], set()
+                          "span": ((x1, y1), (x2, y2)), "layer": prim["layer"],
+                          "prim": prim.get("id")})
+    # A window block is drawn with its own jamb lines through it. Those lines are that
+    # window's, not a tick of their own: paired with the next window's line they invent a
+    # window between two windows - on the sample plan two 1350 windows 6 m apart became one
+    # 6000 opening, and the two real ones were counted beside it.
+    insert_centres = [t["center"] for t in ticks if t.get("insert")]
+    own = set()
+    if insert_centres:
+        for index, tick in enumerate(ticks):
+            if tick.get("insert"):
+                continue
+            cx, cy = tick["center"]
+            if any(abs(cx - ix) <= 5.0 and abs(cy - iy) <= 5.0 for ix, iy in insert_centres):
+                own.add(index)
+    pairs, used = [], set(own)
     ordered = sorted(range(len(ticks)), key=lambda i: (ticks[i]["center"][0], ticks[i]["center"][1]))
     for pos, i in enumerate(ordered):
         if i in used or ticks[i].get("insert"):
@@ -396,11 +544,13 @@ def _windows(drawing, window_layers):
                    (ticks[i]["center"][1] + ticks[j]["center"][1]) / 2.0)
             pairs.append({"kind": "window", "center": [round(mid[0], 1), round(mid[1], 1)],
                           "width": round(gap, 1), "layer": ticks[i]["layer"], "symbol": "paired jambs",
+                          "prims": [ticks[i].get("prim"), ticks[j].get("prim")],
                           "pts": [ticks[i]["center"], ticks[j]["center"]]})
     for index, tick in enumerate(ticks):
         if tick.get("insert"):
             pairs.append({"kind": "window", "center": [round(tick["center"][0], 1), round(tick["center"][1], 1)],
-                          "width": round(tick["width"], 1), "layer": tick["layer"], "symbol": "block"})
+                          "width": round(tick["width"], 1), "layer": tick["layer"], "symbol": "block",
+                          "prims": [tick.get("prim")]})
     return pairs
 
 
@@ -416,14 +566,15 @@ def _columns(drawing, column_layers):
     """
     columns, seen = [], set()
 
-    def add(center, width, depth, block, layer):
+    def add(center, width, depth, block, layer, prim_id=None):
         key = (round(center[0] / 5.0), round(center[1] / 5.0))
         if key in seen:
             return
         seen.add(key)
         columns.append({"center": [round(center[0], 1), round(center[1], 1)],
                         "width": round(width, 1), "depth": round(depth, 1),
-                        "block": block, "layer": layer})
+                        "block": block, "layer": layer,
+                        "prims": [prim_id] if prim_id else []})
 
     for prim in drawing.prims:
         on_column_layer = prim["layer"] in column_layers
@@ -433,7 +584,7 @@ def _columns(drawing, column_layers):
                 continue
             pts = prim.get("pts") or [(0.0, 0.0)]
             add(pts[0], prim.get("width") or 0.0, prim.get("depth") or 0.0,
-                prim.get("name") or "", prim["layer"])
+                prim.get("name") or "", prim["layer"], prim.get("id"))
             continue
         if not on_column_layer or not prim.get("closed"):
             continue
@@ -446,7 +597,7 @@ def _columns(drawing, column_layers):
         if width <= 0 or depth <= 0:
             continue
         add(((max(xs) + min(xs)) / 2.0, (max(ys) + min(ys)) / 2.0), width, depth,
-            prim.get("name") or "", prim["layer"])
+            prim.get("name") or "", prim["layer"], prim.get("id"))
     return columns
 
 
@@ -467,7 +618,8 @@ def _stairs(drawing, stair_layers):
             flights.append({"bbox": [round(v, 1) for v in group["bbox"]],
                             "width": round(min(x1 - x0, y1 - y0), 1),
                             "length": round(max(x1 - x0, y1 - y0), 1),
-                            "treads": treads})
+                            "treads": treads,
+                            "prims": [p.get("id") for p in group["prims"] if p.get("id")]})
     return flights
 
 
@@ -593,14 +745,50 @@ def _ledger(drawing, used_prims):
             # a type the reader has no handler for: this is the one thing that must be refused
             slot["unread"] += 1
             named[f"UNREAD {kind} on {prim['layer']}"] += 1
+    # The file's own record names, before any rule. The decoder builds primitives only from
+    # the types it knows, so a type it does not know leaves no trace above: without this pass
+    # the ledger would call a file complete while 560 dimensions in it were never looked at.
+    from .drawing import HANDLED_TYPES, READ_PAST_TYPES
+    # The file's own record names against what the decoder says it read, type by type. This is
+    # the column a second reader can be compared against: DIMENSION 560 in the file, 560 read,
+    # where a ledger that only counted primitives would have said nothing at all.
+    read_by_kind = drawing.meta.get("read_by_kind") or {}
+    record_types = {}
+    unread_types = {}
+    for name, count in (drawing.meta.get("file_types") or {}).items():
+        if name in READ_PAST_TYPES or name in ("SECTION", "ENDSEC", "EOF", "BLOCK", "ENDBLK"):
+            continue
+        was_read = int(read_by_kind.get(name) or 0)
+        record_types[name] = {"in_file": count, "read": was_read,
+                              "expanded": was_read > count}
+        if was_read < count:
+            unread_types[name] = count - was_read
+            named[f"UNREAD {name} (no rule reads this type)"] += count - was_read
+    # Records defined in a block the drawing never places are defined, not drawn. They leave the
+    # "unread" column and get their own, because an unused definition is not a reading failure.
+    unused = dict(drawing.meta.get("unused_block_records") or {})
+    for name, count in list(unread_types.items()):
+        spare = min(count, unused.get(name, 0))
+        if not spare:
+            continue
+        unread_types[name] = count - spare
+        if not unread_types[name]:
+            del unread_types[name]
+        label = f"UNREAD {name} (no rule reads this type)"
+        named[label] = max(0, named.get(label, 0) - spare)
+
     types = {kind: {"read": value["read"], "unread": value["unread"],
                     "layers": sorted(value["layers"])[:12]}
              for kind, value in sorted(by_type.items())}
-    unread = sorted(name for name in named if name.startswith("UNREAD"))
+    unread = sorted(name for name, count in named.items()
+                    if name.startswith("UNREAD") and count > 0)
     return {
         "types": types,
         "named": dict(sorted(named.items(), key=lambda kv: -kv[1])),
         "unread": unread,
+        "unread_types": dict(sorted(unread_types.items(), key=lambda kv: -kv[1])),
+        "record_types": dict(sorted(record_types.items(), key=lambda kv: -kv[1]["in_file"])),
+        "unused_block_records": dict(sorted(unused.items(), key=lambda kv: -kv[1])),
         "complete": not unread,
         "primitives": len(drawing.prims),
         "expansion": drawing.meta.get("expansion") or {},
@@ -635,6 +823,27 @@ def _attach_hosts(walls, openings):
     return openings
 
 
+class _BuildingOnly:
+    """The drawing without the sheet's own annotation geometry.
+
+    Paper space holds two different things: linework a draughtsman put on the sheet, and the
+    legend, the notes, the title block. On 26-3 twelve paper-space primitives on
+    a_bu_drywall_s sit at x 1,712,016-1,740,015 - a legend's width away from a building whose
+    model space runs to x -9,406,837 - and they paired into six walls that are not in the
+    building. They are a wall-type legend.
+
+    So paper-space geometry is read and kept: it is lines and texts in the model, with its
+    coordinates. It never becomes a solid, because a legend is a picture of a wall, not a wall.
+    """
+
+    def __init__(self, drawing):
+        self._drawing = drawing
+        self.prims = [p for p in drawing.prims if p.get("space") != "paper"]
+
+    def __getattr__(self, name):
+        return getattr(self._drawing, name)
+
+
 def recognise(drawing, wall_height: float = 3000.0) -> dict:
     """A plan Drawing -> the model the page draws and the numbers it prints."""
     roles = {name: state.get("role") for name, state in drawing.layers.items()}
@@ -647,7 +856,8 @@ def recognise(drawing, wall_height: float = 3000.0) -> dict:
     axis_layers = {n for n, r in roles.items() if r == "axis"}
     text_layers = {n for n, r in roles.items() if r in ("text", "other")}
 
-    segs = _segments(drawing, cut_wall_layers)
+    building = _BuildingOnly(drawing)
+    segs = _segments(building, cut_wall_layers)
     walls, plates, bodies = _walls(segs)
     used = {}
     for body in bodies:
@@ -694,6 +904,7 @@ def recognise(drawing, wall_height: float = 3000.0) -> dict:
     # drawing's symbols are not run over them - a door read twice is a wall with two holes
     # where the drawing has one.
     suspects = []
+    legend_items = []
     bim = _bim_elements(drawing)
     if bim["walls"] or bim["columns"] or bim["openings"]:
         walls = walls + bim["walls"]
@@ -703,12 +914,29 @@ def recognise(drawing, wall_height: float = 3000.0) -> dict:
         # plate it covers the plan it is the floor of. The slabs are counted, not drawn as
         # slab edges, and the floor plate the page draws comes from the walls' own extent.
         openings = _attach_hosts(walls + plates, bim["openings"])
+        legend_items = _legend_items(openings)
+        if legend_items:
+            gone = {id(o) for o in legend_items}
+            openings = [o for o in openings if id(o) not in gone]
     else:
-        openings = _doors(drawing, door_layers) + _windows(drawing, window_layers)
-        openings = _attach_hosts(walls + plates, openings)
+        named = _doors(drawing, door_layers) + _windows(drawing, window_layers)
+        # The swing arcs the layer names did not reach: a door is a door at 900 mm on any
+        # layer, and a drawing whose layers the table has never met is still a drawing.
+        arcs = _doors_from_arcs(building, door_layers | window_layers | cut_wall_layers
+                                | column_layers | stair_layers | axis_layers,
+                                walls)
+        for swing in arcs:
+            prim = swing.pop("_prim", None)
+            if prim is not None:
+                used.setdefault(id(prim), "door swing arc")
+        openings = _attach_hosts(walls + plates, named + arcs)
+        legend_items = _legend_items(openings)
+        if legend_items:
+            gone = {id(o) for o in legend_items}
+            openings = [o for o in openings if id(o) not in gone]
         columns = _columns(drawing, column_layers)
         stairs = _stairs(drawing, stair_layers)
-    curved = _curved(drawing, cut_wall_layers)
+    curved = _curved(building, cut_wall_layers)
     _rooms.error = None
     rooms = _rooms(segs)
     slabs = []
@@ -719,12 +947,36 @@ def recognise(drawing, wall_height: float = 3000.0) -> dict:
         suspects = _implausible(walls)
     grid = _grid(drawing, axis_layers)
 
+    # Coverage: how much of the file has a shape in the model. `unread` counts record types
+    # the decoder does not support; it never said whether a primitive that was read became
+    # anything. This does: every primitive has an id, every element names the primitives it
+    # was measured from, and the difference is the number that is printed.
+    referenced = set()
+    for group in (walls, plates, openings, columns, stairs, curved, legend_items):
+        for element in group:
+            for prim_id in element.get("prims") or ():
+                if prim_id:
+                    referenced.add(prim_id)
+    total_prims = len(drawing.prims)
+    loose = defaultdict(int)
+    for prim in drawing.prims:
+        if prim.get("id") in referenced:
+            continue
+        loose[f"{prim['type']} on {prim['layer'] or '(no layer)'}"] += 1
+    coverage = {
+        "primitives": total_prims,
+        "modelled": len(referenced),
+        "unmodelled": total_prims - len(referenced),
+        # What the rest of the file is: a count with no names is as unhelpful as "unread".
+        "unmodelled_by": dict(sorted(loose.items(), key=lambda kv: -kv[1])[:12]),
+    }
     counts = {
         "suspects": len(suspects),
         "slabs": len(slabs),
         "walls": len(walls),
         "plates": len(plates),
         "openings": len(openings),
+        "legend_items": len(legend_items),
         "doors": sum(1 for o in openings if o["kind"] == "door"),
         "windows": sum(1 for o in openings if o["kind"] == "window"),
         "columns": len(columns),
@@ -732,11 +984,13 @@ def recognise(drawing, wall_height: float = 3000.0) -> dict:
         "curved_walls": len(curved),
         "rooms": len(rooms),
         "grid_lines": len(grid),
+        **coverage,
     }
     return {
         "walls": walls,
         "plates": plates,
         "openings": openings,
+        "legend_items": legend_items,
         "columns": columns,
         "stairs": stairs,
         "curved_walls": curved,

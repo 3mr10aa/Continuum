@@ -331,10 +331,23 @@ def plan_svg(model: dict, drawing, width_px: int = 1800, title: str = "", frame:
                            for k, v in types.items())
         state = ("complete: nothing unread" if ledger.get("complete")
                  else "INCOMPLETE: " + "; ".join(ledger.get("unread") or [])[:160])
-        line_three = (f"ledger · {read_total}/{read_total + unread_total} read ({kinds}) · "
-                      f"blocks depth {expansion.get('max_depth', 0)} "
-                      f"({expansion.get('blocks_expanded', 0)} expanded) · {state}")
-        colour = LABEL if ledger.get("complete") else "#b00020"
+        counts = model.get("counts") or {}
+        if "primitives" in counts:
+            # The number that answers "did anything get lost": of every primitive in the
+            # file, how many carry an element in this model. `unread` counted record types
+            # the decoder does not support and never said whether a primitive became
+            # anything, so it read 0 over a drawing where most of the file was never modelled.
+            line_three = (f"coverage · {counts['modelled']}/{counts['primitives']} primitives "
+                          f"carry an element · {counts['unmodelled']} do not · "
+                          f"record types {read_total}/{read_total + unread_total} read · "
+                          f"blocks depth {expansion.get('max_depth', 0)} "
+                          f"({expansion.get('blocks_expanded', 0)} expanded)")
+            colour = LABEL if counts["unmodelled"] == 0 else "#b00020"
+        else:
+            line_three = (f"ledger · {read_total}/{read_total + unread_total} read ({kinds}) · "
+                          f"blocks depth {expansion.get('max_depth', 0)} "
+                          f"({expansion.get('blocks_expanded', 0)} expanded) · {state}")
+            colour = LABEL if ledger.get("complete") else "#b00020"
         out.append(f'<text x="{x0:.1f}" y="{-y0 + footer * 0.93:.1f}" font-family="DejaVu Sans, sans-serif" '
                    f'font-size="{font * 0.72:.1f}" fill="{colour}">{html.escape(line_three)}</text>')
     out.append("</svg>")

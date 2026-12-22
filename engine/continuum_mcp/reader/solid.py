@@ -146,12 +146,21 @@ def solids(model: dict, wall_height: float = 3000.0):
             quad = [(x0 + nx, y0 + ny), (x1 + nx, y1 + ny), (x1 - nx, y1 - ny), (x0 - nx, y0 - ny)]
             faces = [
                 ([(px, py, wall_height) for px, py in quad], (0, 0, 1)),
+                ([(px, py, 0.0) for px, py in reversed(quad)], (0, 0, -1)),
                 ([(quad[0][0], quad[0][1], 0.0), (quad[1][0], quad[1][1], 0.0),
                   (quad[1][0], quad[1][1], wall_height), (quad[0][0], quad[0][1], wall_height)],
                  (-dy / length, dx / length, 0.0)),
                 ([(quad[2][0], quad[2][1], 0.0), (quad[3][0], quad[3][1], 0.0),
                   (quad[3][0], quad[3][1], wall_height), (quad[2][0], quad[2][1], wall_height)],
                  (dy / length, -dx / length, 0.0)),
+                # The two ends of the segment: without them the ring is a strip of open
+                # surfaces, not a wall (96 of 26-3's solids were exactly that).
+                ([(quad[0][0], quad[0][1], 0.0), (quad[3][0], quad[3][1], 0.0),
+                  (quad[3][0], quad[3][1], wall_height), (quad[0][0], quad[0][1], wall_height)],
+                 (-dx / length, -dy / length, 0.0)),
+                ([(quad[1][0], quad[1][1], 0.0), (quad[2][0], quad[2][1], 0.0),
+                  (quad[2][0], quad[2][1], wall_height), (quad[1][0], quad[1][1], wall_height)],
+                 (dx / length, dy / length, 0.0)),
             ]
             out.append((faces, "#c9761f", "curved wall"))
     for stair in model.get("stairs") or []:

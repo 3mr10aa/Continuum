@@ -341,7 +341,11 @@ class Reader(unittest.TestCase):
     def test_unsupported_are_counted_not_dropped(self):
         d = self.read([[(0, "LINE"), (8, "L"), (10, 0), (20, 0), (11, 1), (21, 1)],
                        [(0, "HATCH"), (8, "L")], [(0, "HATCH"), (8, "L")], [(0, "DIMENSION"), (8, "L")]])
-        self.assertEqual(d["unsupported"], {"DIMENSION": 1, "HATCH": 2})
+        # A hatch is read now: it is counted as a hatch, not as an unsupported record. A hatch
+        # with no boundary contributes no primitive, and that is what the hatch counters say.
+        self.assertEqual(d["unsupported"], {"DIMENSION": 1})
+        self.assertEqual(d["hatch"], {"boundaries": 0, "lines_generated": 0, "hatches_capped": 0})
+        self.assertEqual(d["read_by_kind"].get("HATCH"), 2)
 
     def test_text_codes(self):
         d = self.read([[(0, "TEXT"), (8, "T"), (10, 0), (20, 0), (1, "%%c100 \\U+0627\\U+0644")]])
