@@ -121,6 +121,35 @@ def _unclassified(drawing) -> list:
     return rows
 
 
+def _meta_with_wall_form(meta: dict, plan: dict) -> dict:
+    """The drawing's own meta, with the form its walls take written into it once.
+
+    The form is a property of the file, not of one frame: two faces paired, one line per wall,
+    or none. It is written here as well as at the top of the model so that anything reading the
+    file's meta - a shell, a report, the next reader - gets it without knowing where to look,
+    and gets the reason with it.
+    """
+    out = dict(meta or {})
+    out["wall_form"] = plan.get("wall_form")
+    out["wall_form_reason"] = plan.get("wall_form_reason")
+    # The scale the drawing was read at, with the evidence that chose it: a file read at 1:100
+    # and a file read at 1:1 give different numbers for the same lines, and a number that does
+    # not say which reading it came from cannot be checked.
+    scale = plan.get("plot_scale") or {}
+    out["plot_scale"] = scale.get("plot_scale_value", scale.get("factor", 1.0))
+    out["plot_scale_source"] = scale.get("source")
+    out["plot_scale_signals"] = scale.get("signals") or {}
+    out["plot_scale_ambiguous"] = bool(scale.get("ambiguous"))
+    # Where the unit came from: the file's header or the geometry. The header is a claim - one
+    # model arrived as inches and as metres and read differently - so when they disagree the
+    # geometry is the source and the table of what was tried travels with it.
+    out["units_source"] = scale.get("units_source") or "file_header"
+    out["assumed_unit_mm"] = scale.get("assumed_unit")
+    if scale.get("units_evidence"):
+        out["units_evidence"] = scale["units_evidence"]
+    return out
+
+
 def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                 pdf_scale: float | None = None, keep: bool = False,
                 svg3d_path: str | None = None):
@@ -280,6 +309,11 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
     # A wall is two faces paired; the faces are what a drawing carries and the wall is what it
     # means. Both numbers are reported, because two readers counting the same drawing must be
     # able to say which unit they are counting in.
+    # Two numbers, two meanings: how many primitives the file gave the reader, and how many
+    # items the page draws. The difference is what the solids claimed - a wall's faces, an
+    # opening's jambs - and reading one as the other is how a 243-item difference looks like
+    # 243 lost items.
+    counts["prims_total"] = len(drawing.prims)
     counts["wall_faces"] = sum(len(w.get("prims") or []) for w in walls)
     counts["solids"] = len(walls) + len(plates) + len(openings) + len(columns) + len(stairs)
     # Nothing may fall between the three lists: a primitive in none of them was dropped, and
@@ -299,6 +333,12 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         "levels": [{"id": "L1", "name": "Level 1", "elevation": 0.0}],
         "walls": walls,
         "plates": plates,
+        # Walls read as one line each, with no thickness in the drawing, and the form this
+        # drawing's walls take: two faces, one axis, or none at all.
+        "axis_walls": plan.get("axis_walls") or [],
+        "wall_form": plan.get("wall_form"),
+        "wall_form_reason": plan.get("wall_form_reason"),
+        "plot_scale": plan.get("plot_scale") or {"factor": 1.0},
         "openings": openings,
         "legend_items": legend_items,
         "lines": lines,
@@ -330,7 +370,7 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                           "frozen": state.get("frozen", False)}
                    for name, state in drawing.layers.items()},
         "notes": list(drawing.notes),
-        "meta": drawing.meta,
+        "meta": _meta_with_wall_form(drawing.meta, plan),
         "wall_height": wall_height,
         # Two units, two fields: the model's and the sheet's. A number that does not say which
         # one it is in cannot be checked, and the sheet is not drawn in the model's unit.
@@ -345,6 +385,9 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         # Which layers the walls were read from, and whether the names or the geometry found
         # them: a layer named for walls that carries none is a fact the sheet has to show.
         "walls_by_geometry": plan.get("walls_by_geometry") or {},
+        # Which rule found each of those layers: a capped face pair, or faces that run together
+        # without caps. A layer read by the second rule is a weaker reading and says so.
+        "walls_by_geometry_rule": plan.get("walls_by_geometry_rule") or {},
         "wall_layer_warnings": plan.get("wall_layer_warnings") or [],
         "layers_used": plan.get("layers_used") or {},
     }

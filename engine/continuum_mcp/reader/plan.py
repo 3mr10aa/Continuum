@@ -1118,41 +1118,70 @@ def _walls_by_geometry(building, known_walls, min_pairs=2):
     layers are named correctly reads exactly as it did before.
     """
     found = {}
+    rules = {}
     for name in building.layers:
         if name in known_walls:
             continue
         segs = _segments(building, {name})
         if len(segs) < 4:
             continue
+        def acceptable(bodies, rule):
+            """Whether a layer's pairs are structure: enough of them, joined, one thickness."""
+            if len(bodies) < max(3, min_pairs):
+                return False
+            if True:
+                # A wall joins other walls; furniture stands alone. Most of the layer's pairs
+                # have to meet another pair of the same layer for the layer to be structure.
+                connected = 0
+                for index, body in enumerate(bodies):
+                    for other_index, other in enumerate(bodies):
+                        if other_index == index or other["o"] != body["o"]:
+                            continue
+                        if abs(other["off"] - body["off"]) > T_MAX:
+                            continue
+                        if (abs(other["a"] - body["a"]) <= 50.0 or abs(other["a"] - body["b"]) <= 50.0
+                                or abs(other["b"] - body["a"]) <= 50.0 or abs(other["b"] - body["b"]) <= 50.0):
+                            connected += 1
+                            break
+                # Walls join other walls; a contour line that happens to run beside another
+                # one does not. The threshold is lower for uncapped pairs because they were
+                # never claimed to be joined at the ends, but a layer whose pairs stand alone
+                # is furniture, or terrain, and not structure.
+                needed = 0.6 if rule == "closed_pairs" else 0.4
+                if connected < needed * len(bodies):
+                    return False
+            # A building is drawn to a few thicknesses; a site plan's contour lines are not.
+            # Terrain is thousands of short pieces with a handful of accidental pairs; a wall
+            # layer is mostly wall. Eleven of eleven thousand segments pairing is a contour
+            # drawing, not a plan, and it read as eleven walls on the museum sheet.
+            if len(segs) >= 5000 and len(bodies) < 0.005 * len(segs):
+                return False
+            thicknesses = sorted(body["t"] for body in bodies)
+            median = thicknesses[len(thicknesses) // 2]
+            # A building is drawn to a few thicknesses. The window is a fifth of the median,
+            # not a tenth: 375, 420, 445 and 491 mm are one wall thickness drawn by one hand,
+            # and a tenth rejected the layer over the difference between 375 and 445.
+            agree = sum(1 for t in thicknesses if abs(t - median) <= 0.2 * max(median, 1.0))
+            return agree >= 0.7 * len(thicknesses)
+
         closed = [body for body in _bodies(segs) if _closed_pair(segs, body)]
         closed = [body for body in closed if body["b"] - body["a"] >= MIN_WALL]
-        if len(closed) < min_pairs:
+        # A wall drawn without caps is still a wall. The capped pair is tried first because it
+        # is the stronger evidence; when it is not there - or is there but does not join up and
+        # agree on a thickness - the uncapped pairs are asked instead of the layer being
+        # written off. Falling through only when the capped count was zero left every layer
+        # with a couple of capped pairs and no walls at all.
+        chosen = (closed, "closed_pairs") if acceptable(closed, "closed_pairs") else None
+        if chosen is None:
+            open_pairs = [body for body in _bodies(segs) if body["b"] - body["a"] >= MIN_WALL]
+            if acceptable(open_pairs, "open_pairs"):
+                chosen = (open_pairs, "open_pairs")
+        if chosen is None:
             continue
-        # A table is two parallel sides closed at both ends, so a pair alone cannot tell a wall
-        # from a sofa. A wall joins other walls; furniture stands alone. Most of the layer's
-        # pairs have to meet another pair of the same layer for the layer to be structure.
-        connected = 0
-        for index, body in enumerate(closed):
-            for other_index, other in enumerate(closed):
-                if other_index == index or other["o"] != body["o"]:
-                    continue
-                if abs(other["off"] - body["off"]) > T_MAX:
-                    continue
-                if (abs(other["a"] - body["a"]) <= 50.0 or abs(other["a"] - body["b"]) <= 50.0
-                        or abs(other["b"] - body["a"]) <= 50.0
-                        or abs(other["b"] - body["b"]) <= 50.0):
-                    connected += 1
-                    break
-        if connected < 0.6 * len(closed):
-            continue
-        # A building is drawn to a few thicknesses; a site plan's contour lines are not. Pairs
-        # whose thickness scatters across the whole band are linework that happened to pair.
-        thicknesses = sorted(body["t"] for body in closed)
-        median = thicknesses[len(thicknesses) // 2]
-        agree = sum(1 for t in thicknesses if abs(t - median) <= 0.1 * max(median, 1.0))
-        if agree < 0.7 * len(thicknesses):
-            continue
+        closed, rule = chosen
         found[name] = len(closed)
+        rules[name] = rule
+    found["_rules"] = rules
     return found
 
 
@@ -1372,6 +1401,281 @@ def _rooms_bound_by(rooms, walls, tol=1.5):
     return rooms
 
 
+def _axis_walls(segs):
+    """Walls read from a single line each, when the drawing carries no second face.
+
+    A plan drawn with one line per wall has no thickness anywhere in it. Reading that as zero
+    walls hides a building; inventing a thickness would put a number on the sheet that the
+    drawing never stated. So each line becomes a wall with its axis and no thickness, marked
+    axis_only and given the reason, and it is counted apart from the measured walls.
+    """
+    # A line on a layer the file names for walls is a wall, whatever it is short of: a return
+    # 300 mm long is still a wall. Only a tick shorter than a hand's width is dropped, and the
+    # length that was kept is printed on the wall itself so nobody has to take it on trust.
+    pieces = [{"layer": seg["layer"], "o": seg["o"], "off": seg["off"],
+               "a": seg["a"], "b": seg["b"], "t": 0.0,
+               "f1": seg["off"], "f2": seg["off"], "faces": [seg["prim"]]}
+              for seg in segs if seg["b"] - seg["a"] >= 100.0]
+    bodies = _merge_axis(pieces)
+    walls = []
+    for body in bodies:
+        if body["o"] == "H":
+            start, end = (body["a"], body["off"]), (body["b"], body["off"])
+            axis = [[round(body["a"], 1), round(body["off"], 1)],
+                    [round(body["b"], 1), round(body["off"], 1)]]
+        else:
+            start, end = (body["off"], body["a"]), (body["off"], body["b"])
+            axis = [[round(body["off"], 1), round(body["a"], 1)],
+                    [round(body["off"], 1), round(body["b"], 1)]]
+        walls.append({
+            "id": f"A{len(walls) + 1:03d}",
+            "start": [round(start[0], 1), round(start[1], 1)],
+            "end": [round(end[0], 1), round(end[1], 1)],
+            "axis": axis, "face_left": None, "face_right": None,
+            "thickness": None, "thickness_reason": "not_in_source",
+            "length": round(body["b"] - body["a"], 1), "layer": body["layer"],
+            # Which way the wall runs, as a number a reader can sort by: 0 is along x, 90 along
+            # y. A wall read as one line has no thickness, but it always has a direction.
+            "angle_deg": 0.0 if body["o"] == "H" else 90.0,
+            "form": "axis_only", "kind": "wall",
+            "prims": [p.get("id") for p in body["faces"] if p.get("id")],
+        })
+    return walls
+
+
+PLOT_SCALES = (10, 20, 25, 50, 100, 200, 500, 1000)
+
+
+class _Scaled:
+    """The same drawing at a plot scale, so a 1:100 sheet is read at the size it represents.
+
+    A drawing laid out for a sheet is drawn at 1:100: every wall in it is a hundredth of the
+    building. Read as drawn, its walls are 2.5 mm thick, which is below anything a wall can be,
+    and the file reads as having no walls at all. Scaling is applied to the geometry only, once,
+    and the factor is reported with the evidence that chose it.
+    """
+
+    def __init__(self, drawing, factor: float):
+        self._drawing = drawing
+        self.factor = factor
+        prims = []
+        for prim in drawing.prims:
+            big = dict(prim)
+            big["pts"] = [[p[0] * factor, p[1] * factor] + list(p[2:]) for p in (prim.get("pts") or ())]
+            for key in ("center", "insertion_pt", "align_pt", "dim_line"):
+                if prim.get(key):
+                    big[key] = [prim[key][0] * factor, prim[key][1] * factor]
+            for key in ("r", "width", "depth", "height"):
+                if isinstance(prim.get(key), (int, float)):
+                    big[key] = prim[key] * factor
+            prims.append(big)
+        self.prims = prims
+
+    def __getattr__(self, name):
+        return getattr(self._drawing, name)
+
+
+def _span(prim):
+    pts = prim.get("pts") or []
+    if len(pts) < 2:
+        return None
+    xs = [p[0] for p in pts]
+    ys = [p[1] for p in pts]
+    return max(max(xs) - min(xs), max(ys) - min(ys))
+
+
+def _plot_scale(drawing) -> dict:
+    """The scale this drawing is laid out at, from two signals that have to agree.
+
+    One signal is not evidence. A thin pair of parallel lines can be a wall at 1:100 or a
+    symbol at 1:1, and the only way to tell is a second, independent measurement: the door
+    symbols, whose leaf is a metre wide on site whatever the sheet says. When the two signals
+    do not agree the drawing is not rescaled - a wrong factor multiplies every number on the
+    sheet - and the disagreement is written out with every number that took part in it.
+    """
+    roles = {name: state.get("role") for name, state in drawing.layers.items()}
+    wall_layers = {name for name, role in roles.items() if role == "wall"}
+    door_layers = {name for name, role in roles.items() if role == "door"}
+    window_layers = {name for name, role in roles.items() if role == "window"}
+    if not wall_layers:
+        return {"factor": 1.0, "source": "no_layer_is_named_for_walls", "signals": {},
+                "units_source": "file_header", "assumed_unit": None}
+    building = _BuildingOnly(drawing)
+    cut = {name for name in wall_layers if _is_cut(name)} or wall_layers
+    segs = _segments(building, cut)
+    if len(segs) < 8:
+        return {"factor": 1.0, "source": "too_little_wall_linework", "signals": {},
+                "units_source": "file_header", "assumed_unit": None}
+    walls, _plates, _bodies = _walls(segs)
+    if walls:
+        thickness = sorted(w["thickness"] for w in walls if w.get("thickness"))
+        return {"factor": 1.0, "source": "walls_already_paired_at_file_scale",
+                "units_source": "file_header", "assumed_unit": None,
+                "signals": {"thickness_median": (round(thickness[len(thickness) // 2], 1)
+                                                 if thickness else None),
+                            "walls": len(walls)}}
+
+    def at(factor):
+        scaled = [dict(seg, a=seg["a"] * factor, b=seg["b"] * factor,
+                       off=seg["off"] * factor) for seg in segs]
+        found, _p, _b = _walls(scaled)
+        thickness = sorted(w["thickness"] for w in found if w.get("thickness"))
+        return found, (thickness[len(thickness) // 2] if thickness else None)
+
+    units = _units_from_geometry(drawing, at)
+    signals = {}
+    thickness_ok, door_ok, window_ok, storey_ok = [], [], [], []
+    for factor in PLOT_SCALES:
+        found, median = at(factor)
+        entry = {"walls": len(found), "thickness_median_mm": round(median, 1) if median else None}
+        signals[f"x{factor}"] = entry
+        if len(found) >= 4 and median and T_MIN <= median <= T_MAX:
+            thickness_ok.append(factor)
+        # The door is measured where it is cut into a wall, not from the symbols on its layer:
+        # a door layer carries swing marks, jambs and tiny ticks whose median wanders with the
+        # factor instead of with the door, and a signal that wanders will agree with anything.
+        scaled = _Scaled(building, factor)
+        hosted = _attach_hosts(found, _doors(scaled, door_layers))
+        door_widths = sorted(o["width"] for o in hosted
+                             if o.get("kind") == "door" and o.get("host") and o.get("width"))
+        if door_widths:
+            door_median = door_widths[len(door_widths) // 2]
+            entry["door_opening_median_mm"] = round(door_median, 1)
+            entry["door_openings_hosted"] = len(door_widths)
+            if 750.0 <= door_median <= 1300.0:
+                door_ok.append(factor)
+        else:
+            entry["door_opening_median_mm"] = None
+            entry["door_openings_hosted"] = 0
+        window_widths = sorted(_span(prim) * factor for prim in building.prims
+                               if prim["layer"] in window_layers
+                               and prim["type"] in ("poly", "line", "insert")
+                               and _span(prim))
+        if window_widths:
+            window_median = window_widths[len(window_widths) // 2]
+            entry["window_median_mm"] = round(window_median, 1)
+            if 600.0 <= window_median <= 3000.0:
+                window_ok.append(factor)
+        # A level marker is a height the drawing states; the gap between two of them is a
+        # storey, and a storey is 2.4 to 6 m whatever the sheet says.
+        gaps = _level_gaps(building)
+        if gaps:
+            storey = gaps[len(gaps) // 2] * factor
+            entry["storey_mm"] = round(storey, 1)
+            if 2400.0 <= storey <= 6000.0:
+                storey_ok.append(factor)
+
+    # At least three measurements that know nothing about each other have to land on one
+    # factor, and none of them may point elsewhere: two out of three is not a decision, and a
+    # wrong factor multiplies every number on the sheet.
+    bands = {"thickness": thickness_ok, "door": door_ok, "window": window_ok, "storey": storey_ok}
+    available = {name: band for name, band in bands.items() if band}
+    agreed = [f for f in PLOT_SCALES if all(f in band for band in available.values())]
+    base = {"signals": signals, "thickness_band": thickness_ok, "door_band": door_ok,
+            "window_band": window_ok, "storey_band": storey_ok,
+            "signals_available": sorted(available), **units}
+    if len(available) >= 3 and len(agreed) == 1:
+        adopted = float(agreed[0])
+        declared = float(drawing.meta.get("scale_mm") or 1.0)
+        assumed = units.get("assumed_unit")
+        if assumed and declared and abs(assumed / declared - adopted) < 1e-6:
+            # The same factor, two names: when it is exactly the unit the geometry chose, it is
+            # a unit correction and not a sheet scale, and calling it 1:1000 would be a wrong
+            # name on a right number.
+            return dict(base, factor=adopted, plot_scale_value=1.0,
+                        source="unit_from_geometry", ambiguous=False)
+        return dict(base, factor=adopted, plot_scale_value=adopted,
+                    source="three_signals_agree", ambiguous=False)
+    if not available:
+        return dict(base, factor=1.0, plot_scale_value=1.0, ambiguous=True,
+                    source="no_signal_lands")
+    return dict(base, factor=1.0, plot_scale_value=1.0, ambiguous=True,
+                source="signals_do_not_agree")
+
+
+UNITS_MM = (1.0, 10.0, 25.4, 304.8, 1000.0)
+
+
+def _units_from_geometry(drawing, at) -> dict:
+    """Which unit the geometry is drawn in, measured rather than believed.
+
+    The header's $INSUNITS is a claim: the same museum model arrived twice, once declaring
+    inches and once metres, and the two copies read differently. A unit is confirmed when the
+    drawing's own wall faces land in the thickness band at that unit and nowhere else. The
+    table is reported whether or not the header wins, so a caller can see what was tried.
+    """
+    declared = float(drawing.meta.get("scale_mm") or 1.0)
+    table = {}
+    for unit in UNITS_MM:
+        factor = unit / declared if declared else 1.0
+        found, median = at(factor)
+        table[f"{unit:g}"] = {"walls": len(found),
+                              "thickness_median_mm": round(median, 1) if median else None,
+                              "qualifies": bool(len(found) >= 4 and median and T_MIN <= median <= T_MAX)}
+    qualifying = [float(k) for k, row in table.items() if row["qualifies"]]
+    if not qualifying or declared in qualifying:
+        return {"units_source": "file_header", "assumed_unit": None,
+                "declared_unit_mm": declared, "units_evidence": table}
+    if len(qualifying) == 1:
+        return {"units_source": "geometry", "assumed_unit": qualifying[0],
+                "declared_unit_mm": declared, "units_evidence": table}
+    return {"units_source": "ambiguous", "assumed_unit": None,
+            "declared_unit_mm": declared, "units_evidence": table}
+
+
+def _level_gaps(drawing) -> list:
+    """Storey heights from the level markers a drawing states, in the drawing's own numbers."""
+    import re as _re
+    values = set()
+    for prim in drawing.prims:
+        text = prim.get("text") or prim.get("value") or prim.get("name") or ""
+        if not isinstance(text, str):
+            continue
+        for match in _re.finditer(r"[+-]\s?(\d{1,2})[.,](\d{1,2})\b", text):
+            values.add(float(f"{match.group(1)}.{match.group(2)}"))
+    ordered = sorted(values)
+    return [round(b - a, 3) for a, b in zip(ordered, ordered[1:]) if b - a > 0.05]
+
+
+def _merge_axis(pieces):
+    """Collinear wall lines that meet are one wall, with no length floor applied.
+
+    _merge drops anything shorter than a wall body, which is right for a face pair - a 200 mm
+    pair is a symbol - and wrong for a wall line: a single-line drawing's walls are as long as
+    they are, and the length is reported rather than used as a filter.
+    """
+    bodies = [dict(b) for b in pieces]
+    changed = True
+    while changed:
+        changed = False
+        kept = []
+        for body in sorted(bodies, key=lambda b: (b["layer"], b["o"], b["off"], b["a"])):
+            target = None
+            for other in kept:
+                if other["layer"] != body["layer"] or other["o"] != body["o"]:
+                    continue
+                if abs(other["off"] - body["off"]) > 15.0:
+                    continue
+                if (abs(other["b"] - body["a"]) <= 25.0) or (abs(other["a"] - body["b"]) <= 25.0):
+                    target = other
+                    break
+            if target is None:
+                kept.append(body)
+                continue
+            target["a"] = min(target["a"], body["a"])
+            target["b"] = max(target["b"], body["b"])
+            changed = True
+        bodies = kept
+    unique = []
+    for body in bodies:
+        if not any(kept["layer"] == body["layer"] and kept["o"] == body["o"]
+                   and abs(kept["off"] - body["off"]) <= 5.0
+                   and abs(kept["a"] - body["a"]) <= 5.0
+                   and abs(kept["b"] - body["b"]) <= 5.0 for kept in unique):
+            unique.append(body)
+    return unique
+
+
 def recognise(drawing, wall_height: float = 3000.0) -> dict:
     """A plan Drawing -> the model the page draws and the numbers it prints.
 
@@ -1379,17 +1683,25 @@ def recognise(drawing, wall_height: float = 3000.0) -> dict:
     rules below read horizontal and vertical faces, so the angle is measured first and the
     whole pipeline runs on the turned geometry.
     """
+    # A drawing laid out for a sheet is read at the size it represents, not at the size it is
+    # drawn: the scale is found from the geometry first, because every number after it depends
+    # on it, and the factor travels with the answer.
+    plot_scale = _plot_scale(drawing)
+    if plot_scale["factor"] != 1.0:
+        drawing = _Scaled(drawing, plot_scale["factor"])
     angle = _dominant_rotation([p for p in drawing.prims if p.get("space") != "paper"],
                                drawing.layers)
     if abs(angle) <= 1.0:
         out = _recognise(drawing, wall_height)
         out["rotation"] = {"deg": round(angle, 3), "source": "segment_angle_histogram",
                            "applied": False}
+        out["plot_scale"] = plot_scale
         return out
     out = _recognise(_Rotated(drawing, -angle), wall_height)
     _turn_back(out, angle)
     out["rotation"] = {"deg": round(angle, 3), "source": "segment_angle_histogram",
                        "applied": True}
+    out["plot_scale"] = plot_scale
     return out
 
 
@@ -1425,12 +1737,40 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
                    and not prim.get("fill") and prim.get("pattern") is None)
     empty_named = {name for name in cut_wall_layers if name not in named_layers_with_walls
                    and _linework(name) >= 20}
+    geometry_rules = {}
     if len(named_walls) < 4 or empty_named:
         by_geometry = _walls_by_geometry(building, cut_wall_layers)
+        geometry_rules = by_geometry.pop("_rules", {})
         if by_geometry:
             cut_wall_layers = set(cut_wall_layers) | set(by_geometry)
             segs = _segments(building, cut_wall_layers)
     walls, plates, bodies = _walls(segs)
+    axis_walls = []
+    if not walls:
+        # No face pair anywhere: this drawing writes each wall as one line. The lines are taken
+        # from every layer the file names for walls, not only the cut ones, because a drawing
+        # that never pairs its faces is also a drawing whose cut layers may be empty.
+        axis_segs = segs or _segments(building, wall_layers)
+        if axis_segs:
+            axis_walls = _axis_walls(axis_segs)
+    # The form is decided once per file, from what the file carries, and written where every
+    # reader of the model can see it: two faces paired, one line per wall, or no wall at all.
+    # A zero with no reason next to it is the worst answer available.
+    if walls:
+        wall_form = "two_faces"
+        wall_form_reason = (f"{len(walls)} walls, each paired from two faces on "
+                            f"{len({w['layer'] for w in walls})} layer(s)")
+    elif axis_walls:
+        wall_form = "axis_only"
+        wall_form_reason = (f"{len(axis_walls)} wall lines on the layers the file names for "
+                            "walls and no second face anywhere in the file: each wall is its "
+                            "axis, and its thickness is not in the source")
+    else:
+        wall_form = "none"
+        named = ", ".join(f"{name} ({_linework(name)} linework primitives)"
+                           for name in sorted(wall_layers)) or "no layer is named for walls"
+        wall_form_reason = (f"no layer in the file pairs into closed faces; layers named for "
+                            f"walls: {named}")
     # A layer called Paredes that carries no wall is a fact, not a detail: say which layer is
     # named for walls and empty, and which layers do carry wall-like face pairs, so a zero has
     # a reason written next to it instead of a shrug.
@@ -1584,6 +1924,7 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         "suspects": len(suspects),
         "slabs": len(slabs),
         "walls": len(walls),
+        "walls_axis_only": len(axis_walls),
         "plates": len(plates),
         "openings": len(openings),
         "legend_items": len(legend_items),
@@ -1604,6 +1945,9 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
     }
     return {
         "walls": walls,
+        "axis_walls": axis_walls,
+        "wall_form": wall_form,
+        "wall_form_reason": wall_form_reason,
         "plates": plates,
         "openings": openings,
         "legend_items": legend_items,
@@ -1622,6 +1966,7 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         "ledger": _ledger(drawing, used),
         "wall_height": wall_height,
         "walls_by_geometry": by_geometry,
+        "walls_by_geometry_rule": geometry_rules,
         "wall_layer_warnings": wall_layer_warnings,
         "layers_used": {"wall": sorted(cut_wall_layers),
                         "wall_from_name": sorted(wall_layers - set(by_geometry)),

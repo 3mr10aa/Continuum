@@ -300,11 +300,22 @@ def plan_svg(model: dict, drawing, width_px: int = 1800, title: str = "", frame:
     out.append("</g>")
 
     title_text = html.escape(title or f"{drawing.name} - {model.get('kind', 'plan')}")
-    line_one = (f"{counts.get('walls', 0)} walls · {counts.get('openings', 0)} openings "
+    # The form the walls take is part of the reading, so it is printed where the counts are:
+    # a frame that says "0 walls" and nothing else leaves the reader to guess whether the
+    # drawing has none or the reader could not see them.
+    form = model.get("wall_form")
+    form_bit = {
+        "two_faces": " · walls read as two faces",
+        "axis_only": " · walls read as axes, thickness not in source",
+        "none": " · no wall face pair in the file",
+    }.get(form, "")
+    axis_bit = (f" (+{counts.get('walls_axis_only', 0)} axis)"
+                if counts.get("walls_axis_only") else "")
+    line_one = (f"{counts.get('walls', 0)} walls{axis_bit} · {counts.get('openings', 0)} openings "
                 f"({counts.get('doors', 0)} doors + {counts.get('windows', 0)} windows) · "
                 f"{counts.get('columns', 0)} columns · {counts.get('stairs', 0)} stairs · "
                 f"{counts.get('rooms', 0)} rooms · {counts.get('plates', 0)} plates · "
-                f"{counts.get('curved_walls', 0)} curved")
+                f"{counts.get('curved_walls', 0)} curved{form_bit}")
     extent = (x0 + margin, y0 + margin, x1 - margin, y1 - margin)
     line_two = (f"{drawing.name} · {model.get('kind', 'plan')} ({model.get('confidence', '')}) · "
                 f"{(extent[2] - extent[0]) / 1000.0:.2f} x {(extent[3] - extent[1]) / 1000.0:.2f} m · "
