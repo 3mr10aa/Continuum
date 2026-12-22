@@ -746,12 +746,21 @@ def _ledger(drawing, used_prims):
     # the types it knows, so a type it does not know leaves no trace above: without this pass
     # the ledger would call a file complete while 560 dimensions in it were never looked at.
     from .drawing import HANDLED_TYPES, READ_PAST_TYPES
+    # The file's own record names against what the decoder says it read, type by type. This is
+    # the column a second reader can be compared against: DIMENSION 560 in the file, 560 read,
+    # where a ledger that only counted primitives would have said nothing at all.
+    read_by_kind = drawing.meta.get("read_by_kind") or {}
+    record_types = {}
     unread_types = {}
     for name, count in (drawing.meta.get("file_types") or {}).items():
-        if name in HANDLED_TYPES or name in READ_PAST_TYPES:
+        if name in READ_PAST_TYPES or name in ("SECTION", "ENDSEC", "EOF", "BLOCK", "ENDBLK"):
             continue
-        unread_types[name] = unread_types.get(name, 0) + count
-        named[f"UNREAD {name} (no rule reads this type)"] += count
+        was_read = int(read_by_kind.get(name) or 0)
+        record_types[name] = {"in_file": count, "read": was_read,
+                              "expanded": was_read > count}
+        if was_read < count:
+            unread_types[name] = count - was_read
+            named[f"UNREAD {name} (no rule reads this type)"] += count - was_read
     types = {kind: {"read": value["read"], "unread": value["unread"],
                     "layers": sorted(value["layers"])[:12]}
              for kind, value in sorted(by_type.items())}
@@ -761,6 +770,7 @@ def _ledger(drawing, used_prims):
         "named": dict(sorted(named.items(), key=lambda kv: -kv[1])),
         "unread": unread,
         "unread_types": dict(sorted(unread_types.items(), key=lambda kv: -kv[1])),
+        "record_types": dict(sorted(record_types.items(), key=lambda kv: -kv[1]["in_file"])),
         "complete": not unread,
         "primitives": len(drawing.prims),
         "expansion": drawing.meta.get("expansion") or {},

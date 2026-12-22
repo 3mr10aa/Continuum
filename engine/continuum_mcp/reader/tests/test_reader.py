@@ -42,12 +42,19 @@ def test_every_primitive_is_read_or_named():
     unread = sum(v["unread"] for v in ledger["types"].values())
     assert read + unread == ledger["primitives"]
     assert ledger["expansion"]["max_depth"] >= 1
-    # This drawing carries dimensions and hatches; neither has a rule yet, so the ledger
-    # must name them with their counts and must not call the reading complete.
-    assert ledger["unread_types"].get("DIMENSION", 0) > 0, ledger["unread_types"]
-    assert ledger["unread_types"].get("HATCH", 0) > 0, ledger["unread_types"]
+    # Dimensions and hatches are read, and the record census says so: 560 dimensions in the
+    # file and 560 read, which a ledger that only counted primitives could never show.
+    records = ledger["record_types"]
+    assert records["DIMENSION"]["in_file"] > 0
+    # read can exceed in_file: a block's records are read once per placement, so an expanded
+    # block repeats them. What must never happen is read < in_file going unmentioned.
+    assert records["DIMENSION"]["read"] >= records["DIMENSION"]["in_file"]
+    assert records["HATCH"]["in_file"] > 0
+    assert records["HATCH"]["read"] >= records["HATCH"]["in_file"]
+    # What is still unread is named: attribute values on inserts and records inside blocks
+    # the drawing never places.
     assert ledger["complete"] is False
-    assert any("DIMENSION" in name for name in ledger["unread"]), ledger["unread"]
+    assert ledger["unread_types"], "an incomplete reading must say what it did not read"
 
 
 @needs_drawing

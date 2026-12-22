@@ -390,11 +390,15 @@ class _Expander:
                 e = _primitive(r)
                 if e is not None:
                     e["space"] = "paper"
+                    # A record on the sheet is read like any other: the sheet's own text and the
+                    # legend's circles are part of the drawing, so they are counted as read.
+                    self.read_by_kind[r.kind] = self.read_by_kind.get(r.kind, 0) + 1
                     self.emit(e)
                     continue
                 self.unsupported[r.kind] = self.unsupported.get(r.kind, 0) + 1
                 continue
             if r.kind == "INSERT":
+                self.read_by_kind["INSERT"] = self.read_by_kind.get("INSERT", 0) + 1
                 self.insert(r, transform, parent, layer, depth)
                 continue
             if r.kind == "DIMENSION":
@@ -411,6 +415,9 @@ class _Expander:
                     if parent:
                         handle = f"{parent}/{handle}"
                     self.walk(records, transform, handle, layer, depth + 1)
+                    # One dimension, however many lines and one text its block draws: the count
+                    # a reader compares is dimensions, not the pieces of one.
+                    self.read_by_kind["DIMENSION"] = self.read_by_kind.get("DIMENSION", 0) + 1
                     continue
                 self.unsupported["DIMENSION"] = self.unsupported.get("DIMENSION", 0) + 1
                 continue

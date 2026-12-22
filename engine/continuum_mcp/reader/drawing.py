@@ -226,7 +226,8 @@ def _from_dxf(path: Path) -> Drawing:
             "converted_from": "dwg" if path.suffix.lower() == ".dwg" else None,
             "records_source": read.get("records_source"),
             "expansion": read.get("expansion") or {},
-            "file_types": entity_type_census(path)}
+            "file_types": entity_type_census(path),
+            "read_by_kind": read.get("read_by_kind") or {}}
     return Drawing(path, prims, layers, meta, notes)
 
 
