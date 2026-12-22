@@ -1133,45 +1133,50 @@ def _walls_by_geometry(building, known_walls, min_pairs=2):
         segs = _segments(building, {name})
         if len(segs) < 4:
             continue
+        def acceptable(bodies, rule):
+            """Whether a layer's pairs are structure: enough of them, joined, one thickness."""
+            if len(bodies) < max(3, min_pairs):
+                return False
+            if rule == "closed_pairs":
+                # A wall joins other walls; furniture stands alone. Most of the layer's pairs
+                # have to meet another pair of the same layer for the layer to be structure.
+                connected = 0
+                for index, body in enumerate(bodies):
+                    for other_index, other in enumerate(bodies):
+                        if other_index == index or other["o"] != body["o"]:
+                            continue
+                        if abs(other["off"] - body["off"]) > T_MAX:
+                            continue
+                        if (abs(other["a"] - body["a"]) <= 50.0 or abs(other["a"] - body["b"]) <= 50.0
+                                or abs(other["b"] - body["a"]) <= 50.0 or abs(other["b"] - body["b"]) <= 50.0):
+                            connected += 1
+                            break
+                if connected < 0.6 * len(bodies):
+                    return False
+            # A building is drawn to a few thicknesses; a site plan's contour lines are not.
+            thicknesses = sorted(body["t"] for body in bodies)
+            median = thicknesses[len(thicknesses) // 2]
+            # A building is drawn to a few thicknesses. The window is a fifth of the median,
+            # not a tenth: 375, 420, 445 and 491 mm are one wall thickness drawn by one hand,
+            # and a tenth rejected the layer over the difference between 375 and 445.
+            agree = sum(1 for t in thicknesses if abs(t - median) <= 0.2 * max(median, 1.0))
+            return agree >= 0.7 * len(thicknesses)
+
         closed = [body for body in _bodies(segs) if _closed_pair(segs, body)]
         closed = [body for body in closed if body["b"] - body["a"] >= MIN_WALL]
-        rule = "closed_pairs"
-        if len(closed) < min_pairs:
-            # A wall drawn without caps is still a wall: two parallel faces a wall's thickness
-            # apart, running together for at least a wall's length. Requiring the end caps made
-            # every drawing that leaves them out read as having no walls at all, which is how a
-            # layer named WALL with 213 primitives on it returned zero.
+        # A wall drawn without caps is still a wall. The capped pair is tried first because it
+        # is the stronger evidence; when it is not there - or is there but does not join up and
+        # agree on a thickness - the uncapped pairs are asked instead of the layer being
+        # written off. Falling through only when the capped count was zero left every layer
+        # with a couple of capped pairs and no walls at all.
+        chosen = (closed, "closed_pairs") if acceptable(closed, "closed_pairs") else None
+        if chosen is None:
             open_pairs = [body for body in _bodies(segs) if body["b"] - body["a"] >= MIN_WALL]
-            if len(open_pairs) >= max(3, min_pairs):
-                offsets = {round(body["off"] / 100.0) for body in open_pairs}
-                if len(offsets) >= 2:
-                    closed, rule = open_pairs, "open_pairs"
-        if len(closed) < min_pairs:
+            if acceptable(open_pairs, "open_pairs"):
+                chosen = (open_pairs, "open_pairs")
+        if chosen is None:
             continue
-        # A table is two parallel sides closed at both ends, so a pair alone cannot tell a wall
-        # from a sofa. A wall joins other walls; furniture stands alone. Most of the layer's
-        # pairs have to meet another pair of the same layer for the layer to be structure.
-        connected = 0
-        for index, body in enumerate(closed):
-            for other_index, other in enumerate(closed):
-                if other_index == index or other["o"] != body["o"]:
-                    continue
-                if abs(other["off"] - body["off"]) > T_MAX:
-                    continue
-                if (abs(other["a"] - body["a"]) <= 50.0 or abs(other["a"] - body["b"]) <= 50.0
-                        or abs(other["b"] - body["a"]) <= 50.0
-                        or abs(other["b"] - body["b"]) <= 50.0):
-                    connected += 1
-                    break
-        if rule == "closed_pairs" and connected < 0.6 * len(closed):
-            continue
-        # A building is drawn to a few thicknesses; a site plan's contour lines are not. Pairs
-        # whose thickness scatters across the whole band are linework that happened to pair.
-        thicknesses = sorted(body["t"] for body in closed)
-        median = thicknesses[len(thicknesses) // 2]
-        agree = sum(1 for t in thicknesses if abs(t - median) <= 0.1 * max(median, 1.0))
-        if agree < 0.7 * len(thicknesses):
-            continue
+        closed, rule = chosen
         found[name] = len(closed)
         rules[name] = rule
     found["_rules"] = rules
@@ -1568,11 +1573,22 @@ def _plot_scale(drawing) -> dict:
             "window_band": window_ok, "storey_band": storey_ok,
             "signals_available": sorted(available), **units}
     if len(available) >= 3 and len(agreed) == 1:
-        return dict(base, factor=float(agreed[0]),
+        adopted = float(agreed[0])
+        declared = float(drawing.meta.get("scale_mm") or 1.0)
+        assumed = units.get("assumed_unit")
+        if assumed and declared and abs(assumed / declared - adopted) < 1e-6:
+            # The same factor, two names: when it is exactly the unit the geometry chose, it is
+            # a unit correction and not a sheet scale, and calling it 1:1000 would be a wrong
+            # name on a right number.
+            return dict(base, factor=adopted, plot_scale_value=1.0,
+                        source="unit_from_geometry", ambiguous=False)
+        return dict(base, factor=adopted, plot_scale_value=adopted,
                     source="three_signals_agree", ambiguous=False)
     if not available:
-        return dict(base, factor=1.0, ambiguous=True, source="no_signal_lands")
-    return dict(base, factor=1.0, ambiguous=True, source="signals_do_not_agree")
+        return dict(base, factor=1.0, plot_scale_value=1.0, ambiguous=True,
+                    source="no_signal_lands")
+    return dict(base, factor=1.0, plot_scale_value=1.0, ambiguous=True,
+                source="signals_do_not_agree")
 
 
 UNITS_MM = (1.0, 10.0, 25.4, 304.8, 1000.0)

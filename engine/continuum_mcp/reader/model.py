@@ -136,7 +136,7 @@ def _meta_with_wall_form(meta: dict, plan: dict) -> dict:
     # and a file read at 1:1 give different numbers for the same lines, and a number that does
     # not say which reading it came from cannot be checked.
     scale = plan.get("plot_scale") or {}
-    out["plot_scale"] = scale.get("factor", 1.0)
+    out["plot_scale"] = scale.get("plot_scale_value", scale.get("factor", 1.0))
     out["plot_scale_source"] = scale.get("source")
     out["plot_scale_signals"] = scale.get("signals") or {}
     out["plot_scale_ambiguous"] = bool(scale.get("ambiguous"))
