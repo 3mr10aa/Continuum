@@ -359,8 +359,22 @@ fn draw_sheet(
         if pts.len() < 2 {
             continue;
         }
-        // A weight of 0 in a DXF means "the thinnest the device draws", never nothing.
-        let w = (s.weight * 0.5).clamp(0.9, 2.6) * lw;
+        // The stroke is the sheet's own: a wall face is heavier than a dimension and a hatch
+        // is lighter than both, and a clamp across the lot would draw them all the same. The
+        // role sets the weight; a lineweight the file states is used, but never below the
+        // role's own floor, so a wall can never come out thinner than a dimension line.
+        let by_role = match s.rank {
+            0 => 0.50, // floor covering
+            1 => 0.55, // hatch
+            2 => 1.40, // facade
+            4 => 0.90, // axis
+            5 => 2.80, // wall face
+            6 => 1.60, // opening symbol
+            7 => 0.70, // dimension
+            _ => 1.00, // other
+        };
+        let stated = if s.weight > 0.0 { (s.weight * 0.5).clamp(0.5, 3.0) } else { 0.0 };
+        let w = if stated > 0.0 { stated.max(by_role * 0.8) } else { by_role } * lw;
         let alpha = if to_rank < 5 { 0.95 } else { 1.0 };
         if s.closed && pts.len() > 2 {
             for i in 0..pts.len() {

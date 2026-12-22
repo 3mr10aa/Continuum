@@ -8786,17 +8786,28 @@ fn core_show_answer(
                                 .map(|(k, c)| format!("{k} x{c}"))
                                 .collect::<Vec<_>>()
                                 .join(" ");
+                            // A block reference is drawn by the contents it expanded into, so
+                            // it is drawn: counting it as missing would say the page dropped
+                            // what the page is showing.
+                            let drawn_now = c.sheet.len() as i64 + n("inserts");
                             c.status = trf(
                                 format!("الملف {} سجل · بعد فك البلوكات {} · بدائيات {} · مرسوم {} · مش مرسوم {}{}",
-                                        n("records"), n("expanded"), n("primitives"), c.sheet.len(), n("not_drawn"),
+                                        n("records"), n("expanded"), n("primitives"), drawn_now, n("not_drawn"),
                                         if said.is_empty() { String::new() } else { format!(" ({said})") }),
                                 format!("file {} records · expanded {} · primitives {} · drawn {} · not drawn {}{}",
-                                        n("records"), n("expanded"), n("primitives"), c.sheet.len(), n("not_drawn"),
+                                        n("records"), n("expanded"), n("primitives"), drawn_now, n("not_drawn"),
                                         if said.is_empty() { String::new() } else { format!(" ({said})") }),
                             )
                             .to_string();
                         }
-                        fit_plan_to_plan(&mut c);
+                        // The frame wraps the whole sheet - its border, its title block, its
+                        // north arrow - not only the plan drawn on it. A page that fits the
+                        // plan crops the paper, and the paper is half of what a sheet is.
+                        if c.sheet.iter().any(|s| s.pts.len() > 1) {
+                            let _ = fit_plan_to_sheet(&mut c);
+                        } else {
+                            fit_plan_to_plan(&mut c);
+                        }
                         // What the sheet is, and which trade it belongs to, beside the numbers:
                         // a detail and a plan are not the same drawing, and a reader that knows
                         // which one it read says so where he looks first. A kind the reader did

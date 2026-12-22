@@ -537,6 +537,7 @@ def read_dxf(path, unitless_mm: float = 1.0, include_paperspace: bool = True) ->
     not_drawn = dict(sorted(expander.unsupported.items()))
     return {"file": path.name, "sha256": hashlib.sha256(original).hexdigest(), "insunits": insunits,
             "read_counts": {"records": records,
+                            "inserts": sum(1 for e in expander.out if e.get("type") == "insert"),
                             "expanded": len(expander.out) + sum(not_drawn.values()),
                             "primitives": len(expander.out),
                             "not_drawn": sum(not_drawn.values()),
