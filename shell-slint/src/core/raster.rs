@@ -328,14 +328,17 @@ fn draw_sheet(
             if !s.label.is_empty() && s.height > 0.0 && words < 500 {
                 let p = v.to(s.pts[0]);
                 let px = s.height * v.s / ss as f32;
-                if px >= 6.0 && px <= 26.0 {
+                // A word smaller than three and a half pixels is a smudge; at that size the
+                // page still writes it, at the smallest size it can be read, because the words
+                // on a sheet are what the sheet says.
+                if px >= 3.5 && px <= 40.0 {
                     let text = s.label.clone();
                     let w = text.chars().count() as f32 * px * 0.60 + 4.0;
                     labels.push(Label {
                         x: p[0] / ss as f32,
                         y: p[1] / ss as f32,
                         text,
-                        size: px.min(12.0),
+                        size: px.clamp(6.0, 12.0),
                         w,
                     });
                     words += 1;
