@@ -19,6 +19,45 @@ from .solid import view3d_svg
 SCHEMA = "canonical-bim/1"
 
 
+
+import re  # noqa: E402  (the height patterns sit above the rest of the imports)
+
+_HEIGHT_PATTERNS = (
+    # A level marker is signed and usually carries two decimals ("+18.00", "±0.00", "-0.20").
+    # A bare number is a dimension, not a height, and is left out.
+    ("level", re.compile(r"^\s*([±+\-]\s*\d+(?:[.,]\d{1,3})?)\s*$")),
+    # "7 m clear" is the clear height; "15 m internal" in the same sentence is the width. The
+    # keyword has to follow the metres, and "clear" is tried before the weaker words.
+    ("clear", re.compile(r"(?i)(\d+(?:[.,]\d+)?)\s*m\s+clear")),
+    ("clear", re.compile(r"(?i)(\d+(?:[.,]\d+)?)\s*m\s+(?:high|internal)")),
+    ("stage", re.compile(r"(?i)stage\s*(\d+(?:[.,]\d+)?)\s*m")),
+)
+
+
+def _heights(texts):
+    """Every height the drawing states, with the words it was read from and where it sits."""
+    found = []
+    for text in texts or ():
+        body = (text.get("text") or "").strip()
+        if not body or len(body) > 90:
+            continue
+        for kind, pattern in _HEIGHT_PATTERNS:
+            match = pattern.search(body)
+            if not match:
+                continue
+            try:
+                value = float(match.group(1).replace(",", ".").replace("±", "").replace("+", "").replace(" ", ""))
+            except (TypeError, ValueError):
+                continue
+            if kind != "level":
+                value *= 1000.0        # "7 m" is metres; the model is millimetres
+            found.append({"kind": kind, "value_mm": round(value, 1), "text": body,
+                          "at": [round(v, 1) for v in
+                                 (text.get("pts") or [text.get("at") or [0.0, 0.0]])[0][:2]]})
+            break
+    return found
+
+
 def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                 pdf_scale: float | None = None, keep: bool = False,
                 svg3d_path: str | None = None):
@@ -135,6 +174,11 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         "curved_walls": plan["curved_walls"],
         # A room is not drawn as a room: it is closed out of the walls around it, so it is
         # derived, not observed, and it carries that word wherever it is used.
+        # Heights written on the drawing: a level marker ("+18.00"), a clear height ("7 m clear"),
+        # a stage ("stage 1.0 m high"). They are read as text, so they are reported as text with
+        # the number taken out of them, and the number keeps the words it came from. A height
+        # nobody wrote is not guessed: the model carries what the drawing says and nothing else.
+        "heights": _heights(texts),
         "rooms": [dict(room, id=room.get("id") or f"R{index:03d}", certainty=room.get("certainty") or "derived")
                   for index, room in enumerate(plan["rooms"], start=1)],
         "grid": plan["grid"],

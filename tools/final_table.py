@@ -60,6 +60,7 @@ def row(path):
         "legend_texts": len(legend),
         "attrib_refs": len(with_attrib),
         "attrib_pairs": pairs,
+        "heights": len(model.get("heights") or []),
         "unread": json.dumps(ledger.get("unread_types") or {}, ensure_ascii=False),
         "unused_blocks": json.dumps(ledger.get("unused_block_records") or {}, ensure_ascii=False),
     }
