@@ -161,17 +161,6 @@ def read_drawing(path: str, wall_height: float = 3000.0, svg_path: str | None = 
     # the page draws what the drawing has.
 
     verdict = classify(drawing, plan)
-    model = {"schema": built["schema"], "units": built["units"], "levels": built["levels"],
-             "walls": built["walls"], "openings": built["openings"], "columns": built["columns"],
-             "stairs": built["stairs"], "curved_walls": built["curved_walls"],
-             "rooms": built["rooms"], "grid": built["grid"], "counts": counts,
-             "kind": built["kind"], "confidence": built["confidence"], "evidence": built["evidence"]}
-    check = {
-        "walls": counts.get("walls", 0), "openings": counts.get("openings", 0),
-        "columns": counts.get("columns", 0), "stairs": counts.get("stairs", 0),
-        "openings_without_host": counts.get("openings_without_host", 0),
-        "ok": True,
-    }
     notes = list(built.get("notes") or [])
     if counts.get("walls", 0) == 0 and counts.get("columns", 0) == 0:
         drawn = sorted(((value, key) for key, value in (built.get("ledger") or {}).get("named", {}).items()),
@@ -180,6 +169,24 @@ def read_drawing(path: str, wall_height: float = 3000.0, svg_path: str | None = 
             f"{Path(named).name} was read as {'an' if built['kind'][:1] in 'aeiou' else 'a'} {built['kind']} drawing and holds no walls and no "
             f"columns. What it is made of: "
             + (", ".join(f"{count} {name}" for count, name in drawn) or "primitives the ledger names") + ".")
+    # Every element the reader measured goes out in the model, not only the ones the page
+    # happened to draw first. A count on the frame that is missing from the JSON is a number
+    # nobody downstream can check - the plates, the ledger, the suspects and the notes are
+    # part of the reading, so they are part of the answer.
+    model = {"schema": built["schema"], "units": built["units"], "levels": built["levels"],
+             "walls": built["walls"], "plates": built.get("plates") or [],
+             "openings": built["openings"], "columns": built["columns"],
+             "stairs": built["stairs"], "curved_walls": built["curved_walls"],
+             "rooms": built["rooms"], "grid": built["grid"], "counts": counts,
+             "ledger": built.get("ledger"), "suspects": built.get("suspects") or [],
+             "notes": notes, "wall_height": built.get("wall_height"),
+             "kind": built["kind"], "confidence": built["confidence"], "evidence": built["evidence"]}
+    check = {
+        "walls": counts.get("walls", 0), "openings": counts.get("openings", 0),
+        "columns": counts.get("columns", 0), "stairs": counts.get("stairs", 0),
+        "openings_without_host": counts.get("openings_without_host", 0),
+        "ok": True,
+    }
     answer = {
         "ok": True,
         "path": str(Path(named)),
@@ -220,9 +227,11 @@ def _reader_stamp() -> str:
     reader drew it - which is how a fix looks like it did nothing. The reader's files are the
     other half of the key.
     """
-    folder = Path(__file__).resolve().parent / "reader"
+    here = Path(__file__).resolve()
+    folder = here.parent / "reader"
     stamps = []
-    for file in sorted(folder.glob("*.py")):
+    # This file draws the answer together with the reader, so its own change counts too.
+    for file in [here] + sorted(folder.glob("*.py")):
         try:
             stamps.append(int(file.stat().st_mtime))
         except OSError:
