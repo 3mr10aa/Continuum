@@ -181,6 +181,10 @@ def read_drawing(path: str, wall_height: float = 3000.0, svg_path: str | None = 
         # the model's meta and then the meta's layouts, and finding nothing there it drew a
         # drawing with no sheet.
         "layouts": (model.get("meta") or {}).get("layouts") or [],
+        # What each sheet holds, counted from the items themselves, plus the paper geometry the
+        # file gives no sheet name at all: a page opens a tab per line here instead of inferring
+        # which sheet an element belongs to from its coordinates.
+        "sheet_index": _sheet_index(model, draw_items(drawing, model)),
         "draw": draw_items(drawing, model),
         # The same annotation the sheet needs, in one list a page can draw without walking the
         # model: dimensions with their chains and their numbers, plus the fill. A dimension is
@@ -288,6 +292,29 @@ _DRAW_KIND = {
     "insulation": "other", "facing": "other", "detail": "other", "legend": "other",
     "reference": "other", "frame": "other", "space": "other",
 }
+
+
+def _sheet_index(model, items) -> list[dict]:
+    """Every sheet the drawing declares, with what it carries, and the sheetless remainder."""
+    counts = {}
+    for item in items:
+        if item.get("sp") != "paper":
+            continue
+        key = item.get("layout") or ""
+        counts[key] = counts.get(key, 0) + 1
+    rows = []
+    for layout in (model.get("meta") or {}).get("layouts") or []:
+        name = layout.get("name") or ""
+        rows.append({"name": name, "items": counts.get(name, 0),
+                     "paper_width_mm": layout.get("paper_width_mm"),
+                     "paper_height_mm": layout.get("paper_height_mm"),
+                     "viewports": len(layout.get("viewports") or [])})
+    if counts.get(""):
+        # The file writes these on paper space itself and gives them no layout. Naming them
+        # after the nearest sheet would be inventing a name the drawing does not have.
+        rows.append({"name": "(no sheet)", "items": counts[""], "paper_width_mm": None,
+                     "paper_height_mm": None, "viewports": 0})
+    return rows
 
 
 def annotation_items(model) -> list[dict]:
