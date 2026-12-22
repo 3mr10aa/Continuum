@@ -231,7 +231,12 @@ def test_the_local_route_hands_the_model_a_path_the_tool_can_open():
             # What the model was actually handed, read from the request it received: the page's
             # own numbers and the path of a file that is still there.
             prompt = provider.prompt or ""
-            assert "7 walls" in prompt, prompt[:800]
+            # The count is the page's own count of the file the model was given, not a number
+            # typed here: the invariant is that the chat and the canvas cannot disagree about
+            # one drawing. (It reads 8 walls today, one per wall segment in the fixture; the
+            # reader that paired two of them into one wall is gone.)
+            page = read_drawing(provider.asked_for)
+            assert f"{page['counts']['walls']} walls" in prompt, (prompt[:800], page["counts"])
             assert ("from the walls" in prompt) or ("declared as" in prompt), prompt[:800]
             assert "dwg.inspect reads the drawing open" in prompt, prompt[:800]
             assert "الرسمة" in stream, stream[:400]

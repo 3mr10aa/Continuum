@@ -1900,7 +1900,16 @@ class ApiServer:
                 body.pop("automation", None)
                 message_text = body.get("message") or ""
                 from . import images as image_chain
-                if image_chain.wants_image(message_text):
+                # A drawing in the message is what the word «رسمة» points at: the drawing is
+                # read, and no picture is generated. Both at once is a drawing plus a picture
+                # request, and the drawing wins - said out loud in the log, never silently.
+                has_drawing = any(str(a.get("kind") or "") == "drawing"
+                                  for a in (body.get("attachments") or []) if isinstance(a, dict))
+                if has_drawing and image_chain.wants_image(message_text):
+                    app.run_log.append({"event": "drawing_over_image",
+                                        "said": "the message carries a drawing and a word that would "
+                                                "otherwise ask for a picture; the drawing is read"})
+                if image_chain.wants_image(message_text, drawing_attached=has_drawing):
                     # A sentence that asks for a picture is not sent to a text model:
                     # the engine says what it understood and the shell runs the image
                     # chain, so the answer is one bubble with a picture in it.
@@ -2823,31 +2832,36 @@ def _with_attachments(messages: list, attachments: list, session_id: str = "") -
             if code or not read:
                 put_aside(name, kind, code if code in SET_ASIDE_SAID else "drawing_read_failed")
                 continue
+            route = ""
             if ext == "dwg":
+                # The DWG router answers with its route under `path` (its own name for it), and
+                # with element counts; the units, walls and layers a person reads come from the
+                # page's own read of the same kept file - the router does not decide units, and
+                # a chat line without them would describe a different drawing from the canvas.
                 elements = read.get("elements")
                 geometry = read.get("geometry_count")
-                route = read.get("route") or ""
-                detail = (f"{elements} elements, {geometry} with geometry")
-            else:
-                counts = summary.get("counts") or {}
-                # How the unit was read, in the reader's own words. The model carries it as
-                # `units_detail`: the file declares a unit, or the walls decide it, and a person
-                # reading the chat should be told which - a number whose unit nobody named is
-                # the 48-versus-248 confusion with a fresh coat of paint.
-                units = ((summary.get("model") or {}).get("units_detail")
-                         or summary.get("units_detail") or {})
-                unit_name = str(summary.get("units") or units.get("length") or "")
-                # The page's own sentence for the unit, word for word: the chat and the canvas
-                # must not describe one drawing's units two ways.
-                unit_said = str(units.get("rule") or
-                                (f"read as {unit_name}" if units.get("derived_from_walls")
-                                 else f"declared as {unit_name}"))
-                layers = summary.get("layers") or []
-                route = "dxf"
-                detail = (f"units: {unit_said}; "
-                          f"{counts.get('walls', 0)} walls, {counts.get('openings', 0)} openings, "
-                          f"{counts.get('columns', 0)} columns, {counts.get('beams', 0)} beams; "
-                          f"layers: {', '.join(layers[:6]) or 'none named'}")
+                route = str(read.get("route") or read.get("path") or "")
+                summary = read_drawing(str(target))
+            counts = summary.get("counts") or {}
+            # How the unit was read, in the reader's own words. The model carries it as
+            # `units_detail`: the file declares a unit, or the walls decide it, and a person
+            # reading the chat should be told which - a number whose unit nobody named is the
+            # 48-versus-248 confusion with a fresh coat of paint.
+            units = ((summary.get("model") or {}).get("units_detail")
+                     or summary.get("units_detail") or {})
+            unit_name = str(summary.get("units") or units.get("length") or "")
+            # The page's own sentence for the unit, word for word: the chat and the canvas must
+            # not describe one drawing's units two ways.
+            unit_said = str(units.get("rule") or
+                            (f"read as {unit_name}" if units.get("derived_from_walls")
+                             else f"declared as {unit_name}"))
+            layers = summary.get("layers") or []
+            route = route or ("dwg" if ext == "dwg" else "dxf")
+            detail = (f"units: {unit_said}; "
+                      f"{counts.get('walls', 0)} walls, {counts.get('openings', 0)} openings, "
+                      f"{counts.get('columns', 0)} columns, {counts.get('beams', 0)} beams; "
+                      f"layers: {', '.join(layers[:6]) or 'none named'}"
+                      + (f"; {elements} elements, {geometry} with geometry" if ext == "dwg" else ""))
             parts.append({"type": "text", "text": (
                 f"[drawing: {name}] saved at {target} and read by the drawing reader, "
                 f"route {route or 'unknown'}: {detail}. "
