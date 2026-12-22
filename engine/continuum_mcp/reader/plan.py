@@ -419,6 +419,38 @@ def _point_to_segment(point, start, end):
     t = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / length))
     return math.hypot(px - (ax + t * dx), py - (ay + t * dy))
 
+def _curtain_segments(drawing):
+    """The lines of a facade assembly: steel, glass, aluminium, or a curtain-wall layer.
+
+    A curtain wall is not a wall body. It is drawn as mullions, glazing and frame lines, and
+    the reader's wall layers do not include them - so a window standing in a curtain wall has
+    no body to be cut into, and a gap rule that only looks at masonry bodies counts it zero.
+    """
+    segs = []
+    for prim in drawing.prims:
+        role = (drawing.layers.get(prim.get("layer")) or {}).get("role")
+        if role not in ("steel", "glass", "aluminium", "curtain"):
+            continue
+        pts = prim.get("pts") or []
+        if len(pts) < 2:
+            continue
+        closed = prim.get("closed") and len(pts) > 2
+        pairs = list(zip(pts, pts[1:])) + ([(pts[-1], pts[0])] if closed else [])
+        for a, b in pairs:
+            segs.append((tuple(a), tuple(b), prim.get("layer")))
+    return segs
+
+
+def _nearest_segment(point, segs):
+    """The distance to the closest of these segments, and which layer carried it."""
+    best, layer = None, None
+    for a, b, name in segs:
+        d = _point_to_segment(point, a, b)
+        if best is None or d < best:
+            best, layer = d, name
+    return best, layer
+
+
 def _doors_from_arcs(drawing, skip_layers, walls=()):
     """A door read from its swing arc: the hinge is the arc's centre, the leaf is its radius.
 
@@ -981,6 +1013,39 @@ def _openings_from_gaps(walls, symbols, min_width=100.0, max_width=4000.0):
                 "symbol": [symbols[index].get("id") for index in inside],
                 "gap_between": [first.get("id"), second.get("id")],
             })
+    # A window is not drawn as a gap: it is drawn inside the wall, between the two faces, and
+    # the wall runs straight through it. Under a gap-only rule every window in the drawing
+    # stopped being an opening - 32 of them on one file - which is a loss, not a definition. A
+    # symbol standing inside a wall's thickness is an opening in that wall; a symbol standing
+    # nowhere near a wall is only a leaf.
+    for index, symbol in enumerate(symbols):
+        if index in used_symbols:
+            continue
+        centre = symbol.get("center") or (0.0, 0.0)
+        for wall in walls:
+            start, end = wall.get("start") or (0, 0), wall.get("end") or (0, 0)
+            horizontal = abs(start[1] - end[1]) <= 1.0
+            along, across = (centre[0], centre[1]) if horizontal else (centre[1], centre[0])
+            lo, hi = (sorted((start[0], end[0])) if horizontal else sorted((start[1], end[1])))
+            axis = start[1] if horizontal else start[0]
+            if not (lo - 1.0 <= along <= hi + 1.0):
+                continue
+            if abs(across - axis) > (wall.get("thickness") or 0.0) / 2.0 + 150.0:
+                continue
+            openings.append({
+                "kind": (symbol.get("kind") or "opening").lower(),
+                "width": round(symbol.get("width") or 0.0, 1),
+                "center": [round(centre[0], 1), round(centre[1], 1)],
+                "axis_point": [round(centre[0], 1), round(centre[1], 1)],
+                "host": wall.get("id"), "host_type": "wall", "inside_wall": True,
+                "station_mm": round(along, 1), "offset": round(axis, 1),
+                "lateral_mm": round(abs(across - axis), 1),
+                "source": "symbol_in_wall", "certainty": "observed",
+                "layer": symbol.get("layer") or "", "prims": symbol.get("prims") or [],
+                "symbol": [symbol.get("id")], "gap_between": None,
+            })
+            used_symbols.add(index)
+            break
     leaves = [dict(symbol, leaf=True, is_opening=False)
               for index, symbol in enumerate(symbols) if index not in used_symbols]
     return openings, leaves, used_symbols
@@ -2028,6 +2093,41 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         columns = _columns(drawing, column_layers)
         stairs = _stairs(drawing, stair_layers)
     opening_leaves = locals().get("opening_leaves") or []
+    # Where a window stands when no wall body holds it. A window in a masonry wall is a gap in
+    # that wall; a window in a curtain wall has no body to be cut into, because the facade is
+    # mullions, glazing and frame lines and those are not wall layers. Calling that nothing is
+    # how 32 windows read as zero. Each one is measured against the nearest facade line, and
+    # the distance travels with it.
+    curtain = _curtain_segments(building)
+    for leaf in opening_leaves:
+        if (leaf.get("kind") or "").lower() != "window":
+            continue
+        centre = leaf.get("center") or (0.0, 0.0)
+        dist, layer = _nearest_segment(centre, curtain)
+        leaf["host"] = "curtain_wall" if dist is not None and dist <= 300.0 else "none"
+        leaf["host_distance_mm"] = None if dist is None else round(dist, 1)
+        leaf["host_layer"] = layer
+    # A leaf belongs to the opening it fills. Counted apart, the two leaves of one double door
+    # read as "1 opening, 0 leaves" beside "2 loose symbols" - the same drawing, two answers.
+    # The leaf is attached to the opening whose span it stands in, and what is left over is
+    # counted as unattached rather than folded in.
+    for opening in openings:
+        opening.setdefault("leaves", [])
+    for leaf in opening_leaves:
+        centre = leaf.get("center") or (0.0, 0.0)
+        best, best_d = None, None
+        for position, opening in enumerate(openings, start=1):
+            mid = opening.get("center") or (0.0, 0.0)
+            reach = (opening.get("width") or 0.0) / 2.0 + 700.0
+            d = math.hypot(centre[0] - mid[0], centre[1] - mid[1])
+            if d <= reach and (best_d is None or d < best_d):
+                best, best_d = position, d
+        if best is not None:
+            # The opening is named by its position here; the model gives it its id, and the
+            # leaf carries the same index so the two cannot drift apart.
+            leaf["opening_index"] = best
+            leaf["opening_distance_mm"] = round(best_d, 1)
+            openings[best - 1]["leaves"].append(leaf.get("center"))
     curved = _curved(building, cut_wall_layers)
     _rooms.error = None
     rooms = _rooms(segs, bodies=bodies)
@@ -2098,7 +2198,16 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         # cut. It is counted here rather than folded into doors or windows, because the drawing
         # did not say which it is.
         "openings_unclassified": sum(1 for o in openings if o["kind"] == "opening"),
+        # Two numbers, two meanings. `windows` counts windows that are openings in a wall
+        # body; `window_symbols` counts every window symbol the drawing carries, wherever it
+        # stands. A definition that only sees gaps drops the second to zero in silence, so the
+        # difference is counted and named: in a curtain wall, or in no wall at all.
         "windows": sum(1 for o in openings if o["kind"] == "window"),
+        "window_symbols": (sum(1 for o in openings if o["kind"] == "window")
+                           + sum(1 for l in opening_leaves if (l.get("kind") or "").lower() == "window")),
+        "windows_on_curtain_wall": sum(1 for l in opening_leaves if l.get("host") == "curtain_wall"),
+        "windows_unhosted": sum(1 for l in opening_leaves
+                                if (l.get("kind") or "").lower() == "window" and l.get("host") == "none"),
         "columns": len(columns),
         "stairs": len(stairs),
         "curved_walls": len(curved),
@@ -2113,6 +2222,11 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         "axis_labels": len(axis_labels),
         "hatched_walls": sum(1 for wall in walls if wall.get("hatched")),
         "openings_inside_wall": sum(1 for opening in openings if opening.get("inside_wall")),
+        # The leaf count that belongs to the opening, and the one that belongs to no opening:
+        # a door leaf inside its gap is a leaf of that door, not a loose symbol on the page.
+        "leaves_in_openings": sum(len(opening.get("leaves") or []) for opening in openings),
+        "leaves_unattached": sum(1 for leaf in opening_leaves if not leaf.get("opening_index")),
+        "openings_with_leaves": sum(1 for opening in openings if opening.get("leaves")),
         "openings_on_plate": sum(1 for opening in openings if opening.get("host_type") == "plate"),
         **coverage,
     }

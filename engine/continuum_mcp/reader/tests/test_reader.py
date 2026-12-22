@@ -34,6 +34,69 @@ def test_the_numbers_come_from_one_reading():
 
 
 @needs_drawing
+def test_the_bracket_adds_up_to_the_number_before_it():
+    """The frame read "96 openings (12 doors + 0 windows + 32 in curtain walls + 84)": 128.
+
+    A bracket that does not sum to the number in front of it is the worst kind of wrong
+    number, because it is the first line anyone reads. Every term inside the bracket is an
+    opening in a wall body; anything counted outside that definition is named outside it.
+    """
+    import re
+
+    from continuum_mcp.reader.render import plan_svg
+
+    model = build_model(str(DRAWING))
+    text = " ".join(re.findall(r">([^<]*)<", plan_svg(model, open_drawing(str(DRAWING)))))
+    found = re.search(r"(\d+) openings \(([^)]*)\)", text)
+    assert found, text[:400]
+    total, inner = int(found.group(1)), found.group(2)
+    terms = [int(n) for n in re.findall(r"(\d+) ", inner)]
+    assert sum(terms) == total, f"{inner} does not add to {total}"
+    assert "window symbols in curtain walls" in text
+
+
+@needs_drawing
+def test_a_zero_window_count_says_what_it_saw():
+    """A zero is not an answer: the frame has to say what was counted instead.
+
+    26-3's a_bu_window_s carries 128 primitives - 64 arcs and 64 pieces, 64 window symbols -
+    and not one of them stands inside a wall body: the facade there is steel, glass and
+    aluminium, which is not a wall the gap rule can cut. The count of windows in walls is 0
+    and the line beside it names the layer, the 128 primitives and the measured distance.
+    """
+    model = build_model(str(DRAWING))
+    counts = model["counts"]
+    assert counts["windows"] == 0
+    note = next(n for n in model["zero_notes"] if n["count"] == "windows")
+    assert note["seen"] == 128
+    assert note["arcs"] == 64 and note["pieces"] == 64
+    assert note["inside_wall"] == 0
+    assert note["layers"] == ["a_bu_window_s"]
+    assert "a_bu_window_s" in note["line"] and "128 primitives" in note["line"]
+    # Measured, not asserted: every paired symbol stands outside every wall body.
+    assert note["nearest_wall_mm"] > 300.0
+
+
+@needs_drawing
+def test_a_leaf_is_counted_inside_its_opening():
+    """The hall's double door: one opening and its two leaves, not one opening and two strays.
+
+    The leaves were counted beside the opening, so a reader looking at the opening saw 0
+    leaves in it and a reader looking at the leaves saw 2 with no door. They belong to O001.
+    """
+    hall = Path("/downloads/multipurpose-hall-plan-1-100-24-x-15-m-with-stage-and-courts-3e02c603.dxf")
+    if not hall.exists():
+        pytest.skip("the hall drawing is not on this machine")
+    model = build_model(str(hall))
+    counts = model["counts"]
+    assert counts["openings"] == 1 and counts["opening_leaves"] == 2
+    assert counts["leaves_in_openings"] == 2 and counts["leaves_unattached"] == 0
+    opening = model["openings"][0]
+    assert opening["leaves"] == ["L001", "L002"]
+    assert [leaf["opening"] for leaf in model["opening_leaves"]] == ["O001", "O001"]
+
+
+@needs_drawing
 def test_every_primitive_is_read_or_named():
     """Amr's rule as a test: nothing passes unread or unnamed.
 

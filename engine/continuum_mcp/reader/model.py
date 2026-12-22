@@ -9,6 +9,7 @@ page, the coverage ledger, and the SVG of the plan the reader understood.
 from __future__ import annotations
 
 import math
+import statistics
 from collections import defaultdict
 
 from .classify import classify
@@ -237,6 +238,100 @@ def _meta_with_wall_form(meta: dict, plan: dict) -> dict:
     return out
 
 
+def _distance_to_walls(point, walls):
+    """How far a point stands from the nearest wall body's surface, in mm."""
+    best = None
+    for wall in walls:
+        ax, ay = wall["start"]; bx, by = wall["end"]
+        dx, dy = bx - ax, by - ay
+        length = dx * dx + dy * dy
+        t = 0.0 if length <= 1e-12 else max(0.0, min(1.0, ((point[0] - ax) * dx + (point[1] - ay) * dy) / length))
+        gap = math.hypot(point[0] - (ax + t * dx), point[1] - (ay + t * dy)) - (wall.get("thickness") or 0.0) / 2.0
+        if best is None or gap < best:
+            best = gap
+    return best
+
+
+def _zero_notes(drawing, plan, counts):
+    """Every count that came out zero, with what was seen and counted in its place.
+
+    A zero printed alone reads as "the file has none of these". When the file carries the
+    thing in a form the rule did not accept, the reader has to say what it looked at: how
+    many primitives, on which layer, and how far they stood from what would have made them
+    count. Otherwise a rule change reads as a loss, and nobody can tell which it was.
+    """
+    notes = []
+    roles = {name: (value or {}).get("role") for name, value in (drawing.layers or {}).items()}
+    walls = plan.get("walls") or []
+    leaves = plan.get("opening_leaves") or []
+
+    def prims_with_role(role):
+        return [p for p in drawing.prims if roles.get(p.get("layer")) == role]
+
+    if not counts.get("walls"):
+        layers = sorted({p.get("layer") or "(no layer)" for p in drawing.prims})
+        notes.append({
+            "count": "walls", "value": 0, "seen": len(drawing.prims),
+            "line": (f"0 walls · form {plan.get('wall_form')} ({plan.get('wall_form_reason') or 'no reason recorded'})"
+                     f" · {len(layers)} layers read, none carrying a face pair"),
+        })
+    if not counts.get("windows"):
+        win = prims_with_role("window")
+        if win:
+            arcs = sum(1 for p in win if p.get("r"))
+            layers = sorted({p.get("layer") for p in win})
+            paired = [l for l in leaves if (l.get("kind") or "").lower() == "window"]
+            gaps = [d for d in (_distance_to_walls(l.get("center") or (0.0, 0.0), walls) for l in paired)
+                    if d is not None]
+            nearest = f"{min(gaps):.0f} mm" if gaps else "no wall to measure to"
+            median = f"{statistics.median(gaps):.0f} mm" if gaps else "no wall to measure to"
+            inside = sum(1 for d in gaps if d <= 300.0)
+            notes.append({
+                "count": "windows", "value": 0, "seen": len(win),
+                "arcs": arcs, "pieces": len(win) - arcs, "symbols": len(paired),
+                "layers": layers, "inside_wall": inside,
+                "nearest_wall_mm": round(min(gaps), 1) if gaps else None,
+                "median_wall_mm": round(statistics.median(gaps), 1) if gaps else None,
+                "line": (f"0 windows in a wall · {', '.join(layers)} carries {len(win)} primitives "
+                         f"= {max(arcs, len(win) - arcs)} window symbols ({arcs} arcs + {len(win) - arcs} pieces), "
+                         f"paired into {len(paired)} by the tick rule, {inside} inside a wall body, "
+                         f"nearest {nearest}, median {median}"),
+            })
+    if not counts.get("doors"):
+        door = prims_with_role("door")
+        layers = sorted({p.get("layer") for p in door})
+        door_leaves = sum(1 for l in leaves if (l.get("kind") or "").lower() == "door")
+        # A door symbol that fills an opening is that opening's leaf, so the note names the
+        # opening it went into: "0 doors" alone reads as "the door is missing".
+        held = sorted({f"L{l.get('opening_index')}" for l in leaves if l.get("opening_index")})
+        in_openings = counts.get("leaves_in_openings", 0)
+        notes.append({
+            "count": "doors", "value": 0, "seen": len(door), "layers": layers,
+            "line": (f"0 doors in a gap · {len(door)} door-layer primitives on "
+                     f"{', '.join(layers) or 'no door layer'} = {door_leaves} door symbols, "
+                     f"{in_openings} leaves inside {counts.get('openings_with_leaves', 0)} "
+                     f"opening{'' if counts.get('openings_with_leaves', 0) == 1 else 's'} "
+                     f"({counts.get('leaves_unattached', 0)} unattached)"),
+        })
+    if not counts.get("columns"):
+        notes.append({"count": "columns", "value": 0, "seen": 0,
+                      "line": "0 columns · no column block or column outline on any column layer"})
+    if not counts.get("stairs"):
+        notes.append({"count": "stairs", "value": 0, "seen": 0,
+                      "line": "0 stairs · no stair run or stair block on any stair layer"})
+    if not counts.get("rooms"):
+        derived = counts.get("rooms_derived", 0)
+        notes.append({
+            "count": "rooms", "value": 0, "seen": derived,
+            "line": (f"0 rooms measured · {derived} spaces derived from walls closing on each other, "
+                     f"0 closed floor outlines to measure"),
+        })
+    if not counts.get("plates"):
+        notes.append({"count": "plates", "value": 0, "seen": 0,
+                      "line": "0 plates · no wall body closed at both ends by its own caps"})
+    return notes
+
+
 def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                 pdf_scale: float | None = None, keep: bool = False,
                 svg3d_path: str | None = None):
@@ -267,6 +362,11 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                  "gap_between": o.get("gap_between"),
                  "opening_source": o.get("source"),
                  "prims": o.get("prims") or [], "certainty": "observed",
+                 # The leaves that fill this opening, by the same index the leaves carry: a
+                 # leaf is counted inside its opening, not as a symbol loose on the page.
+                 "leaves": [f"L{position:03d}" for position, leaf in
+                            enumerate(plan.get("opening_leaves") or [], start=1)
+                            if leaf.get("opening_index") == index],
                  "source": {"layer": o["layer"], "symbol": o.get("symbol")}}
                 for index, o in enumerate(plan["openings"], start=1)]
     columns = [{"id": f"C{index:03d}", "level": "L1", "center": c["center"],
@@ -370,6 +470,15 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         "opening_leaves": [{"id": f"L{index:03d}", "kind": l.get("kind"),
                             "center": l.get("center"), "layer": l.get("layer"),
                             "width": l.get("width"), "prims": l.get("prims") or [],
+                            # What the symbol stands in: a curtain wall has no body to be cut
+                            # into, so a window in one is a symbol with a measured distance to
+                            # the nearest facade line, not a window that vanished.
+                            "host": l.get("host"), "host_distance_mm": l.get("host_distance_mm"),
+                            "opening_index": l.get("opening_index"),
+                            # The opening this leaf fills, by the id the opening carries.
+                            "opening": (f"{'D' if plan['openings'][l['opening_index'] - 1]['kind'] == 'door' else 'O'}"
+                                        f"{l['opening_index']:03d}" if l.get("opening_index") else None),
+                            "host_layer": l.get("host_layer"),
                             "certainty": "observed"}
                            for index, l in enumerate(plan.get("opening_leaves") or [], start=1)],
         "legend_items": legend_items,
@@ -437,6 +546,8 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         "walls_by_geometry_rule": plan.get("walls_by_geometry_rule") or {},
         "wall_layer_warnings": plan.get("wall_layer_warnings") or [],
         "layers_used": plan.get("layers_used") or {},
+        # A zero is not an answer. Each one carries the line that says what was looked at.
+        "zero_notes": _zero_notes(drawing, plan, counts),
     }
     if svg_path:
         svg = plan_svg(model, drawing)
