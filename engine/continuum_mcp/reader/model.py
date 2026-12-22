@@ -320,6 +320,9 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         # Which layers the walls were read from, and whether the names or the geometry found
         # them: a layer named for walls that carries none is a fact the sheet has to show.
         "walls_by_geometry": plan.get("walls_by_geometry") or {},
+        # Which rule found each of those layers: a capped face pair, or faces that run together
+        # without caps. A layer read by the second rule is a weaker reading and says so.
+        "walls_by_geometry_rule": plan.get("walls_by_geometry_rule") or {},
         "wall_layer_warnings": plan.get("wall_layer_warnings") or [],
         "layers_used": plan.get("layers_used") or {},
     }
