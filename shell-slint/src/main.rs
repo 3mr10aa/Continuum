@@ -3447,8 +3447,12 @@ slint::slint! {
             // The zoom, for a desktop with no trackpad: a slider on the column's trailing edge,
             // up for closer and down for further. It drives the same zoom the wheel does, so
             // the two cannot disagree, and it is drawn only on the Core page.
+            // The zoom slider sits on the drawing's own edge, not the column's: with the
+            // palette docked the column is wider than the canvas, and a slider left on the
+            // column's edge floats in empty space with nothing it belongs to.
             if !root.core-profile && !root.core-clock : Rectangle {
-                x: root.col-x + root.col-w - 26px; y: parent.height / 2 - 80px;
+                x: root.is-rtl ? root.col-x + root.col-w - 176px - 26px : root.col-x + 176px + 8px;
+                y: parent.height / 2 - 80px;
                 width: 18px; height: 160px;
                 background: transparent;
                 Rectangle {
@@ -3949,7 +3953,7 @@ slint::slint! {
                 border-radius: 12px;
                 background: root.pal-docked ? root.panel : root.pop-card;
                 border-width: 1px;
-                border-color: root.hairline;
+                border-color: root.pal-docked ? root.hairline : root.hairline-strong;
                 clip: true;
                 Flickable {
                     x: 4px; y: 4px; width: parent.width - 8px; height: parent.height - 8px;
