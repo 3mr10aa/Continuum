@@ -30,6 +30,11 @@ class FakeCaller:
 class FakeClarifier:
     def check(self, operation, facts): return ["which points?", "which level?"]
 
+# A judge that is not one of the models a test puts in the round: the engine refuses a
+# judge that is also competing, and it refuses a round with no judge outside the pick.
+JUDGE_OUTSIDE = {"name": "judge/j", "provider": "j", "base_url": "http://x", "model": "j"}
+
+
 class ApiTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -106,9 +111,10 @@ class ApiTests(unittest.TestCase):
         code, raw = self.req("POST", "/v1/runs", {"request": "draw a wall", "models": models})
         self.assertEqual(code, 403)
         self.assertEqual(json.loads(raw)["error"]["code"], "permission_denied")
-        code, raw = self.req("POST", "/v1/runs", {"request": "draw a wall", "models": models, "arena": True})
+        code, raw = self.req("POST", "/v1/runs", {"request": "draw a wall", "models": models,
+                                                  "arena": True, "judge_spec": JUDGE_OUTSIDE})
         payload = json.loads(raw)
-        self.assertEqual(code, 200, raw)
+        self.assertEqual(code, 200, raw[:400])
         run = payload["run"]
         self.assertEqual(run["status"], "awaiting_approval")
         self.assertIsNone(run["arena"]["executed"])
@@ -154,7 +160,8 @@ class ApiTests(unittest.TestCase):
         self.gate.grant("automation.model_call", user_words="automatic")
         models = [{"name": f"m{i}", "provider": "p", "base_url": "http://x", "model": f"m{i}"}
                   for i in range(1, 9)]
-        code, raw = self.req("POST", "/v1/runs", {"request": "draw a wall", "models": models, "arena": True})
+        code, raw = self.req("POST", "/v1/runs", {"request": "draw a wall", "models": models,
+                                                  "arena": True, "judge_spec": JUDGE_OUTSIDE})
         payload = json.loads(raw)
         self.assertEqual(code, 200, raw[:400])
         run = payload["run"]
@@ -174,6 +181,30 @@ class ApiTests(unittest.TestCase):
             self.assertEqual((code, json.loads(raw)["error"]["code"]), (400, "bad_panel_size"),
                              f"{count} models must be refused with bad_panel_size")
             self.assertIn("between 2 and 8 models", json.loads(raw)["error"]["message"])
+
+    def test_a_round_with_no_judge_outside_the_pick_is_refused(self):
+        """Three models and no judge named: the engine used to let the strongest
+        contestant judge its own answer. It refuses instead, and says what to do."""
+        self.gate.grant("automation.model_call", user_words="automatic")
+        models = [{"name": f"m{i}", "provider": "p", "base_url": "http://x", "model": f"m{i}"}
+                  for i in range(3)]
+        code, raw = self.req("POST", "/v1/runs", {"request": "x", "models": models, "arena": True})
+        payload = json.loads(raw)
+        self.assertEqual((code, payload["error"]["code"]), (400, "no_judge_outside"), raw[:400])
+        self.assertIn("outside the pick", payload["error"]["message"])
+
+    def test_a_named_judge_that_leaves_one_contestant_says_which_way_out(self):
+        """Two picked and one of them named as judge: the size rule alone would say
+        "between 2 and 8 models", which names neither the cause nor the way out."""
+        self.gate.grant("automation.model_call", user_words="automatic")
+        models = [{"name": f"m{i}", "provider": "p", "base_url": "http://x", "model": f"m{i}"}
+                  for i in range(2)]
+        code, raw = self.req("POST", "/v1/runs", {"request": "x", "models": models,
+                                                  "arena": True, "judge": "m1"})
+        payload = json.loads(raw)
+        self.assertEqual((code, payload["error"]["code"]), (400, "judge_leaves_too_few"), raw[:400])
+        self.assertIn("outside the pick", payload["error"]["message"])
+        self.assertNotIn("between 2 and 8", payload["error"]["message"])
 
     def test_chat_streams_sse_events(self):
         self.gate.grant("automation.model_call", user_words="automatic")

@@ -58,7 +58,8 @@ from .security.keystate import KeyStateRegistry
 from .security.model_call import ModelCallError, answered_call, unanswered_status
 from .collector import Collector
 from .orchestration.panel import ModelSpec
-from .orchestration.arena import Arena, NotEnoughAnswers, PanelSizeError
+from .orchestration.arena import (Arena, MAX_ARENA_MODELS, MIN_ARENA_MODELS,
+                                  NotEnoughAnswers, PanelSizeError)
 from . import voice
 from . import keyless
 from .local_runtime import LOCAL_PROVIDER_ID, LOCAL_PROVIDER_NAME, LOCAL_SYSTEM_PROMPT
@@ -1696,6 +1697,14 @@ class ApiServer:
                         # A keyed provider that is not in the arena judges instead,
                         # and when there is none the record says the judge was one of
                         # the contestants so the screen can say it too.
+                        # The size rule first, on the pick as it arrived: one model is not a
+                        # comparison and nine is more than the page can show, whatever judge
+                        # the round does or does not have.
+                        if not MIN_ARENA_MODELS <= len(specs) <= MAX_ARENA_MODELS:
+                            return self._fail(
+                                400, "bad_panel_size",
+                                f"The arena takes between {MIN_ARENA_MODELS} and "
+                                f"{MAX_ARENA_MODELS} models.")
                         judge_spec = None
                         try:
                             row = judge_model(app, {s.model for s in specs} | {s.name for s in specs})
@@ -1707,6 +1716,15 @@ class ApiServer:
                                 judge_spec = ModelSpec(f"{row['provider']}/{row['model']}",
                                                        row["provider"], row.get("base_url") or "",
                                                        row["model"], False)
+                        # No judge of his, and none of the engine's outside the pick: the run
+                        # stops here. A contestant judging its own answer is not a verdict, and
+                        # the record would name a judge that is also competing - the one thing
+                        # the arena's whole design is built to avoid.
+                        if judge_spec is None:
+                            return self._fail(
+                                400, "no_judge_outside",
+                                "No judge from outside the pick. Name a judge, or add a model "
+                                "with another key.")
                         try:
                             record = Arena(app.panel).run(specs, messages, purpose,
                                                           blinded=body.get("blinded", True),
