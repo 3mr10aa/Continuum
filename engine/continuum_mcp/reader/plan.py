@@ -844,8 +844,178 @@ class _BuildingOnly:
         return getattr(self._drawing, name)
 
 
+def _segment_angles(prims):
+    """(angle mod 90, length, layer) for every straight segment that could be a face."""
+    for prim in prims or ():
+        # A hatch fill is drawn at 45 degrees and outnumbers the building's own lines; a
+        # rotation read from it would turn a straight plan by half a right angle.
+        if prim.get("fill") or prim.get("pattern") is not None:
+            continue
+        pts = prim.get("pts") or ()
+        for (x1, y1), (x2, y2) in zip(pts, pts[1:]):
+            length = math.hypot(x2 - x1, y2 - y1)
+            if length <= 0.0:
+                continue
+            yield (math.degrees(math.atan2(y2 - y1, x2 - x1)) % 90.0), length, prim.get("layer")
+
+
+def _dominant_rotation(prims, layers=None) -> float:
+    """The angle the drawing is drawn at, from the whole file's segments.
+
+    A plan is drawn along its own axes, and a drawing from a survey or a consultant's model is
+    often turned 20 or 30 degrees against the world. The wall rules read horizontal and
+    vertical faces only, so on a turned plan they find nothing and report zero walls without
+    saying why.
+
+    The angle cannot be the busiest bin: a site's contour lines or a 45-degree hatch can
+    outnumber the building. So the candidates come from a length-weighted histogram over the
+    whole model space, and the winner is the candidate that puts the most length of the
+    drawing's own wall layers on the axes. When the drawing names no wall layer, every layer
+    votes. One element can be at any angle; the file's walls are not.
+    """
+    roles = {name: (state or {}).get("role") for name, state in (layers or {}).items()}
+    wall_layers = {name for name, role in roles.items() if role == "wall"}
+    segments = list(_segment_angles(prims))
+    if not segments:
+        return 0.0
+    # The drawing's own wall layers say which way the building runs; a site plan's contour
+    # lines and a hatch do not. They are the candidates when the drawing has them, and every
+    # layer is only the fallback for a drawing that names none.
+    primary = [seg for seg in segments if seg[2] in wall_layers] if wall_layers else []
+    if len(primary) < 20:
+        primary = segments
+    hist = defaultdict(float)
+    for angle, length, _layer in primary:
+        hist[round(angle * 2.0) / 2.0] += length
+    candidates = [angle for angle, _ in sorted(hist.items(), key=lambda kv: -kv[1])[:8]]
+    best_angle, best_score = candidates[0], -1.0
+    for candidate in candidates:
+        score = 0.0
+        for angle, length, layer in segments:
+            if wall_layers and layer not in wall_layers:
+                continue
+            delta = (angle - candidate + 45.0) % 90.0 - 45.0
+            if abs(delta) <= 1.0:
+                score += length
+        if score > best_score:
+            best_angle, best_score = candidate, score
+    num = den = 0.0
+    for angle, length, layer in segments:
+        if wall_layers and layer not in wall_layers:
+            continue
+        delta = (angle - best_angle + 45.0) % 90.0 - 45.0
+        if abs(delta) <= 3.0:
+            num += delta * length
+            den += length
+    angle = best_angle + (num / den if den else 0.0)
+    return (angle + 45.0) % 90.0 - 45.0
+
+
+def _turn(point, cos_a, sin_a):
+    x, y = point
+    return (x * cos_a - y * sin_a, x * sin_a + y * cos_a)
+
+
+class _Rotated:
+    """The same drawing turned into its own axes.
+
+    Rules that pair horizontal and vertical faces can then run on a plan drawn at any angle.
+    Every coordinate is turned back before it is reported, so the numbers a caller sees stay in
+    the file's own space; only the model's `rotation` field says the drawing was turned at all.
+    """
+
+    def __init__(self, drawing, deg: float):
+        self._drawing = drawing
+        self._cos = math.cos(math.radians(deg))
+        self._sin = math.sin(math.radians(deg))
+        prims = []
+        for prim in drawing.prims:
+            turned = dict(prim)
+            turned["pts"] = [_turn(p, self._cos, self._sin) for p in (prim.get("pts") or ())]
+            for key in ("center", "insertion_pt", "align_pt"):
+                if prim.get(key):
+                    turned[key] = _turn(prim[key], self._cos, self._sin)
+            prims.append(turned)
+        self.prims = prims
+
+    def __getattr__(self, name):
+        return getattr(self._drawing, name)
+
+
+def _turn_back(plan: dict, deg: float) -> None:
+    """Put every reported coordinate back in the file's own space."""
+    cos_a = math.cos(math.radians(-deg))
+    sin_a = math.sin(math.radians(-deg))
+
+    def turn(point):
+        if not point or len(point) < 2:
+            return point
+        x, y = _turn(point[:2], cos_a, sin_a)
+        return [round(x, 1), round(y, 1)]
+
+    def turn_box(box):
+        if not box or len(box) < 4:
+            return box
+        x0, y0, x1, y1 = box[:4]
+        corners = [_turn(c, cos_a, sin_a) for c in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))]
+        xs = [c[0] for c in corners]
+        ys = [c[1] for c in corners]
+        return [round(min(xs), 1), round(min(ys), 1), round(max(xs), 1), round(max(ys), 1)]
+
+    for key in ("walls", "plates", "curved_walls"):
+        for element in plan.get(key) or ():
+            if "start" in element:
+                element["start"] = turn(element["start"])
+            if "end" in element:
+                element["end"] = turn(element["end"])
+            if element.get("path"):
+                element["path"] = [turn(point) for point in element["path"]]
+    for key in ("openings", "columns", "legend_items"):
+        for element in plan.get(key) or ():
+            if element.get("center"):
+                element["center"] = turn(element["center"])
+            if element.get("bbox"):
+                element["bbox"] = turn_box(element["bbox"])
+    for element in plan.get("stairs") or ():
+        if element.get("bbox"):
+            element["bbox"] = turn_box(element["bbox"])
+    for element in plan.get("rooms") or ():
+        if element.get("bbox"):
+            element["bbox"] = turn_box(element["bbox"])
+        if element.get("centroid"):
+            element["centroid"] = turn(element["centroid"])
+    for line in plan.get("grid") or ():
+        if line.get("o") == "H":
+            start, end = (line["a"], line["off"]), (line["b"], line["off"])
+        else:
+            start, end = (line["off"], line["a"]), (line["off"], line["b"])
+        line["p1"] = turn(list(start))
+        line["p2"] = turn(list(end))
+
+
 def recognise(drawing, wall_height: float = 3000.0) -> dict:
-    """A plan Drawing -> the model the page draws and the numbers it prints."""
+    """A plan Drawing -> the model the page draws and the numbers it prints.
+
+    A drawing turned against the world is read in its own axes and reported in the file's: the
+    rules below read horizontal and vertical faces, so the angle is measured first and the
+    whole pipeline runs on the turned geometry.
+    """
+    angle = _dominant_rotation([p for p in drawing.prims if p.get("space") != "paper"],
+                               drawing.layers)
+    if abs(angle) <= 1.0:
+        out = _recognise(drawing, wall_height)
+        out["rotation"] = {"deg": round(angle, 3), "source": "segment_angle_histogram",
+                           "applied": False}
+        return out
+    out = _recognise(_Rotated(drawing, -angle), wall_height)
+    _turn_back(out, angle)
+    out["rotation"] = {"deg": round(angle, 3), "source": "segment_angle_histogram",
+                       "applied": True}
+    return out
+
+
+def _recognise(drawing, wall_height: float = 3000.0) -> dict:
+    """The pipeline itself, on geometry already aligned to the drawing's own axes."""
     roles = {name: state.get("role") for name, state in drawing.layers.items()}
     wall_layers = {n for n, r in roles.items() if r == "wall"}
     cut_wall_layers = {n for n in wall_layers if _is_cut(n)}

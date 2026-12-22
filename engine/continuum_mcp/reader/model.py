@@ -9,6 +9,7 @@ page, the coverage ledger, and the SVG of the plan the reader understood.
 from __future__ import annotations
 
 import math
+from collections import defaultdict
 
 from .classify import classify
 from .drawing import open_drawing
@@ -100,6 +101,24 @@ def _origin_suspects(prims):
                           "layer": prim.get("layer"), "type": prim.get("type"),
                           "diagonal_mm": round(diagonal, 1), "median_mm": round(median, 1)})
     return found
+
+
+def _unclassified(drawing) -> list:
+    """Layers no rule named, with how much of the drawing sits on them.
+
+    "other" is a role like any other and a reader that stops there is hiding its own blind
+    spot: a drawing in a language the rules do not know reads as zero walls with no reason.
+    """
+    counts = defaultdict(int)
+    for prim in drawing.prims:
+        counts[prim["layer"]] += 1
+    rows = []
+    for name, state in drawing.layers.items():
+        if (state or {}).get("role") not in (None, "other"):
+            continue
+        rows.append({"layer": name, "primitives": counts.get(name, 0)})
+    rows.sort(key=lambda row: -row["primitives"])
+    return rows
 
 
 def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
@@ -302,6 +321,16 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         "notes": list(drawing.notes),
         "meta": drawing.meta,
         "wall_height": wall_height,
+        # Two units, two fields: the model's and the sheet's. A number that does not say which
+        # one it is in cannot be checked, and the sheet is not drawn in the model's unit.
+        "scale_mm": drawing.meta.get("scale_mm"),
+        "paper_scale_mm": drawing.meta.get("paper_scale_mm", 1.0),
+        # A drawing turned against the world is read in its own axes; this says so, and says
+        # whether the turn was applied, so nobody has to infer it from the numbers.
+        "rotation": plan.get("rotation") or {"deg": 0.0, "source": "none", "applied": False},
+        # A layer the reader could not name is not silently "other": it is listed with what it
+        # carries, so an unknown naming convention shows up as a number instead of a zero.
+        "unclassified_layers": _unclassified(drawing),
     }
     if svg_path:
         svg = plan_svg(model, drawing)

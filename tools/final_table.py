@@ -61,6 +61,8 @@ def row(path):
         "attrib_refs": len(with_attrib),
         "attrib_pairs": pairs,
         "heights": len(model.get("heights") or []),
+        "hatch_lines": sum(1 for p in drawing.prims if p.get("type") == "hatch_line"),
+        "origin_suspects": len(model.get("origin_suspects") or []),
         "unread": json.dumps(ledger.get("unread_types") or {}, ensure_ascii=False),
         "unused_blocks": json.dumps(ledger.get("unused_block_records") or {}, ensure_ascii=False),
     }
