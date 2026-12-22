@@ -1126,6 +1126,7 @@ def _walls_by_geometry(building, known_walls, min_pairs=2):
     layers are named correctly reads exactly as it did before.
     """
     found = {}
+    rules = {}
     for name in building.layers:
         if name in known_walls:
             continue
@@ -1134,6 +1135,17 @@ def _walls_by_geometry(building, known_walls, min_pairs=2):
             continue
         closed = [body for body in _bodies(segs) if _closed_pair(segs, body)]
         closed = [body for body in closed if body["b"] - body["a"] >= MIN_WALL]
+        rule = "closed_pairs"
+        if len(closed) < min_pairs:
+            # A wall drawn without caps is still a wall: two parallel faces a wall's thickness
+            # apart, running together for at least a wall's length. Requiring the end caps made
+            # every drawing that leaves them out read as having no walls at all, which is how a
+            # layer named WALL with 213 primitives on it returned zero.
+            open_pairs = [body for body in _bodies(segs) if body["b"] - body["a"] >= MIN_WALL]
+            if len(open_pairs) >= max(3, min_pairs):
+                offsets = {round(body["off"] / 100.0) for body in open_pairs}
+                if len(offsets) >= 2:
+                    closed, rule = open_pairs, "open_pairs"
         if len(closed) < min_pairs:
             continue
         # A table is two parallel sides closed at both ends, so a pair alone cannot tell a wall
@@ -1151,7 +1163,7 @@ def _walls_by_geometry(building, known_walls, min_pairs=2):
                         or abs(other["b"] - body["b"]) <= 50.0):
                     connected += 1
                     break
-        if connected < 0.6 * len(closed):
+        if rule == "closed_pairs" and connected < 0.6 * len(closed):
             continue
         # A building is drawn to a few thicknesses; a site plan's contour lines are not. Pairs
         # whose thickness scatters across the whole band are linework that happened to pair.
@@ -1161,6 +1173,8 @@ def _walls_by_geometry(building, known_walls, min_pairs=2):
         if agree < 0.7 * len(thicknesses):
             continue
         found[name] = len(closed)
+        rules[name] = rule
+    found["_rules"] = rules
     return found
 
 
@@ -1671,8 +1685,10 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
                    and not prim.get("fill") and prim.get("pattern") is None)
     empty_named = {name for name in cut_wall_layers if name not in named_layers_with_walls
                    and _linework(name) >= 20}
+    geometry_rules = {}
     if len(named_walls) < 4 or empty_named:
         by_geometry = _walls_by_geometry(building, cut_wall_layers)
+        geometry_rules = by_geometry.pop("_rules", {})
         if by_geometry:
             cut_wall_layers = set(cut_wall_layers) | set(by_geometry)
             segs = _segments(building, cut_wall_layers)
@@ -1898,6 +1914,7 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         "ledger": _ledger(drawing, used),
         "wall_height": wall_height,
         "walls_by_geometry": by_geometry,
+        "walls_by_geometry_rule": geometry_rules,
         "wall_layer_warnings": wall_layer_warnings,
         "layers_used": {"wall": sorted(cut_wall_layers),
                         "wall_from_name": sorted(wall_layers - set(by_geometry)),
