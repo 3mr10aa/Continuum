@@ -904,6 +904,12 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
     # dropped, and nothing is guessed from it.
     unterminated = 0
     names_from_group3 = 0
+    names_from_block_record = 0
+    # dwg2dxf --as r2000 writes a BLOCK record with no group 2 at all: the name is in the
+    # BLOCK_RECORD table and the BLOCK points at it with 330. Without this lookup every block
+    # in such a file is anonymous, every INSERT misses, and the whole drawing inside blocks is
+    # lost - which is what 167 anonymous definitions and 379 unmatched inserts looked like.
+    block_record_names = {}
     # Pass one: the header's units, the blocks, and (for a DWG) the converter's own record
     # counts. The blocks are what an INSERT is drawn by, so they have to be in hand before
     # the entities that reference them are read - and they are small next to the entities.
@@ -925,6 +931,12 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
             continue
         if counted is not None and section in ("ENTITIES", "BLOCKS") and r.kind not in structural:
             counted[r.kind] = counted.get(r.kind, 0) + 1
+        if section == "TABLES" and r.kind == "BLOCK_RECORD":
+            record_handle = (r.first(5, "") or "").strip().upper()
+            record_name = (r.first(2, "") or "").strip()
+            if record_handle and record_name:
+                block_record_names[record_handle] = record_name
+            continue
         if r.kind == "ENDSEC":
             section = None
         elif section == "ENTITIES" and r.kind == "INSERT":
@@ -943,6 +955,11 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
                     name = (r.first(3, "") or "").strip()
                     if name:
                         names_from_group3 += 1
+                if not name:
+                    owner = (r.first(330, "") or "").strip().upper()
+                    name = block_record_names.get(owner, "")
+                    if name:
+                        names_from_block_record += 1
                 block = (name, (r.num(10), r.num(20)), [])
             elif r.kind == "ENDBLK" and block:
                 if block[0] in blocks:
@@ -1112,6 +1129,7 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
                        # many names came from group 3 because group 2 was empty.
                        "unterminated_definitions": unterminated,
                        "names_from_group3": names_from_group3,
+                       "names_from_block_record": names_from_block_record,
                        "collision_records_lost": block_records_lost,
                        "worst_collisions": [{"name": name, "copies": copies}
                                             for name, copies in

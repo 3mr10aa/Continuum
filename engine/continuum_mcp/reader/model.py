@@ -121,6 +121,93 @@ def _unclassified(drawing) -> list:
     return rows
 
 
+def _contract_elements(model: dict) -> list:
+    """The same elements in the shape the platform's contract asks for.
+
+    One vocabulary for what a thing is (category), the polygon a wall occupies (footprint,
+    built from the two faces the reader already paired - never from the axis plus a thickness
+    it did not measure), and the numbers under the names the contract uses. Nothing here is
+    recomputed: every value is the one the reading produced, renamed and shaped.
+    """
+    def point(value):
+        if not value or len(value) < 2:
+            return None
+        return [round(float(value[0]), 1), round(float(value[1]), 1)]
+
+    elements = []
+    for wall in model.get("walls") or ():
+        left, right = wall.get("face_left"), wall.get("face_right")
+        footprint = None
+        reason = wall.get("thickness_reason") or "no_faces"
+        if left and right and len(left) >= 2 and len(right) >= 2:
+            ring = [point(left[0]), point(left[-1]), point(right[-1]), point(right[0])]
+            if all(ring) and len({tuple(p) for p in ring}) >= 3:
+                footprint = ring
+                reason = None
+        elements.append({
+            "id": wall.get("id"), "category": "wall",
+            "properties": {"thickness": wall.get("thickness"),
+                           "start": point(wall.get("start")), "end": point(wall.get("end")),
+                           "length": wall.get("length"), "height": wall.get("height"),
+                           "layer": wall.get("layer"), "form": wall.get("form")},
+            "footprint": footprint,
+            "footprint_reason": reason,
+            "geometry": {"axis": wall.get("axis"), "face_left": left, "face_right": right},
+            "source": wall.get("source"), "certainty": wall.get("certainty"),
+        })
+    for opening in model.get("openings") or ():
+        elements.append({
+            "id": opening.get("id"),
+            "category": "door" if opening.get("kind") == "door" else "window",
+            "properties": {"thickness": None, "width": opening.get("width"),
+                           "clear_width": opening.get("clear_width_mm"),
+                           "start": point(opening.get("center")), "end": None,
+                           "host": opening.get("host"), "host_type": opening.get("host_type"),
+                           "inside_wall": opening.get("inside_wall")},
+            "footprint": None,
+            "footprint_reason": "an opening is a hole in a wall, not a solid of its own",
+            "geometry": {"center": point(opening.get("center")), "axis": opening.get("axis")},
+            "source": opening.get("source"), "certainty": opening.get("certainty"),
+        })
+    for column in model.get("columns") or ():
+        elements.append({
+            "id": column.get("id"), "category": "column",
+            "properties": {"thickness": column.get("width"),
+                           "start": point(column.get("center")), "end": None},
+            "footprint": column.get("outline") or None,
+            "footprint_reason": None if column.get("outline") else "no_outline_read",
+            "source": column.get("source"), "certainty": column.get("certainty"),
+        })
+    for stair in model.get("stairs") or ():
+        elements.append({
+            "id": stair.get("id"), "category": "stair",
+            "properties": {"thickness": None, "start": point(stair.get("start")),
+                           "end": point(stair.get("end"))},
+            "footprint": stair.get("outline") or None,
+            "footprint_reason": None if stair.get("outline") else "no_outline_read",
+            "source": stair.get("source"), "certainty": stair.get("certainty"),
+        })
+    for room in model.get("rooms") or ():
+        boundary = room.get("boundary") or []
+        elements.append({
+            "id": room.get("id"), "category": "space",
+            "properties": {"thickness": None, "area": room.get("area"),
+                           "start": None, "end": None, "walls": room.get("walls")},
+            "footprint": [point(p) for p in boundary] if len(boundary) >= 3 else None,
+            "footprint_reason": None if len(boundary) >= 3 else "no_closed_boundary",
+            "source": "derived", "certainty": room.get("certainty"),
+        })
+    for slab in model.get("slabs") or ():
+        elements.append({
+            "id": slab.get("id"), "category": "slab",
+            "properties": {"thickness": slab.get("thickness"), "start": None, "end": None},
+            "footprint": [point(p) for p in (slab.get("pts") or [])] or None,
+            "footprint_reason": None, "source": slab.get("source"),
+            "certainty": slab.get("certainty"),
+        })
+    return elements
+
+
 def _meta_with_wall_form(meta: dict, plan: dict) -> dict:
     """The drawing's own meta, with the form its walls take written into it once.
 
@@ -301,6 +388,18 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         "dimension_chains": plan.get("dimension_chains") or [],
         # A grid with no names is a grid nobody can read: each bubble is tied to its line.
         "axis_labels": plan.get("axis_labels") or [],
+        # The same elements in the platform's contract shape: one category from its list, the
+        # wall's own footprint from its two faces, and the numbers under its names.
+        "elements": _contract_elements({
+            "walls": walls, "openings": openings, "columns": columns, "stairs": stairs,
+            "rooms": [dict(room, id=room.get("id") or f"R{index:03d}")
+                      for index, room in enumerate(plan["rooms"], start=1)],
+            "slabs": plan.get("slabs") or []}),
+        "units_detail": {"length": "mm",
+                         "source": {"file_header": "declared", "geometry": "derived",
+                                    "ambiguous": "unknown"}.get(
+                                        (plan.get("plot_scale") or {}).get("units_source"),
+                                        "declared")},
         "counts": counts,
         "ledger": plan["ledger"],
         "layers": {name: {"role": state.get("role"), "off": state.get("off", False),
