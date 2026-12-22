@@ -8652,6 +8652,29 @@ fn core_show_answer(
                         // gave it. The plan draws these under the elements, so the page is the
                         // sheet he drew and not a diagram of what we recognised in it.
                         c.sheet.clear();
+                        // The frame is the sheet's own border where the file draws one: the
+                        // paper edge, not the plan inside it. A file that states its border
+                        // says where the sheet ends, and that is the frame.
+                        let mut border: Option<(f32, f32, f32, f32)> = None;
+                        if let Some(list) = v.get("draw").and_then(|x| x.as_array()) {
+                            for item in list {
+                                let layer = item.get("l").and_then(|x| x.as_str()).unwrap_or("").to_lowercase();
+                                if layer != "a-border" && layer != "m-thin" {
+                                    continue;
+                                }
+                                if let Some(points) = item.get("p").and_then(|x| x.as_array()) {
+                                    for q in points {
+                                        let Some(pair) = q.as_array() else { continue };
+                                        let x = pair.first().and_then(|x| x.as_f64()).unwrap_or(0.0) as f32;
+                                        let y = pair.get(1).and_then(|x| x.as_f64()).unwrap_or(0.0) as f32;
+                                        border = Some(match border {
+                                            None => (x, y, x, y),
+                                            Some((x0, y0, x1, y1)) => (x0.min(x), y0.min(y), x1.max(x), y1.max(y)),
+                                        });
+                                    }
+                                }
+                            }
+                        }
                         if let Some(list) = v.get("draw").and_then(|x| x.as_array()) {
                             let color_of = |s: &str| -> [f32; 3] {
                                 let h = s.trim_start_matches('#');
@@ -8803,7 +8826,14 @@ fn core_show_answer(
                         // The frame wraps the whole sheet - its border, its title block, its
                         // north arrow - not only the plan drawn on it. A page that fits the
                         // plan crops the paper, and the paper is half of what a sheet is.
-                        if c.sheet.iter().any(|s| s.pts.len() > 1) {
+                        if let Some((x0, y0, x1, y1)) = border {
+                            let (w, h) = ((x1 - x0).max(1.0), (y1 - y0).max(1.0));
+                            c.plan_center = [(x0 + x1) / 2.0, (y0 + y1) / 2.0];
+                            c.plan_extents = [w * 1.02, h * 1.02];
+                            c.plan_span = w.max(h) * 1.02;
+                            c.plan_zoom = 1.0;
+                            c.pan = [0.0, 0.0];
+                        } else if c.sheet.iter().any(|s| s.pts.len() > 1) {
                             let _ = fit_plan_to_sheet(&mut c);
                         } else {
                             fit_plan_to_plan(&mut c);

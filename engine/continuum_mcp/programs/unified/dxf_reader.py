@@ -241,10 +241,18 @@ def _primitive(r: _Record):
         # start (98) - reading past that mixes seed points into the outline and draws triangles
         # that are not in the drawing.
         points = []
+        # The record opens with the hatch's elevation point - group 10/20 at the plane the
+        # pattern is drawn on, which is (0,0) in almost every file. Read as a boundary vertex
+        # it puts a corner of the hatch at the drawing's origin, and every frame that holds the
+        # drawing then stretches to the origin too. It is a height, not a corner: skipped.
+        seen_elevation = False
         for code, value in r.data:
             if code in (97, 98):
                 break
             if code == 10:
+                if not seen_elevation:
+                    seen_elevation = True
+                    continue
                 points.append([float(value), None])
             elif code == 20 and points and points[-1][1] is None:
                 points[-1][1] = float(value)
