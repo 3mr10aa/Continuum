@@ -1705,12 +1705,49 @@ class ApiServer:
                                 400, "bad_panel_size",
                                 f"The arena takes between {MIN_ARENA_MODELS} and "
                                 f"{MAX_ARENA_MODELS} models.")
+                        # A named judge that was one of the contestants leaves one fewer to
+                        # compare. One model is not an arena, and the refusal says which way
+                        # out it is - a judge from outside the pick, or one more contestant -
+                        # instead of the size rule's bare sentence.
+                        named_judge = str(body.get("judge") or "").strip()
+                        if named_judge and any(named_judge in (s.model, s.name) for s in specs):
+                            left = [s for s in specs if named_judge not in (s.model, s.name)]
+                            if len(left) < MIN_ARENA_MODELS:
+                                return self._fail(
+                                    400, "judge_leaves_too_few",
+                                    f"The judge is one of the models in this round, so only "
+                                    f"{len(left)} would be left to compare. Name a judge from "
+                                    f"outside the pick, or pick at least {MIN_ARENA_MODELS + 1} "
+                                    f"models so at least {MIN_ARENA_MODELS} are judged.")
                         judge_spec = None
+                        # The page sends the judge it drew as a whole spec, so the engine does
+                        # not have to look it up: what the panel names is what runs. A judge
+                        # that is also a contestant is refused here, before any call, because
+                        # a model judging its own answer is not a verdict.
+                        given = body.get("judge_spec")
+                        if isinstance(given, dict) and given:
+                            jname = str(given.get("name") or "").strip()
+                            jmodel = str(given.get("model") or "").strip()
+                            jprov = str(given.get("provider") or "").strip()
+                            if not (jname and jmodel and jprov):
+                                return self._fail(
+                                    400, "judge_incomplete",
+                                    "The judge sent with this round is missing its provider or "
+                                    "its model id.")
+                            taken_now = {s.model for s in specs} | {s.name for s in specs}
+                            if jmodel in taken_now or jname in taken_now:
+                                return self._fail(
+                                    400, "judge_is_a_contestant",
+                                    f"The judge {jname} is one of the models in this round. "
+                                    f"Name a judge from outside the pick.")
+                            judge_spec = ModelSpec(jname, jprov, str(given.get("base_url") or ""),
+                                                   jmodel, bool(given.get("keyless") or False))
                         try:
-                            row = judge_model(app, {s.model for s in specs} | {s.name for s in specs})
+                            row = {} if judge_spec is not None else judge_model(
+                                app, {s.model for s in specs} | {s.name for s in specs})
                         except Exception:
                             row = {}
-                        if row.get("model"):
+                        if judge_spec is None and row.get("model"):
                             taken = {s.model for s in specs} | {s.name for s in specs}
                             if row["model"] not in taken:
                                 judge_spec = ModelSpec(f"{row['provider']}/{row['model']}",
