@@ -49,6 +49,25 @@ impl Sec {
             Sec::Building => "عناصر المبنى",
         }
     }
+    /// The tool the section's rows come from, printed small at the far edge of the head
+    /// row: Amr's palette says where a row came from, and a person reading it knows
+    /// whether he is looking at an AutoCAD alias, a Revit command or a drafting key.
+    pub fn source(self) -> &'static str {
+        match self {
+            Sec::Draw => "AutoCAD",
+            Sec::Edit => "AutoCAD",
+            Sec::Snap => "F3",
+            Sec::Layers => "LA",
+            Sec::View => "AutoCAD",
+            Sec::Measure => "AutoCAD",
+            Sec::Text => "Revit",
+            Sec::Back => "",
+            Sec::Scale => "",
+            Sec::Aids => "GR",
+            Sec::Building => "Revit",
+        }
+    }
+
     pub fn en(self) -> &'static str {
         match self {
             Sec::Draw => "Draw",
@@ -63,6 +82,17 @@ impl Sec {
             Sec::Aids => "Drawing aids",
             Sec::Building => "Building elements",
         }
+    }
+}
+
+/// The cross-reference a row carries, printed as a badge beside it: the reference
+/// palette tells a person that AutoCAD's distance and Revit's aligned dimension are the
+/// same measurement under two names, and the badge is where it says so.
+pub fn badge(act: Act) -> &'static str {
+    match act {
+        Act::MeasureDist => "بديل Revit: محاذي",
+        Act::DimAligned => "بديل AutoCAD: مسافة",
+        _ => "",
     }
 }
 
@@ -124,6 +154,12 @@ pub enum Act {
     Hatch,
     Units,
     Building,
+    /// A building element row (wall, column, door, window, floor, level, grid, room).
+    /// One act for the family: the rows are named for what they will be, and until the
+    /// element editor exists every one of them says so in the command line.
+    Element,
+    /// A note row (text, room tag, category tag, detail line, level mark).
+    Note,
 }
 
 /// Whether a row does something today, and if not, the sentence the command line says.
@@ -152,6 +188,8 @@ const NY_AIDS: &str = "محتاجة تعديل في الرسمة نفسها — 
 const NY_SNAP: &str = "الالتقاط جوه أوامر الرسم — مش متاح بعد";
 const NY_LAY2: &str = "التجميد والقفل محتاجين القارئ — مش متاحين بعد";
 const NY_UNIT: &str = "الوحدة في الشريط السفلي من الملف";
+const NY_ELEM: &str = "عناصر المبنى محتاجة محرر — مش متاحة بعد";
+const NY_NOTE: &str = "الكتابة على الرسمة محتاجة محرر — مش متاحة بعد";
 
 /// The table. Every row Amr named is here, with its shortcut, and with the truth about
 /// whether it runs.
@@ -203,14 +241,26 @@ pub const TOOLS: &[Tool] = &[
     Tool { sec: Sec::Text, act: Act::DimAngular, ar: "زاوي", en: "Angular", key: "DAN", ready: Ready::NotYet(NY_DIM) },
     Tool { sec: Sec::Text, act: Act::DimRadius, ar: "نصف قطر", en: "Radius", key: "DRA", ready: Ready::NotYet(NY_DIM) },
     Tool { sec: Sec::Text, act: Act::Leader, ar: "سهم", en: "Leader", key: "LE", ready: Ready::NotYet(NY_DIM) },
+    Tool { sec: Sec::Text, act: Act::Note, ar: "نص", en: "Text", key: "T", ready: Ready::NotYet(NY_NOTE) },
+    Tool { sec: Sec::Text, act: Act::Note, ar: "منسوب نقطة", en: "Spot level", key: "EL", ready: Ready::NotYet(NY_NOTE) },
+    Tool { sec: Sec::Text, act: Act::Note, ar: "وسم أوضة", en: "Room tag", key: "RT", ready: Ready::NotYet(NY_NOTE) },
+    Tool { sec: Sec::Text, act: Act::Note, ar: "وسم بالفئة", en: "Category tag", key: "TG", ready: Ready::NotYet(NY_NOTE) },
+    Tool { sec: Sec::Text, act: Act::Note, ar: "خط تفصيل", en: "Detail line", key: "DL", ready: Ready::NotYet(NY_NOTE) },
     Tool { sec: Sec::Back, act: Act::Undo, ar: "باكوورد", en: "Undo", key: "Ctrl+Z", ready: Ready::Yes },
     Tool { sec: Sec::Back, act: Act::Redo, ar: "فوروارد", en: "Redo", key: "Ctrl+Y", ready: Ready::Yes },
-    Tool { sec: Sec::Aids, act: Act::Grid, ar: "شبكة", en: "Grid", key: "GRID", ready: Ready::NotYet(NY_AIDS) },
-    Tool { sec: Sec::Aids, act: Act::Axes, ar: "محاور", en: "Axes", key: "AXES", ready: Ready::NotYet(NY_AIDS) },
-    Tool { sec: Sec::Aids, act: Act::Levels, ar: "مناسيب", en: "Levels", key: "LEVELS", ready: Ready::NotYet(NY_AIDS) },
+    Tool { sec: Sec::Aids, act: Act::Grid, ar: "شبكة", en: "Grid", key: "F7", ready: Ready::NotYet(NY_AIDS) },
+    Tool { sec: Sec::Aids, act: Act::Axes, ar: "محاور", en: "Axes", key: "GR", ready: Ready::NotYet(NY_AIDS) },
+    Tool { sec: Sec::Aids, act: Act::Levels, ar: "مناسيب", en: "Levels", key: "LL", ready: Ready::NotYet(NY_AIDS) },
     Tool { sec: Sec::Aids, act: Act::Hatch, ar: "هاتش", en: "Hatch", key: "H", ready: Ready::NotYet(NY_AIDS) },
-    Tool { sec: Sec::Aids, act: Act::Units, ar: "وحدة القياس", en: "Units", key: "UNITS", ready: Ready::NotYet(NY_UNIT) },
-    Tool { sec: Sec::Building, act: Act::Building, ar: "عناصر المبنى", en: "Building elements", key: "BE", ready: Ready::NotYet(NY_AIDS) },
+    Tool { sec: Sec::Aids, act: Act::Units, ar: "وحدة القياس", en: "Units", key: "مم", ready: Ready::NotYet(NY_UNIT) },
+    Tool { sec: Sec::Building, act: Act::Element, ar: "حيطة", en: "Wall", key: "WA", ready: Ready::NotYet(NY_ELEM) },
+    Tool { sec: Sec::Building, act: Act::Element, ar: "عمود", en: "Column", key: "CL", ready: Ready::NotYet(NY_ELEM) },
+    Tool { sec: Sec::Building, act: Act::Element, ar: "باب", en: "Door", key: "DR", ready: Ready::NotYet(NY_ELEM) },
+    Tool { sec: Sec::Building, act: Act::Element, ar: "شباك", en: "Window", key: "WN", ready: Ready::NotYet(NY_ELEM) },
+    Tool { sec: Sec::Building, act: Act::Element, ar: "أرضية", en: "Floor", key: "SB", ready: Ready::NotYet(NY_ELEM) },
+    Tool { sec: Sec::Building, act: Act::Element, ar: "منسوب", en: "Level", key: "LL", ready: Ready::NotYet(NY_ELEM) },
+    Tool { sec: Sec::Building, act: Act::Element, ar: "محور", en: "Grid line", key: "GR", ready: Ready::NotYet(NY_ELEM) },
+    Tool { sec: Sec::Building, act: Act::Element, ar: "أوضة", en: "Room", key: "RM", ready: Ready::NotYet(NY_ELEM) },
 ];
 
 /// The scales the palette offers, AutoCAD's own list.

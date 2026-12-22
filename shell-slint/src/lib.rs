@@ -416,10 +416,21 @@ slint::slint! {
     // the machine does not know.
     export struct PalRow {
         head: bool,
+        // The tool a section's rows come from, printed small at the far edge of its head
+        // row: AutoCAD, Revit, F3, LA, GR. The reference palette says where a row came
+        // from, and a person reading it knows what he is looking at.
+        tag: string,
         ar: string,
         key: string,
         act: string,
         ready: bool,
+        // The second tool on the same line, as the reference pairs them.
+        ar2: string,
+        key2: string,
+        act2: string,
+        ready2: bool,
+        // A cross-reference the row carries, printed as a badge beside it.
+        badge: string,
     }
 
     export component AppWindow inherits Window {
@@ -579,6 +590,9 @@ slint::slint! {
         in property <bool> aid-polar: false;
         callback core_key(text: string, shift: bool, ctrl: bool) -> bool;
         callback core_tool(act: string);
+        // The switch over the palette: 0 is the palette's own details, 1 the rebar details.
+        callback pal_tab(tab: int);
+        in-out property <int> pal-tab: 0;
         callback core_aid(which: int);
         callback core_scale(i: int);
         callback core_look(docked: bool, bar_fixed: bool);
@@ -3973,8 +3987,54 @@ slint::slint! {
                     width: 3px; height: 22px; border-radius: 2px;
                     background: root.ink-muted;
                 }
+                // Two tabs over one list: the palette's own details, and the rebar details
+                // Amr asked for as a second tab. The switch says which list is below it, and
+                // the list itself is rebuilt by the same function that built it before.
+                Rectangle {
+                    x: 6px; y: 5px; width: parent.width - 12px; height: 20px;
+                    border-radius: 6px;
+                    background: root.fill-rest;
+                    border-width: 1px; border-color: root.hairline;
+                    Rectangle {
+                        x: root.is-rtl
+                            ? (root.pal-tab == 0 ? parent.width / 2 : 0px)
+                            : (root.pal-tab == 0 ? 0px : parent.width / 2);
+                        width: parent.width / 2; height: parent.height;
+                        border-radius: 6px;
+                        background: root.panel;
+                        border-width: 1px; border-color: root.hairline-strong;
+                    }
+                    Text {
+                        x: root.is-rtl ? 0px : parent.width / 2;
+                        width: parent.width / 2; height: parent.height;
+                        vertical-alignment: center;
+                        text: root.is-rtl ? "تفاصيل الباليت" : "Palette details";
+                        horizontal-alignment: center; font-size: 9px;
+                        color: root.pal-tab == 0 ? root.ink-body : root.ink-muted;
+                        overflow: elide;
+                    }
+                    Text {
+                        x: root.is-rtl ? parent.width / 2 : 0px;
+                        width: parent.width / 2; height: parent.height;
+                        vertical-alignment: center;
+                        text: root.is-rtl ? "تفاصيل التسليح" : "Rebar details";
+                        horizontal-alignment: center; font-size: 9px;
+                        color: root.pal-tab == 1 ? root.ink-body : root.ink-muted;
+                        overflow: elide;
+                    }
+                    TouchArea {
+                        x: root.is-rtl ? 0px : parent.width / 2;
+                        width: parent.width / 2; height: parent.height;
+                        clicked => { root.pal-tab(0); }
+                    }
+                    TouchArea {
+                        x: root.is-rtl ? parent.width / 2 : 0px;
+                        width: parent.width / 2; height: parent.height;
+                        clicked => { root.pal-tab(1); }
+                    }
+                }
                 pal := Flickable {
-                    x: 4px; y: 4px; width: parent.width - 8px; height: parent.height - 8px;
+                    x: 4px; y: 29px; width: parent.width - 8px; height: parent.height - 33px;
                     content-width: self.width;
                     content-height: palcol.height;
                     palcol := Rectangle {
@@ -3982,29 +4042,98 @@ slint::slint! {
                         height: root.pal-rows.length * 21px;
                         for r[i] in root.pal-rows : Rectangle {
                             y: i * 21px; width: parent.width; height: 21px;
-                            background: r.head ? transparent : (rowtap.has-hover && r.ready ? root.fill-hover : transparent);
-                            // The name on the reading edge, the shortcut on the other, so a
-                            // long name never runs into its own key: each half elides on its own.
-                            Text {
-                                x: root.is-rtl ? 58px : 6px;
-                                width: parent.width - 64px; height: parent.height;
+                            background: (r.head || !r.ready) ? transparent : (rowtap1.has-hover || rowtap2.has-hover ? root.fill-hover : transparent);
+                            // A head row: the tool the rows come from at the far edge, the
+                            // section's name on the reading edge, and a hairline between them.
+                            if r.head : Text {
+                                x: root.is-rtl ? 8px : parent.width - 52px;
+                                width: 44px; height: parent.height;
+                                vertical-alignment: center;
+                                text: r.tag;
+                                color: root.ink-muted; font-size: 8px;
+                                horizontal-alignment: root.is-rtl ? left : right;
+                                overflow: clip;
+                            }
+                            if r.head : Text {
+                                x: root.is-rtl ? 54px : 8px;
+                                width: parent.width - 62px; height: parent.height;
                                 vertical-alignment: center;
                                 text: r.ar;
-                                color: r.head ? root.ink-muted : (r.ready ? root.ink-body : root.ink-muted);
-                                font-size: r.head ? 9.5px : 10.5px;
+                                color: root.ink-muted; font-size: 9.5px;
                                 horizontal-alignment: root.is-rtl ? right : left;
                                 overflow: elide;
                             }
+                            if r.head : Rectangle {
+                                x: root.is-rtl ? 54px : 8px;
+                                y: parent.height - 6px;
+                                width: parent.width - 62px; height: 1px;
+                                background: root.hairline;
+                            }
+                            // A tool row: two tools, each with its key on the outer edge and
+                            // its name on the inner one, so a long name never runs into its
+                            // own key and the two halves never meet.
                             if !r.head : Text {
-                                x: root.is-rtl ? 6px : parent.width - 58px;
-                                width: 52px; height: parent.height;
+                                x: root.is-rtl ? parent.width / 2 + 4px : 8px;
+                                width: 24px; height: parent.height;
                                 vertical-alignment: center;
                                 text: r.key;
-                                color: root.ink-muted; font-size: 9px;
+                                color: root.ink-muted; font-size: 8.5px;
                                 horizontal-alignment: root.is-rtl ? left : right;
+                                overflow: clip;
+                            }
+                            if !r.head : Text {
+                                x: root.is-rtl ? parent.width / 2 + 30px : 34px;
+                                width: parent.width / 2 - 36px; height: parent.height;
+                                vertical-alignment: center;
+                                text: r.ar;
+                                color: r.ready ? root.ink-body : root.ink-muted;
+                                font-size: 10.5px;
+                                horizontal-alignment: root.is-rtl ? right : left;
                                 overflow: elide;
                             }
-                            rowtap := TouchArea { clicked => { root.core_tool(r.act); } }
+                            if !r.head && r.badge != "" : Rectangle {
+                                x: root.is-rtl ? 8px : parent.width - 104px;
+                                y: 3px; width: 96px; height: 15px;
+                                border-radius: 4px;
+                                background: root.fill-strong;
+                                Text {
+                                    x: 3px; width: parent.width - 6px; height: parent.height;
+                                    vertical-alignment: center;
+                                    text: r.badge;
+                                    color: root.accent; font-size: 7.5px;
+                                    horizontal-alignment: center;
+                                    overflow: clip;
+                                }
+                            }
+                            if !r.head && r.badge == "" : Text {
+                                x: root.is-rtl ? 8px : parent.width - 32px;
+                                width: 24px; height: parent.height;
+                                vertical-alignment: center;
+                                text: r.key2;
+                                color: root.ink-muted; font-size: 8.5px;
+                                horizontal-alignment: root.is-rtl ? left : right;
+                                overflow: clip;
+                            }
+                            if !r.head && r.badge == "" : Text {
+                                x: root.is-rtl ? 34px : parent.width - 104px;
+                                width: parent.width / 2 - 36px; height: parent.height;
+                                vertical-alignment: center;
+                                text: r.ar2;
+                                color: r.ready2 ? root.ink-body : root.ink-muted;
+                                font-size: 10.5px;
+                                horizontal-alignment: root.is-rtl ? right : left;
+                                overflow: elide;
+                            }
+                            rowtap1 := TouchArea {
+                                x: root.is-rtl ? parent.width / 2 : 0px;
+                                width: parent.width / 2; height: parent.height;
+                                clicked => { root.core_tool(r.act); }
+                            }
+                            rowtap2 := TouchArea {
+                                x: root.is-rtl ? 0px : parent.width / 2;
+                                width: parent.width / 2; height: parent.height;
+                                clicked => { if (r.act2 != "") { root.core_tool(r.act2); } }
+                            }
                         }
                     }
                 }
@@ -9906,46 +10035,83 @@ fn core_show_answer(
 /// The palette's rows: the eleven sections in Amr's order, every tool with the shortcut
 /// it answers to. A row that has no real execution today is marked, and the page dims it
 /// rather than letting it look like work.
-fn pal_rows() -> slint::ModelRc<PalRow> {
-    use slint::Model;
+fn pal_rows(tab: i32) -> slint::ModelRc<PalRow> {
+    use core::tools::{Sec, TOOLS};
     let mut rows: Vec<PalRow> = Vec::new();
-    let mut last: Option<core::tools::Sec> = None;
-    for t in core::tools::TOOLS {
-        if last != Some(t.sec) {
-            last = Some(t.sec);
-            rows.push(PalRow {
-                head: true,
-                ar: t.sec.ar().into(),
-                key: "".into(),
-                act: "".into(),
-                ready: false,
-            });
+    // The two tabs Amr asked for: the palette's own details, and the rebar details. A
+    // section belongs to exactly one of them, so nothing is listed twice and nothing is
+    // lost between them.
+    let rebar = tab == 1;
+    let order = [
+        Sec::Draw, Sec::Edit, Sec::Building, Sec::Snap, Sec::Layers, Sec::View,
+        Sec::Measure, Sec::Text, Sec::Back, Sec::Scale, Sec::Aids,
+    ];
+    for sec in order {
+        let in_rebar = matches!(sec, Sec::Building | Sec::Text);
+        if in_rebar != rebar {
+            continue;
+        }
+        let tools: Vec<&'static core::tools::Tool> =
+            TOOLS.iter().filter(|t| t.sec == sec).collect();
+        if tools.is_empty() && sec != Sec::Scale {
+            continue;
         }
         rows.push(PalRow {
-            head: false,
-            ar: t.ar.into(),
-            key: t.key.into(),
-            act: format!("{:?}", t.act).into(),
-            ready: core::tools::Keys::is_ready(t),
-        });
-    }
-    // The scale list, its own section: one row per scale, the current one marked by the
-    // status bar. A scale is a fact about the sheet, so the row that sets it is a row.
-    rows.push(PalRow {
-        head: true,
-        ar: core::tools::Sec::Scale.ar().into(),
-        key: "".into(),
-        act: "".into(),
-        ready: false,
-    });
-    for (i, s) in core::tools::SCALES.iter().enumerate() {
-        rows.push(PalRow {
-            head: false,
-            ar: (*s).into(),
+            head: true,
+            tag: sec.source().into(),
+            ar: sec.ar().into(),
             key: "".into(),
-            act: format!("SCALE{i}").into(),
-            ready: true,
+            act: "".into(),
+            ready: false,
+            ar2: "".into(),
+            key2: "".into(),
+            act2: "".into(),
+            ready2: false,
+            badge: "".into(),
         });
+        if sec == Sec::Scale {
+            // A scale is a fact about the sheet, and the sheet is not editable yet: the
+            // rows are listed and dimmed rather than offered as a control that does
+            // nothing. The status bar prints the scale the file states.
+            for s in core::tools::SCALES.iter() {
+                rows.push(PalRow {
+                    head: false,
+                    tag: "".into(),
+                    ar: (*s).into(),
+                    key: "".into(),
+                    act: "".into(),
+                    ready: false,
+                    ar2: "".into(),
+                    key2: "".into(),
+                    act2: "".into(),
+                    ready2: false,
+                    badge: "".into(),
+                });
+            }
+            continue;
+        }
+        for pair in tools.chunks(2) {
+            let a = pair[0];
+            let b = pair.get(1).copied();
+            // The act a press carries is the row's own name and key, not the enum alone:
+            // eight building rows share one act until the editor exists, and a press on
+            // "أوضة" must not answer with "حيطة".
+            let act_a = format!("{:?}#{}", a.act, a.key);
+            let act_b = b.map(|t| format!("{:?}#{}", t.act, t.key)).unwrap_or_default();
+            rows.push(PalRow {
+                head: false,
+                tag: "".into(),
+                ar: a.ar.into(),
+                key: a.key.into(),
+                act: act_a.into(),
+                ready: core::tools::Keys::is_ready(a),
+                ar2: b.map(|t| t.ar).unwrap_or("").into(),
+                key2: b.map(|t| t.key).unwrap_or("").into(),
+                act2: act_b.into(),
+                ready2: b.map(|t| core::tools::Keys::is_ready(t)).unwrap_or(false),
+                badge: core::tools::badge(a.act).into(),
+            });
+        }
     }
     slint::ModelRc::new(slint::VecModel::from(rows))
 }
@@ -10172,7 +10338,7 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
         ui.set_bar_fixed(look.bar_fixed);
         let mut k = keys.lock().unwrap();
         k.look = look;
-        ui.set_pal_rows(pal_rows());
+        ui.set_pal_rows(pal_rows(ui.get_pal_tab()));
     }
     {
         let ui_weak = ui.as_weak();
@@ -10211,10 +10377,23 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
         let ui_weak = ui.as_weak();
         let st = state.clone();
         let ks = keys.clone();
+        {
+            // The switch over the palette rebuilds the list from the same function that
+            // built it at start-up: one list, two filters, no second copy of the rows.
+            let ui_weak = ui.as_weak();
+            ui.on_pal_tab(move |tab: i32| {
+                let Some(ui) = ui_weak.upgrade() else { return };
+                ui.set_pal_tab(tab);
+                ui.set_pal_rows(pal_rows(tab));
+            });
+        }
         ui.on_core_tool(move |act: slint::SharedString| {
             let Some(ui) = ui_weak.upgrade() else { return };
             let name = act.to_string();
-            let Some(t) = core::tools::TOOLS.iter().find(|t| format!("{:?}", t.act) == name) else {
+            let Some(t) = core::tools::TOOLS
+                .iter()
+                .find(|t| format!("{:?}#{}", t.act, t.key) == name)
+            else {
                 return;
             };
             let mut k = ks.lock().unwrap();
