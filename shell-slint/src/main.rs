@@ -8730,6 +8730,7 @@ fn core_show_answer(
                             }
                         }
                         let mut model_items: Vec<serde_json::Value> = Vec::new();
+                        let mut paper_drawn = 0usize;
                         if let Some(list) = v.get("draw").and_then(|x| x.as_array()) {
                             let color_of = |s: &str| -> [f32; 3] {
                                 let h = s.trim_start_matches('#');
@@ -8764,6 +8765,7 @@ fn core_show_answer(
                                 // The reader states the paper's own scale now, so the sheet
                                 // arrives in millimetres already and is not divided again.
                                 let paper_div = 1.0f32;
+                                let _ = &mut paper_drawn;
                                 // Every paper element carries the sheet it lives on. Drawing
                                 // them all puts five sheets in one space: five borders and five
                                 // title blocks on top of each other.
@@ -8771,9 +8773,13 @@ fn core_show_answer(
                                     && item.get("sp").and_then(|x| x.as_str()) == Some("paper")
                                 {
                                     let lay = item.get("lay").and_then(|x| x.as_str()).unwrap_or("");
-                                    if !sheet_name.is_empty() && !lay.is_empty() && lay != sheet_name {
+                                    // An element with no layout at all is not this sheet's
+                                    // either: it belongs to a sheet the reader could not name,
+                                    // and drawing it here puts another border on this page.
+                                    if !sheet_name.is_empty() && lay != sheet_name {
                                         continue;
                                     }
+                                    paper_drawn += 1;
                                 }
                                 if sheet_layout.is_some()
                                     && item.get("sp").and_then(|x| x.as_str()) == Some("model")
@@ -8866,6 +8872,19 @@ fn core_show_answer(
                                     height: third,
                                 });
                             }
+                        }
+                        #[cfg(feature = "frames")]
+                        {
+                            let mut per: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+                            if let Some(list) = v.get("draw").and_then(|x| x.as_array()) {
+                                for item in list {
+                                    if item.get("sp").and_then(|x| x.as_str()) == Some("paper") {
+                                        let k = item.get("lay").and_then(|x| x.as_str()).unwrap_or("(none)").to_string();
+                                        *per.entry(k).or_insert(0) += 1;
+                                    }
+                                }
+                            }
+                            println!("gate paper: selected={:?} drawn={} per_layout={:?}", sheet_name, paper_drawn, per);
                         }
                         // The paper is down; the model goes into its window.
                         if let Some((paper_w, paper_h, (cx, cy, pw, ph, mx, my, scale_stated, paper_div))) = sheet_layout {
