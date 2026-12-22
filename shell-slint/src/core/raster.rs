@@ -333,12 +333,17 @@ fn draw_sheet(
                 // on a sheet are what the sheet says.
                 if px >= 3.5 && px <= 40.0 {
                     let text = s.label.clone();
-                    let w = text.chars().count() as f32 * px * 0.60 + 4.0;
+                    let size = px.clamp(6.0, 12.0);
+                    // The box is the width of the words at the size they are drawn at. Sized
+                    // from the file's own height instead, a word drawn larger than that box
+                    // was cut short with an ellipsis - and nothing on a sheet may be cut: if
+                    // it is small on the page he zooms, we never shorten what the file says.
+                    let w = text.chars().count() as f32 * size * 0.62 + 6.0;
                     labels.push(Label {
                         x: p[0] / ss as f32,
                         y: p[1] / ss as f32,
                         text,
-                        size: px.clamp(6.0, 12.0),
+                        size,
                         w,
                     });
                     words += 1;
