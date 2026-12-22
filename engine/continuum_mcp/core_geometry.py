@@ -324,12 +324,23 @@ def _sheet_index(model, items) -> list[dict]:
         key = item.get("layout") or ""
         counts[key] = counts.get(key, 0) + 1
     rows = []
+    paper_total = sum(1 for item in items if item.get("sp") == "paper")
+    model_total = len(items) - paper_total
     for layout in (model.get("meta") or {}).get("layouts") or []:
         name = layout.get("name") or ""
-        rows.append({"name": name, "items": counts.get(name, 0),
-                     "paper_width_mm": layout.get("paper_width_mm"),
-                     "paper_height_mm": layout.get("paper_height_mm"),
-                     "viewports": len(layout.get("viewports") or [])})
+        row = {"name": name, "items": counts.get(name, 0),
+               "paper_width_mm": layout.get("paper_width_mm"),
+               "paper_height_mm": layout.get("paper_height_mm"),
+               "viewports": len(layout.get("viewports") or [])}
+        if not row["items"]:
+            # A declared layout with nothing on it is a fact, and a bare 0 does not say
+            # whether the sheet is empty or the reader could not find its content. This one
+            # says what was looked at: the layout's block record, and the paper space there.
+            row["empty_reason"] = (
+                f"declared and empty: {paper_total} paper-space items in the file and none on "
+                f"this layout's block record ({layout.get('block') or 'none'}); "
+                f"{model_total} model-space primitives are on the drawing, not on a sheet")
+        rows.append(row)
     if counts.get(""):
         # The file writes these on paper space itself and gives them no layout. Naming them
         # after the nearest sheet would be inventing a name the drawing does not have - and a
