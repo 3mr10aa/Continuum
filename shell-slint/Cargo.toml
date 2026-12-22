@@ -3,6 +3,12 @@ name = "continuum-ui"
 version = "0.6.1"
 edition = "2021"
 
+# One library and a thin binary: the interface lives in the library, so the tests build it
+# once and the executable links it rather than compiling it a second time.
+[lib]
+name = "continuum_ui"
+path = "src/lib.rs"
+
 [features]
 # Off by default. It compiles in the screenshot fixtures - the chat transcript and the arena
 # run (PROTO_CHAT_FIXTURE, PROTO_ARENA_FIXTURE), and the Core page's own (PROTO_CORE_DEMO,
