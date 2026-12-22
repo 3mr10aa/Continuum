@@ -409,6 +409,7 @@ slint::slint! {
         y: float,
         text: string,
         w: float,
+        size: float,
     }
 
     export component AppWindow inherits Window {
@@ -3469,14 +3470,17 @@ slint::slint! {
                 for lab in root.core-labels : Text {
                     // The box follows the text: a fixed width cut a room's name, and a
                     // bigger constant would cut the next longer name the same way.
-                    x: lab.x * 1px - (lab.w / 2) * 1px;
+                    // The insertion point is where the word starts, not its middle.
+                    x: lab.x * 1px;
                     y: lab.y * 1px - 8px;
                     // The box is wider than the words it holds: a box the width of the words
                     // elided them - RETRACTABLE SEATING came out RETRACTABLE... - and nothing
                     // the file says is ever shortened. Too small to read is a reason to zoom,
                     // never a reason to cut.
                     width: (lab.w * 2.6) * 1px;
-                    text: lab.text; color: #f2f4f8cc; font-size: 10px; horizontal-alignment: center; overflow: clip;
+                    text: lab.text; color: #f2f4f8cc;
+                    font-size: lab.size * 1px;
+                    horizontal-alignment: left; overflow: clip;
                 }
                 TouchArea {
                     x: 0; y: 0; width: parent.width; height: parent.height;
@@ -7744,7 +7748,7 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
     let labels: Vec<CoreLabel> = c
         .labels
         .iter()
-        .map(|l| CoreLabel { x: l.x, y: l.y, text: l.text.clone().into(), w: l.w })
+        .map(|l| CoreLabel { x: l.x, y: l.y, text: l.text.clone().into(), w: l.w, size: l.size })
         .collect();
     ui.set_core_labels(slint::ModelRc::new(slint::VecModel::from(labels)));
     if let Some(f) = frame {
