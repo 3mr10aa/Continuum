@@ -16172,6 +16172,77 @@ mod core_zoom_tests {
         assert_eq!(c.plan_extents, [93040.0, 93040.0]);
     }
 
+    // The full path on a real drawing: the shell's own fit, then the shell's own raster, and the
+    // drawn pixels measured against the canvas they were drawn into. Nothing here is a copy of
+    // the arithmetic - `fit_plan_to_plan` and `Core::frame` are the two functions the app runs,
+    // so if the fit goes back to centring on the corner cluster this test goes red.
+    //
+    // The drawing is 26-3, read by the engine into `CONTINUUM_PLAN_JSON`; with no such file the
+    // test runs on the demo's own plan, so it still runs everywhere.
+    #[test]
+    fn a_real_drawings_box_lands_inside_the_canvas() {
+        let mut c = crate::core::Core::default();
+        let source = match std::env::var("CONTINUUM_PLAN_JSON") {
+            Ok(p) => {
+                let text = std::fs::read_to_string(&p)
+                    .unwrap_or_else(|e| panic!("CONTINUUM_PLAN_JSON={p}: {e}"));
+                let v: serde_json::Value =
+                    serde_json::from_str(&text).expect("the plan JSON parses");
+                c.load_file(&v).expect("the drawing loads");
+                p
+            }
+            Err(_) => {
+                c.load_demo().expect("the demo model loads");
+                "the demo plan".to_string()
+            }
+        };
+        let (w, h) = (687u32, 876u32);
+        c.view = (w, h);
+        super::fit_plan_to_plan(&mut c);
+        let frame = c.frame().expect("the page renders");
+        assert_eq!((frame.width, frame.height), (w, h));
+        // The page's own background is what it fills first; everything that differs from the
+        // top-left pixel is something it drew.
+        let bg = [frame.rgba[0], frame.rgba[1], frame.rgba[2], frame.rgba[3]];
+        let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0u32, 0u32);
+        let mut drawn = 0usize;
+        for y in 0..frame.height {
+            for x in 0..frame.width {
+                let i = ((y * frame.width + x) * 4) as usize;
+                let p = [frame.rgba[i], frame.rgba[i + 1], frame.rgba[i + 2], frame.rgba[i + 3]];
+                if p != bg {
+                    drawn += 1;
+                    x0 = x0.min(x); y0 = y0.min(y);
+                    x1 = x1.max(x); y1 = y1.max(y);
+                }
+            }
+        }
+        println!(
+            "CANVASBOX {source}: canvas {w}x{h}, drawn {drawn} px, box ({x0},{y0})..({x1},{y1})"
+        );
+        assert!(drawn > 0, "the page drew nothing");
+        // The page's centre is the centre of the box its scale comes from. These are the values
+        // the production fit wrote, read back - not a second copy of its arithmetic - so a fit
+        // that goes back to the corner cluster shows up here as the cluster's centre.
+        if let Some(sc) = c.scene.as_ref() {
+            let centre = [(sc.bbox_min[0] + sc.bbox_max[0]) / 2.0, (sc.bbox_min[1] + sc.bbox_max[1]) / 2.0];
+            assert!(
+                (c.plan_center[0] - centre[0]).abs() < 1.0 && (c.plan_center[1] - centre[1]).abs() < 1.0,
+                "the page is centred on {:?} but the box its scale comes from is centred on {:?}",
+                c.plan_center, centre
+            );
+            assert_eq!(
+                c.plan_extents,
+                [(sc.bbox_max[0] - sc.bbox_min[0]).max(1.0), (sc.bbox_max[1] - sc.bbox_min[1]).max(1.0)]
+            );
+        }
+        // A drawing that reaches the last row or column was cut by the canvas: the whole page is
+        // the canvas, so a building that fits leaves a margin on all four sides.
+        assert!(y1 + 1 < h, "the drawing reaches the canvas' bottom row ({y1} of {h}): it was cut");
+        assert!(x1 + 1 < w, "the drawing reaches the canvas' right column ({x1} of {w}): it was cut");
+        assert!(y0 > 0 && x0 > 0, "the drawing reaches the canvas' top or left edge");
+    }
+
     #[test]
     fn the_plan_zooms_on_ctrl_wheel_only() {
         let mut c = crate::core::Core::default();
