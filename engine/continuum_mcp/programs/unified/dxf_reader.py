@@ -311,14 +311,26 @@ def _primitive(r: _Record):
         return {**base, "type": "poly", "pts": [mx(p) for p in points], "closed": True, "fill": True}
     if k in ("TEXT", "ATTRIB", "MTEXT"):
         raw = "".join(v for c, v in r.data if c in (3, 1)) if k == "MTEXT" else r.first(1, "")
-        point = (r.num(10), r.num(20))
+        # A text has two points in DXF: where its baseline starts (10) and where it is aligned
+        # (11). When 72/73/74 name an alignment, 11 is the one that says where the text sits,
+        # and it is the one used here; the other is kept on the primitive so a comparison with
+        # a reader that anchors on 10 can be reconciled instead of argued about. On 26-3 the
+        # difference is 1,497 mm on 22 legend texts.
+        insertion = (r.num(10), r.num(20))
+        point = insertion
+        aligned = None
         if k != "MTEXT" and r.first(11) is not None and (int(r.num(72)) or int(r.num(73) or r.num(74))):
             point = (r.num(11), r.num(21))
+            aligned = point
         text = _clean_text(raw)
         if not text:
             return None
-        return {**base, "type": "text", "pts": [point if k == "MTEXT" else mx(point)], "text": text,
-                "height": r.num(40, 0.0), "rotation": r.num(50, 0.0)}
+        prim = {**base, "type": "text", "pts": [point if k == "MTEXT" else mx(point)], "text": text,
+                "height": r.num(40, 0.0), "rotation": r.num(50, 0.0),
+                "insertion_pt": list(mx(insertion))}
+        if aligned is not None:
+            prim["align_pt"] = list(mx(aligned))
+        return prim
     return None
 
 
@@ -637,6 +649,9 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
         for key in ("r", "width", "depth", "height"):
             if key in e:
                 e[key] *= scale
+        for key in ("insertion_pt", "align_pt"):
+            if key in e:
+                e[key] = [e[key][0] * scale, e[key][1] * scale]
     return {"file": path.name, "sha256": digest, "insunits": insunits,
             "units_assumed": assumed, "scale_mm": scale, "entities": expander.out, "exit_code": EXIT_READ,
             "unsupported": dict(sorted(expander.unsupported.items())),
