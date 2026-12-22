@@ -150,19 +150,13 @@ def read_drawing(path: str, wall_height: float = 3000.0, svg_path: str | None = 
     # happened to draw first. A count on the frame that is missing from the JSON is a number
     # nobody downstream can check - the plates, the ledger, the suspects and the notes are
     # part of the reading, so they are part of the answer.
-    model = {"schema": built["schema"], "units": built["units"], "levels": built["levels"],
-             "walls": built["walls"], "plates": built.get("plates") or [],
-             "openings": built["openings"], "columns": built["columns"],
-             # Everything else the drawing has: the dimensions, the hatching, the court
-             # lines, the covering, the fixtures, the grid - and every text with its place.
-             # A model that carried only the structural elements was deleting the drawing.
-             "lines": built.get("lines") or [], "texts": built.get("texts") or [],
-             "stairs": built["stairs"], "curved_walls": built["curved_walls"],
-             "slabs": built.get("slabs") or [],
-             "rooms": built["rooms"], "grid": built["grid"], "counts": counts,
-             "ledger": built.get("ledger"), "suspects": built.get("suspects") or [],
-             "notes": notes, "wall_height": built.get("wall_height"),
-             "kind": built["kind"], "confidence": built["confidence"], "evidence": built["evidence"]}
+    # The whole model the reader built, not a hand-picked subset of it: a subset silently drops
+    # every field added later - the layouts, the sheet's paper scale, the dimensions, the axis
+    # labels, the rotation - and the page then draws a drawing with no sheet while the reader
+    # is holding five layouts. What is added here is added, never rebuilt.
+    model = dict(built)
+    model["counts"] = counts
+    model["notes"] = notes
     check = {
         "walls": counts.get("walls", 0), "openings": counts.get("openings", 0),
         "columns": counts.get("columns", 0), "stairs": counts.get("stairs", 0),
@@ -390,13 +384,15 @@ def draw_items(drawing, model=None) -> list[dict]:
         weight = float(weight) / 100.0 if isinstance(weight, int) and weight > 0 else 0.0
         pts = prim.get("pts") or []
         if prim.get("type") in ("line", "poly") and len(pts) >= 2:
-            items.append({"k": kind, "eid": element_of.get(prim.get("id")),
+            items.append({"k": kind, "sp": prim.get("space") or "model",
+                          "eid": element_of.get(prim.get("id")),
                           "t": "poly" if prim.get("closed") else "line",
                           "c": colour, "w": round(weight, 2), "l": prim.get("layer") or "",
                           "p": [[round(x, 1), round(y, 1)] for x, y in pts]})
         elif prim.get("type") == "circle" and prim.get("center"):
             cx, cy = prim["center"]
-            items.append({"k": kind, "eid": element_of.get(prim.get("id")), "t": "circle",
+            items.append({"k": kind, "sp": prim.get("space") or "model",
+                          "eid": element_of.get(prim.get("id")), "t": "circle",
                           "c": colour, "w": round(weight, 2),
                           "l": prim.get("layer") or "",
                           "p": [[round(cx, 1), round(cy, 1), round(prim.get("r") or 0.0, 1)]]})
@@ -414,7 +410,8 @@ def draw_items(drawing, model=None) -> list[dict]:
             if number in ("", "<>") and prim.get("measure"):
                 number = f"{(prim.get('measure') or 0.0):.0f}"
             if not _line_already_drawn(start, end):
-                entry = {"k": "dimension", "eid": element_of.get(prim.get("id")),
+                entry = {"k": "dimension", "sp": prim.get("space") or "model",
+                         "eid": element_of.get(prim.get("id")),
                          "t": "line", "c": colour, "w": round(weight, 2),
                          "l": prim.get("layer") or "",
                          "p": [[round(start[0], 1), round(start[1], 1)],
@@ -430,7 +427,8 @@ def draw_items(drawing, model=None) -> list[dict]:
             if not text:
                 continue
             at = pts[0] if pts else (0.0, 0.0)
-            items.append({"k": "text", "eid": element_of.get(prim.get("id")), "t": "text",
+            items.append({"k": "text", "sp": prim.get("space") or "model",
+                          "eid": element_of.get(prim.get("id")), "t": "text",
                           "c": colour, "w": round(weight, 2),
                           "l": prim.get("layer") or "",
                           "p": [[round(at[0], 1), round(at[1], 1), round(prim.get("height") or 0.0, 1),
