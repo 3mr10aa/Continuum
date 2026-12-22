@@ -1227,6 +1227,35 @@ def _axis_labels(drawing, axis_layers, grid, max_gap=None):
     return labels
 
 
+def _wall_hatches(drawing, walls):
+    """The fill inside each wall, tied to the wall it fills.
+
+    A wall is drawn as two faces and the space between them is hatched. The fill was read (5,001
+    lines on 26-3) and then sat in the model on its own, so a sheet could not tell a hatched wall
+    from an unhatched one. Each wall now names the fill primitives inside it.
+    """
+    fills = [prim for prim in drawing.prims
+             if prim.get("fill") or prim.get("pattern") is not None]
+    if not fills or not walls:
+        return {}
+    found = {}
+    for wall in walls:
+        (x1, y1), (x2, y2) = wall["start"], wall["end"]
+        half = (wall.get("thickness") or 0.0) / 2.0 + 1.0
+        low_x, high_x = min(x1, x2) - half, max(x1, x2) + half
+        low_y, high_y = min(y1, y2) - half, max(y1, y2) + half
+        inside = []
+        for prim in fills:
+            points = prim.get("pts") or ()
+            if not points:
+                continue
+            if all(low_x <= px <= high_x and low_y <= py <= high_y for px, py in points):
+                inside.append(prim.get("id"))
+        if inside:
+            found[wall["id"]] = [pid for pid in inside if pid]
+    return found
+
+
 def recognise(drawing, wall_height: float = 3000.0) -> dict:
     """A plan Drawing -> the model the page draws and the numbers it prints.
 
@@ -1399,6 +1428,10 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         suspects = _implausible(walls)
     grid = _grid(drawing, axis_layers)
     dimensions, dimension_chains = _dimensions(drawing)
+    hatches = _wall_hatches(drawing, walls)
+    for wall in walls:
+        wall["hatch_prims"] = hatches.get(wall["id"], [])
+        wall["hatched"] = bool(wall["hatch_prims"])
     axis_labels = _axis_labels(drawing, axis_layers, grid)
 
     # Coverage: how much of the file has a shape in the model. `unread` counts record types
@@ -1441,6 +1474,7 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         "dimensions": len(dimensions),
         "dimension_chains": len(dimension_chains),
         "axis_labels": len(axis_labels),
+        "hatched_walls": sum(1 for wall in walls if wall.get("hatched")),
         **coverage,
     }
     return {
