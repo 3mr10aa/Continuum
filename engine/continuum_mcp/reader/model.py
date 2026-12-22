@@ -59,9 +59,55 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                      "width": o["width"], "layer": o["layer"], "symbol": o.get("symbol"),
                      "source": {"layer": o["layer"], "symbol": o.get("symbol")}}
                     for index, o in enumerate(plan.get("legend_items") or [], start=1)]
+    # Everything in the file is in the model: what is not a solid is a line or a text.
+    # A model that keeps only the structural elements quietly deletes the drawing - the
+    # dimensions, the hatching, the court lines, the floor covering, the furniture, the grid.
+    modelled = set()
+    for group in (walls, plates, openings, columns, stairs, legend_items):
+        for element in group:
+            modelled.update(element.get("prims") or [])
+    lines, texts = [], []
+    for prim in drawing.prims:
+        pts = prim.get("pts") or []
+        role = (drawing.layers.get(prim["layer"]) or {}).get("role")
+        if prim["type"] == "text":
+            texts.append({"id": prim.get("id"), "text": prim.get("text") or "",
+                          "at": [round(pts[0][0], 1), round(pts[0][1], 1)] if pts else None,
+                          "height": prim.get("height"), "rotation": prim.get("rotation"),
+                          "layer": prim["layer"], "role": role})
+            continue
+        if prim.get("id") in modelled:
+            continue
+        if not pts:
+            centre = prim.get("center")
+            pts = [centre] if centre else []
+        if not pts:
+            continue
+        if prim.get("fill"):
+            kind = "hatch"
+        elif role == "dimension":
+            kind = "dimension"
+        elif role == "axis":
+            kind = "axis"
+        elif role == "fill":
+            kind = "covering"
+        else:
+            kind = f"{prim['type']}"
+        lines.append({"id": prim.get("id"), "k": kind, "type": prim["type"],
+                      "layer": prim["layer"], "role": role,
+                      "pts": [[round(x, 1), round(y, 1)] for x, y in pts],
+                      "r": prim.get("r"), "name": prim.get("name"),
+                      "closed": bool(prim.get("closed"))})
     counts = dict(plan["counts"])
     counts["plates"] = len(plates)
     counts["legend_items"] = len(legend_items)
+    counts["lines"] = len(lines)
+    counts["texts"] = len(texts)
+    counts["solids"] = len(walls) + len(plates) + len(openings) + len(columns) + len(stairs)
+    # Nothing may fall between the three lists: a primitive in none of them was dropped, and
+    # a model with a dropped primitive is refused, not accepted with a note.
+    named = modelled | {t["id"] for t in texts} | {l["id"] for l in lines}
+    counts["dropped"] = sum(1 for prim in drawing.prims if prim.get("id") not in named)
     counts["openings_without_host"] = sum(1 for o in openings if not o["host"])
 
     model = {
@@ -77,6 +123,8 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         "plates": plates,
         "openings": openings,
         "legend_items": legend_items,
+        "lines": lines,
+        "texts": texts,
         "columns": columns,
         "stairs": stairs,
         "suspects": plan.get("suspects") or [],

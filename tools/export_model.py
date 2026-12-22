@@ -78,8 +78,25 @@ def main(path, out_dir):
     with open(obj_path, "w") as h:
         h.write(f"# {stem}: {len(solids)} solids from the reader's own model\n")
         h.write("\n".join(lines) + "\n")
-    missing = [{"what": k, "count": v, "why": "read, but no element was built from it"}
-               for k, v in sorted((counts.get("unmodelled_by") or {}).items(), key=lambda kv: -kv[1])]
+    lines_path = os.path.join(out_dir, stem + ".lines.json")
+    texts_path = os.path.join(out_dir, stem + ".texts.json")
+    lines_obj = os.path.join(out_dir, stem + ".lines.obj")
+    with open(lines_path, "w") as h:
+        json.dump(model.get("lines") or [], h, ensure_ascii=False)
+    with open(texts_path, "w") as h:
+        json.dump(model.get("texts") or [], h, ensure_ascii=False)
+    with open(lines_obj, "w") as h:
+        h.write(f"# {stem}: the drawing's lines, in the same coordinates as the solids\n")
+        for line in model.get("lines") or []:
+            pts = line.get("pts") or []
+            if len(pts) < 2:
+                continue
+            h.write("o " + str(line.get("id")) + "\n")
+            for x, y in pts:
+                h.write(f"v {x:.3f} {y:.3f} 0.000\n")
+            h.write("l " + " ".join(str(offset + i) for i in range(len(pts))) + "\n")
+            offset += len(pts)
+    missing = []
     kinds = {i["k"] for i in items}
     for part in ("floor", "stage", "seating"):
         if not any(part in k for k in kinds):
@@ -90,6 +107,10 @@ def main(path, out_dir):
                                                       "rooms", "legend_items", "primitives", "modelled",
                                                       "unmodelled")},
                 "solids": len(items),
+                "lines": len(model.get("lines") or []),
+                "texts": len(model.get("texts") or []),
+                "dropped": counts.get("dropped"),
+                "lines_file": lines_path, "texts_file": texts_path, "lines_obj": lines_obj,
                 "solids_watertight": sum(1 for i in items if i["watertight"]),
                 "solids_open": sum(1 for i in items if not i["watertight"]),
                 "items": items, "missing": missing}

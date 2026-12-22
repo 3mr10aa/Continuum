@@ -153,6 +153,10 @@ def read_drawing(path: str, wall_height: float = 3000.0, svg_path: str | None = 
     model = {"schema": built["schema"], "units": built["units"], "levels": built["levels"],
              "walls": built["walls"], "plates": built.get("plates") or [],
              "openings": built["openings"], "columns": built["columns"],
+             # Everything else the drawing has: the dimensions, the hatching, the court
+             # lines, the covering, the fixtures, the grid - and every text with its place.
+             # A model that carried only the structural elements was deleting the drawing.
+             "lines": built.get("lines") or [], "texts": built.get("texts") or [],
              "stairs": built["stairs"], "curved_walls": built["curved_walls"],
              "slabs": built.get("slabs") or [],
              "rooms": built["rooms"], "grid": built["grid"], "counts": counts,
