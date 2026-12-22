@@ -611,9 +611,37 @@ class ApiApp:
         return self._chat_catalogue
 
     def solid(self, body: dict) -> dict:
-        """A plan ring -> a closed solid, with the geometry kernel's own checks."""
+        """A plan ring -> a closed solid, with the geometry kernel's own checks.
+
+        Or a drawing (`{"path": ...}`) -> the whole floor as one mesh: every wall with its
+        openings cut out, the columns, the stairs, the plates and the floor, built by the
+        reader that drew the plan. That path needs no kernel: the geometry is the model's.
+        """
+        path = str(body.get("path") or "").strip()
+        if path:
+            return self.drawing_mesh(path, roof=str(body.get("roof") or "band"))
         return extrude(body.get("points") or [], body.get("holes") or [],
                        float(body.get("z0", 0.0)), float(body.get("z1", 3000.0)))
+
+    def drawing_mesh(self, path: str, roof: str = "band") -> dict:
+        """One drawing -> one mesh of the floor, in the shape the Core page's solid view reads."""
+        from .reader import Refusal, build_model
+        from .reader.solid import mesh
+
+        try:
+            built = build_model(path)
+        except Refusal as refused:
+            raise SolidRefused(refused.code, refused.message) from refused
+        except FileNotFoundError as missing:
+            raise SolidRefused("not_found", str(missing)) from missing
+        solid = mesh(built, roof=roof)
+        return {
+            "mesh": {"vertices": solid["vertices"], "faces": solid["faces"]},
+            "part": {"name": Path(path).stem, "units": "mm",
+                     "solids": sum(solid["parts"].values())},
+            "features": {"bbox": solid["bbox"], "parts": solid["parts"],
+                         "counts": built.get("counts")},
+        }
 
     def geometry(self, path: str) -> dict:
         """The Core page's one read: a drawing file -> canonical model + verify."""

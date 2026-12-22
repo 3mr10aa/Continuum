@@ -169,17 +169,87 @@ def _from_dxf(path: Path) -> Drawing:
     return Drawing(path, prims, layers, meta, notes)
 
 
-def _from_dwg(path: Path) -> Drawing:
+def converter_roots(module_file: str, executable: str | None = None,
+                    cwd: str | None = None) -> list[Path]:
+    """Every folder the application itself might be sitting in, in the order it is checked.
+
+    Two layouts, because the same code runs in both: a source tree, where this file is
+    `<repo>/engine/continuum_mcp/reader/drawing.py`, and the installed build, where it is
+    `<app>/continuum_mcp/reader/drawing.py` and the program is `<app>/py/python.exe`. The
+    installed build keeps its converter in `<app>/dwg/`, which is neither on PATH nor beside
+    the program - and a reader that only asked PATH refused every DWG on a machine that had
+    the converter all along. That refusal is why this function exists.
+    """
+    import sys
+
+    here = Path(module_file).resolve()
+    roots: list[Path] = []
+    for index in (2, 3):  # <app> installed, then <repo> from source
+        if len(here.parents) > index:
+            roots.append(here.parents[index])
+    exe = Path(executable or sys.executable).resolve()
+    roots.extend([exe.parent, exe.parent.parent])
+    roots.append(Path(cwd or Path.cwd()).resolve())
+    seen, ordered = set(), []
+    for root in roots:
+        key = str(root).lower()
+        if key not in seen:
+            seen.add(key)
+            ordered.append(root)
+    return ordered
+
+
+def converter(name: str = "dwg2dxf", env_var: str = "DWG2DXF",
+              roots: list[Path] | None = None) -> Path | None:
+    """LibreDWG's converter, in this order.
+
+    1. `DWG2DXF` in the environment, when it names a file that exists.
+    2. `<app>/dwg/<name>.exe` - the copy the build pins and hash-checks, before any copy
+       the machine happens to carry.
+    3. PATH.
+    4. `<app>/libredwg`, `<app>/tools/libredwg`, `<app>/tools/dwg`, and the same under the
+       running program and the working folder.
+    """
+    import os
     import shutil
 
-    from ..programs.unified import dxf_reader as dxf
+    named = (os.environ.get(env_var) or "").strip()
+    if named and Path(named).exists():
+        return Path(named)
 
-    if not shutil.which("dwg2dxf"):
+    ordered = roots if roots is not None else converter_roots(__file__)
+    for root in ordered:
+        for candidate in (name, f"{name}.exe"):
+            found = root / "dwg" / candidate
+            if found.exists():
+                return found
+    on_path = shutil.which(name) or shutil.which(f"{name}.exe")
+    if on_path:
+        return Path(on_path)
+    for root in ordered:
+        for folder in ("libredwg", "tools/libredwg", "tools/dwg"):
+            for candidate in (name, f"{name}.exe"):
+                found = root / folder / candidate
+                if found.exists():
+                    return found
+    return None
+
+
+def _from_dwg(path: Path) -> Drawing:
+    import os
+
+    tool = converter()
+    if not tool:
         raise Refusal(
             "dwg_needs_converter",
             f"{path.name} is a DWG and this build has no DWG reader of its own. A DWG is read by "
-            "converting it with LibreDWG's dwg2dxf, which is not on this machine's PATH. Install "
-            "LibreDWG, or save the drawing as DXF and open that.")
+            "converting it with LibreDWG's dwg2dxf. It is not on this machine's PATH, not named "
+            "by DWG2DXF, and not in this build's own dwg folder. Install LibreDWG, or save the "
+            "drawing as DXF and open that.")
+    # The converter finds its own libraries beside itself, and the DXF walk finds the converter
+    # on PATH: the folder it was found in goes on PATH for the length of this read, so both are
+    # true without either of them being told about the other.
+    os.environ["PATH"] = str(tool.parent) + os.pathsep + os.environ.get("PATH", "")
     return _from_dxf(path)
 
 

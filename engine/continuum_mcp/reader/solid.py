@@ -246,3 +246,76 @@ def view3d_svg(model: dict, drawing, width_px: int = 1600, azimuth: float = -35.
                    f'font-size="{font * 0.8:.1f}" fill="#444444">{html.escape(line_two)}</text>')
     out.append("</svg>")
     return "\n".join(out)
+
+
+def _prism(p0, p1, thickness, z0, z1):
+    """A straight piece of wall between two heights: the six faces of one bar."""
+    (x1, y1), (x2, y2) = p0, p1
+    half = thickness / 2.0
+    dx, dy = x2 - x1, y2 - y1
+    length = math.hypot(dx, dy) or 1.0
+    ux, uy = dx / length, dy / length
+    nx, ny = -uy * half, ux * half
+    a, b = (x1 + nx, y1 + ny), (x2 + nx, y2 + ny)
+    c, d = (x2 - nx, y2 - ny), (x1 - nx, y1 - ny)
+    return [
+        ([(a[0], a[1], z1), (b[0], b[1], z1), (c[0], c[1], z1), (d[0], d[1], z1)], (0, 0, 1)),
+        ([(d[0], d[1], z0), (c[0], c[1], z0), (b[0], b[1], z0), (a[0], a[1], z0)], (0, 0, -1)),
+        ([(a[0], a[1], z0), (b[0], b[1], z0), (b[0], b[1], z1), (a[0], a[1], z1)], (ny, -nx, 0)),
+        ([(c[0], c[1], z0), (d[0], d[1], z0), (d[0], d[1], z1), (c[0], c[1], z1)], (-ny, nx, 0)),
+        ([(b[0], b[1], z0), (c[0], c[1], z0), (c[0], c[1], z1), (b[0], b[1], z1)], (ux, uy, 0)),
+        ([(d[0], d[1], z0), (a[0], a[1], z0), (a[0], a[1], z1), (d[0], d[1], z1)], (-ux, -uy, 0)),
+    ]
+
+
+def mesh(model: dict, wall_height: float | None = None, roof: str = "band") -> dict:
+    """The same solids the frame draws, as vertices and faces for a viewer to turn.
+
+    One mesh for the whole floor, from the model the plan was read into: the walls with their
+    openings cut out, the columns, the stairs, the plates and the floor. It is the reader's own
+    geometry, not a kernel's, so it needs nothing installed to produce it.
+
+    The roof is a band by default. A solid roof over a whole floor hides the floor it covers,
+    which is the one thing a person opening the 3D wants to see; `roof="solid"` is there for
+    anyone who wants the slab, and `roof="none"` for a view of the walls alone.
+    """
+    height = float(wall_height or model.get("wall_height") or 3000.0)
+    vertices: list[list[float]] = []
+    faces: list[list[int]] = []
+    parts: dict[str, int] = {}
+
+    def add(face_list, kind):
+        for points, _normal in face_list:
+            base = len(vertices)
+            vertices.extend([[round(x, 1), round(y, 1), round(z, 1)] for x, y, z in points])
+            faces.append([base + index for index in range(len(points))])
+        parts[kind] = parts.get(kind, 0) + 1
+
+    for face_list, _colour, kind in solids(model, height):
+        if kind == "roof_slab":
+            continue
+        add(face_list, kind)
+
+    outline = footprint(model)
+    if roof != "none" and outline:
+        if roof == "solid":
+            xs = [p[0] for p in outline]
+            ys = [p[1] for p in outline]
+            add(_box(min(xs), min(ys), height, max(xs), max(ys), height + 250.0), "roof")
+        else:
+            for index, point in enumerate(outline):
+                following = outline[(index + 1) % len(outline)]
+                if math.hypot(following[0] - point[0], following[1] - point[1]) < 1.0:
+                    continue
+                add(_prism(point, following, 250.0, height, height + 250.0), "roof")
+
+    xs = [v[0] for v in vertices] or [0.0]
+    ys = [v[1] for v in vertices] or [0.0]
+    zs = [v[2] for v in vertices] or [0.0]
+    return {
+        "vertices": vertices,
+        "faces": faces,
+        "parts": parts,
+        "bbox": [min(xs), min(ys), min(zs), max(xs), max(ys), max(zs)],
+        "units": "mm",
+    }
