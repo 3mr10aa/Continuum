@@ -821,6 +821,36 @@ def _grid(drawing, axis_layers):
     return lines
 
 
+def _axis_tally(drawing, axis_layers) -> dict:
+    """What the axis layers hold, split by what each record is and where it sits.
+
+    One number called `grid_lines` said 48 over a file whose axis layers carry 264 polylines,
+    and a count that does not say what it left out reads as a wrong count. Three numbers
+    instead: the straight axes of the model, the axes on the printed sheet (the sheet's own
+    copy of the grid, not the building's), and the records that turn - an axis polyline that
+    carries its bubble on the same record is a real axis, and it is counted and named here
+    instead of falling out of the total without a word.
+    """
+    straight = bent = 0
+    for prim in drawing.prims:
+        if prim["layer"] not in axis_layers or prim["type"] not in ("line", "poly"):
+            continue
+        pts = prim.get("pts") or []
+        if len(pts) < 2:
+            continue
+        (x1, y1), (x2, y2) = pts[0], pts[-1]
+        if abs(y1 - y2) <= TOL or abs(x1 - x2) <= TOL:
+            straight += 1
+        else:
+            bent += 1
+    paper = 0
+    for prim in getattr(drawing, "sheet_prims", ()) or ():
+        if prim.get("layer") in axis_layers and prim.get("type") in ("line", "poly"):
+            paper += 1
+    return {"grid_lines_model": straight, "grid_axes_dropped_bent": bent,
+            "grid_axes_on_paper": paper}
+
+
 def _labels(drawing, text_layers, limit=400):
     out = []
     for prim in drawing.prims:
@@ -2243,7 +2273,11 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         # states the space, the reader infers it. Counted apart so a number that stands on the
         # file is never mixed with a number that stands on an inference.
         "rooms_derived": sum(1 for room in rooms if room.get("certainty") != "measured"),
+        # The model's straight axes, under the name the page has drawn since it could draw a
+        # grid, and beside it the two numbers that make it readable: what sits on the sheet
+        # and what turns. A total alone was the number that misled.
         "grid_lines": len(grid),
+        **_axis_tally(drawing, axis_layers),
         "dimensions": len(dimensions),
         "dimension_chains": len(dimension_chains),
         "axis_labels": len(axis_labels),
