@@ -686,10 +686,24 @@ def recognise(drawing, wall_height: float = 3000.0) -> dict:
             used.setdefault(id(prim), "reference linework")
         elif role == "frame":
             used.setdefault(id(prim), "sheet frame")
-    openings = _doors(drawing, door_layers) + _windows(drawing, window_layers)
-    openings = _attach_hosts(walls + plates, openings)
-    columns = _columns(drawing, column_layers)
-    stairs = _stairs(drawing, stair_layers)
+    # A BIM model does not draw its walls as two faces: it hands over the element itself.
+    # Where those outlines are present they are the elements, and the rules that read a
+    # drawing's symbols are not run over them - a door read twice is a wall with two holes
+    # where the drawing has one.
+    bim = _bim_elements(drawing)
+    if bim["walls"] or bim["columns"] or bim["openings"]:
+        walls = walls + bim["walls"]
+        columns = bim["columns"]
+        stairs = bim["stairs"]
+        # A slab's bounding outline is the whole floor plate, not a wall line: drawn as a
+        # plate it covers the plan it is the floor of. The slabs are counted, not drawn as
+        # slab edges, and the floor plate the page draws comes from the walls' own extent.
+        openings = _attach_hosts(walls + plates, bim["openings"])
+    else:
+        openings = _doors(drawing, door_layers) + _windows(drawing, window_layers)
+        openings = _attach_hosts(walls + plates, openings)
+        columns = _columns(drawing, column_layers)
+        stairs = _stairs(drawing, stair_layers)
     curved = _curved(drawing, cut_wall_layers)
     rooms = _rooms(segs)
     grid = _grid(drawing, axis_layers)
@@ -727,3 +741,76 @@ def recognise(drawing, wall_height: float = 3000.0) -> dict:
 def _is_cut(name: str) -> bool:
     from .drawing import is_cut_layer
     return is_cut_layer(name)
+
+def _bim_elements(drawing):
+    """Elements from a model's own outlines: a wall's solid, a column's section, an opening.
+
+    A DXF draws a wall as two faces and the reader pairs them. A BIM model hands over the
+    element itself, so there are no faces to pair and nothing for that rule to find: the
+    walls were in the file and the count said zero. Here the outline is the element - a wall
+    becomes its centreline and its thickness, a column its section, a slab its edge, and an
+    opening is placed on the wall it sits in.
+    """
+    found = {"walls": [], "columns": [], "plates": [], "stairs": [], "openings": []}
+    for prim in drawing.prims:
+        if prim.get("type") != "poly" or not prim.get("closed"):
+            continue
+        # Only a model's own elements. A drawing also has closed outlines - a column drawn as
+        # a square, a room boundary - and reading those as BIM elements would count every
+        # column twice and every wall twice. The IFC read names its layers `IFC/<type>`, and
+        # that name is the evidence this is a model, not a drawing.
+        if not (prim.get("layer") or "").startswith("IFC/"):
+            continue
+        role = drawing.layers.get(prim["layer"], {}).get("role")
+        if role not in ("wall", "column", "slab", "stair", "door", "window"):
+            continue
+        pts = prim.get("pts") or []
+        if len(pts) < 3:
+            continue
+        xs = [p[0] for p in pts]
+        ys = [p[1] for p in pts]
+        x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+        width, depth = x1 - x0, y1 - y0
+        if width <= 0 or depth <= 0:
+            continue
+        cx, cy = (x0 + x1) / 2.0, (y0 + y1) / 2.0
+        handle = prim.get("handle") or ""
+        if role == "wall":
+            if width >= depth:
+                start, end, thickness = (x0, cy), (x1, cy), depth
+            else:
+                start, end, thickness = (cx, y0), (cx, y1), width
+            found["walls"].append({"id": handle or f"ifc-wall-{len(found['walls'])}",
+                                   "start": [round(start[0], 1), round(start[1], 1)],
+                                   "end": [round(end[0], 1), round(end[1], 1)],
+                                   "thickness": round(thickness, 1), "layer": prim["layer"],
+                                   "form": "bim outline", "source": "ifc"})
+        elif role == "column":
+            found["columns"].append({"center": [round(cx, 1), round(cy, 1)],
+                                     "width": round(width, 1), "depth": round(depth, 1),
+                                     "block": handle, "layer": prim["layer"]})
+        elif role == "slab":
+            if width >= depth:
+                start, end, thickness = (x0, cy), (x1, cy), depth
+            else:
+                start, end, thickness = (cx, y0), (cx, y1), width
+            found["plates"].append({"id": handle or f"ifc-plate-{len(found['plates'])}",
+                                    "kind": "slab_edge",
+                                    "start": [round(start[0], 1), round(start[1], 1)],
+                                    "end": [round(end[0], 1), round(end[1], 1)],
+                                    "thickness": round(thickness, 1),
+                                    "length": round(max(width, depth), 1),
+                                    "layer": prim["layer"], "source": "ifc"})
+        elif role == "stair":
+            found["stairs"].append({"bbox": [round(x0, 1), round(y0, 1), round(x1, 1), round(y1, 1)],
+                                    "width": round(min(width, depth), 1),
+                                    "length": round(max(width, depth), 1),
+                                    "treads": 0, "layer": prim["layer"]})
+        else:
+            found["openings"].append({"id": handle or f"ifc-opening-{len(found['openings'])}",
+                                      "kind": "door" if role == "door" else "window",
+                                      "center": [round(cx, 1), round(cy, 1)],
+                                      "width": round(width if role == "door" else width, 1),
+                                      "layer": prim["layer"], "source": "ifc",
+                                      "symbol": None, "host": None, "offset": None})
+    return found
