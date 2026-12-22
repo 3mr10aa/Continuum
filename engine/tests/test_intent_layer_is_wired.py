@@ -11,6 +11,7 @@ function directly would not notice the route dropping it.
 """
 from __future__ import annotations
 
+import base64
 import json
 import sys
 import tempfile
@@ -109,12 +110,19 @@ class IntentLayerIsWiredTests(unittest.TestCase):
         except urllib.error.HTTPError as error:
             return error.code, error.read().decode()
 
-    def ask(self, fake, message, session_id="conv-1"):
+    def ask(self, fake, message, session_id="conv-1", attachments=None):
         body = {"model": {"provider": PROVIDER, "base_url": fake.base_url, "model": "m"},
                 "message": message}
         if session_id:
             body["session_id"] = session_id
+        if attachments:
+            body["attachments"] = attachments
         return self.call("POST", "/v1/chat", body)
+
+    def drawing(self):
+        fixture = Path(__file__).resolve().parent / "fixtures" / "two_walls.dxf"
+        return [{"kind": "drawing", "name": "two_walls.dxf",
+                 "data_b64": base64.b64encode(fixture.read_bytes()).decode()}]
 
     def test_the_chat_route_asks_the_intent_layer(self):
         # The spy wraps the real functions: the route has to reach them for the count to move,
@@ -157,6 +165,37 @@ class IntentLayerIsWiredTests(unittest.TestCase):
             status, _ = self.ask(fake, "ازيك يا صاحبي، عامل ايه؟")
         self.assertEqual(status, 200)
         self.assertEqual(seen, [], "an ordinary sentence was routed into the intent layer")
+
+    def _events(self, raw):
+        return [json.loads(line[6:]) for line in raw.splitlines()
+                if line.startswith("data: ") and "[DONE]" not in line]
+
+    def test_a_question_with_a_drawing_reaches_the_model_and_moves_the_window(self):
+        # "افتح الرسمة دي وقولي فيها إيه": one sentence, two halves. The window opens the drawing
+        # AND the model answers about it. Answering with the screen alone is the application
+        # saying "done" while the question it was asked goes unanswered.
+        with FakeProvider(body=ANSWER) as fake:
+            status, raw = self.ask(fake, "افتح الرسمة دي وقولي فيها إيه", attachments=self.drawing())
+        self.assertEqual(status, 200, raw[:400])
+        kinds = [event.get("event") for event in self._events(raw)]
+        self.assertIn("ui", kinds, "the window was not told to open the drawing")
+        self.assertTrue(fake.seen, "the model was never asked about the drawing the person attached")
+        self.assertIn("done", kinds)
+
+    def test_an_explicit_command_with_no_question_moves_the_window_and_stops_there(self):
+        # A command is a command: nothing is being asked, so nothing is asked of a model.
+        with FakeProvider(body=ANSWER) as fake:
+            status, raw = self.ask(fake, "افتح الشات")
+        self.assertEqual(status, 200, raw[:400])
+        kinds = [event.get("event") for event in self._events(raw)]
+        self.assertIn("ui", kinds, "the window was not moved")
+        self.assertEqual(fake.seen, [], "a bare command was sent to a model")
+
+    def test_a_question_without_a_command_still_reaches_the_model(self):
+        with FakeProvider(body=ANSWER) as fake:
+            status, _ = self.ask(fake, "الرسمة اللي بعتها فيها كام حيطة؟")
+        self.assertEqual(status, 200)
+        self.assertTrue(fake.seen, "a question about a drawing never reached the model")
 
     def test_the_route_folds_the_system_blocks_into_one(self):
         with FakeProvider(body=ANSWER) as fake:

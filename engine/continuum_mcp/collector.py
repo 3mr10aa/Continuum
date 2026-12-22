@@ -94,4 +94,9 @@ class Collector:
 
     # -- internals ---------------------------------------------------------
     def _file(self) -> Path:
+        # The folder is made again if it is gone: a data folder that was moved, cleaned or
+        # removed while the process runs must not turn a chat turn into a 500 - the record is
+        # the thing that is lost, not the answer. This is also what a second process sharing the
+        # data folder relies on after the first one tidied up.
+        self.dir.mkdir(parents=True, exist_ok=True)
         return self.dir / f"collector-{time.strftime('%Y%m%d')}.jsonl"

@@ -332,6 +332,22 @@ def listed_models_within(app, provider: str, budget: float = 2.0) -> list:
     return [row.get("id") for row in rows if isinstance(row, dict) and row.get("id")]
 
 
+_QUESTION_WORDS = ("ايه", "إيه", "فين", "كام", "ليه", "لماذا", "ازاي", "إزاي", "هل", "؟", "?")
+
+
+def asks_a_question(message: str) -> bool:
+    """Whether the person is asking something, not only telling the window where to go.
+
+    "افتح الرسمة دي وقولي فيها إيه" is one sentence with two halves: open the drawing, and tell
+    me what is in it. Reading it as a command alone answers half of it and says nothing about
+    the other half, which is the worse half - the person asked about the drawing they just
+    attached and got a screen that moved. The signals are the ones Amr named (23 Dec): a
+    question word, or a question mark. An explicit command beside them still runs.
+    """
+    text = str(message or "").lower()
+    return any(word in text for word in _QUESTION_WORDS)
+
+
 def fold_system_messages(messages: list) -> list:
     """One system message at the front, however many the request carries.
 
@@ -2498,11 +2514,28 @@ class ApiServer:
                                 # The tool's own result travels with the answer. A proof that
                                 # reads the numbers out of a sentence is reading the model's
                                 # prose; this is what the reader returned, from the engine.
-                                emit("done", {"text": _outcome["said"], "session_id": session_id,
-                                              "model": None, "asked": bool(_outcome.get("asked")),
-                                              "intent": _plan["intent"], "tool": _plan.get("tool"),
-                                              "result": _outcome.get("result") or {}})
-                                return
+                                #
+                                # A drawing on the message, or a question in the words, is not a
+                                # command to the window: the window has already been told where
+                                # to go, and the model still owes the person an answer. Answering
+                                # "افتح الرسمة دي وقولي فيها إيه" with a screen that moved is the
+                                # application saying "done" without doing what was asked.
+                                # The rule, in the order Amr set it: a question always reaches the
+                                # model; an explicit command with no question moves the window and
+                                # is answered there. A drawing alone is not a command - it does not
+                                # reach this branch at all, because nothing in the words moved the
+                                # window - so it always ends with the model reading it.
+                                if asks_a_question(_said):
+                                    app.run_log.append({"event": "intent_ui_and_model",
+                                                        "intent": _plan["intent"],
+                                                        "attachment": bool(has_drawing),
+                                                        "question": asks_a_question(_said)})
+                                else:
+                                    emit("done", {"text": _outcome["said"], "session_id": session_id,
+                                                  "model": None, "asked": bool(_outcome.get("asked")),
+                                                  "intent": _plan["intent"], "tool": _plan.get("tool"),
+                                                  "result": _outcome.get("result") or {}})
+                                    return
                 if asked is not None and not asked.understood:
                     emit("question", {"text": asked.question, "scopes": ["project", "chat"],
                                       "chat_id": body.get("session_id"), "phrase": asked.phrase})
