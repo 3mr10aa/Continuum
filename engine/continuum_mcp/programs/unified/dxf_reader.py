@@ -316,6 +316,22 @@ def _primitive(r: _Record):
             return None
         return {**base, "type": "poly", "pts": [mx(p) for p in loop], "closed": True,
                 "fill": True, "pattern": info["name"], "solid": info["solid"]}
+    if k == "VIEWPORT":
+        # A viewport is a window cut in the sheet: where it sits on the paper, how big it is,
+        # and what part of the model it shows. Without those numbers a sheet cannot be drawn at
+        # its own scale, which is how a 1:1000 sheet ends up drawn as a tiny model.
+        paper_height = r.num(41, 0.0)
+        model_height = r.num(45, 0.0)
+        return {**base, "type": "viewport", "pts": [(r.num(10), r.num(20))], "closed": True,
+                "paper_center_mm": [r.num(10), r.num(20)],
+                "paper_width_mm": r.num(40, 0.0), "paper_height_mm": paper_height,
+                "model_view_center_mm": [r.num(12), r.num(22)],
+                "model_view_height_mm": model_height,
+                "custom_scale_paper_to_model": (paper_height / model_height) if model_height else None,
+                "view_twist_deg": r.num(51, 0.0),
+                "clipping_boundary": (r.first(340, "") or "").strip() or None,
+                "viewport_id": int(r.num(69, 0)),
+                "frozen_layer_count": sum(1 for code, _ in r.data if code == 331)}
     if k in ("TEXT", "ATTRIB", "MTEXT"):
         raw = "".join(v for c, v in r.data if c in (3, 1)) if k == "MTEXT" else r.first(1, "")
         # A text has two points in DXF: where its baseline starts (10) and where it is aligned
@@ -407,11 +423,8 @@ class _Expander:
                 # Only a VIEWPORT is a copy of the model rather than part of the drawing, and
                 # only that is left out - with its reason written down. Everything else is the
                 # drawing and goes in the model, marked as living on the sheet.
-                if r.kind == "VIEWPORT":
-                    slot = self.ignored.setdefault("VIEWPORT", {"count": 0, "reason":
-                        "a viewport is a window onto the model, not an element of the drawing"})
-                    slot["count"] += 1
-                    continue
+                # A viewport is read now: it is the window that gives the sheet its scale.
+                # It is never a wall, a room or a solid - it is a window.
                 e = _primitive(r)
                 if e is not None:
                     e["space"] = "paper"
@@ -732,6 +745,7 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
             "ignored": dict(sorted(expander.ignored.items())),
             "read_by_kind": dict(sorted(expander.read_by_kind.items())),
             "block_names": sorted(expander.block_names),
+            "layouts": _layouts(_records(text)),
             "hatch": {"boundaries": expander.hatch_counts["boundaries"],
                       "lines_generated": expander.hatch_counts["lines_generated"],
                       "hatches_capped": expander.hatch_counts["capped"]},
@@ -752,6 +766,47 @@ def summarize(drawing: dict) -> dict:
         kinds[e["type"]] = kinds.get(e["type"], 0) + 1
     return {k: drawing[k] for k in ("file", "sha256", "insunits", "units_assumed", "scale_mm", "unsupported")} | {
         "entity_count": len(drawing["entities"]), "layers": dict(sorted(layers.items())), "types": kinds}
+
+
+def _layouts(records) -> list:
+    """The sheet definitions: name, tab order, paper size, and the units the plot uses.
+
+    A LAYOUT object carries no name of its own in these files (code 1 is empty), so the name
+    comes from the ACAD_LAYOUT dictionary, which maps each sheet's name to the layout's handle.
+    """
+    records = list(records)
+    names = {}
+    for record in records:
+        if record.kind != "DICTIONARY":
+            continue
+        pending = None
+        for code, value in record.data:
+            if code == 3:
+                pending = value
+            elif code in (350, 360) and pending:
+                names[str(value).strip().upper()] = pending
+                pending = None
+    found = []
+    for record in records:
+        if record.kind != "LAYOUT":
+            continue
+        handle = (record.first(5, "") or "").strip().upper()
+        try:
+            taborder = int(float(record.first(70, "0") or 0))
+        except (TypeError, ValueError):
+            taborder = 0
+        found.append({
+            "name": (record.first(1, "") or "").strip() or names.get(handle, ""),
+            "taborder": taborder,
+            "paper_size_name": (record.first(4, "") or "").strip(),
+            "paper_width_mm": record.num(44, 0.0),
+            "paper_height_mm": record.num(45, 0.0),
+            "plot_paper_units": record.num(147, 0.0) or None,
+            "coordinate_scale_to_mm": record.num(142, 0.0) or None,
+            "plot_scale_numerator": record.num(143, 0.0) or None,
+            "handle": (record.first(5, "") or "").strip(),
+        })
+    return found
 
 
 def read_layer_table(path) -> dict:

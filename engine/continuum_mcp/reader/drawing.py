@@ -291,7 +291,8 @@ def _from_dxf(path: Path) -> Drawing:
             "read_by_kind": read.get("read_by_kind") or {},
             "blocks_placed": sorted(read.get("block_names") or ()),
             "unused_block_records": read.get("unused_block_records") or {},
-            "hatch": read.get("hatch") or {}}
+            "hatch": read.get("hatch") or {},
+            "layouts": read.get("layouts") or []}
     return Drawing(path, prims, layers, meta, notes)
 
 
