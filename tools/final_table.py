@@ -42,9 +42,9 @@ def entity_records(path):
 
 def row(path):
     drawing = open_drawing(path)
-    from continuum_mcp.core_geometry import read_drawing
+    from continuum_mcp.reader.model import build_model
 
-    model = read_drawing(path)["model"]
+    model = build_model(path)
     ledger = model["ledger"]
     prims = drawing.prims
     legend = [p for p in prims if p["type"] == "text" and LEGEND.search(p.get("layer") or "")]
