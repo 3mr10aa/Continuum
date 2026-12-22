@@ -188,8 +188,12 @@ def dwg_extract(dwg_path: str, year=None, include_entities=False):
           "PLAN: convert extracted entities (file or list) into canonical-bim/1 (walls, openings, columns).",
           {"entities_path": S, "entities": {"type": "array"}, "wall_height": N, "save_to": S})
 def geometry_to_model(entities_path=None, entities=None, wall_height=3000.0, save_to=None):
-    ents = entities if entities is not None else json.loads(Path(entities_path).read_text(encoding="utf-8"))
-    m = M.recognize(ents, height=wall_height)
+    if entities is None and entities_path is not None:
+        # A file has one reader: the same one the Core page draws with.
+        m = M.model_from_path(entities_path, height=wall_height)
+    else:
+        ents = entities if entities is not None else json.loads(Path(entities_path).read_text(encoding="utf-8"))
+        m = M.recognize(ents, height=wall_height)
     if save_to:
         Path(save_to).write_text(json.dumps(m, ensure_ascii=False, indent=2), encoding="utf-8")
     return {"model": m, "saved": save_to,
@@ -298,10 +302,10 @@ def model_to_dxf(dxf_path: str, model=None, model_path=None):
           "Offline full loop: DXF -> model -> verify -> DXF -> re-read -> compare. Proves the PLAN/VERIFY layers locally.",
           {"dxf_path": S, "out_dxf": S, "wall_height": N}, ["dxf_path", "out_dxf"])
 def pipeline_dxf_roundtrip(dxf_path: str, out_dxf: str, wall_height=3000.0):
-    m = M.recognize(_dxf.read_dxf(dxf_path)["entities"], height=wall_height)
+    m = M.model_from_path(dxf_path, height=wall_height)
     v = M.verify(m)
     _dxf.write_dxf(m, out_dxf)
-    m2 = M.recognize(_dxf.read_dxf(out_dxf)["entities"], height=wall_height)
+    m2 = M.model_from_path(out_dxf, height=wall_height)
     return {"summary": {k: len(m[k]) for k in ("walls", "openings", "columns")}, "verify": v,
             "quantities": M.quantities(m), "roundtrip": M.compare(m, m2), "out_dxf": out_dxf}
 

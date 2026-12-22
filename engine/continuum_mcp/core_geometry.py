@@ -37,29 +37,6 @@ class GeometryRefused(Exception):
         self.message = message
 
 
-# The formats that are real, and what stands between this machine and them.
-CLOUD_ONLY = {
-    ".dwg": (
-        "dwg_needs_cloud",
-        "A DWG is not read on this machine: this build has no local DWG reader. "
-        "A DWG is read through Autodesk Design Automation (an APS token and a network) "
-        "or through the Revit drawing server (Revit installed). Save it as DXF to open it here.",
-    ),
-    ".ifc": (
-        "ifc_needs_cloud",
-        "An IFC is not read on this machine: this build has no IFC reader. "
-        "IFC is read through Autodesk Model Derivative (an APS token and a network).",
-    ),
-    ".rvt": (
-        "rvt_needs_product",
-        "A Revit model is not read on this machine: the native Revit reader has never run "
-        "inside Revit and is marked NOT VERIFIED. It needs Revit installed.",
-    ),
-    ".dgn": (
-        "no_reader",
-        "A DGN is not read on this machine: this build has no reader for it.",
-    ),
-}
 
 
 # The reader's own patterns, imported rather than mirrored. They were copied here once, with
