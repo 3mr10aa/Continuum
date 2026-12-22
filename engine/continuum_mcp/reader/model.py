@@ -58,6 +58,44 @@ def _heights(texts):
     return found
 
 
+
+def _origin_suspects(prims):
+    """A primitive with a corner at the drawing's origin while it reaches far across the sheet.
+
+    That is not a shape a draughtsman draws: it is the signature of a transform that started
+    from an unset point, and it stretches any frame fitted to the content. Such a primitive is
+    marked and named, never passed on silently.
+    """
+    diagonals = []
+    for prim in prims or ():
+        points = prim.get("pts") or ()
+        if len(points) < 2:
+            continue
+        xs = [p[0] for p in points]
+        ys = [p[1] for p in points]
+        diagonals.append(math.hypot(max(xs) - min(xs), max(ys) - min(ys)))
+    if not diagonals:
+        return []
+    diagonals.sort()
+    median = diagonals[len(diagonals) // 2] or 1.0
+    found = []
+    for prim in prims or ():
+        points = prim.get("pts") or ()
+        if len(points) < 2:
+            continue
+        if not any(abs(p[0]) < 1e-9 and abs(p[1]) < 1e-9 for p in points):
+            continue
+        xs = [p[0] for p in points]
+        ys = [p[1] for p in points]
+        diagonal = math.hypot(max(xs) - min(xs), max(ys) - min(ys))
+        if diagonal > 10.0 * median:
+            prim["suspect_origin_vertex"] = True
+            found.append({"reason": "suspect_origin_vertex", "handle": prim.get("handle"),
+                          "layer": prim.get("layer"), "type": prim.get("type"),
+                          "diagonal_mm": round(diagonal, 1), "median_mm": round(median, 1)})
+    return found
+
+
 def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                 pdf_scale: float | None = None, keep: bool = False,
                 svg3d_path: str | None = None):
@@ -179,6 +217,7 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         # the number taken out of them, and the number keeps the words it came from. A height
         # nobody wrote is not guessed: the model carries what the drawing says and nothing else.
         "heights": _heights(texts),
+        "origin_suspects": _origin_suspects(drawing.prims),
         "rooms": [dict(room, id=room.get("id") or f"R{index:03d}", certainty=room.get("certainty") or "derived")
                   for index, room in enumerate(plan["rooms"], start=1)],
         "grid": plan["grid"],

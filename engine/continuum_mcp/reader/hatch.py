@@ -72,21 +72,26 @@ def parse(data):
                 break
             points, bulges = [], []
             for _vertex in range(vertices):
-                x = y = 0.0
+                x = y = None
                 bulge = 0.0
-                seen = False
+                # One vertex is a 10/20 pair, optionally followed by its bulge. The pair ends at
+                # the 20: reading on past it merges the next vertex into this one.
                 while index < size and data[index][0] in (10, 20, 72, 42):
-                    seen = True
                     code, value = data[index]
                     if code == 10:
                         x = float(value)
                     elif code == 20:
                         y = float(value)
+                        index += 1
+                        break
                     elif code in (72, 42):
                         bulge = float(value)
                     index += 1
-                if not seen:
-                    break          # the vertex list ended before the count said it would
+                while index < size and data[index][0] in (72, 42):
+                    bulge = float(data[index][1])
+                    index += 1
+                if x is None or y is None:
+                    break
                 points.append((x, y))
                 bulges.append(bulge)
             if points:
@@ -127,6 +132,28 @@ def parse(data):
     }
 
 
+def _edges(polygon):
+    """A polygon as (x, y, ex, ey) edges, computed once and reused by every generated line."""
+    return [(start[0], start[1], polygon[(index + 1) % len(polygon)][0] - start[0],
+             polygon[(index + 1) % len(polygon)][1] - start[1])
+            for index, start in enumerate(polygon)]
+
+
+def _hits_on_edges(edges, ox, oy, dx, dy):
+    """Where the line through (ox, oy) along (dx, dy) crosses a set of edges, sorted."""
+    hits = []
+    for sx, sy, ex, ey in edges:
+        denominator = dx * ey - dy * ex
+        if denominator > -1e-12 and denominator < 1e-12:
+            continue
+        t = ((sx - ox) * ey - (sy - oy) * ex) / denominator
+        u = ((sx - ox) * dy - (sy - oy) * dx) / denominator
+        if -1e-9 <= u <= 1 + 1e-9:
+            hits.append(t)
+    hits.sort()
+    return hits
+
+
 def _intersections(polygon, origin, direction):
     """Where a line crosses a closed polygon, as distances along the line."""
     ox, oy = origin
@@ -153,6 +180,7 @@ def generate(loops, pattern_lines, scale=1.0, angle_deg=0.0, double=False, limit
     cos_r, sin_r = math.cos(rotation), math.sin(rotation)
     scale = scale or 1.0
     segments = []
+    edge_sets = [_edges(loop) for loop in loops]
     families = []
     for line in pattern_lines:
         angle = math.radians(line["angle_deg"]) + rotation
@@ -180,8 +208,8 @@ def generate(loops, pattern_lines, scale=1.0, angle_deg=0.0, double=False, limit
             px = origin_x + step_x * index
             py = origin_y + step_y * index
             hits = []
-            for loop in loops:
-                hits.extend(_intersections(loop, (px, py), (ux, uy)))
+            for edges in edge_sets:
+                hits.extend(_hits_on_edges(edges, px, py, ux, uy))
             hits.sort()
             for start, end in zip(hits[0::2], hits[1::2]):
                 if end - start <= 1e-6:

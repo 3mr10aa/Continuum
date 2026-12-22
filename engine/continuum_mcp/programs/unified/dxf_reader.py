@@ -21,6 +21,13 @@ INSUNITS_TO_MM = {1: 25.4, 2: 304.8, 4: 1.0, 5: 10.0, 6: 1000.0, 14: 100.0}
 MAX_BYTES = 200 * 1024 * 1024
 MAX_ENTITIES = 300_000
 MAX_DEPTH = 8
+#: How many hatch lines one drawing may carry. Past it a hatch keeps its boundary and the
+#: truncation is counted: a pattern scaled to a hairline must not turn a sheet into millions of
+#: lines, and a reader that quietly stops is worse than one that says where it stopped.
+HATCH_LINE_BUDGET = 5000
+#: And how many one hatch may carry: a boundary a few millimetres across with a pattern scaled
+#: to it would otherwise ask for tens of thousands on its own.
+HATCH_LINES_PER_HATCH = 1500
 IDENTITY = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)  # x' = a*x + c*y + e ; y' = b*x + d*y + f
 
 
@@ -296,22 +303,19 @@ def _primitive(r: _Record):
             return None
         return {**base, "type": "poly", "pts": [mx(p) for p in points]}
     if k == "HATCH":
-        # A hatch's boundary is what it covers; its pattern lines and seed points are how it is
-        # filled. Only the boundary is read, and the record is left as soon as the seed points
-        # start (98) - reading past that mixes seed points into the outline and draws triangles
-        # that are not in the drawing.
-        points = []
-        for code, value in r.data:
-            if code in (97, 98):
-                break
-            if code == 10:
-                points.append([float(value), None])
-            elif code == 20 and points and points[-1][1] is None:
-                points[-1][1] = float(value)
-        points = [(p[0], p[1]) for p in points if p[1] is not None]
-        if len(points) < 3:
+        # A hatch's boundary is what it covers. The record starts with the hatch's own elevation
+        # point (10/20 before the path count) - reading that as a vertex put a phantom corner at
+        # the drawing's origin and stretched the sheet to it. The boundary starts after the path
+        # count (91) and each path's vertex count (93); everything after the seed points (98) is
+        # fill, not outline.
+        from ...reader import hatch as hatch_module
+
+        info = hatch_module.parse(r.data)
+        loop = max(info["loops"], key=len) if info["loops"] else []
+        if len(loop) < 3:
             return None
-        return {**base, "type": "poly", "pts": [mx(p) for p in points], "closed": True, "fill": True}
+        return {**base, "type": "poly", "pts": [mx(p) for p in loop], "closed": True,
+                "fill": True, "pattern": info["name"], "solid": info["solid"]}
     if k in ("TEXT", "ATTRIB", "MTEXT"):
         raw = "".join(v for c, v in r.data if c in (3, 1)) if k == "MTEXT" else r.first(1, "")
         # A text has two points in DXF: where its baseline starts (10) and where it is aligned
@@ -344,6 +348,7 @@ class _Expander:
         self.unsupported = {}
         self.ignored = {}
         self.read_by_kind = {}
+        self.hatch_counts = {"boundaries": 0, "lines_generated": 0, "capped": 0}
         self._extents = {}
         self.max_depth = 0          # how deep block references were expanded
         self.expanded = 0           # block references expanded
@@ -417,6 +422,9 @@ class _Expander:
                     continue
                 self.unsupported[r.kind] = self.unsupported.get(r.kind, 0) + 1
                 continue
+            if r.kind == "HATCH":
+                self.hatch(r, transform, parent, layer)
+                continue
             if r.kind == "INSERT":
                 self.read_by_kind["INSERT"] = self.read_by_kind.get("INSERT", 0) + 1
                 self.insert(r, transform, parent, layer, depth)
@@ -458,6 +466,37 @@ class _Expander:
             elif not e["handle"]:
                 e["handle"] = "g" + hashlib.sha1(repr((e["type"], e["pts"])).encode()).hexdigest()[:10]
             self.emit(e)
+
+    def hatch(self, r, transform, parent, layer):
+        """A hatch becomes the lines its pattern puts inside its boundary."""
+        from ...reader import hatch as hatch_module
+
+        info = hatch_module.parse(r.data)
+        loops = [[_apply(transform, point) for point in loop]
+                 for loop in info["loops"] if len(loop) >= 3]
+        base = {"layer": layer or r.first(8, "0").strip(), "closed": True,
+                "handle": r.first(5, "") or "", "parent": parent,
+                "pattern": info["name"], "solid": info["solid"],
+                "pattern_scale": info["scale"], "pattern_angle": info["angle_deg"]}
+        self.read_by_kind["HATCH"] = self.read_by_kind.get("HATCH", 0) + 1
+        self.hatch_counts["boundaries"] += len(loops)
+        if not info["solid"] and loops and self.hatch_counts["lines_generated"] < HATCH_LINE_BUDGET:
+            lines = hatch_module.generate(loops, info["pattern_lines"], info["scale"],
+                                          info["angle_deg"], info["double"],
+                                          limit=min(HATCH_LINES_PER_HATCH,
+                                                    HATCH_LINE_BUDGET - self.hatch_counts["lines_generated"]))
+            for index, segment in enumerate(lines):
+                self.emit({**base, "type": "hatch_line", "closed": False,
+                           "pts": [tuple(segment[0]), tuple(segment[1])],
+                           "handle": f"{base['handle']}/h{index}"})
+            self.hatch_counts["lines_generated"] += len(lines)
+            if len(lines) >= HATCH_LINES_PER_HATCH:
+                self.hatch_counts["capped"] += 1
+            if lines:
+                return
+        for index, loop in enumerate(loops):
+            self.emit({**base, "type": "poly", "pts": loop, "fill": bool(info["solid"]),
+                       "handle": f"{base['handle']}/b{index}"})
 
     def insert(self, r, transform, parent, layer, depth):
         # A block stands for something - a room, a door, a window type - and what it stands for
@@ -693,6 +732,9 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
             "ignored": dict(sorted(expander.ignored.items())),
             "read_by_kind": dict(sorted(expander.read_by_kind.items())),
             "block_names": sorted(expander.block_names),
+            "hatch": {"boundaries": expander.hatch_counts["boundaries"],
+                      "lines_generated": expander.hatch_counts["lines_generated"],
+                      "hatches_capped": expander.hatch_counts["capped"]},
             "unused_block_records": dict(sorted(unused_blocks.items(), key=lambda kv: -kv[1])),
             # A DWG is decoded by dwg2dxf first, so these are the converter's records, not the
             # DWG container's: the container declares no per-type count of its own.
