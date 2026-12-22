@@ -32,3 +32,15 @@ with `incremental=false` keeps a full rebuild at about one minute instead of hit
 wall and dying on memory. The linker is what was dying, and these four settings are what fixed it.
 
 `-j 1` if the machine is loaded and two units run it out of memory.
+
+## Prove code mode still reaches the real tool
+
+`tools.run` dispatches into the registry the chat uses, and a defect in that path once hid
+because every test covering it patched `chat_tools.execute_call` first. The check below runs the
+real tool on two drawings with different numbers of walls, in a clean process, and fails when the
+answers are equal or do not describe the drawing:
+
+    python3 tools/check-code-mode-live.py
+
+Exit 0 means `tools.run` read each file and the two answers differ. It covers the tool path, not
+which tool a sentence chooses - that is `engine/tests/test_intent_layer_is_wired.py`.
