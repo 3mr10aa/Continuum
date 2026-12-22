@@ -331,6 +331,7 @@ def _primitive(r: _Record):
                 "view_twist_deg": r.num(51, 0.0),
                 "clipping_boundary": (r.first(340, "") or "").strip() or None,
                 "viewport_id": int(r.num(69, 0)),
+                "owner": (r.first(330, "") or "").strip() or None,
                 "frozen_layer_count": sum(1 for code, _ in r.data if code == 331)}
     if k in ("TEXT", "ATTRIB", "MTEXT"):
         raw = "".join(v for c, v in r.data if c in (3, 1)) if k == "MTEXT" else r.first(1, "")
@@ -697,14 +698,18 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
     # loses the paper space of every drawing whose sheet lives in a layout block rather than in
     # the ENTITIES section. Its records are walked as paper space, and a record already read
     # from ENTITIES (a handle seen twice) is not read again.
+    read_layouts = _layouts(_records(text))
     seen_handles = {prim.get("handle") for prim in expander.out if prim.get("handle")}
     for block_name in sorted(blocks):
         if not block_name.startswith("*Paper_Space"):
             continue
         before = len(expander.out)
         expander.walk(list(blocks[block_name][1]))
+        layout_name = next((entry["name"] for entry in (read_layouts or []) if entry["block"] == block_name), "")
         for prim in expander.out[before:]:
             prim["space"] = "paper"
+            if layout_name:
+                prim["layout"] = layout_name
         kept = []
         for prim in expander.out[before:]:
             handle = prim.get("handle")
@@ -714,6 +719,45 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
                 seen_handles.add(handle)
             kept.append(prim)
         expander.out[before:] = kept
+
+    # A sheet's viewports belong to that sheet: they are what gives it a scale. The fields are
+    # copied onto the layout so a reader never has to join two lists to draw one sheet.
+    paper_viewports = [prim for prim in expander.out if prim.get("type") == "viewport"]
+    if len(read_layouts) == 1:
+        for prim in paper_viewports:
+            prim.setdefault("layout", read_layouts[0]["name"])
+    # A viewport kept in the ENTITIES section still says which block owns it, and the block is
+    # the sheet: that is how a viewport with no layout tag finds its sheet.
+    owner_to_layout = {}
+    for entry in read_layouts:
+        if entry.get("block"):
+            owner_to_layout[entry["block"]] = entry["name"]
+    block_by_handle = {}
+    for record in _records(text):
+        if record.kind == "BLOCK_RECORD":
+            block_by_handle[(record.first(5, "") or "").strip().upper()] = (record.first(2, "") or "").strip()
+    for prim in paper_viewports:
+        if prim.get("layout"):
+            continue
+        block_name = block_by_handle.get((prim.get("owner") or "").strip().upper(), "")
+        if block_name in owner_to_layout:
+            prim["layout"] = owner_to_layout[block_name]
+    by_layout = {}
+    for prim in paper_viewports:
+        by_layout.setdefault(prim.get("layout") or "", []).append({
+            "paper_center_mm": prim.get("paper_center_mm"),
+            "paper_width_mm": prim.get("paper_width_mm"),
+            "paper_height_mm": prim.get("paper_height_mm"),
+            "model_view_center_mm": prim.get("model_view_center_mm"),
+            "model_view_height_mm": prim.get("model_view_height_mm"),
+            "custom_scale_paper_to_model": prim.get("custom_scale_paper_to_model"),
+            "view_twist_deg": prim.get("view_twist_deg"),
+            "clipping_boundary": prim.get("clipping_boundary"),
+            "viewport_id": prim.get("viewport_id"),
+            "frozen_layer_count": prim.get("frozen_layer_count"),
+        })
+    for entry in read_layouts:
+        entry["viewports"] = by_layout.get(entry["name"], [])
 
     # Blocks the drawing defines and never places: their records are defined, not drawn. They
     # are counted here from the decoder's own block table, so a record is never attributed to a
@@ -745,7 +789,7 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
             "ignored": dict(sorted(expander.ignored.items())),
             "read_by_kind": dict(sorted(expander.read_by_kind.items())),
             "block_names": sorted(expander.block_names),
-            "layouts": _layouts(_records(text)),
+            "layouts": read_layouts,
             "hatch": {"boundaries": expander.hatch_counts["boundaries"],
                       "lines_generated": expander.hatch_counts["lines_generated"],
                       "hatches_capped": expander.hatch_counts["capped"]},
@@ -769,13 +813,17 @@ def summarize(drawing: dict) -> dict:
 
 
 def _layouts(records) -> list:
-    """The sheet definitions: name, tab order, paper size, and the units the plot uses.
+    """The sheets: name, tab order, paper size, the block that holds their contents.
 
-    A LAYOUT object carries no name of its own in these files (code 1 is empty), so the name
-    comes from the ACAD_LAYOUT dictionary, which maps each sheet's name to the layout's handle.
+    A LAYOUT object writes its plot settings first and its own name and block last, so the name
+    is the last code 1 and the block is the last code 330 - reading the first of either gives
+    the plotter's name and the dictionary. The layout whose block is `*Model_Space` is not a
+    sheet: it is the model, and it is left out.
     """
     records = list(records)
-    names = {}
+    block_names = {(record.first(5, "") or "").strip().upper(): (record.first(2, "") or "").strip()
+                   for record in records if record.kind == "BLOCK_RECORD"}
+    dictionary_names = {}
     for record in records:
         if record.kind != "DICTIONARY":
             continue
@@ -784,19 +832,26 @@ def _layouts(records) -> list:
             if code == 3:
                 pending = value
             elif code in (350, 360) and pending:
-                names[str(value).strip().upper()] = pending
+                dictionary_names[str(value).strip().upper()] = pending
                 pending = None
     found = []
     for record in records:
         if record.kind != "LAYOUT":
             continue
         handle = (record.first(5, "") or "").strip().upper()
+        names = [value for code, value in record.data if code == 1 and value.strip()]
+        blocks = [value for code, value in record.data if code == 330]
+        name = names[-1].strip() if names else dictionary_names.get(handle, "")
+        block = block_names.get((blocks[-1] or "").strip().upper(), "") if blocks else ""
+        if block == "*Model_Space":
+            continue
         try:
             taborder = int(float(record.first(70, "0") or 0))
         except (TypeError, ValueError):
             taborder = 0
         found.append({
-            "name": (record.first(1, "") or "").strip() or names.get(handle, ""),
+            "name": name,
+            "block": block,
             "taborder": taborder,
             "paper_size_name": (record.first(4, "") or "").strip(),
             "paper_width_mm": record.num(44, 0.0),
@@ -804,7 +859,8 @@ def _layouts(records) -> list:
             "plot_paper_units": record.num(147, 0.0) or None,
             "coordinate_scale_to_mm": record.num(142, 0.0) or None,
             "plot_scale_numerator": record.num(143, 0.0) or None,
-            "handle": (record.first(5, "") or "").strip(),
+            "handle": handle,
+            "viewports": [],
         })
     return found
 
