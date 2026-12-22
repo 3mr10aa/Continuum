@@ -7651,6 +7651,7 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
         .map(|l| CoreLevel { name: l.name.into(), elev: l.elev.into(), active: l.active, on: l.on })
         .collect();
     ui.set_core_levels(slint::ModelRc::new(slint::VecModel::from(levels)));
+
     let rows = core_rows(&c.profile_rows());
     ui.set_core_rows(slint::ModelRc::new(slint::VecModel::from(rows)));
     let hist = core_rows(&c.history);
@@ -8660,6 +8661,31 @@ fn core_show_answer(
             match answer {
                 Ok((200, Some(v))) => match c.load_file(&v) {
                     Ok(()) => {
+                        // Every sheet the file states, and the reading itself, kept so a tab
+                        // switch draws the same answer again without asking the engine.
+                        c.answer = Some(v.clone());
+                        // The reader's own sheet index: one row per sheet with what it carries,
+                        // and a last row for the paper the file names no sheet for.
+                        c.sheets = v
+                            .get("sheet_index")
+                            .and_then(|x| x.as_array())
+                            .map(|list| {
+                                list.iter()
+                                    .map(|l| match l.get("name").and_then(|n| n.as_str()) {
+                                        Some(n) if !n.is_empty() => n.to_string(),
+                                        _ => tr("(ورقة بلا اسم)", "(no sheet)").to_string(),
+                                    })
+                                    .collect::<Vec<String>>()
+                            })
+                            .filter(|v: &Vec<String>| !v.is_empty())
+                            .or_else(|| {
+                                v.get("layouts").and_then(|x| x.as_array()).map(|list| {
+                                    list.iter()
+                                        .filter_map(|l| l.get("name").and_then(|n| n.as_str()).map(|s| s.to_string()))
+                                        .collect::<Vec<String>>()
+                                })
+                            })
+                            .unwrap_or_default();
                         // How much of the page the drawing fills is decided here, from the
                         // drawing itself, on every load.
                         // The drawing itself, primitive by primitive: every line, polyline and
@@ -8711,7 +8737,7 @@ fn core_show_answer(
                                     Some((w, h, window))
                                 })
                             });
-                        let sheet_name = v
+                        let sheet_default = v
                             .get("layouts")
                             .and_then(|x| x.as_array())
                             .and_then(|list| {
@@ -8720,6 +8746,27 @@ fn core_show_answer(
                                     .and_then(|l| l.get("name").and_then(|x| x.as_str()).map(|s| s.to_string()))
                             })
                             .unwrap_or_default();
+                        // The page opens on the layout that states a window; after that the
+                        // tab a person pressed decides, and a sheet the file lacks is not one.
+                        if !c.sheet_i_set {
+                            if let Some(i) = c.sheets.iter().position(|s| *s == sheet_default) {
+                                c.sheet_i = i;
+                            }
+                        }
+                        #[cfg(feature = "frames")]
+                        if let Ok(sel) = std::env::var("PROTO_CORE_SHEET") {
+                            if let Ok(n) = sel.trim().parse::<usize>() {
+                                if n < c.sheets.len() {
+                                    c.sheet_i = n;
+                                }
+                            }
+                        }
+                        let sheet_name = v
+                            .get("sheet_index")
+                            .and_then(|x| x.as_array())
+                            .and_then(|list| list.get(c.sheet_i))
+                            .and_then(|e| e.get("name").and_then(|n| n.as_str()).map(|s| s.to_string()))
+                            .unwrap_or_else(|| c.sheets.get(c.sheet_i).cloned().unwrap_or(sheet_default));
                         let mut model_shapes: Vec<core::geom::SheetShape> = Vec::new();
                         // The frame is the sheet's own border where the file draws one: the
                         // paper edge, not the plan inside it. A file that states its border
@@ -8787,7 +8834,12 @@ fn core_show_answer(
                                 if sheet_layout.is_some()
                                     && item.get("sp").and_then(|x| x.as_str()) == Some("paper")
                                 {
-                                    let lay = item.get("lay").and_then(|x| x.as_str()).unwrap_or("");
+                                    // The sheet an element lives on is `layout`; `lay` was the
+                                    // name before the reader renamed it, and `l` is the layer.
+                                    // `layout` is the sheet, `lay` is the layer, `l` the layer
+                                    // again: a sheet with no name is a sheet too, and it is the
+                                    // sixth tab rather than a guess at the nearest window.
+                                    let lay = item.get("layout").and_then(|x| x.as_str()).unwrap_or("");
                                     // An element with no layout at all is not this sheet's
                                     // either: it belongs to a sheet the reader could not name,
                                     // and drawing it here puts another border on this page.
@@ -8898,7 +8950,7 @@ fn core_show_answer(
                             if let Some(list) = v.get("draw").and_then(|x| x.as_array()) {
                                 for item in list {
                                     if item.get("sp").and_then(|x| x.as_str()) == Some("paper") {
-                                        let k = item.get("lay").and_then(|x| x.as_str()).unwrap_or("(none)").to_string();
+                                        let k = item.get("layout").and_then(|x| x.as_str()).unwrap_or("").to_string();
                                         *per.entry(k).or_insert(0) += 1;
                                     }
                                 }
@@ -9522,6 +9574,10 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
                 }
             });
         });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let st = state.clone();
     }
     {
         let ui_weak = ui.as_weak();

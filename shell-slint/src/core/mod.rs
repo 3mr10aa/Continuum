@@ -60,6 +60,13 @@ pub struct Core {
     pub plan: Vec<PlanShape>,
     /// The drawing itself, primitive by primitive: what the sheet is made of.
     pub sheet: Vec<geom::SheetShape>,
+    /// Every sheet the file states, and which one the page is on.
+    pub sheets: Vec<String>,
+    pub sheet_i: usize,
+    /// The person chose a sheet, so the file's own first sheet no longer overrides it.
+    pub sheet_i_set: bool,
+    /// The reading the page is drawn from, kept so a tab switch redraws it.
+    pub answer: Option<serde_json::Value>,
     pub plan_level: String,
     pub levels: Vec<(String, String, f32)>,
     pub hidden: Vec<bool>,
@@ -145,6 +152,10 @@ impl Default for Core {
             scene: None,
             plan: Vec::new(),
             sheet: Vec::new(),
+            sheets: Vec::new(),
+            sheet_i: 0,
+            sheet_i_set: false,
+            answer: None,
             plan_level: String::new(),
             levels: Vec::new(),
             hidden: Vec::new(),
