@@ -9970,7 +9970,7 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
                 let answer = http_with_timeout("POST", "/v1/solid", Some(&body), 60);
                 let _ = slint::invoke_from_event_loop(move || {
                     let Some(ui) = ui_weak2.upgrade() else { return };
-                    let mut c = lock_core(&st2);
+                    let mut c = lock_core(&st);
                     match answer {
                         Ok((200, Some(v))) => {
                             if let Err(e) = c.load_mesh_json(&v) {
@@ -10046,7 +10046,7 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
                 let answer = http_with_timeout("POST", "/v1/definitions", Some(&body), 30);
                 let _ = slint::invoke_from_event_loop(move || {
                     let Some(ui) = ui_weak2.upgrade() else { return };
-                    let mut c = lock_core(&st2);
+                    let mut c = lock_core(&st);
                     match answer {
                         Ok((200, _)) => {
                             for u in c.unknown.iter_mut() {
@@ -13726,16 +13726,30 @@ fn main() -> Result<(), slint::PlatformError> {
             // Leaked on purpose: a Timer is stopped by its own drop, and this one has to
             // outlive the block that starts it.
             let timer: &'static slint::Timer = Box::leak(Box::new(slint::Timer::default()));
+            let ticks = std::rc::Rc::new(std::cell::Cell::new(0u32));
             timer.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(250), move || {
-                let loaded = { lock_core(&st).loaded };
-                if !loaded {
+                // The page, not the model: the sheet arrives after the model does, and its fit
+                // puts the zoom back to 1.0, so a zoom applied on `loaded` alone is wiped by
+                // the page that lands a moment later. Two steady ticks after the sheet is
+                // there, so the frame is of the page and not of the moment before it.
+                let ready = {
+                    let c = lock_core(&st);
+                    c.loaded && !c.sheets.is_empty()
+                };
+                if !ready {
+                    ticks.set(0);
+                    return;
+                }
+                ticks.set(ticks.get() + 1);
+                if ticks.get() < 2 {
                     return;
                 }
                 timer.stop();
+                eprintln!("gate zoom: want={want} dx={dx} dy={dy} sheets={} zoom={}", lock_core(&st).sheets.len(), lock_core(&st).plan_zoom);
                 if let Some(ui) = ui_weak.upgrade() {
                     ui.invoke_core_zoom_set(want);
                     if dx != 0.0 || dy != 0.0 {
-                        let mut c = lock_core(&st2);
+                        let mut c = lock_core(&st);
                         c.pan_by(dx, dy);
                         core_apply(&ui, &mut c);
                     }
