@@ -1388,10 +1388,14 @@ def _axis_walls(segs):
     drawing never stated. So each line becomes a wall with its axis and no thickness, marked
     axis_only and given the reason, and it is counted apart from the measured walls.
     """
-    bodies = _merge([{"layer": seg["layer"], "o": seg["o"], "off": seg["off"],
-                      "a": seg["a"], "b": seg["b"], "t": 0.0,
-                      "f1": seg["off"], "f2": seg["off"], "faces": [seg["prim"]]}
-                     for seg in segs])
+    # A line on a layer the file names for walls is a wall, whatever it is short of: a return
+    # 300 mm long is still a wall. Only a tick shorter than a hand's width is dropped, and the
+    # length that was kept is printed on the wall itself so nobody has to take it on trust.
+    pieces = [{"layer": seg["layer"], "o": seg["o"], "off": seg["off"],
+               "a": seg["a"], "b": seg["b"], "t": 0.0,
+               "f1": seg["off"], "f2": seg["off"], "faces": [seg["prim"]]}
+              for seg in segs if seg["b"] - seg["a"] >= 100.0]
+    bodies = _merge_axis(pieces)
     walls = []
     for body in bodies:
         if body["o"] == "H":
@@ -1409,6 +1413,9 @@ def _axis_walls(segs):
             "axis": axis, "face_left": None, "face_right": None,
             "thickness": None, "thickness_reason": "not_in_source",
             "length": round(body["b"] - body["a"], 1), "layer": body["layer"],
+            # Which way the wall runs, as a number a reader can sort by: 0 is along x, 90 along
+            # y. A wall read as one line has no thickness, but it always has a direction.
+            "angle_deg": 0.0 if body["o"] == "H" else 90.0,
             "form": "axis_only", "kind": "wall",
             "prims": [p.get("id") for p in body["faces"] if p.get("id")],
         })
@@ -1492,38 +1499,115 @@ def _plot_scale(drawing) -> dict:
         return found, (thickness[len(thickness) // 2] if thickness else None)
 
     signals = {}
-    thickness_ok, door_ok, window_ok = [], [], []
+    thickness_ok, door_ok, window_ok, storey_ok = [], [], [], []
     for factor in PLOT_SCALES:
         found, median = at(factor)
         entry = {"walls": len(found), "thickness_median_mm": round(median, 1) if median else None}
         signals[f"x{factor}"] = entry
         if len(found) >= 4 and median and T_MIN <= median <= T_MAX:
             thickness_ok.append(factor)
-        for label, layers, low, high in (("door", door_layers, 750.0, 1300.0),
-                                         ("window", window_layers, 600.0, 3000.0)):
-            spans = [_span(prim) for prim in building.prims
-                     if prim["layer"] in layers and prim["type"] in ("poly", "line", "insert")]
-            spans = sorted(s * factor for s in spans if s and s > 0)
-            if not spans:
-                continue
-            median_span = spans[len(spans) // 2]
-            entry[f"{label}_median_mm"] = round(median_span, 1)
-            if label == "door" and low <= median_span <= high:
+        # The door is measured where it is cut into a wall, not from the symbols on its layer:
+        # a door layer carries swing marks, jambs and tiny ticks whose median wanders with the
+        # factor instead of with the door, and a signal that wanders will agree with anything.
+        scaled = _Scaled(building, factor)
+        hosted = _attach_hosts(found, _doors(scaled, door_layers))
+        door_widths = sorted(o["width"] for o in hosted
+                             if o.get("kind") == "door" and o.get("host") and o.get("width"))
+        if door_widths:
+            door_median = door_widths[len(door_widths) // 2]
+            entry["door_opening_median_mm"] = round(door_median, 1)
+            entry["door_openings_hosted"] = len(door_widths)
+            if 750.0 <= door_median <= 1300.0:
                 door_ok.append(factor)
-            if label == "window" and low <= median_span <= high:
+        else:
+            entry["door_opening_median_mm"] = None
+            entry["door_openings_hosted"] = 0
+        window_widths = sorted(_span(prim) * factor for prim in building.prims
+                               if prim["layer"] in window_layers
+                               and prim["type"] in ("poly", "line", "insert")
+                               and _span(prim))
+        if window_widths:
+            window_median = window_widths[len(window_widths) // 2]
+            entry["window_median_mm"] = round(window_median, 1)
+            if 600.0 <= window_median <= 3000.0:
                 window_ok.append(factor)
-    # Three measurements that know nothing about each other have to land on the same factor:
-    # the wall faces, the door leaf, and the window band. Two out of three is not a decision -
-    # when one of them disagrees it is because the factor is wrong, and a wrong factor
-    # multiplies every number on the sheet.
-    agreed = [f for f in thickness_ok if f in door_ok and f in window_ok]
+        # A level marker is a height the drawing states; the gap between two of them is a
+        # storey, and a storey is 2.4 to 6 m whatever the sheet says.
+        gaps = _level_gaps(building)
+        if gaps:
+            storey = gaps[len(gaps) // 2] * factor
+            entry["storey_mm"] = round(storey, 1)
+            if 2400.0 <= storey <= 6000.0:
+                storey_ok.append(factor)
+
+    # At least three measurements that know nothing about each other have to land on one
+    # factor, and none of them may point elsewhere: two out of three is not a decision, and a
+    # wrong factor multiplies every number on the sheet.
+    bands = {"thickness": thickness_ok, "door": door_ok, "window": window_ok, "storey": storey_ok}
+    available = {name: band for name, band in bands.items() if band}
+    agreed = [f for f in PLOT_SCALES if all(f in band for band in available.values())]
     base = {"signals": signals, "thickness_band": thickness_ok, "door_band": door_ok,
-            "window_band": window_ok}
-    if len(agreed) == 1:
+            "window_band": window_ok, "storey_band": storey_ok,
+            "signals_available": sorted(available)}
+    if len(available) >= 3 and len(agreed) == 1:
         return dict(base, factor=float(agreed[0]),
-                    source="wall_thickness_door_leaf_and_window_band", ambiguous=False)
-    return dict(base, factor=1.0, ambiguous=True,
-                source="signals_do_not_agree" if (thickness_ok or door_ok) else "no_signal_lands")
+                    source="three_signals_agree", ambiguous=False)
+    if not available:
+        return dict(base, factor=1.0, ambiguous=True, source="no_signal_lands")
+    return dict(base, factor=1.0, ambiguous=True, source="signals_do_not_agree")
+
+
+def _level_gaps(drawing) -> list:
+    """Storey heights from the level markers a drawing states, in the drawing's own numbers."""
+    import re as _re
+    values = set()
+    for prim in drawing.prims:
+        text = prim.get("text") or prim.get("value") or prim.get("name") or ""
+        if not isinstance(text, str):
+            continue
+        for match in _re.finditer(r"[+-]\s?(\d{1,2})[.,](\d{1,2})\b", text):
+            values.add(float(f"{match.group(1)}.{match.group(2)}"))
+    ordered = sorted(values)
+    return [round(b - a, 3) for a, b in zip(ordered, ordered[1:]) if b - a > 0.05]
+
+
+def _merge_axis(pieces):
+    """Collinear wall lines that meet are one wall, with no length floor applied.
+
+    _merge drops anything shorter than a wall body, which is right for a face pair - a 200 mm
+    pair is a symbol - and wrong for a wall line: a single-line drawing's walls are as long as
+    they are, and the length is reported rather than used as a filter.
+    """
+    bodies = [dict(b) for b in pieces]
+    changed = True
+    while changed:
+        changed = False
+        kept = []
+        for body in sorted(bodies, key=lambda b: (b["layer"], b["o"], b["off"], b["a"])):
+            target = None
+            for other in kept:
+                if other["layer"] != body["layer"] or other["o"] != body["o"]:
+                    continue
+                if abs(other["off"] - body["off"]) > 15.0:
+                    continue
+                if (abs(other["b"] - body["a"]) <= 25.0) or (abs(other["a"] - body["b"]) <= 25.0):
+                    target = other
+                    break
+            if target is None:
+                kept.append(body)
+                continue
+            target["a"] = min(target["a"], body["a"])
+            target["b"] = max(target["b"], body["b"])
+            changed = True
+        bodies = kept
+    unique = []
+    for body in bodies:
+        if not any(kept["layer"] == body["layer"] and kept["o"] == body["o"]
+                   and abs(kept["off"] - body["off"]) <= 5.0
+                   and abs(kept["a"] - body["a"]) <= 5.0
+                   and abs(kept["b"] - body["b"]) <= 5.0 for kept in unique):
+            unique.append(body)
+    return unique
 
 
 def recognise(drawing, wall_height: float = 3000.0) -> dict:
@@ -1594,9 +1678,13 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
             segs = _segments(building, cut_wall_layers)
     walls, plates, bodies = _walls(segs)
     axis_walls = []
-    if not walls and segs:
-        # No face pair anywhere on the wall layers: this drawing writes each wall as one line.
-        axis_walls = _axis_walls(segs)
+    if not walls:
+        # No face pair anywhere: this drawing writes each wall as one line. The lines are taken
+        # from every layer the file names for walls, not only the cut ones, because a drawing
+        # that never pairs its faces is also a drawing whose cut layers may be empty.
+        axis_segs = segs or _segments(building, wall_layers)
+        if axis_segs:
+            axis_walls = _axis_walls(axis_segs)
     # The form is decided once per file, from what the file carries, and written where every
     # reader of the model can see it: two faces paired, one line per wall, or no wall at all.
     # A zero with no reason next to it is the worst answer available.

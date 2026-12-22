@@ -1112,6 +1112,11 @@ def read_layer_table(path) -> dict:
     """
     path = Path(path)
     raw = _dwg_to_dxf(path) if path.suffix.lower() == ".dwg" else path.read_bytes()
+    # The layer table is a section of the same file, so a binary file has to be turned into the
+    # group stream here as well: reading the raw bytes a second way made the entity reader and
+    # the layer reader disagree about which file they were looking at.
+    if raw.startswith(BINARY_DXF_SENTINEL):
+        raw = binary_to_ascii(raw).encode("utf-8")
     table, section, in_layers, current = {}, None, False, None
     for record in _records(_decode(raw)):
         if record.kind == "SECTION":
