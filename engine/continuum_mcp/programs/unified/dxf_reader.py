@@ -1193,6 +1193,54 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
         block_name = block_by_handle.get((prim.get("owner") or "").strip().upper(), "")
         if block_name in owner_to_layout:
             prim["layout"] = owner_to_layout[block_name]
+    # Paper space kept in the ENTITIES section carries 67=1 and no layout name: the sheet it
+    # belongs to is the layout whose block record owns the entity (330). On 26-3 that is the
+    # whole of D01 - 433 items, its detail legend among them - which read as belonging to no
+    # sheet at all, so the sheet looked empty and its legend looked unplaced.
+    handle_owner = {}
+    for record in _records(text):
+        handle = (record.first(5, "") or "").strip().upper()
+        owner = (record.first(330, "") or "").strip().upper()
+        if handle and owner:
+            handle_owner[handle] = owner
+    # An INSERT carries the sheet; what it holds finds it through the insert, and an ATTRIB
+    # through its own owner. Both chains are walked to the block record, and nothing is
+    # guessed: an entity whose chain never reaches a layout stays on (no sheet).
+    prim_layout = {}
+    for prim in expander.out:
+        if prim.get("layout"):
+            handle = (prim.get("handle") or "").split("/")[0].strip().upper()
+            if handle:
+                prim_layout[handle] = prim["layout"]
+    for _ in range(6):
+        changed = False
+        for prim in expander.out:
+            if prim.get("layout") or prim.get("space") != "paper":
+                continue
+            # Two ways up: the entity's own owner chain, and the insert that placed it. A
+            # block's entity is owned by the block record, which is not a sheet - the sheet is
+            # the insert that stands on it - so the parent has to be walked as well.
+            starts = [(prim.get("handle") or "").split("/")[0].strip().upper(),
+                      (prim.get("parent") or "").split("/")[0].strip().upper()]
+            for handle in [h for h in starts if h]:
+                for _step in range(6):
+                    if not handle:
+                        break
+                    if handle in prim_layout:
+                        prim["layout"] = prim_layout[handle]
+                        break
+                    block_name = block_by_handle.get(handle_owner.get(handle, ""), "")
+                    if block_name in owner_to_layout:
+                        prim["layout"] = owner_to_layout[block_name]
+                        prim_layout[(prim.get("handle") or "").split("/")[0].strip().upper()] = prim["layout"]
+                        break
+                    handle = handle_owner.get(handle, "")
+                if prim.get("layout"):
+                    break
+            if prim.get("layout"):
+                changed = True
+        if not changed:
+            break
     by_layout = {}
     for prim in paper_viewports:
         by_layout.setdefault(prim.get("layout") or "", []).append({

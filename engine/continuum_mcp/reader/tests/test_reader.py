@@ -33,6 +33,25 @@ def test_the_numbers_come_from_one_reading():
                                   + counts.get("openings_unclassified", 0))
 
 
+@needs_drawing
+def test_a_sheet_kept_in_the_entities_section_finds_its_content():
+    """26-3's D01: the layout is declared, and its entities sit in ENTITIES with 67=1 and no
+    layout code (410). The layout's own block record is what names the sheet, so D01 read as
+    an empty sheet and its six detail-legend hatches read as belonging to no sheet at all.
+    """
+    from continuum_mcp.core_geometry import read_drawing
+
+    read = read_drawing(str(DRAWING))
+    sheets = {row["name"]: row["items"] for row in read["sheet_index"]}
+    assert sheets["AA4-F04-D01_100"] > 400, sheets
+    assert sheets.get("(no sheet)", 0) < 60, sheets
+    hatches = [item for item in read["draw"]
+               if item.get("k") == "hatch" and item.get("l") == "Detail-Legend"]
+    assert len(hatches) == 6
+    assert {item.get("layout") for item in hatches} == {"AA4-F04-D01_100"}
+    assert {item.get("sp") for item in hatches} == {"paper"}
+
+
 def test_a_symbol_with_no_wall_to_cut_is_not_an_opening():
     """The ASCII museum: 36 door symbols over a plan with no wall face pair.
 

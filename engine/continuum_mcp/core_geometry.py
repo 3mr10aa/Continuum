@@ -341,9 +341,10 @@ def _sheet_index(model, items) -> list[dict]:
                 layers[item.get("l") or ""] = layers.get(item.get("l") or "", 0) + 1
         rows.append({"name": "(no sheet)", "items": counts[""], "paper_width_mm": None,
                      "paper_height_mm": None, "viewports": 0,
-                     "reason": ("drawn on paper space with no layout code (410) on the entity; "
-                                "the sheets share one paper space, so a coordinate cannot say "
-                                "which sheet it is"),
+                     "reason": ("paper space with no layout code (410) on the entity, and "
+                                "neither the entity's owner chain nor the insert that placed it "
+                                "reaches a layout's block record; the sheets share one paper "
+                                "space, so a coordinate cannot say which sheet it is"),
                      "layers": dict(sorted(layers.items(), key=lambda kv: -kv[1])[:5])})
     return rows
 
