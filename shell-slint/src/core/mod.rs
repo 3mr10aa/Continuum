@@ -58,6 +58,8 @@ pub struct Core {
     pub model: Option<Model>,
     pub scene: Option<geom::Scene>,
     pub plan: Vec<PlanShape>,
+    /// The drawing itself, primitive by primitive: what the sheet is made of.
+    pub sheet: Vec<geom::SheetShape>,
     pub plan_level: String,
     pub levels: Vec<(String, String, f32)>,
     pub hidden: Vec<bool>,
@@ -142,6 +144,7 @@ impl Default for Core {
             model: None,
             scene: None,
             plan: Vec::new(),
+            sheet: Vec::new(),
             plan_level: String::new(),
             levels: Vec::new(),
             hidden: Vec::new(),
@@ -695,6 +698,7 @@ impl Core {
         raster::PlanArgs {
             ss: self.ss_used,
             shapes: &self.plan,
+            sheet: &self.sheet,
             center: self.plan_center,
             span: self.plan_span,
             extents: self.plan_extents,

@@ -8259,6 +8259,77 @@ fn core_open(ui: slint::Weak<AppWindow>, st: std::sync::Arc<std::sync::Mutex<cor
                     Ok(()) => {
                         // How much of the page the drawing fills is decided here, from the
                         // drawing itself, on every load.
+                        // The drawing itself, primitive by primitive: every line, polyline and
+                        // circle the reader measured, with the colour and the weight the file
+                        // gave it. The plan draws these under the elements, so the page is the
+                        // sheet he drew and not a diagram of what we recognised in it.
+                        c.sheet.clear();
+                        if let Some(list) = v.get("draw").and_then(|x| x.as_array()) {
+                            let color_of = |s: &str| -> [f32; 3] {
+                                let h = s.trim_start_matches('#');
+                                if h.len() >= 6 {
+                                    let n = |i: usize| {
+                                        u8::from_str_radix(&h[i..i + 2], 16).unwrap_or(200) as f32 / 255.0
+                                    };
+                                    [n(0), n(2), n(4)]
+                                } else {
+                                    [0.72, 0.76, 0.82]
+                                }
+                            };
+                            for item in list {
+                                let kind = item.get("k").and_then(|x| x.as_str()).unwrap_or("other");
+                                let t = item.get("t").and_then(|x| x.as_str()).unwrap_or("line");
+                                let color = color_of(item.get("c").and_then(|x| x.as_str()).unwrap_or(""));
+                                let weight = item.get("w").and_then(|x| x.as_f64()).unwrap_or(0.25) as f32;
+                                let label = item.get("s").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                                let mut pts: Vec<[f32; 2]> = Vec::new();
+                                let mut third = 0.0f32;
+                                if let Some(points) = item.get("p").and_then(|x| x.as_array()) {
+                                    for p in points {
+                                        let Some(pair) = p.as_array() else { continue };
+                                        let f = |i: usize| {
+                                            pair.get(i).and_then(|x| x.as_f64()).unwrap_or(0.0) as f32
+                                        };
+                                        if pair.len() >= 3 {
+                                            third = third.max(f(2));
+                                        }
+                                        pts.push([f(0), f(1)]);
+                                    }
+                                }
+                                // A circle arrives as its centre and its radius, so the ring the
+                                // file states is the ring the page draws.
+                                if t == "circle" && pts.len() == 1 && third > 0.0 {
+                                    let (cx, cy, r) = (pts[0][0], pts[0][1], third);
+                                    let mut ring = Vec::with_capacity(33);
+                                    for k in 0..33 {
+                                        let a = k as f32 / 32.0 * std::f32::consts::TAU;
+                                        ring.push([cx + r * a.cos(), cy + r * a.sin()]);
+                                    }
+                                    pts = ring;
+                                }
+                                // Words are not lines: they carry no geometry to stroke, and a
+                                // stroke where a word belongs would be a lie on the sheet.
+                                if t == "text" {
+                                    pts.clear();
+                                }
+                                if pts.len() < 2 {
+                                    continue;
+                                }
+                                c.sheet.push(core::geom::SheetShape {
+                                    pts,
+                                    color,
+                                    weight,
+                                    closed: t == "poly"
+                                        && matches!(kind, "hatch" | "floor_covering" | "facade"),
+                                    under: matches!(
+                                        kind,
+                                        "floor_covering" | "facade" | "dimension" | "text" | "hatch" | "axis" | "other"
+                                    ),
+                                    label,
+                                    height: third,
+                                });
+                            }
+                        }
                         fit_plan_to_plan(&mut c);
                         // What the sheet is, and which trade it belongs to, beside the numbers:
                         // a detail and a plan are not the same drawing, and a reader that knows

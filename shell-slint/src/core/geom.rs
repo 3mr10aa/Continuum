@@ -1206,6 +1206,25 @@ pub struct PlanShape {
     pub step: f32,
 }
 
+/// One primitive of the drawing itself - a line, a polyline, a circle - carrying the colour
+/// and the line weight the file gave it. The plan draws the sheet from these, so a page shows
+/// the drawing and not only the elements the reader recognised in it.
+#[derive(Clone, Debug)]
+pub struct SheetShape {
+    pub pts: Vec<[f32; 2]>,
+    pub color: [f32; 3],
+    /// Line weight in millimetres, as the drawing states it.
+    pub weight: f32,
+    pub closed: bool,
+    /// Under everything: covering, facade, dimensions, text, hatch, axis. Over the elements:
+    /// the wall faces and the opening symbols, which are what a plan is read for.
+    pub under: bool,
+    /// The sheet's own words, drawn where the file puts them.
+    pub label: String,
+    /// Text height in millimetres, so the page can decide whether it is readable at this zoom.
+    pub height: f32,
+}
+
 pub const PLAN_CUT_HEIGHT: f32 = 1200.0;
 
 /// Shoelace area in square millimetres, always positive.

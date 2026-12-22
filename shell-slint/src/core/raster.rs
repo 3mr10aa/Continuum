@@ -11,7 +11,7 @@
 //! another ten percent off while pointed at, solid faces at 0.049 with 0.105 while
 //! the model is being turned, the blue plate at six times the face alpha.
 
-use super::geom::{Camera, PlanKind, PlanShape, Scene};
+use super::geom::{Camera, PlanKind, PlanShape, Scene, SheetShape};
 
 /// Supersampling. Everything is drawn at this multiple and box-filtered down, which
 /// is what keeps a 1 px edge smooth without a line-antialiasing pass.
@@ -221,6 +221,8 @@ pub struct PlanArgs<'a> {
     /// Samples per pixel each way for this frame: QUALITY settled, DRAG while moving.
     pub ss: usize,
     pub shapes: &'a [PlanShape],
+    /// The drawing itself: every primitive with its own colour and weight.
+    pub sheet: &'a [SheetShape],
     pub center: [f32; 2],
     pub span: f32,
     pub extents: [f32; 2],
@@ -305,6 +307,30 @@ fn point_in(poly: &[[f32; 2]], p: [f32; 2]) -> bool {
     inside
 }
 
+/// The drawing's own primitives, in one pass: a line is a line, a closed polyline its outline,
+/// and the colour is the file's own. One batch, never a call per element.
+fn draw_sheet(buf: &mut Buf, v: &View2, args: &PlanArgs, ss: usize, under: bool) {
+    let lw = ss as f32;
+    for s in args.sheet.iter().filter(|s| s.under == under) {
+        let pts: Vec<[f32; 3]> = s.pts.iter().map(|p| v.to(*p)).collect();
+        if pts.len() < 2 {
+            continue;
+        }
+        // A weight of 0 in a DXF means "the thinnest the device draws", never nothing.
+        let w = (s.weight * 0.5).clamp(0.7, 2.6) * lw;
+        let alpha = if under { 0.80 } else { 1.0 };
+        if s.closed && pts.len() > 2 {
+            for i in 0..pts.len() {
+                buf.line(pts[i], pts[(i + 1) % pts.len()], s.color, w, alpha);
+            }
+        } else {
+            for pair in pts.windows(2) {
+                buf.line(pair[0], pair[1], s.color, w, alpha);
+            }
+        }
+    }
+}
+
 pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label>, usize) {
     let ss = args.ss.max(1);
     let w = (width as usize) * ss;
@@ -324,6 +350,9 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
     let lw = ss as f32;
     let d = args.details.clamp(0.0, 1.0);
     let centre = [v.w / 2.0, v.h / 2.0, 0.0];
+
+    // The sheet goes down first: covering, facade, dimensions, text, hatch, axis, other.
+    draw_sheet(&mut buf, &v, args, ss, true);
 
     for (i, s) in args.shapes.iter().enumerate() {
         // Walls and columns come last: they are drawn over what they stand on.
@@ -486,6 +515,9 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
             buf.outline(&pts, C_EDGE, lw, 0.95);
         }
     }
+
+    // And the sheet's own lines that belong on top: the wall faces and the opening symbols.
+    draw_sheet(&mut buf, &v, args, ss, false);
 
     // Longest dimension first, then each number only where its box meets no other box.
     ann_text.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
