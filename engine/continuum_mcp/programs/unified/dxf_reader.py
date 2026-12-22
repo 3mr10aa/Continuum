@@ -1039,6 +1039,7 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
     # inches, 1 is millimetres. It is a separate declaration from $INSUNITS because it is a
     # separate space, and it is what a sheet is drawn in.
     plot_paper_units = 1
+    measurement = None
     block = None
     # A name defined twice overwrites: the later definition is the one an INSERT draws, and the
     # earlier one is gone from the table. That is legal DXF and it is also how a converter can
@@ -1075,6 +1076,17 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
                             plot_paper_units = int(value.strip())
                         except ValueError:
                             plot_paper_units = 1
+                    elif variable == "$MEASUREMENT" and code == 70:
+                        # $MEASUREMENT is the file's own statement about the system it was drawn
+                        # in: 1 is metric, 0 is imperial. It is not a unit - metric could be
+                        # metres or millimetres - but a metric drawing that declares no $INSUNITS
+                        # is a millimetre drawing by every convention in the trade, and reading
+                        # it as the wrong one puts a building at 1/1000 of its size. Only used
+                        # when $INSUNITS says nothing; a stated unit always wins.
+                        try:
+                            measurement = int(value.strip())
+                        except ValueError:
+                            measurement = None
             continue
         if counted is not None and section in ("ENTITIES", "BLOCKS") and r.kind not in structural:
             counted[r.kind] = counted.get(r.kind, 0) + 1
@@ -1278,6 +1290,10 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
         raise Unreadable(f"{path.name}: no readable entities (is this an ASCII DXF?)")
     scale = INSUNITS_TO_MM.get(insunits)
     assumed = scale is None
+    if scale is None and measurement == 1:
+        # No $INSUNITS, but the file says it is metric: millimetres, and the reason is recorded
+        # rather than left as an assumption with no source.
+        scale = 1.0
     scale = scale or unitless_mm
     # A sheet is not drawn in the model's unit. Paper space is already in paper units (mm for
     # $PLOTPAPERUNITS=1), and multiplying it by the model scale a second time put a 1,643 mm
@@ -1301,7 +1317,8 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
             if key in e:
                 e[key] = [e[key][0] * factor, e[key][1] * factor]
     return {"file": path.name, "sha256": digest, "insunits": insunits, "binary": binary,
-            "units_assumed": assumed, "scale_mm": scale, "paper_scale_mm": paper_scale,
+            "measurement": measurement, "units_assumed": assumed, "scale_mm": scale,
+            "paper_scale_mm": paper_scale,
             "plot_paper_units": plot_paper_units,
             "entities": expander.out, "exit_code": EXIT_READ,
             "unsupported": dict(sorted(expander.unsupported.items())),

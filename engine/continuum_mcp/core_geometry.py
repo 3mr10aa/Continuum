@@ -241,8 +241,16 @@ def read_drawing(path: str, wall_height: float = 3000.0, svg_path: str | None = 
         detail["size_as_metres_m"] = round(extent, 4)
     unit_name = str(answer.get("units") or detail.get("length") or "")
     detail["declared"] = str(detail.get("source") or "") == "declared"
-    detail["rule"] = (f"declared as {unit_name}" if detail["declared"]
-                      else f"read as {unit_name} from the walls")
+    # The sentence carries the numbers it used, not only its conclusion: a rule stated without
+    # its evidence is the thing a person cannot check. The page prints its own sentence from the
+    # same fields; this one is what a log or a report has when only the rule is kept.
+    if detail["declared"]:
+        detail["rule"] = f"declared as {unit_name}"
+    else:
+        detail["rule"] = (
+            f"read as {unit_name} from the walls: {detail.get('extent_units')} units across, "
+            f"{detail.get('size_as_millimetres_m')} m read as millimetres or "
+            f"{detail.get('size_as_metres_m')} m read as metres")
     model["units_detail"] = detail
     answer["units_detail"] = detail
     _cache_put(named, wall_height, include_svg, answer)

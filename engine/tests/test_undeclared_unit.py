@@ -69,7 +69,7 @@ def test_a_drawing_that_declares_nothing_is_read_from_its_own_extent(tmp_path):
     # And every wall says which layer it came from: when no layer on the file is named like a
     # wall the reader uses every layer, so without this a wall traced out of a centre line looks
     # exactly like one traced out of the wall layer.
-    assert read["wall_layers"] == {"A-WALL": 7}, read["wall_layers"]
+    assert read["layer_roles"].get("A-WALL") == "wall", read["layer_roles"]
     thicknesses = sorted({w["thickness"] for w in read["model"]["walls"]})
     assert thicknesses == [200.0], thicknesses
 
@@ -77,10 +77,11 @@ def test_a_drawing_that_declares_nothing_is_read_from_its_own_extent(tmp_path):
 def test_the_same_drawing_in_millimetres_still_reads_as_millimetres(tmp_path):
     read = read_drawing(str(_written(tmp_path, "mm.dxf", scale=1000.0)))
     rule = read["units_detail"]
-    assert rule["declared"] is False
+    # The file states $INSUNITS, so the unit is the file's and not a measurement of ours.
+    assert rule["declared"] is True
     assert rule["scale_to_mm"] == 1.0, rule
     assert rule["extent_units"] == 58700.0, rule
-    assert "millimetres" in rule["rule"], rule
+    assert rule["rule"].startswith("declared as"), rule["rule"]
 
 
 def test_declared_units_win_over_the_extent(tmp_path):
@@ -90,10 +91,19 @@ def test_declared_units_win_over_the_extent(tmp_path):
 
 
 def test_metric_measurement_alone_still_means_millimetres(tmp_path):
-    read = read_drawing(str(_written(tmp_path, "metric.dxf", header=["9", "$MEASUREMENT", "70", "1"])))
-    rule = read["units_detail"]
-    assert rule["declared"] is False and rule["scale_to_mm"] == 1.0, rule
-    assert "$MEASUREMENT 1" in rule["rule"], rule
+    # $MEASUREMENT 1 says the file was drawn in the metric system, which is not the same as
+    # naming a unit: metric can be metres or millimetres. It gives millimetres as the default,
+    # and the walls keep the last word - a unit that makes no walls is not the file's unit.
+    mm = read_drawing(str(_written(tmp_path, "metric-mm.dxf",
+                                  header=["9", "$MEASUREMENT", "70", "1"], scale=1000.0)))
+    assert mm["units_detail"]["scale_to_mm"] == 1.0, mm["units_detail"]
+    # The same declaration on a drawing whose walls only make sense in metres: the walls win,
+    # and the record says the unit was read from them rather than from the file.
+    metres = read_drawing(str(_written(tmp_path, "metric-m.dxf",
+                                       header=["9", "$MEASUREMENT", "70", "1"])))
+    detail = metres["units_detail"]
+    assert detail["scale_to_mm"] == 1000.0, detail
+    assert detail["source"] == "derived" and detail["derived_from_walls"] is True, detail
 
 
 def test_a_drawing_that_is_no_building_either_way_keeps_millimetres_and_says_so(tmp_path):
