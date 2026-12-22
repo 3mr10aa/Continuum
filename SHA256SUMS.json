@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-22T00:55Z",
+ "generated_at": "2026-12-22T00:59Z",
  "root": "continuum",
  "excludes": [
   "SHA256SUMS.json",
@@ -11,7 +11,7 @@
   "native/revit-appbundle/Contents/*.dll"
  ],
  "file_count": 1302,
- "total_bytes": 25807179,
+ "total_bytes": 25810157,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -911,8 +911,8 @@
   },
   {
    "path": "engine/continuum_mcp/http_api.py",
-   "bytes": 208683,
-   "sha256": "b2043a187bbc938b0e3a542afc050055640e2951434c3b37fe70a133b9092f96"
+   "bytes": 209534,
+   "sha256": "f097070f9d5942ea86890e56db40248c5001f616593fd53952ca4d738abd646d"
   },
   {
    "path": "engine/continuum_mcp/images.py",
@@ -2036,13 +2036,13 @@
   },
   {
    "path": "engine/tests/test_chat_memory.py",
-   "bytes": 6751,
-   "sha256": "bda8bb90d61c11ee49b8b3a8099c5ffafba42b2f8d2ffb02bc295ac214d4e1a6"
+   "bytes": 7686,
+   "sha256": "2e003aa5f34bb3bf5494605b579835dd9b7ccf9b08a517a5c0967ad5071f87b2"
   },
   {
    "path": "engine/tests/test_chat_memory_through_route.py",
-   "bytes": 8852,
-   "sha256": "3ca5f68ab61dc3d85f180a5fc23e2e469ec454ab4fe1f89e9143d975cb42378c"
+   "bytes": 10044,
+   "sha256": "b9a580a547e4e811f13bec7776a0575523150d97377c47530050a3a7442e721e"
   },
   {
    "path": "engine/tests/test_chat_tools.py",
