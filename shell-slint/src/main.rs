@@ -8690,6 +8690,7 @@ fn core_show_answer(
                                             m[0].as_f64()? as f32,
                                             m[1].as_f64()? as f32,
                                             ph / (mh * to_mm),
+                                            if to_mm > 0.0 { to_mm } else { 1.0 },
                                         ))
                                     })?;
                                     Some((w, h, window))
@@ -8755,16 +8756,12 @@ fn core_show_answer(
                                 }
                             };
                             for item in list {
-                                if sheet_layout.is_some() {
-                                    // One sheet at a time: a file with five sheets has five
-                                    // paper origins, and drawing them together is drawing five
-                                    // sheets on top of each other.
-                                    let sp = item.get("sp").and_then(|x| x.as_str()).unwrap_or("model");
-                                    let lay = item.get("lay").and_then(|x| x.as_str()).unwrap_or("");
-                                    if sp == "paper" && !sheet_name.is_empty() && lay != sheet_name {
-                                        continue;
-                                    }
-                                }
+                                // Paper space is millimetres in the file and the reader scales
+                                // every coordinate by the drawing's own unit, so the sheet
+                                // arrives a thousand times too big and every viewport falls
+                                // outside it. The paper is divided back; the model is left as
+                                // it is read.
+                                let paper_div = sheet_layout.map(|(_, _, w)| w.7).unwrap_or(1.0);
                                 if sheet_layout.is_some()
                                     && item.get("sp").and_then(|x| x.as_str()) == Some("model")
                                 {
@@ -8858,7 +8855,7 @@ fn core_show_answer(
                             }
                         }
                         // The paper is down; the model goes into its window.
-                        if let Some((paper_w, paper_h, (cx, cy, pw, ph, mx, my, scale_stated))) = sheet_layout {
+                        if let Some((paper_w, paper_h, (cx, cy, pw, ph, mx, my, scale_stated, paper_div))) = sheet_layout {
                             // The window's own scale is the file's number; what the page needs
                             // is the model placed in the window it was cut for. The model's box
                             // goes into the window's box, so the sheet shows the building and
@@ -8901,7 +8898,11 @@ fn core_show_answer(
                                     for q in points {
                                         let Some(pair) = q.as_array() else { continue };
                                         let f = |i: usize| pair.get(i).and_then(|x| x.as_f64()).unwrap_or(0.0) as f32;
-                                        let (px, py) = (f(0), f(1));
+                                        let (mut px, mut py) = (f(0), f(1));
+                                        if item.get("sp").and_then(|x| x.as_str()) == Some("paper") && paper_div > 1.0 {
+                                            px /= paper_div;
+                                            py /= paper_div;
+                                        }
                                         if t == "text" && pts.is_empty() {
                                             third = f(2) * scale;
                                         }
@@ -8948,10 +8949,24 @@ fn core_show_answer(
                                     height: third,
                                 });
                             }
-                            // The page is the paper, edge to edge.
-                            c.plan_center = [paper_w / 2.0, paper_h / 2.0];
-                            c.plan_extents = [paper_w * 1.02, paper_h * 1.02];
-                            c.plan_span = paper_w.max(paper_h) * 1.02;
+                            // The frame is the union of the windows the sheet states: they are
+                            // where the sheet's content actually is. A box taken from every
+                            // stray element stretches the sheet to nothing.
+                            let (mut fx0, mut fy0) = (cx - pw / 2.0, cy - ph / 2.0);
+                            let (mut fx1, mut fy1) = (cx + pw / 2.0, cy + ph / 2.0);
+                            for shape in &c.sheet {
+                                for p in &shape.pts {
+                                    if p[0] >= fx0 - pw && p[0] <= fx1 + pw && p[1] >= fy0 - ph && p[1] <= fy1 + ph {
+                                        fx0 = fx0.min(p[0]);
+                                        fy0 = fy0.min(p[1]);
+                                        fx1 = fx1.max(p[0]);
+                                        fy1 = fy1.max(p[1]);
+                                    }
+                                }
+                            }
+                            c.plan_center = [(fx0 + fx1) / 2.0, (fy0 + fy1) / 2.0];
+                            c.plan_extents = [(fx1 - fx0) * 1.10, (fy1 - fy0) * 1.10];
+                            c.plan_span = (fx1 - fx0).max(fy1 - fy0) * 1.10;
                             c.plan_zoom = 1.0;
                             c.pan = [0.0, 0.0];
                         }
@@ -8966,6 +8981,32 @@ fn core_show_answer(
                         // blocks expand to, what the reader cut into primitives, and what the
                         // page actually drew. A drawn count beside a record count is how a
                         // number that is right reads as a number that is missing.
+                        // Four units, four names: what the file holds, what its blocks expand
+                        // to, what the reader cut into primitives, and what the page drew.
+                        // Comparing a drawn count with a record count is how a number that is
+                        // right reads as a number that is missing.
+                        if let Some(ledger) = v.get("ledger") {
+                            let mut records = 0i64;
+                            let mut expanded = 0i64;
+                            if let Some(rt) = ledger.get("record_types").and_then(|x| x.as_object()) {
+                                for (_, row) in rt {
+                                    let in_file = row.get("in_file").and_then(|x| x.as_i64()).unwrap_or(0);
+                                    let read = row.get("read").and_then(|x| x.as_i64()).unwrap_or(0);
+                                    let grew = row.get("expanded").and_then(|x| x.as_bool()).unwrap_or(false);
+                                    records += in_file;
+                                    expanded += if grew { read } else { in_file };
+                                }
+                            }
+                            let primitives = v.get("draw_count").and_then(|x| x.as_i64()).unwrap_or(0);
+                            let drawn = c.sheet.len() as i64;
+                            if records > 0 {
+                                c.status = trf(
+                                    format!("الملف {records} سجل · بعد فك البلوكات {expanded} · بدائيات {primitives} · مرسوم {drawn}"),
+                                    format!("file {records} records · expanded {expanded} · primitives {primitives} · drawn {drawn}"),
+                                )
+                                .to_string();
+                            }
+                        }
                         if let Some(rc) = v.get("read_counts") {
                             let n = |k: &str| rc.get(k).and_then(|x| x.as_i64()).unwrap_or(0);
                             let mut missing: Vec<(String, i64)> = rc
