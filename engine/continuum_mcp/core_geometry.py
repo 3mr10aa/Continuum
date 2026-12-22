@@ -177,6 +177,7 @@ def read_drawing(path: str, wall_height: float = 3000.0, svg_path: str | None = 
              "walls": built["walls"], "plates": built.get("plates") or [],
              "openings": built["openings"], "columns": built["columns"],
              "stairs": built["stairs"], "curved_walls": built["curved_walls"],
+             "slabs": built.get("slabs") or [],
              "rooms": built["rooms"], "grid": built["grid"], "counts": counts,
              "ledger": built.get("ledger"), "suspects": built.get("suspects") or [],
              "notes": notes, "wall_height": built.get("wall_height"),

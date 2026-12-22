@@ -709,7 +709,9 @@ def recognise(drawing, wall_height: float = 3000.0) -> dict:
         stairs = _stairs(drawing, stair_layers)
     curved = _curved(drawing, cut_wall_layers)
     rooms = _rooms(segs)
+    slabs = []
     if bim["walls"] or bim["columns"] or bim["openings"]:
+        slabs = bim["slabs"]
         # A model names its rooms; a drawing leaves them to be closed from the walls.
         rooms = bim["rooms"]
         suspects = _implausible(walls)
@@ -717,6 +719,7 @@ def recognise(drawing, wall_height: float = 3000.0) -> dict:
 
     counts = {
         "suspects": len(suspects),
+        "slabs": len(slabs),
         "walls": len(walls),
         "plates": len(plates),
         "openings": len(openings),
@@ -739,6 +742,7 @@ def recognise(drawing, wall_height: float = 3000.0) -> dict:
         "grid": grid,
         "counts": counts,
         "suspects": suspects,
+        "slabs": slabs,
         "ledger": _ledger(drawing, used),
         "wall_height": wall_height,
         "layers_used": {"wall": sorted(cut_wall_layers), "door": sorted(door_layers),
@@ -760,7 +764,8 @@ def _bim_elements(drawing):
     becomes its centreline and its thickness, a column its section, a slab its edge, and an
     opening is placed on the wall it sits in.
     """
-    found = {"walls": [], "columns": [], "plates": [], "stairs": [], "openings": [], "rooms": []}
+    found = {"walls": [], "columns": [], "plates": [], "stairs": [], "openings": [], "rooms": [],
+             "slabs": []}
     for prim in drawing.prims:
         if prim.get("type") != "poly" or not prim.get("closed"):
             continue
@@ -804,17 +809,13 @@ def _bim_elements(drawing):
                                      "width": round(width, 1), "depth": round(depth, 1),
                                      "block": handle, "layer": prim["layer"]})
         elif role == "slab":
-            if width >= depth:
-                start, end, thickness = (x0, cy), (x1, cy), depth
-            else:
-                start, end, thickness = (cx, y0), (cx, y1), width
-            found["plates"].append({"id": handle or f"ifc-plate-{len(found['plates'])}",
-                                    "kind": "slab_edge",
-                                    "start": [round(start[0], 1), round(start[1], 1)],
-                                    "end": [round(end[0], 1), round(end[1], 1)],
-                                    "thickness": round(thickness, 1),
-                                    "length": round(max(width, depth), 1),
-                                    "layer": prim["layer"], "source": "ifc"})
+            # A slab is a floor plate, not a wall line: it is carried with its own outline and
+            # its own area, and drawn as its outline rather than as an edge along a box.
+            found["slabs"].append({"id": handle or f"ifc-slab-{len(found['slabs'])}",
+                                   "bbox": [round(x0, 1), round(y0, 1), round(x1, 1), round(y1, 1)],
+                                   "area": round(_polygon_area(pts) / 1e6, 2),
+                                   "outline": [[round(x, 1), round(y, 1)] for x, y in pts],
+                                   "layer": prim["layer"], "source": "ifc"})
         elif role == "space":
             # A model names its rooms. A drawing leaves you to close them from the walls.
             found["rooms"].append({"bbox": [round(x0, 1), round(y0, 1), round(x1, 1), round(y1, 1)],
@@ -933,3 +934,11 @@ def _path_length(wall):
     path = wall.get("path") or [wall["start"], wall["end"]]
     return sum(math.hypot(path[i + 1][0] - path[i][0], path[i + 1][1] - path[i][1])
                for i in range(len(path) - 1))
+
+def _polygon_area(points):
+    """A closed outline's area, in the drawing's own units."""
+    total = 0.0
+    for index, point in enumerate(points):
+        following = points[(index + 1) % len(points)]
+        total += point[0] * following[1] - following[0] * point[1]
+    return abs(total) / 2.0
