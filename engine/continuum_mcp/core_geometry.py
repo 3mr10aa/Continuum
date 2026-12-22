@@ -184,7 +184,7 @@ def read_drawing(path: str, wall_height: float = 3000.0, svg_path: str | None = 
         # What each sheet holds, counted from the items themselves, plus the paper geometry the
         # file gives no sheet name at all: a page opens a tab per line here instead of inferring
         # which sheet an element belongs to from its coordinates.
-        "sheet_index": _with_empty_attribs(_sheet_index(model, draw_items(drawing, model)),
+        "sheet_index": _with_empty_attribs(_sheet_index(model, draw_items(drawing, model), drawing),
                                            drawing),
         "draw": draw_items(drawing, model),
         # The same annotation the sheet needs, in one list a page can draw without walking the
@@ -315,7 +315,7 @@ def _with_empty_attribs(rows, drawing) -> list[dict]:
     return rows
 
 
-def _sheet_index(model, items) -> list[dict]:
+def _sheet_index(model, items, drawing=None) -> list[dict]:
     """Every sheet the drawing declares, with what it carries, and the sheetless remainder."""
     counts = {}
     for item in items:
@@ -323,6 +323,29 @@ def _sheet_index(model, items) -> list[dict]:
             continue
         key = item.get("layout") or ""
         counts[key] = counts.get(key, 0) + 1
+    # What is on each sheet as primitives, against what the sheet draws. The difference is
+    # named by reason, because a sheet that reports 485 items over 589 primitives and cannot
+    # say which 104 are missing is a number nobody can check.
+    prims_by_layout, not_drawn = {}, {}
+    if drawing is not None:
+        for prim in getattr(drawing, "prims", ()):
+            name = prim.get("layout") or ""
+            if not name and prim.get("space") != "paper":
+                # The (no sheet) row is about paper space that found no layout. Model space
+                # has no layout either, and counting it there put 20,601 primitives beside a
+                # sheet that holds 29 items.
+                continue
+            prims_by_layout[name] = prims_by_layout.get(name, 0) + 1
+            reason = None
+            if prim.get("type") == "text" and not (prim.get("text") or "").strip():
+                reason = "empty_text"
+            elif prim.get("type") == "insert":
+                reason = "insert_container"
+            elif prim.get("type") == "viewport":
+                reason = "viewport"
+            if reason:
+                bucket = not_drawn.setdefault(name, {})
+                bucket[reason] = bucket.get(reason, 0) + 1
     rows = []
     paper_total = sum(1 for item in items if item.get("sp") == "paper")
     model_total = len(items) - paper_total
@@ -332,6 +355,11 @@ def _sheet_index(model, items) -> list[dict]:
                "paper_width_mm": layout.get("paper_width_mm"),
                "paper_height_mm": layout.get("paper_height_mm"),
                "viewports": len(layout.get("viewports") or [])}
+        if drawing is not None:
+            row["prims"] = prims_by_layout.get(name, 0)
+            row["not_drawn"] = not_drawn.get(name, {})
+            row["drawn_plus_not_drawn"] = (row["items"]
+                                           + sum(row["not_drawn"].values()))
         if not row["items"]:
             # A declared layout with nothing on it is a fact, and a bare 0 does not say
             # whether the sheet is empty or the reader could not find its content. This one
@@ -352,6 +380,8 @@ def _sheet_index(model, items) -> list[dict]:
                 layers[item.get("l") or ""] = layers.get(item.get("l") or "", 0) + 1
         rows.append({"name": "(no sheet)", "items": counts[""], "paper_width_mm": None,
                      "paper_height_mm": None, "viewports": 0,
+                     "prims": prims_by_layout.get("", 0),
+                     "not_drawn": not_drawn.get("", {}),
                      "reason": ("paper space with no layout code (410) on the entity, and "
                                 "neither the entity's owner chain nor the insert that placed it "
                                 "reaches a layout's block record; the sheets share one paper "
@@ -460,6 +490,10 @@ def draw_items(drawing, model=None) -> list[dict]:
         if prim.get("type") in ("line", "poly") and len(pts) >= 2:
             items.append({"k": kind, "sp": prim.get("space") or "model",
                           "eid": element_of.get(prim.get("id")),
+                          # The primitive this item was drawn from. Without it a sheet's item count
+                          # is a number nothing can point at: 485 items against 589 primitives on
+                          # the layout, and no way to say which 104 are missing.
+                          "pid": prim.get("id"), "src": prim.get("type"),
                           "lay": prim.get("layer") or "",
                           "layout": prim.get("layout") or "",
                           # A polyline is a polyline whether or not it closes: an axis line
@@ -472,6 +506,10 @@ def draw_items(drawing, model=None) -> list[dict]:
             cx, cy = prim["center"]
             items.append({"k": kind, "sp": prim.get("space") or "model",
                           "eid": element_of.get(prim.get("id")),
+                          # The primitive this item was drawn from. Without it a sheet's item count
+                          # is a number nothing can point at: 485 items against 589 primitives on
+                          # the layout, and no way to say which 104 are missing.
+                          "pid": prim.get("id"), "src": prim.get("type"),
                           "lay": prim.get("layer") or "",
                           "layout": prim.get("layout") or "", "t": "circle",
                           "c": colour, "w": round(weight, 2),
@@ -493,6 +531,10 @@ def draw_items(drawing, model=None) -> list[dict]:
             if not _line_already_drawn(start, end):
                 entry = {"k": "dimension", "sp": prim.get("space") or "model",
                          "eid": element_of.get(prim.get("id")),
+                          # The primitive this item was drawn from. Without it a sheet's item count
+                          # is a number nothing can point at: 485 items against 589 primitives on
+                          # the layout, and no way to say which 104 are missing.
+                          "pid": prim.get("id"), "src": prim.get("type"),
                          "lay": prim.get("layer") or "",
                          "layout": prim.get("layout") or "",
                          "t": "line", "c": colour, "w": round(weight, 2),
@@ -515,6 +557,10 @@ def draw_items(drawing, model=None) -> list[dict]:
             at = pts[0] if pts else (0.0, 0.0)
             items.append({"k": "text", "sp": prim.get("space") or "model",
                           "eid": element_of.get(prim.get("id")),
+                          # The primitive this item was drawn from. Without it a sheet's item count
+                          # is a number nothing can point at: 485 items against 589 primitives on
+                          # the layout, and no way to say which 104 are missing.
+                          "pid": prim.get("id"), "src": prim.get("type"),
                           "lay": prim.get("layer") or "",
                           "layout": prim.get("layout") or "", "t": "text",
                           "c": colour, "w": round(weight, 2),
