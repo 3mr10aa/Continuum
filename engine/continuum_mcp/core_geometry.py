@@ -149,12 +149,11 @@ def read_drawing(path: str, wall_height: float = 3000.0, svg_path: str | None = 
     counts.setdefault("levels", len(built.get("levels") or []))
     counts.setdefault("beams", 0)
     counts.setdefault("foundations", 0)
-    if counts.get("walls", 0) == 0 and counts.get("columns", 0) == 0:
-        layers = list(built.get("layers") or {})
-        raise GeometryRefused(
-            "no_elements",
-            f"no walls and no columns were recognised in {Path(named).name}; "
-            f"its layers are: {', '.join(layers[:8]) or 'none named'}")
+    # A drawing with no walls is not a failed read. A section, a detail, a raft, a site map
+    # and a services plan are all drawings, and every one of them was refused here before it
+    # was ever drawn - the file had been read successfully and thrown away for not being a
+    # floor plan. Nothing is refused for what it does not contain: the kind is decided, and
+    # the page draws what the drawing has.
 
     verdict = classify(drawing, plan)
     model = {"schema": built["schema"], "units": built["units"], "levels": built["levels"],
@@ -168,6 +167,14 @@ def read_drawing(path: str, wall_height: float = 3000.0, svg_path: str | None = 
         "openings_without_host": counts.get("openings_without_host", 0),
         "ok": True,
     }
+    notes = list(built.get("notes") or [])
+    if counts.get("walls", 0) == 0 and counts.get("columns", 0) == 0:
+        drawn = sorted(((value, key) for key, value in (built.get("ledger") or {}).get("named", {}).items()),
+                       reverse=True)[:5]
+        notes.append(
+            f"{Path(named).name} was read as {'an' if built['kind'][:1] in 'aeiou' else 'a'} {built['kind']} drawing and holds no walls and no "
+            f"columns. What it is made of: "
+            + (", ".join(f"{count} {name}" for count, name in drawn) or "primitives the ledger names") + ".")
     return {
         "ok": True,
         "path": str(Path(named)),
@@ -184,7 +191,7 @@ def read_drawing(path: str, wall_height: float = 3000.0, svg_path: str | None = 
         "layers": sorted(built.get("layers") or {}),
         "layer_roles": {name: state.get("role") for name, state in (built.get("layers") or {}).items()},
         "ledger": built.get("ledger"),
-        "notes": built.get("notes"),
+        "notes": notes,
         # The Core page draws from the model, so the sheet SVG is opt-in: it is ~1 MB for a
         # 13k-primitive drawing and paying that on every read is latency the page feels.
         "plan_svg": plan_svg(model, drawing) if include_svg else None,
