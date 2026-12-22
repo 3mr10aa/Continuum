@@ -13,7 +13,12 @@ DRAWING = Path("/downloads/26-3-fb5024a9.dxf")
 # 200 walls, not 206: the 12 paper-space primitives on a_bu_drywall_s are a wall-type legend
 # (x 1,712,016-1,740,015, a legend's width from a building whose model space runs to
 # x -9,406,837). They are read as lines, never as walls - a legend is a picture of a wall.
-GROUND_TRUTH = {"walls": 200, "doors": 87, "windows": 32, "columns": 99, "stairs": 4, "plates": 20}
+# The opening count follows the agreed definition: an opening is a gap between two wall bodies
+# on one axis, and a door or window symbol inside it is the leaf that fills it. That definition
+# moved the numbers on 26-3 from 119 openings (87 doors + 32 windows, every symbol counted as an
+# opening) to 96 openings - 12 doors, 0 windows, and gaps the drawing left without a symbol -
+# with 103 symbols reported as leaves. The walls did not move.
+GROUND_TRUTH = {"walls": 200, "doors": 12, "windows": 0, "columns": 99, "stairs": 4, "plates": 20}
 
 needs_drawing = pytest.mark.skipif(not DRAWING.exists(), reason="the 26-3 drawing is not on this machine")
 
@@ -24,7 +29,8 @@ def test_the_numbers_come_from_one_reading():
     counts = model["counts"]
     for key, expected in GROUND_TRUTH.items():
         assert counts[key] == expected, f"{key}: {counts[key]} != {expected}"
-    assert counts["openings"] == counts["doors"] + counts["windows"]
+    assert counts["openings"] == (counts["doors"] + counts["windows"]
+                                  + counts.get("openings_unclassified", 0))
 
 
 @needs_drawing

@@ -332,9 +332,19 @@ def _sheet_index(model, items) -> list[dict]:
                      "viewports": len(layout.get("viewports") or [])})
     if counts.get(""):
         # The file writes these on paper space itself and gives them no layout. Naming them
-        # after the nearest sheet would be inventing a name the drawing does not have.
+        # after the nearest sheet would be inventing a name the drawing does not have - and a
+        # coordinate cannot decide it either, because every layout's paper space shares one
+        # coordinate system. So they are counted here, with the reason and what they are.
+        layers = {}
+        for item in items:
+            if item.get("sp") == "paper" and not item.get("layout"):
+                layers[item.get("l") or ""] = layers.get(item.get("l") or "", 0) + 1
         rows.append({"name": "(no sheet)", "items": counts[""], "paper_width_mm": None,
-                     "paper_height_mm": None, "viewports": 0})
+                     "paper_height_mm": None, "viewports": 0,
+                     "reason": ("drawn on paper space with no layout code (410) on the entity; "
+                                "the sheets share one paper space, so a coordinate cannot say "
+                                "which sheet it is"),
+                     "layers": dict(sorted(layers.items(), key=lambda kv: -kv[1])[:5])})
     return rows
 
 

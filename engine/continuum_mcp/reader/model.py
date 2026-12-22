@@ -264,6 +264,8 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                  "width": o["width"], "height": 2100.0 if o["kind"] == "door" else 1200.0,
                  "sill": 0.0 if o["kind"] == "door" else 900.0,
                  "center": o["center"], "layer": o["layer"], "symbol": o.get("symbol"),
+                 "gap_between": o.get("gap_between"),
+                 "opening_source": o.get("source"),
                  "prims": o.get("prims") or [], "certainty": "observed",
                  "source": {"layer": o["layer"], "symbol": o.get("symbol")}}
                 for index, o in enumerate(plan["openings"], start=1)]
@@ -364,6 +366,12 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         "wall_form_reason": plan.get("wall_form_reason"),
         "plot_scale": plan.get("plot_scale") or {"factor": 1.0},
         "openings": openings,
+        # A door or window symbol outside any gap in a wall: a leaf, not an opening.
+        "opening_leaves": [{"id": f"L{index:03d}", "kind": l.get("kind"),
+                            "center": l.get("center"), "layer": l.get("layer"),
+                            "width": l.get("width"), "prims": l.get("prims") or [],
+                            "certainty": "observed"}
+                           for index, l in enumerate(plan.get("opening_leaves") or [], start=1)],
         "legend_items": legend_items,
         "lines": lines,
         "texts": texts,
