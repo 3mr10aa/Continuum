@@ -8,6 +8,8 @@ page, the coverage ledger, and the SVG of the plan the reader understood.
 """
 from __future__ import annotations
 
+import math
+
 from .classify import classify
 from .drawing import open_drawing
 from .plan import recognise
@@ -27,7 +29,10 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
 
     walls = [{"id": w["id"], "level": "L1", "start": w["start"], "end": w["end"],
               "thickness": w["thickness"], "height": wall_height, "layer": w["layer"],
-              "form": w["form"], "source": {"layer": w["layer"], "form": w["form"]}}
+              "form": w["form"], "path": w.get("path") or [w["start"], w["end"]],
+              "length": w.get("length") or math.hypot(w["end"][0] - w["start"][0],
+                                                      w["end"][1] - w["start"][1]),
+              "source": {"layer": w["layer"], "form": w["form"]}}
              for w in plan["walls"]]
     openings = [{"id": f"{'D' if o['kind'] == 'door' else 'O'}{index:03d}",
                  "kind": o["kind"], "host": o.get("host"), "offset": o.get("offset"),
@@ -65,6 +70,7 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         "openings": openings,
         "columns": columns,
         "stairs": stairs,
+        "suspects": plan.get("suspects") or [],
         "curved_walls": plan["curved_walls"],
         "rooms": plan["rooms"],
         "grid": plan["grid"],

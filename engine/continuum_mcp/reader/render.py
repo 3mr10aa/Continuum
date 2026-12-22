@@ -100,6 +100,14 @@ def plan_svg(model: dict, drawing, width_px: int = 1800, title: str = "", frame:
     for stair in model.get("stairs") or []:
         x0s, y0s, x1s, y1s = stair["bbox"]
         boxes += [(x0s, y0s), (x1s, y1s)]
+    if any(str(layer).startswith("IFC/") for layer in (getattr(drawing, "layers", {}) or {})):
+        # A model carries site elements - a wall or a slab far from the building - and framing
+        # on everything makes the building a thumbnail in the corner. The rooms are where the
+        # building is, so the frame is the rooms.
+        rooms = model.get("rooms") or []
+        if rooms:
+            boxes = [(room["bbox"][0], room["bbox"][1]) for room in rooms]
+            boxes += [(room["bbox"][2], room["bbox"][3]) for room in rooms]
     if not boxes:
         extent = drawing.extent() or (0.0, 0.0, 1000.0, 1000.0)
         boxes = [(extent[0], extent[1]), (extent[2], extent[3])]
@@ -130,7 +138,7 @@ def plan_svg(model: dict, drawing, width_px: int = 1800, title: str = "", frame:
     for prim in getattr(drawing, "prims", ()):
         if bim:
             upper = str(prim.get("layer") or "").upper()
-            if "IFCSPACE" not in upper and "IFCSLAB" not in upper:
+            if not any(kind in upper for kind in ("IFCSPACE", "IFCSLAB", "IFCWALL", "IFCCOLUMN")):
                 continue
         state = layer_state.get(prim["layer"], {})
         colour = aci_to_rgb(state.get("color", 7))
@@ -142,10 +150,18 @@ def plan_svg(model: dict, drawing, width_px: int = 1800, title: str = "", frame:
         if prim["type"] in ("line", "poly") and len(pts) >= 2:
             points = " ".join(f"{x:.1f},{y:.1f}" for x, y in pts)
             if bim:
+                # The model's own outline is the element: a curved wall drawn as its outline is
+                # a curved wall, and the same wall drawn as a centreline stroke of its own
+                # thickness is a disc. The outline is what the file carries, so it is what the
+                # plan shows.
                 faint = span * 0.0004
-                if "IFCSPACE" in str(prim.get("layer") or "").upper():
+                upper = str(prim.get("layer") or "").upper()
+                if "IFCSPACE" in upper:
                     out.append(f'<polygon points="{points}" fill="{ROOM_FILL}" fill-opacity="0.16" '
                                f'stroke="{ROOM_LINE}" stroke-width="{faint:.1f}" stroke-opacity="0.35"/>')
+                elif "IFCWALL" in upper or "IFCCOLUMN" in upper:
+                    out.append(f'<polygon points="{points}" fill="#9a9a9a" fill-opacity="0.92" '
+                               f'stroke="#3a3a3a" stroke-width="{faint:.1f}"/>')
                 else:
                     out.append(f'<polygon points="{points}" fill="none" stroke="{PLATE_LINE}" '
                                f'stroke-width="{faint:.1f}" stroke-opacity="0.45"/>')
@@ -194,9 +210,7 @@ def plan_svg(model: dict, drawing, width_px: int = 1800, title: str = "", frame:
         if wall.get("form") == "closed_outline":
             fill, line = OUTLINE_FILL, OUTLINE_LINE
         if str(wall.get("layer") or "").startswith("IFC/"):
-            # A model's wall has no drawing colour of its own; it is the wall, and it is drawn
-            # as one so the plan reads as a plan and not as a haze of room outlines.
-            fill, line = "#9a9a9a", "#3a3a3a"
+            continue  # already drawn from its own outline above, which is its real shape
         path = " ".join(f"{x:.1f},{y:.1f}" for x, y in polygon)
         out.append(f'<polygon points="{path}" fill="{fill}" fill-opacity="0.45" stroke="{line}" '
                    f'stroke-width="{span * 0.0005:.1f}"/>')

@@ -692,6 +692,7 @@ def recognise(drawing, wall_height: float = 3000.0) -> dict:
     # Where those outlines are present they are the elements, and the rules that read a
     # drawing's symbols are not run over them - a door read twice is a wall with two holes
     # where the drawing has one.
+    suspects = []
     bim = _bim_elements(drawing)
     if bim["walls"] or bim["columns"] or bim["openings"]:
         walls = walls + bim["walls"]
@@ -711,9 +712,11 @@ def recognise(drawing, wall_height: float = 3000.0) -> dict:
     if bim["walls"] or bim["columns"] or bim["openings"]:
         # A model names its rooms; a drawing leaves them to be closed from the walls.
         rooms = bim["rooms"]
+        suspects = _implausible(walls)
     grid = _grid(drawing, axis_layers)
 
     counts = {
+        "suspects": len(suspects),
         "walls": len(walls),
         "plates": len(plates),
         "openings": len(openings),
@@ -735,6 +738,7 @@ def recognise(drawing, wall_height: float = 3000.0) -> dict:
         "rooms": rooms,
         "grid": grid,
         "counts": counts,
+        "suspects": suspects,
         "ledger": _ledger(drawing, used),
         "wall_height": wall_height,
         "layers_used": {"wall": sorted(cut_wall_layers), "door": sorted(door_layers),
@@ -781,12 +785,18 @@ def _bim_elements(drawing):
         cx, cy = (x0 + x1) / 2.0, (y0 + y1) / 2.0
         handle = prim.get("handle") or ""
         if role == "wall":
-            start, end, thickness = _axis_of(pts)
-            if thickness <= 0:
+            path_points, thickness = _wall_path(pts)
+            if len(path_points) < 2:
                 continue
+            if thickness <= 0:
+                # An outline whose area does not divide into a thickness is still a wall; it
+                # is drawn at the common wall thickness rather than dropped from the count.
+                thickness = 200.0
+            start, end = path_points[0], path_points[-1]
             found["walls"].append({"id": handle or f"ifc-wall-{len(found['walls'])}",
                                    "start": [round(start[0], 1), round(start[1], 1)],
                                    "end": [round(end[0], 1), round(end[1], 1)],
+                                   "path": [[round(x, 1), round(y, 1)] for x, y in path_points],
                                    "thickness": round(thickness, 1), "layer": prim["layer"],
                                    "form": "bim outline", "source": "ifc"})
         elif role == "column":
@@ -857,3 +867,60 @@ def _axis_of(points):
     return ((midx + nx * shift, midy + ny * shift),
             (midx + nx * shift + ux * length, midy + ny * shift + uy * length),
             thickness)
+
+def _wall_path(points):
+    """A wall's centreline, following its outline round every corner it turns.
+
+    A wall is not always one straight run: an L-shaped wall's outline has six corners, and a
+    box around it is a rectangle the size of the corner it turns. The outline of a wall is
+    two faces with end caps, so the vertex opposite each vertex across the outline is the
+    other face: the midpoints between them are the wall's centreline, corner for corner.
+    """
+    ring = [tuple(p) for p in points]
+    if len(ring) > 1 and math.hypot(ring[0][0] - ring[-1][0], ring[0][1] - ring[-1][1]) < 1e-6:
+        ring = ring[:-1]
+    if len(ring) < 4:
+        return [ring[0], ring[-1]], 0.0
+    if len(ring) % 2:
+        # An odd outline is not two faces with caps; the longest edge is still the run of the
+        # wall, so the centreline is that edge moved in by half its thickness.
+        start, end, thickness = _axis_of(ring)
+        return [start, end], thickness
+    half = len(ring) // 2
+    middle = [((ring[i][0] + ring[i + half][0]) / 2.0, (ring[i][1] + ring[i + half][1]) / 2.0)
+              for i in range(half)]
+    area = 0.0
+    for index, point in enumerate(ring):
+        following = ring[(index + 1) % len(ring)]
+        area += point[0] * following[1] - following[0] * point[1]
+    area = abs(area) / 2.0
+    length = sum(math.hypot(middle[i + 1][0] - middle[i][0], middle[i + 1][1] - middle[i][1])
+                 for i in range(len(middle) - 1))
+    thickness = area / length if length > 0 else 0.0
+    return middle, thickness
+
+def _implausible(walls):
+    """Walls whose size does not fit the drawing, named rather than drawn as if it did.
+
+    A wall several times longer than the building is not a wall to draw quietly: it is a
+    question about the file, and a reader that is more accurate than the person checking it
+    has to say so where they can see it. The measure is the drawing's own median wall, so the
+    test travels to any drawing.
+    """
+    if len(walls) < 8:
+        return []
+    lengths = sorted(math.hypot(w["end"][0] - w["start"][0], w["end"][1] - w["start"][1])
+                     for w in walls)
+    thicknesses = sorted(w["thickness"] for w in walls)
+    middle = lengths[len(lengths) // 2] or 1.0
+    typical = thicknesses[len(thicknesses) // 2] or 1.0
+    out = []
+    for wall in walls:
+        length = math.hypot(wall["end"][0] - wall["start"][0], wall["end"][1] - wall["start"][1])
+        if length > middle * 6:
+            out.append({"id": wall["id"],
+                        "why": f"length {length / 1000:.1f} m is {length / middle:.0f}x the median wall"})
+        elif wall["thickness"] > typical * 4:
+            out.append({"id": wall["id"],
+                        "why": f"thickness {wall['thickness']:.0f} mm is {wall['thickness'] / typical:.0f}x the median"})
+    return out
