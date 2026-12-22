@@ -784,6 +784,27 @@ def _attach_hosts(walls, openings):
     return openings
 
 
+class _BuildingOnly:
+    """The drawing without the sheet's own annotation geometry.
+
+    Paper space holds two different things: linework a draughtsman put on the sheet, and the
+    legend, the notes, the title block. On 26-3 twelve paper-space primitives on
+    a_bu_drywall_s sit at x 1,712,016-1,740,015 - a legend's width away from a building whose
+    model space runs to x -9,406,837 - and they paired into six walls that are not in the
+    building. They are a wall-type legend.
+
+    So paper-space geometry is read and kept: it is lines and texts in the model, with its
+    coordinates. It never becomes a solid, because a legend is a picture of a wall, not a wall.
+    """
+
+    def __init__(self, drawing):
+        self._drawing = drawing
+        self.prims = [p for p in drawing.prims if p.get("space") != "paper"]
+
+    def __getattr__(self, name):
+        return getattr(self._drawing, name)
+
+
 def recognise(drawing, wall_height: float = 3000.0) -> dict:
     """A plan Drawing -> the model the page draws and the numbers it prints."""
     roles = {name: state.get("role") for name, state in drawing.layers.items()}
@@ -796,7 +817,8 @@ def recognise(drawing, wall_height: float = 3000.0) -> dict:
     axis_layers = {n for n, r in roles.items() if r == "axis"}
     text_layers = {n for n, r in roles.items() if r in ("text", "other")}
 
-    segs = _segments(drawing, cut_wall_layers)
+    building = _BuildingOnly(drawing)
+    segs = _segments(building, cut_wall_layers)
     walls, plates, bodies = _walls(segs)
     used = {}
     for body in bodies:
@@ -861,7 +883,7 @@ def recognise(drawing, wall_height: float = 3000.0) -> dict:
         named = _doors(drawing, door_layers) + _windows(drawing, window_layers)
         # The swing arcs the layer names did not reach: a door is a door at 900 mm on any
         # layer, and a drawing whose layers the table has never met is still a drawing.
-        arcs = _doors_from_arcs(drawing, door_layers | window_layers | cut_wall_layers
+        arcs = _doors_from_arcs(building, door_layers | window_layers | cut_wall_layers
                                 | column_layers | stair_layers | axis_layers,
                                 walls)
         for swing in arcs:
@@ -875,7 +897,7 @@ def recognise(drawing, wall_height: float = 3000.0) -> dict:
             openings = [o for o in openings if id(o) not in gone]
         columns = _columns(drawing, column_layers)
         stairs = _stairs(drawing, stair_layers)
-    curved = _curved(drawing, cut_wall_layers)
+    curved = _curved(building, cut_wall_layers)
     _rooms.error = None
     rooms = _rooms(segs)
     slabs = []

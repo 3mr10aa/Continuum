@@ -10,11 +10,10 @@ import pytest
 from continuum_mcp.reader import Refusal, build_model, classify, open_drawing, recognise
 
 DRAWING = Path("/downloads/26-3-fb5024a9.dxf")
-# Walls moved 200 -> 206 when paper-space geometry started being read: 12 primitives on
-# a_bu_drywall_s live on the sheet, not in model space, and they pair into 6 walls. That is
-# the drawing's own linework, so it is read - but it is a change a person should confirm, and
-# the number is here so the change cannot happen quietly.
-GROUND_TRUTH = {"walls": 206, "doors": 87, "windows": 32, "columns": 99, "stairs": 4, "plates": 20}
+# 200 walls, not 206: the 12 paper-space primitives on a_bu_drywall_s are a wall-type legend
+# (x 1,712,016-1,740,015, a legend's width from a building whose model space runs to
+# x -9,406,837). They are read as lines, never as walls - a legend is a picture of a wall.
+GROUND_TRUTH = {"walls": 200, "doors": 87, "windows": 32, "columns": 99, "stairs": 4, "plates": 20}
 
 needs_drawing = pytest.mark.skipif(not DRAWING.exists(), reason="the 26-3 drawing is not on this machine")
 
