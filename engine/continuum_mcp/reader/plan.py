@@ -905,35 +905,32 @@ def _wall_path(points):
     return middle, thickness
 
 def _implausible(walls):
-    """Walls whose size does not fit the drawing, named rather than drawn as if it did.
+    """Walls that cannot be what they claim, named rather than drawn as if they could be.
 
-    A wall several times longer than the building is not a wall to draw quietly: it is a
-    question about the file, and a reader that is more accurate than the person checking it
-    has to say so where they can see it. The measure is the drawing's own median wall, so the
-    test travels to any drawing.
+    The measure is the drawing's own size: no wall in a building can be longer than the
+    diagonal of that building, and no wall is 40 mm or 1.5 m thick. A wall that breaks either
+    is not drawn quietly as if it were fine - it is recorded, with the number that broke it, so
+    the person checking the drawing can see what the reader could not believe.
     """
-    if len(walls) < 8:
+    if len(walls) < 4:
         return []
-    lengths = sorted(_path_length(w) for w in walls)
-    thicknesses = sorted(w["thickness"] for w in walls)
-    middle = lengths[len(lengths) // 2] or 1.0
-    typical = thicknesses[len(thicknesses) // 2] or 1.0
+    points = [p for w in walls for p in (w.get("path") or [w["start"], w["end"]])]
+    xs = [p[0] for p in points]
+    ys = [p[1] for p in points]
+    diagonal = math.hypot(max(xs) - min(xs), max(ys) - min(ys)) or 1.0
     out = []
     for wall in walls:
         length = _path_length(wall)
-        if length > middle * 6:
+        thickness = wall["thickness"]
+        if length > diagonal:
             out.append({"id": wall["id"],
-                        "why": f"length {length / 1000:.1f} m is {length / middle:.0f}x the median wall"})
-        elif wall["thickness"] > typical * 4:
+                        "why": f"length {length / 1000:.1f} m is longer than the drawing's own "
+                               f"diagonal {diagonal / 1000:.1f} m"})
+        elif thickness > 1500 or thickness < 40:
             out.append({"id": wall["id"],
-                        "why": f"thickness {wall['thickness']:.0f} mm is {wall['thickness'] / typical:.0f}x the median"})
+                        "why": f"thickness {thickness:.0f} mm is not a wall"})
     return out
 
-def _path_length(wall):
-    """The wall's own length, along every corner it turns - not the gap between its ends."""
-    path = wall.get("path") or [wall["start"], wall["end"]]
-    return sum(math.hypot(path[i + 1][0] - path[i][0], path[i + 1][1] - path[i][1])
-               for i in range(len(path) - 1))
 
 def _polygon_area(points):
     """A closed outline's area, in the drawing's own units."""
@@ -942,3 +939,10 @@ def _polygon_area(points):
         following = points[(index + 1) % len(points)]
         total += point[0] * following[1] - following[0] * point[1]
     return abs(total) / 2.0
+
+
+def _path_length(wall):
+    """The wall's own length, along every corner it turns - not the gap between its ends."""
+    path = wall.get("path") or [wall["start"], wall["end"]]
+    return sum(math.hypot(path[i + 1][0] - path[i][0], path[i + 1][1] - path[i][1])
+               for i in range(len(path) - 1))
