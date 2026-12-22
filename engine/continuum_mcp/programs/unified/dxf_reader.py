@@ -465,6 +465,26 @@ class _Expander:
                     if parent:
                         handle = f"{parent}/{handle}"
                     self.walk(records, transform, handle, layer, depth + 1)
+                    # The block draws the dimension; the record holds what it measures. Group 42
+                    # is the measurement itself, 13/14 the two points it runs between, 10/20 the
+                    # point on the dimension line, 1 the text when it is overridden and 70 the
+                    # type. Keeping only the block lost the number and the two points, so a chain
+                    # of dimensions could not be read at all.
+                    first = (r.num(13), r.num(23))
+                    second = (r.num(14), r.num(24))
+                    if not any(first) and not any(second):
+                        first = (r.num(10), r.num(20))
+                        second = (r.num(11), r.num(21))
+                    self.out.append({
+                        "type": "dimension", "handle": handle, "layer": layer,
+                        "parent": parent, "space": "paper" if r.first(67, "0").strip() == "1" else "model",
+                        "pts": [_apply(transform, first), _apply(transform, second)],
+                        "measure": r.num(42, 0.0),
+                        "dim_line": list(_apply(transform, (r.num(10), r.num(20)))),
+                        "dim_type": int(r.num(70, 0)) & 7,
+                        "text": _clean_text(r.first(1, "") or ""),
+                        "block": name,
+                    })
                     # One dimension, however many lines and one text its block draws: the count
                     # a reader compares is dimensions, not the pieces of one.
                     self.read_by_kind["DIMENSION"] = self.read_by_kind.get("DIMENSION", 0) + 1
@@ -802,10 +822,13 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
         e["pts"] = [(p[0] * factor, p[1] * factor) for p in e["pts"]]
         if "center" in e:
             e["center"] = (e["center"][0] * factor, e["center"][1] * factor)
+        # Group 42 of a DIMENSION is the number the drawing states, and it is not in the model's
+        # unit: it carries the dimension's own scale factor (DIMLFAC), so scaling it again
+        # multiplied it by 1000. It is kept as stated and the drawn distance is what is measured.
         for key in ("r", "width", "depth", "height"):
             if key in e:
                 e[key] *= factor
-        for key in ("insertion_pt", "align_pt"):
+        for key in ("insertion_pt", "align_pt", "dim_line"):
             if key in e:
                 e[key] = [e[key][0] * factor, e[key][1] * factor]
     return {"file": path.name, "sha256": digest, "insunits": insunits,

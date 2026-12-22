@@ -1073,6 +1073,73 @@ def _walls_by_geometry(building, known_walls, min_pairs=2):
     return found
 
 
+def _dimensions(drawing):
+    """The dimensions a drawing states, and the chains they are drawn in.
+
+    A chain is one line of dimension divided into segments: 1.75 + 1.75 + 1.30 + 0.50 + 2.65
+    under one overall. The reader used to draw each dimension's block and keep none of it, so
+    the number on the sheet was the only record. Each dimension now carries its own measurement
+    and the two points it runs between, and dimensions that sit on one line are grouped into
+    the chain the drawing means.
+    """
+    items = []
+    for prim in drawing.prims:
+        if prim.get("type") != "dimension":
+            continue
+        pts = prim.get("pts") or []
+        if len(pts) < 2:
+            continue
+        (x1, y1), (x2, y2) = pts[0], pts[-1]
+        angle = round(math.degrees(math.atan2(y2 - y1, x2 - x1)) % 180.0, 1)
+        horizontal = min(angle, 180.0 - angle) <= 1.0
+        line = prim.get("dim_line") or [x1, y1]
+        offset = round(line[1] if horizontal else line[0], 1)
+        along = (x1 + x2) / 2.0 if horizontal else (y1 + y2) / 2.0
+        items.append({
+            "id": f"DM{len(items) + 1:04d}",
+            "start": [round(x1, 1), round(y1, 1)],
+            "end": [round(x2, 1), round(y2, 1)],
+            # The distance between the two points is what the dimension measures; group 42 is
+            # what the drawing states on the sheet. Both are reported, and where they disagree
+            # the drawing is saying something a reader must not overwrite.
+            "measured_mm": round(math.hypot(x2 - x1, y2 - y1), 1),
+            "stated_mm": round(prim.get("measure") or 0.0, 1),
+            "angle": angle,
+            "type": prim.get("dim_type"),
+            "text": prim.get("text") or "",
+            "layer": prim["layer"] or "(no layer)",
+            "prims": [prim.get("id")] if prim.get("id") else [],
+            "_offset": offset,
+            "_along": along,
+        })
+    chains = {}
+    for item in items:
+        chains.setdefault((item["angle"], item["_offset"]), []).append(item)
+    out = []
+    for index, (key, members) in enumerate(sorted(chains.items(), key=lambda kv: (-len(kv[1]), kv[0])), start=1):
+        members.sort(key=lambda m: m["_along"])
+        chain_id = f"DC{index:02d}"
+        measured = sum(m["measured_mm"] for m in members)
+        longest = max((m["measured_mm"] for m in members), default=0.0)
+        for position, member in enumerate(members, start=1):
+            member["chain"] = chain_id
+            member["position"] = position
+        out.append({
+            "id": chain_id,
+            "angle": key[0],
+            "offset": key[1],
+            "segments": len(members),
+            "measured_total_mm": round(measured, 1),
+            "longest_mm": round(longest, 1),
+            "layer": members[0]["layer"],
+            "members": [m["id"] for m in members],
+        })
+    for item in items:
+        item.pop("_offset", None)
+        item.pop("_along", None)
+    return items, out
+
+
 def recognise(drawing, wall_height: float = 3000.0) -> dict:
     """A plan Drawing -> the model the page draws and the numbers it prints.
 
@@ -1244,13 +1311,14 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         rooms = bim["rooms"]
         suspects = _implausible(walls)
     grid = _grid(drawing, axis_layers)
+    dimensions, dimension_chains = _dimensions(drawing)
 
     # Coverage: how much of the file has a shape in the model. `unread` counts record types
     # the decoder does not support; it never said whether a primitive that was read became
     # anything. This does: every primitive has an id, every element names the primitives it
     # was measured from, and the difference is the number that is printed.
     referenced = set()
-    for group in (walls, plates, openings, columns, stairs, curved, legend_items):
+    for group in (walls, plates, openings, columns, stairs, curved, legend_items, dimensions):
         for element in group:
             for prim_id in element.get("prims") or ():
                 if prim_id:
@@ -1282,6 +1350,8 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         "curved_walls": len(curved),
         "rooms": len(rooms),
         "grid_lines": len(grid),
+        "dimensions": len(dimensions),
+        "dimension_chains": len(dimension_chains),
         **coverage,
     }
     return {
@@ -1294,6 +1364,8 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         "curved_walls": curved,
         "rooms": rooms,
         "grid": grid,
+        "dimensions": dimensions,
+        "dimension_chains": dimension_chains,
         "counts": counts,
         "room_note": getattr(_rooms, "error", None),
         "suspects": suspects,

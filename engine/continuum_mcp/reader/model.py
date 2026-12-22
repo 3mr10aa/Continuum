@@ -250,6 +250,9 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         "rooms": [dict(room, id=room.get("id") or f"R{index:03d}", certainty=room.get("certainty") or "derived")
                   for index, room in enumerate(plan["rooms"], start=1)],
         "grid": plan["grid"],
+        # A dimension states a number the drawing already carries; a chain is the line of them.
+        "dimensions": plan.get("dimensions") or [],
+        "dimension_chains": plan.get("dimension_chains") or [],
         "counts": counts,
         "ledger": plan["ledger"],
         "layers": {name: {"role": state.get("role"), "off": state.get("off", False),
