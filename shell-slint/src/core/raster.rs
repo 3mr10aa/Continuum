@@ -334,7 +334,10 @@ fn draw_sheet(
                 // on a sheet are what the sheet says.
                 if px >= 3.5 && px <= 40.0 {
                     let text = s.label.clone();
-                    let size = px.clamp(6.0, 12.0);
+                    // The word is drawn at the height the file gives it, not at a size the
+                    // page chose: a 300 mm note on a 1:100 sheet is three times the height of
+                    // a 100 mm label, and drawing both at twelve pixels throws that away.
+                    let size = px.clamp(3.5, 64.0);
                     // The box is the width of the words at the size they are drawn at. Sized
                     // from the file's own height instead, a word drawn larger than that box
                     // was cut short with an ellipsis - and nothing on a sheet may be cut: if
