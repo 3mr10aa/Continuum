@@ -149,7 +149,19 @@ class ReadTests(unittest.TestCase):
         out = read_drawing(str(path))
         self.assertEqual(out["counts"]["walls"], 384)
         self.assertEqual(out["counts"]["openings"], 292)
-        self.assertEqual(out["counts"]["stairs"], 5)
+        # Four flights, not five. The four stair cores at the corners of the plan hold 28
+        # drawn lines each; the fifth "stair" was a 23.5 m box - the section lines that cross
+        # the whole drawing, walked into one cluster by a 300 mm tolerance that chained from
+        # core to core. A stair is a flight with treads in it, and this drawing has four.
+        self.assertEqual(out["counts"]["stairs"], 4)
+        flights = out["model"]["stairs"]
+        self.assertEqual(sorted(round(s["width"]) for s in flights), [2700, 2700, 2700, 2700])
+        # The treads are the flight's own property, not elements of their own: 14 goings of
+        # 228.6 mm and a 214.3 mm riser over a 3 m storey, from 28 drawn lines.
+        self.assertEqual(sorted({s["steps"] for s in flights}), [14])
+        self.assertEqual(sorted({round(s["tread"], 1) for s in flights}), [228.6])
+        self.assertEqual(sorted({round(s["riser"], 1) for s in flights}), [214.3])
+        self.assertEqual(sorted({s["source"]["elements"] for s in flights}), [28])
         # 99 columns, all of them INSERTs of pb-bt-column_hanging_25/29/33: the page drew
         # them as dots while the header counted none, because a column was only ever looked
         # for on a closed polyline.
