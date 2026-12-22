@@ -413,6 +413,13 @@ def _implied_unit_mm(prims, layers, declared):
     # The order is plausibility, not volume: the share of walls a building could have, then a
     # size a building could have, and only then how many walls paired up. A tie goes to the
     # thickness nearest 225 mm, the middle of the band a real partition or wall sits in.
+    #
+    # This is a precaution, not a repair of something seen in the field: every drawing Amr has
+    # given the engine so far declares its unit, so this branch never runs on his files (checked
+    # on 23 December across /downloads - apartment plan, factory site, hall, museum, level 1 and
+    # the 26-3 conversion: source=declared on all of them). It exists so that a file that
+    # declares nothing cannot be read in a unit that invents impossible walls, which is what the
+    # old order did on a synthetic drawing: 8 walls at 490 mm beat 7 at 200 mm.
     ranked = sorted(qualifying,
                     key=lambda row: (-row[3], not row[4], -row[1], abs(row[2] - 225.0), row[2]))
     chosen, walls_chosen, thickness_chosen, share_chosen, dims_chosen = ranked[0]
