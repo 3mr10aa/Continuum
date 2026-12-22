@@ -39,8 +39,34 @@ _LINEWORK = {"wall": "#c8c8c8", "column": "#c8c8c8", "door": "#9fb8d8", "window"
              "glass": "#7fa8cf", "aluminium": "#8f7fbf", "stair": "#d0a8c8", "fill": "#eef2f6",
              "axis": "#efe0c8", "dimension": "#e6e6e6", "text": "#dddddd", "frame": "#eeeeee",
              "reference": "#f0f0f0", "other": "#cfcfcf"}
+ZERO_INK = "#8a5a00"   # a zero with its line: amber, not red - it is not a fault
 LABEL = "#333333"
 
+
+
+def _fit_line(text, font, width, floor=0.62):
+    """The font this line needs to stay inside the frame, and whether it must wrap.
+
+    A line that runs off the frame is a number nobody reads: the widest line the reader prints
+    is the count line, and on a drawing with a curtain wall beside its masonry walls that line
+    grew past the paper. It is fitted to the frame first, and split at a separator only when
+    fitting it would make it unreadable.
+    """
+    need = len(text) * font * 0.56
+    if need <= width or not width:
+        return font, None
+    factor = width / need
+    if factor >= floor:
+        return font * factor, None
+    parts = text.split(" · ")
+    at, best = len(parts) // 2, None
+    for i in range(1, len(parts)):
+        score = abs(len(" · ".join(parts[:i])) - len(" · ".join(parts[i:])))
+        if best is None or score < best:
+            at, best = i, score
+    first, second = " · ".join(parts[:at]), " · ".join(parts[at:])
+    longest = max(len(first), len(second))
+    return font * min(1.0, width / (longest * font * 0.56)), (first, second)
 
 
 def aci_to_rgb(index: int) -> str:
@@ -117,7 +143,11 @@ def plan_svg(model: dict, drawing, width_px: int = 1800, title: str = "", frame:
     x0 -= margin; x1 += margin; y0 -= margin; y1 += margin
     span = max(x1 - x0, y1 - y0)
     header = span * 0.075 if frame else 0.0
-    footer = span * 0.115 if frame else 0.0
+    # A zero has to carry the line that says what was seen instead, so the footer grows with
+    # the notes rather than dropping them: a frame that prints 0 and nothing else is the
+    # reading this whole rebuild exists to stop.
+    notes = [note.get("line") for note in (model.get("zero_notes") or []) if note.get("line")]
+    footer = span * (0.115 + 0.042 * len(notes)) if frame else 0.0
     total_h = (y1 - y0) + header + footer
     height_px = int(width_px * total_h / (x1 - x0))
     font = span * 0.012
@@ -126,7 +156,13 @@ def plan_svg(model: dict, drawing, width_px: int = 1800, title: str = "", frame:
     out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{width_px}" height="{height_px}" '
            f'viewBox="{x0:.1f} {top:.1f} {x1 - x0:.1f} {total_h:.1f}">',
            f'<rect x="{x0:.1f}" y="{top:.1f}" width="{x1 - x0:.1f}" height="{total_h:.1f}" fill="{PAPER}"/>',
-           '<g transform="scale(1,-1)">']
+           # The plan is the frame: drawing text and title blocks that stand outside the plan
+           # ran down over the counts, so the drawing is clipped to its own box and the counts
+           # keep the paper they are printed on. Nothing leaves the model - the coverage line
+           # still counts every primitive in the file.
+           f'<defs><clipPath id="frame-clip"><rect x="{x0:.1f}" y="{top + header:.1f}" '
+           f'width="{x1 - x0:.1f}" height="{y1 - y0:.1f}"/></clipPath></defs>' if frame else "",
+           '<g transform="scale(1,-1)"' + (' clip-path="url(#frame-clip)"' if frame else '') + '>']
 
     # the sheet: every primitive the reader read, in its own layer's colour and weight
     layer_state = getattr(drawing, "layers", {}) or {}
@@ -202,9 +238,15 @@ def plan_svg(model: dict, drawing, width_px: int = 1800, title: str = "", frame:
                 continue
             x, y = pts[0] if pts else (0.0, 0.0)
             rotation = prim.get("rotation") or 0.0
-            spin = f' transform="rotate({-rotation:.1f} {x:.1f} {y:.1f})"' if rotation else ""
-            out.append(f'<text x="{x:.1f}" y="{y:.1f}" font-family="DejaVu Sans, sans-serif" '
-                       f'font-size="{height:.1f}" fill="{colour}"{spin}>{html.escape(text)}</text>')
+            # The drawing is emitted inside a group that flips y so the model reads the right
+            # way up. Text inside that group came out mirrored, which on a title block is
+            # unreadable: the flip is undone around the text's own anchor, and the drawing's
+            # rotation is applied in the model's own sense.
+            spin = (f" rotate({-rotation:.1f})" if rotation else "")
+            out.append(f'<text x="0" y="0" font-family="DejaVu Sans, sans-serif" '
+                       f'font-size="{height:.1f}" fill="{colour}" '
+                       f'transform="translate({x:.1f},{y:.1f}) scale(1,-1){spin}">'
+                       f'{html.escape(text)}</text>')
 
     out.extend(late)
     for line in model.get("grid") or []:
@@ -311,11 +353,42 @@ def plan_svg(model: dict, drawing, width_px: int = 1800, title: str = "", frame:
     }.get(form, "")
     axis_bit = (f" (+{counts.get('walls_axis_only', 0)} axis)"
                 if counts.get("walls_axis_only") else "")
-    line_one = (f"{counts.get('walls', 0)} walls{axis_bit} · {counts.get('openings', 0)} openings "
-                f"({counts.get('doors', 0)} doors + {counts.get('windows', 0)} windows) · "
-                f"{counts.get('columns', 0)} columns · {counts.get('stairs', 0)} stairs · "
-                f"{counts.get('rooms', 0)} rooms · {counts.get('plates', 0)} plates · "
-                f"{counts.get('curved_walls', 0)} curved{form_bit}")
+    # The bracket has to add up to the number in front of it: doors + windows in walls +
+    # unclassified. A window in a curtain wall is not an opening in a wall body - the facade
+    # is steel and glass, not a body - so it is a named category of its own outside the
+    # bracket. Printed inside it, 12 + 0 + 32 + 84 read as 96 and no reader could trust any
+    # number on the page.
+    terms = [f"{counts.get('doors', 0)} doors"]
+    if counts.get("windows"):
+        terms.append(f"{counts['windows']} windows")
+    if counts.get("openings_unclassified"):
+        terms.append(f"{counts['openings_unclassified']} unclassified")
+    parts = [f"{counts.get('walls', 0)} walls{axis_bit}",
+             f"{counts.get('openings', 0)} openings ({' + '.join(terms)})"]
+    if counts.get("windows_on_curtain_wall"):
+        parts.append(f"{counts['windows_on_curtain_wall']} window symbols in curtain walls "
+                     f"(not wall openings)")
+    if counts.get("windows_unhosted"):
+        parts.append(f"{counts['windows_unhosted']} window symbols in no wall")
+    # A leaf inside its opening is counted inside it: "2 leaves" beside "1 opening" leaves the
+    # reader to wonder whether they belong to it.
+    if counts.get("opening_leaves"):
+        leaf_bit = f"{counts['opening_leaves']} leaves"
+        if counts.get("leaves_unattached"):
+            leaf_bit += (f" ({counts['leaves_in_openings']} inside "
+                         f"{counts['openings_with_leaves']} openings, "
+                         f"{counts['leaves_unattached']} unattached)")
+        elif counts.get("openings_with_leaves"):
+            held = counts["openings_with_leaves"]
+            leaf_bit += f" in {held} opening" + ("" if held == 1 else "s")
+        parts.append(leaf_bit)
+    rooms_bit = f"{counts.get('rooms', 0)} rooms measured"
+    if counts.get("rooms_derived"):
+        rooms_bit += f" + {counts['rooms_derived']} derived"
+    parts += [f"{counts.get('columns', 0)} columns", f"{counts.get('stairs', 0)} stairs",
+              rooms_bit, f"{counts.get('plates', 0)} plates",
+              f"{counts.get('curved_walls', 0)} curved{form_bit}"]
+    line_one = " · ".join(parts)
     extent = (x0 + margin, y0 + margin, x1 - margin, y1 - margin)
     line_two = (f"{drawing.name} · {model.get('kind', 'plan')} ({model.get('confidence', '')}) · "
                 f"{(extent[2] - extent[0]) / 1000.0:.2f} x {(extent[3] - extent[1]) / 1000.0:.2f} m · "
@@ -326,10 +399,25 @@ def plan_svg(model: dict, drawing, width_px: int = 1800, title: str = "", frame:
         return "\n".join(out)
     out.append(f'<text x="{x0:.1f}" y="{top + header * 0.55:.1f}" font-family="DejaVu Sans, sans-serif" '
                f'font-size="{font * 1.2:.1f}" fill="{INK}">{title_text}</text>')
-    out.append(f'<text x="{x0:.1f}" y="{-y0 + footer * 0.38:.1f}" font-family="DejaVu Sans, sans-serif" '
-               f'font-size="{font:.1f}" fill="{INK}">{html.escape(line_one)}</text>')
-    out.append(f'<text x="{x0:.1f}" y="{-y0 + footer * 0.66:.1f}" font-family="DejaVu Sans, sans-serif" '
-               f'font-size="{font * 0.82:.1f}" fill="{LABEL}">{html.escape(line_two)}</text>')
+    frame_w = x1 - x0
+    one_font, wrapped = _fit_line(line_one, font, frame_w)
+    rows = ([(wrapped[0], one_font, INK), (wrapped[1], one_font, INK)] if wrapped
+            else [(line_one, one_font, INK)])
+    two_font, _ = _fit_line(line_two, font * 0.82, frame_w)
+    rows.append((line_two, two_font, LABEL))
+    # Which unit these numbers are in, and where that unit came from. A unit read off the walls
+    # is an inference, and an unresolved unit means no length here is a measurement.
+    units = model.get("units_detail") or {}
+    if units.get("unresolved"):
+        rows.append((f"units unresolved · the header declares {units.get('declared_mm'):g} mm per "
+                     f"unit and the walls measure another · no length on this frame is a "
+                     f"measurement", font * 0.72, "#b00020"))
+    elif units.get("derived_from_walls"):
+        basis = ("the file declares none" if not units.get("header_conflict")
+                 else f"the header says {units.get('declared_mm'):g} and makes no walls")
+        rows.append((f"units {units.get('applied_mm'):g} mm per unit derived from wall thickness "
+                     f"({basis}): {units.get('choice_reason')} · every length here leans on that",
+                     font * 0.72, ZERO_INK))
     # the coverage ledger, on the frame: a reading that skipped something says so where the
     # numbers are, not in a log nobody opens
     ledger = model.get("ledger") or {}
@@ -359,7 +447,16 @@ def plan_svg(model: dict, drawing, width_px: int = 1800, title: str = "", frame:
                           f"blocks depth {expansion.get('max_depth', 0)} "
                           f"({expansion.get('blocks_expanded', 0)} expanded) · {state}")
             colour = LABEL if ledger.get("complete") else "#b00020"
-        out.append(f'<text x="{x0:.1f}" y="{-y0 + footer * 0.93:.1f}" font-family="DejaVu Sans, sans-serif" '
-                   f'font-size="{font * 0.72:.1f}" fill="{colour}">{html.escape(line_three)}</text>')
+        three_font, _ = _fit_line(line_three, font * 0.72, frame_w)
+        rows.append((line_three, three_font, colour))
+    # Every zero, with the line that says what was counted instead of it.
+    for note in notes:
+        note_font, _ = _fit_line(note, font * 0.72, frame_w)
+        rows.append((note, note_font, ZERO_INK))
+    step = 0.84 / max(len(rows), 1)
+    for index, (text, size, colour) in enumerate(rows):
+        out.append(f'<text x="{x0:.1f}" y="{-y0 + footer * (0.14 + step * index):.1f}" '
+                   f'font-family="DejaVu Sans, sans-serif" font-size="{size:.1f}" '
+                   f'fill="{colour}">{html.escape(text)}</text>')
     out.append("</svg>")
     return "\n".join(out)

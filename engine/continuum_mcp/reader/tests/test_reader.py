@@ -13,7 +13,12 @@ DRAWING = Path("/downloads/26-3-fb5024a9.dxf")
 # 200 walls, not 206: the 12 paper-space primitives on a_bu_drywall_s are a wall-type legend
 # (x 1,712,016-1,740,015, a legend's width from a building whose model space runs to
 # x -9,406,837). They are read as lines, never as walls - a legend is a picture of a wall.
-GROUND_TRUTH = {"walls": 200, "doors": 87, "windows": 32, "columns": 99, "stairs": 4, "plates": 20}
+# The opening count follows the agreed definition: an opening is a gap between two wall bodies
+# on one axis, and a door or window symbol inside it is the leaf that fills it. That definition
+# moved the numbers on 26-3 from 119 openings (87 doors + 32 windows, every symbol counted as an
+# opening) to 96 openings - 12 doors, 0 windows, and gaps the drawing left without a symbol -
+# with 103 symbols reported as leaves. The walls did not move.
+GROUND_TRUTH = {"walls": 200, "doors": 12, "windows": 0, "columns": 99, "stairs": 4, "plates": 20}
 
 needs_drawing = pytest.mark.skipif(not DRAWING.exists(), reason="the 26-3 drawing is not on this machine")
 
@@ -24,7 +29,188 @@ def test_the_numbers_come_from_one_reading():
     counts = model["counts"]
     for key, expected in GROUND_TRUTH.items():
         assert counts[key] == expected, f"{key}: {counts[key]} != {expected}"
-    assert counts["openings"] == counts["doors"] + counts["windows"]
+    assert counts["openings"] == (counts["doors"] + counts["windows"]
+                                  + counts.get("openings_unclassified", 0))
+
+
+def test_the_unit_that_is_computed_is_the_unit_that_is_applied():
+    """FLOOR declares no unit and is drawn in metres.
+
+    The plan measured the unit off the walls and used its own factor for recognition while
+    every drawn coordinate kept the header's: the walls came out 36 m wide and the sheet said
+    0.25 m. One path now: the drawing decides, applies, and reports the same number.
+    """
+    floor = Path("/downloads/FLOOR-835be3c5.dxf")
+    if not floor.exists():
+        pytest.skip("the FLOOR drawing is not on this machine")
+    drawing = open_drawing(str(floor))
+    units = drawing.meta["units_detail"]
+    assert drawing.meta["scale_mm"] == units["applied_mm"] == 1000.0
+    assert units["source"] == "geometry" and units["derived_from_walls"] is True
+    assert units["unresolved"] is False
+    # The plan does not take a second decision: its factor is 1 because the unit is applied.
+    model = build_model(str(floor))
+    assert model["plot_scale"]["factor"] == 1.0
+    assert model["plot_scale"]["units_derived_from_walls"] is True
+    assert model["units_detail"]["derived_from_walls"] is True
+    # The walls and the sheet are in one space now: 36 m of walls inside a 255 m extent.
+    extent = drawing.extent()
+    assert (extent[2] - extent[0]) > 200_000.0
+
+
+def _walls_dxf(path, *, insunits, thickness, count=6, length=5000):
+    """A file of parallel wall pairs, written in whatever unit the test wants to test."""
+    lines = [f"0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n{insunits}\n0\nENDSEC\n",
+             "0\nSECTION\n2\nTABLES\n0\nENDSEC\n",
+             "0\nSECTION\n2\nENTITIES\n"]
+    for index in range(count):
+        # Far apart on purpose: a pair 4 thicknesses from the next one pairs with it too, and
+        # the test is about the unit, not about how many ways a set of parallel lines can pair.
+        y = index * thickness * 100
+        lines.append(f"0\nLINE\n8\nA-WALL\n10\n0\n20\n{y}\n11\n{length}\n21\n{y}\n")
+        lines.append(f"0\nLINE\n8\nA-WALL\n10\n0\n20\n{y + thickness}\n11\n{length}\n21\n{y + thickness}\n")
+    lines.append("0\nENDSEC\n0\nEOF\n")
+    path.write_text("".join(lines), encoding="utf-8")
+    return path
+
+
+def test_a_header_that_makes_no_walls_loses_to_the_walls(tmp_path):
+    """A file that declares metres and is drawn in millimetres is a file with a wrong header.
+
+    A unit that pairs no wall bodies is not the file's unit: the walls win, the header is named
+    as contradicted, and the factor is applied so what was decided is what is drawn.
+    """
+    conflict = _walls_dxf(tmp_path / "conflict.dxf", insunits=6, thickness=200)
+    drawing = open_drawing(str(conflict))
+    units = drawing.meta["units_detail"]
+    assert units["source"] == "geometry_vs_header"
+    assert units["applied_mm"] == 1.0 and units["declared_mm"] == 1000.0
+    assert units["header_conflict"] is True and units["unresolved"] is False
+    assert drawing.meta["scale_mm"] == units["applied_mm"]
+    model = build_model(str(conflict))
+    assert model["counts"]["walls"] == 6
+    assert model["walls"][0]["thickness"] == pytest.approx(200.0, abs=1.0)
+    assert model["plot_scale"]["factor"] == 1.0
+
+
+def test_two_units_that_make_walls_are_ranked_not_ambiguous(tmp_path):
+    """Centimetre coordinates qualify as 10 mm and as 25.4 mm per unit; one wins.
+
+    Handing back "ambiguous" for two units that both pair walls is not a reading: the file is
+    consistent with one of them, and the ranking - most wall bodies first, then the thickness
+    nearest a common architectural wall - says which, with the runner-up and the margin kept.
+    """
+    centimetres = _walls_dxf(tmp_path / "centimetres.dxf", insunits=0, thickness=20)
+    drawing = open_drawing(str(centimetres))
+    units = drawing.meta["units_detail"]
+    evidence = units["evidence"]
+    assert evidence["10"]["qualifies"] is True
+    assert evidence["25.4"]["qualifies"] is True
+    assert units["chosen"] == 10.0
+    assert units["runner_up"] == 25.4
+    assert units["applied_mm"] == 10.0 and units["unresolved"] is False
+    assert "beats" in units["choice_reason"]
+    assert units["margin"]["walls"] is not None
+
+
+@needs_drawing
+def test_a_sheet_kept_in_the_entities_section_finds_its_content():
+    """26-3's D01: the layout is declared, and its entities sit in ENTITIES with 67=1 and no
+    layout code (410). The layout's own block record is what names the sheet, so D01 read as
+    an empty sheet and its six detail-legend hatches read as belonging to no sheet at all.
+    """
+    from continuum_mcp.core_geometry import read_drawing
+
+    read = read_drawing(str(DRAWING))
+    sheets = {row["name"]: row["items"] for row in read["sheet_index"]}
+    assert sheets["AA4-F04-D01_100"] > 400, sheets
+    assert sheets.get("(no sheet)", 0) < 60, sheets
+    hatches = [item for item in read["draw"]
+               if item.get("k") == "hatch" and item.get("l") == "Detail-Legend"]
+    assert len(hatches) == 6
+    assert {item.get("layout") for item in hatches} == {"AA4-F04-D01_100"}
+    assert {item.get("sp") for item in hatches} == {"paper"}
+
+
+def test_a_symbol_with_no_wall_to_cut_is_not_an_opening():
+    """The ASCII museum: 36 door symbols over a plan with no wall face pair.
+
+    Read as openings they put 36 doors on a drawing that has no wall to cut them into. They
+    are symbols, they are counted, and the frame says what they are standing in: nothing.
+    """
+    museum = Path("/downloads/museum-1-ascii-81b8247a.dxf")
+    if not museum.exists():
+        pytest.skip("the ASCII museum is not on this machine")
+    model = build_model(str(museum))
+    counts = model["counts"]
+    assert counts["walls"] == 0 and counts["openings"] == 0
+    assert counts["opening_leaves"] == 36
+    note = next(n for n in model["zero_notes"] if n["count"] == "openings")
+    assert "0 wall bodies" in note["line"]
+    assert "36 door/window symbols" in note["line"]
+
+
+@needs_drawing
+def test_the_bracket_adds_up_to_the_number_before_it():
+    """The frame read "96 openings (12 doors + 0 windows + 32 in curtain walls + 84)": 128.
+
+    A bracket that does not sum to the number in front of it is the worst kind of wrong
+    number, because it is the first line anyone reads. Every term inside the bracket is an
+    opening in a wall body; anything counted outside that definition is named outside it.
+    """
+    import re
+
+    from continuum_mcp.reader.render import plan_svg
+
+    model = build_model(str(DRAWING))
+    text = " ".join(re.findall(r">([^<]*)<", plan_svg(model, open_drawing(str(DRAWING)))))
+    found = re.search(r"(\d+) openings \(([^)]*)\)", text)
+    assert found, text[:400]
+    total, inner = int(found.group(1)), found.group(2)
+    terms = [int(n) for n in re.findall(r"(\d+) ", inner)]
+    assert sum(terms) == total, f"{inner} does not add to {total}"
+    assert "window symbols in curtain walls" in text
+
+
+@needs_drawing
+def test_a_zero_window_count_says_what_it_saw():
+    """A zero is not an answer: the frame has to say what was counted instead.
+
+    26-3's a_bu_window_s carries 128 primitives - 64 arcs and 64 pieces, 64 window symbols -
+    and not one of them stands inside a wall body: the facade there is steel, glass and
+    aluminium, which is not a wall the gap rule can cut. The count of windows in walls is 0
+    and the line beside it names the layer, the 128 primitives and the measured distance.
+    """
+    model = build_model(str(DRAWING))
+    counts = model["counts"]
+    assert counts["windows"] == 0
+    note = next(n for n in model["zero_notes"] if n["count"] == "windows")
+    assert note["seen"] == 128
+    assert note["arcs"] == 64 and note["pieces"] == 64
+    assert note["inside_wall"] == 0
+    assert note["layers"] == ["a_bu_window_s"]
+    assert "a_bu_window_s" in note["line"] and "128 primitives" in note["line"]
+    # Measured, not asserted: every paired symbol stands outside every wall body.
+    assert note["nearest_wall_mm"] > 300.0
+
+
+@needs_drawing
+def test_a_leaf_is_counted_inside_its_opening():
+    """The hall's double door: one opening and its two leaves, not one opening and two strays.
+
+    The leaves were counted beside the opening, so a reader looking at the opening saw 0
+    leaves in it and a reader looking at the leaves saw 2 with no door. They belong to O001.
+    """
+    hall = Path("/downloads/multipurpose-hall-plan-1-100-24-x-15-m-with-stage-and-courts-3e02c603.dxf")
+    if not hall.exists():
+        pytest.skip("the hall drawing is not on this machine")
+    model = build_model(str(hall))
+    counts = model["counts"]
+    assert counts["openings"] == 1 and counts["opening_leaves"] == 2
+    assert counts["leaves_in_openings"] == 2 and counts["leaves_unattached"] == 0
+    opening = model["openings"][0]
+    assert opening["leaves"] == ["L001", "L002"]
+    assert [leaf["opening"] for leaf in model["opening_leaves"]] == ["O001", "O001"]
 
 
 @needs_drawing
@@ -51,10 +237,12 @@ def test_every_primitive_is_read_or_named():
     assert records["DIMENSION"]["read"] >= records["DIMENSION"]["in_file"]
     assert records["HATCH"]["in_file"] > 0
     assert records["HATCH"]["read"] >= records["HATCH"]["in_file"]
-    # What is still unread is named: attribute values on inserts and records inside blocks
-    # the drawing never places.
-    assert ledger["complete"] is False
-    assert ledger["unread_types"], "an incomplete reading must say what it did not read"
+    # The reading is complete on this drawing: attribute values are drawn as text, the records
+    # inside unplaced blocks are named, and a malformed fragment is a record the ledger counts.
+    # The rule the test defends is the other way round: if anything is ever unread, the ledger
+    # has to say which types it did not read. It is not a rule that a drawing must be incomplete.
+    if not ledger["complete"]:
+        assert ledger["unread_types"], "an incomplete reading must say what it did not read"
 
 
 @needs_drawing
@@ -122,6 +310,27 @@ def test_a_broken_sort_table_still_reads(tmp_path):
     plan = recognise(drawing)
     assert plan["counts"]["walls"] == 1
     assert plan["walls"][0]["thickness"] == pytest.approx(200.0, abs=1.0)
+
+
+def test_a_stray_fragment_does_not_cost_the_drawing(tmp_path):
+    """LibreDWG writes GEODATA xdata as JSON on some city maps, so its DXF carries a fragment
+    where a group code belongs. Before, the reader aborted the whole drawing on it; now the
+    fragment is a MALFORMED record - counted in the ledger, never hidden - and the records
+    after it are still read."""
+    dirty = tmp_path / "geodata.dxf"
+    dirty.write_text(
+        "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n"
+        "0\nSECTION\n2\nENTITIES\n"
+        "0\nLINE\n8\nA-WALL\n10\n0\n20\n0\n11\n5000\n21\n0\n"
+        'ETER["False_Northing",0.0],PARAMETER["False_Easting",0.0]]\n'
+        "0\nLINE\n8\nA-WALL\n10\n0\n20\n200\n11\n5000\n21\n200\n"
+        "0\nENDSEC\n0\nEOF\n", encoding="utf-8")
+    drawing = open_drawing(str(dirty))
+    plan = recognise(drawing)
+    assert plan["counts"]["walls"] == 1
+    model = build_model(str(dirty))
+    assert model["counts"]["primitives"] == 2
+    assert model["meta"]["unsupported"]["MALFORMED"] == 1
 
 
 def _swing(radius=900.0, cx=0.0, cy=0.0, quarter=True):

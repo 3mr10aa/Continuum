@@ -184,7 +184,8 @@ def read_drawing(path: str, wall_height: float = 3000.0, svg_path: str | None = 
         # What each sheet holds, counted from the items themselves, plus the paper geometry the
         # file gives no sheet name at all: a page opens a tab per line here instead of inferring
         # which sheet an element belongs to from its coordinates.
-        "sheet_index": _sheet_index(model, draw_items(drawing, model)),
+        "sheet_index": _with_empty_attribs(_sheet_index(model, draw_items(drawing, model)),
+                                           drawing),
         "draw": draw_items(drawing, model),
         # The same annotation the sheet needs, in one list a page can draw without walking the
         # model: dimensions with their chains and their numbers, plus the fill. A dimension is
@@ -294,6 +295,26 @@ _DRAW_KIND = {
 }
 
 
+def _with_empty_attribs(rows, drawing) -> list[dict]:
+    """How many attribute fields on each sheet the drawing left blank.
+
+    A blank attribute draws nothing, so it is not a draw item; but it is an entity the sheet
+    carries, and a title block with three empty fields is a fact about the drawing. Counting it
+    here keeps the drawing honest without putting empty text on the page.
+    """
+    counts = {}
+    for prim in getattr(drawing, "prims", ()):
+        if not prim.get("attrib_tag"):
+            continue
+        if (prim.get("text") or "").strip():
+            continue
+        key = prim.get("layout") or ""
+        counts[key] = counts.get(key, 0) + 1
+    for row in rows:
+        row["empty_attribs"] = counts.get(row.get("name") if row.get("name") != "(no sheet)" else "", 0)
+    return rows
+
+
 def _sheet_index(model, items) -> list[dict]:
     """Every sheet the drawing declares, with what it carries, and the sheetless remainder."""
     counts = {}
@@ -303,17 +324,39 @@ def _sheet_index(model, items) -> list[dict]:
         key = item.get("layout") or ""
         counts[key] = counts.get(key, 0) + 1
     rows = []
+    paper_total = sum(1 for item in items if item.get("sp") == "paper")
+    model_total = len(items) - paper_total
     for layout in (model.get("meta") or {}).get("layouts") or []:
         name = layout.get("name") or ""
-        rows.append({"name": name, "items": counts.get(name, 0),
-                     "paper_width_mm": layout.get("paper_width_mm"),
-                     "paper_height_mm": layout.get("paper_height_mm"),
-                     "viewports": len(layout.get("viewports") or [])})
+        row = {"name": name, "items": counts.get(name, 0),
+               "paper_width_mm": layout.get("paper_width_mm"),
+               "paper_height_mm": layout.get("paper_height_mm"),
+               "viewports": len(layout.get("viewports") or [])}
+        if not row["items"]:
+            # A declared layout with nothing on it is a fact, and a bare 0 does not say
+            # whether the sheet is empty or the reader could not find its content. This one
+            # says what was looked at: the layout's block record, and the paper space there.
+            row["empty_reason"] = (
+                f"declared and empty: {paper_total} paper-space items in the file and none on "
+                f"this layout's block record ({layout.get('block') or 'none'}); "
+                f"{model_total} model-space primitives are on the drawing, not on a sheet")
+        rows.append(row)
     if counts.get(""):
         # The file writes these on paper space itself and gives them no layout. Naming them
-        # after the nearest sheet would be inventing a name the drawing does not have.
+        # after the nearest sheet would be inventing a name the drawing does not have - and a
+        # coordinate cannot decide it either, because every layout's paper space shares one
+        # coordinate system. So they are counted here, with the reason and what they are.
+        layers = {}
+        for item in items:
+            if item.get("sp") == "paper" and not item.get("layout"):
+                layers[item.get("l") or ""] = layers.get(item.get("l") or "", 0) + 1
         rows.append({"name": "(no sheet)", "items": counts[""], "paper_width_mm": None,
-                     "paper_height_mm": None, "viewports": 0})
+                     "paper_height_mm": None, "viewports": 0,
+                     "reason": ("paper space with no layout code (410) on the entity, and "
+                                "neither the entity's owner chain nor the insert that placed it "
+                                "reaches a layout's block record; the sheets share one paper "
+                                "space, so a coordinate cannot say which sheet it is"),
+                     "layers": dict(sorted(layers.items(), key=lambda kv: -kv[1])[:5])})
     return rows
 
 
@@ -419,7 +462,10 @@ def draw_items(drawing, model=None) -> list[dict]:
                           "eid": element_of.get(prim.get("id")),
                           "lay": prim.get("layer") or "",
                           "layout": prim.get("layout") or "",
-                          "t": "poly" if prim.get("closed") else "line",
+                          # A polyline is a polyline whether or not it closes: an axis line
+                          # drawn as an open polyline was counted as a line, so the sheet's
+                          # polylines read 65 where the drawing has 132.
+                          "t": "poly" if prim.get("type") == "poly" else "line",
                           "c": colour, "w": round(weight, 2), "l": prim.get("layer") or "",
                           "p": [[round(x, 1), round(y, 1)] for x, y in pts]})
         elif prim.get("type") == "circle" and prim.get("center"):
@@ -461,6 +507,9 @@ def draw_items(drawing, model=None) -> list[dict]:
                 items.append(entry)
         elif prim.get("type") == "text":
             text = (prim.get("text") or "").strip()
+            # A TEXT with no value is not an item: it draws nothing and it says nothing. An
+            # ATTRIB with no value is a field the drawing left blank - the entity is on the
+            # sheet and is counted as the text it is, with empty = true so a page skips it.
             if not text:
                 continue
             at = pts[0] if pts else (0.0, 0.0)
@@ -472,5 +521,5 @@ def draw_items(drawing, model=None) -> list[dict]:
                           "l": prim.get("layer") or "",
                           "p": [[round(at[0], 1), round(at[1], 1), round(prim.get("height") or 0.0, 1),
                                  round(prim.get("rotation") or 0.0, 1)]],
-                          "s": text[:200]})
+                          "s": text[:200], "empty": not text})
     return items

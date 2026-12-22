@@ -9,6 +9,7 @@ silently dropped. DWG is handed to LibreDWG's `dwg2dxf` when it is on PATH.
 from __future__ import annotations
 
 import hashlib
+import os
 import io
 import struct
 import math
@@ -20,7 +21,11 @@ from pathlib import Path
 
 INSUNITS_TO_MM = {1: 25.4, 2: 304.8, 4: 1.0, 5: 10.0, 6: 1000.0, 14: 100.0}
 MAX_BYTES = 200 * 1024 * 1024
-MAX_ENTITIES = 300_000
+#: A memory guard, not a limit on what a drawing may contain: this machine holds about a
+#: million primitives, so a drawing that expands past the guard is refused by name instead of
+#: taking the process down with it. Raise it with READER_MAX_ENTITIES on a machine with more
+#: memory. A cap in the code refused a real city map, and a refusal is not a reading.
+MAX_ENTITIES = int(os.environ.get("READER_MAX_ENTITIES") or 600_000)
 MAX_DEPTH = 8
 #: How many hatch lines one drawing may carry. Past it a hatch keeps its boundary and the
 #: truncation is counted: a pattern scaled to a hairline must not turn a sheet into millions of
@@ -29,6 +34,8 @@ HATCH_LINE_BUDGET = 5000
 #: And how many one hatch may carry: a boundary a few millimetres across with a pattern scaled
 #: to it would otherwise ask for tens of thousands on its own.
 HATCH_LINES_PER_HATCH = 1500
+#: A DXF record type: the value that follows group code 0 (LINE, LWPOLYLINE, INSERT ...).
+_RECORD_TYPE = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
 IDENTITY = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)  # x' = a*x + c*y + e ; y' = b*x + d*y + f
 
 
@@ -109,15 +116,68 @@ def _records(text: str):
     stream = io.StringIO(text)
     number = 0
     current = None
-    for code_line in stream:
-        value_line = stream.readline()
+    pending = None
+    pending_value = None
+    while True:
+        code_line = pending if pending is not None else stream.readline()
+        pending = None
+        if not code_line:
+            break
+        value_line = pending_value if pending_value is not None else stream.readline()
+        pending_value = None
         if not value_line:
             break
         number += 2
         try:
             code = int(code_line.strip())
-        except ValueError as exc:
-            raise DxfError(f"line {number - 1}: expected a group code, got {code_line[:30]!r}") from exc
+        except ValueError:
+            # A converter can leave a stray fragment where a group code belongs: LibreDWG
+            # writes GEODATA xdata as JSON on some city maps, so a DXF it produced carries
+            # `... "False_Northing",0.0],PAR ...` in the middle of a record. One fragment
+            # must not cost the whole drawing. It is kept as a MALFORMED record - so the
+            # ledger counts it instead of hiding it - and the stream re-synchronises on the
+            # next line that is a group code. No copy of the file is made: the reader keeps
+            # its one-line-at-a-time memory profile.
+            if current is not None:
+                yield current
+                current = None
+            fragment = [code_line.strip()[:80]]
+            if value_line.strip() == "0":
+                # The fragment was one line: the line already read is the next record's group
+                # code, so the stream is aligned again and nothing else is lost.
+                following = stream.readline()
+                if following and _RECORD_TYPE.fullmatch(following.strip()):
+                    record = _Record("MALFORMED")
+                    record.data.append((999, code_line.strip()[:300]))
+                    yield record
+                    pending = value_line
+                    pending_value = following
+                    continue
+                fragment.append(value_line.strip()[:80])
+            else:
+                fragment.append(value_line.strip()[:80])
+            while True:
+                probe = stream.readline()
+                if not probe:
+                    break
+                if probe.strip() != "0":
+                    fragment.append(probe.strip()[:80])
+                    continue
+                # A record starts with group code 0 and an alphabetic type: that pair is the
+                # only place the stream can be picked up again without guessing.
+                following = stream.readline()
+                if not following:
+                    break
+                if _RECORD_TYPE.fullmatch(following.strip()):
+                    pending = probe
+                    pending_value = following
+                    break
+                fragment.append(probe.strip()[:80])
+                fragment.append(following.strip()[:80])
+            record = _Record("MALFORMED")
+            record.data.append((999, " ".join(fragment)[:300]))
+            yield record
+            continue
         value = value_line.rstrip("\r\n")
         if code == 0:
             if current is not None:
@@ -375,8 +435,9 @@ def _primitive(r: _Record):
 
 
 class _Expander:
-    def __init__(self, blocks):
+    def __init__(self, blocks, by_handle=None):
         self.blocks = blocks
+        self.by_handle = by_handle or {}
         self.out = []
         self.unsupported = {}
         # A count of unread records by type says a drawing has 87 problems; naming the records
@@ -390,6 +451,7 @@ class _Expander:
         self.expanded = 0           # block references expanded
         self.block_names = set()    # the blocks that were expanded
         self.layer_changes = 0      # records whose layer came from the insert, not from them
+        self.attribs = 0            # attribute values drawn as the text they are
 
     def extent(self, name, depth=0):
         """Bounding box of a block's contents in block coordinates (base at origin)."""
@@ -446,8 +508,9 @@ class _Expander:
         return entity
 
     def emit(self, entity):
-        if len(self.out) >= MAX_ENTITIES:
-            raise DxfError(f"drawing expands to more than {MAX_ENTITIES} entities")
+        if MAX_ENTITIES and len(self.out) >= MAX_ENTITIES:
+            raise DxfError(f"drawing expands to more than {MAX_ENTITIES} entities "
+                           f"(raise READER_MAX_ENTITIES on a machine with more memory)")
         self.out.append(entity)
 
     def walk(self, records, transform=IDENTITY, parent="", layer="", depth=0):
@@ -560,6 +623,57 @@ class _Expander:
                 e["handle"] = "g" + hashlib.sha1(repr((e["type"], e["pts"])).encode()).hexdigest()[:10]
             self.emit(e)
 
+    def _inline_loop(self, record):
+        """The record's own vertex pairs, as one loop, when the path reader cannot follow them."""
+        pairs, pending = [], None
+        seen_first = False
+        for code, value in record.data:
+            if code == 10:
+                if pending is not None:
+                    continue
+                if not seen_first:
+                    seen_first = True
+                    pending = "skip"
+                    continue
+                pending = float(value)
+            elif code == 20 and pending not in (None, "skip"):
+                pairs.append((pending, float(value)))
+                pending = None
+        return [pairs] if len(pairs) >= 3 else []
+
+    def _referenced_loops(self, record):
+        """Boundary loops built from the entities a hatch points at."""
+        loops, current = [], []
+        for code, value in record.data:
+            if code != 330:
+                continue
+            target = self.by_handle.get((value or "").strip().upper())
+            if target is None:
+                continue
+            points = []
+            if target.kind in ("LINE", "LWPOLYLINE", "POLYLINE"):
+                xs = [float(v) for c, v in target.data if c == 10]
+                ys = [float(v) for c, v in target.data if c == 20]
+                points = list(zip(xs, ys))
+            elif target.kind == "CIRCLE" and target.num(40):
+                cx, cy, radius = target.num(10), target.num(20), target.num(40)
+                points = [(cx + radius * math.cos(step * math.pi / 12),
+                           cy + radius * math.sin(step * math.pi / 12)) for step in range(24)]
+            if not points:
+                continue
+            closed = target.kind == "CIRCLE" or target.first(70, "0").strip() in ("1", "129")
+            if current and (target.kind == "LINE" or closed):
+                if len(current) >= 3:
+                    loops.append(current)
+                current = []
+            current.extend(points)
+            if closed and len(current) >= 3:
+                loops.append(current)
+                current = []
+        if len(current) >= 3:
+            loops.append(current)
+        return loops
+
     def hatch(self, r, transform, parent, layer):
         """A hatch becomes the lines its pattern puts inside its boundary."""
         from ...reader import hatch as hatch_module
@@ -567,6 +681,20 @@ class _Expander:
         info = hatch_module.parse(r.data)
         loops = [[_apply(transform, point) for point in loop]
                  for loop in info["loops"] if len(loop) >= 3]
+        if not loops:
+            # A hatch can name its boundary instead of carrying it: the record holds the
+            # handles of the entities that enclose the fill. Those hatches read as nothing -
+            # 51 of the 138 in one drawing - and the fills vanished from the sheet. The named
+            # entities are read into a loop here, in the order the record lists them.
+            loops = [[_apply(transform, point) for point in loop]
+                     for loop in self._referenced_loops(r) if len(loop) >= 3]
+        if not loops:
+            # The last resort: the record's own vertex pairs. A boundary written as 10/20 with
+            # a second pair of 11/21 per vertex stops the path reader at the first 11, so a
+            # hatch with a perfectly good inline boundary read as nothing at all. The first
+            # 10/20 is the hatch's elevation point, not a vertex, and is skipped.
+            loops = [[_apply(transform, point) for point in loop]
+                     for loop in self._inline_loop(r) if len(loop) >= 3]
         base = {"layer": layer or r.first(8, "0").strip(), "closed": True,
                 "handle": r.first(5, "") or "", "parent": parent,
                 "pattern": info["name"], "solid": info["solid"],
@@ -599,9 +727,27 @@ class _Expander:
         for child in getattr(r, "children", None) or ():
             if child.kind == "ATTRIB":
                 tag = (child.first(2, "") or "").strip()
+                value = _clean_text(child.first(1, "") or "")
                 if tag:
-                    attributes[tag] = _clean_text(child.first(1, "") or "")
+                    attributes[tag] = value
                 self.read_by_kind["ATTRIB"] = self.read_by_kind.get("ATTRIB", 0) + 1
+                # An ATTRIB is text on the sheet: the title block's project name, the drawing
+                # number, the scale. Keeping it only as a key on the INSERT left every one of
+                # them out of the drawing, so a title block arrived empty. It is placed with
+                # the insert's matrix but stays on its OWN layer - the attribute was written
+                # on that layer, and moving it to the insert's would move it between sheets.
+                if True:
+                    # An ATTRIB with no value is a field the drawing left blank. It is still an
+                    # entity on the sheet, so it is counted; it draws nothing, and says so.
+                    self.attribs += 1
+                    placed = _apply(transform, (child.num(10), child.num(20)))
+                    self.emit({"type": "text", "layer": (child.first(8, "0") or "0").strip(),
+                               "handle": f"{parent}/A{self.attribs}" if parent else f"A{self.attribs}",
+                               "parent": parent, "pts": [placed], "text": value,
+                               "height": child.num(40, 0.0) or None,
+                               "rotation": child.num(50, 0.0),
+                               "attrib_tag": tag, "attrib_of": (r.first(5, "") or "").strip(),
+                               "empty": not value})
         name = r.first(2, "").strip()
         self.expanded += 1
         self.block_names.add(name)
@@ -904,6 +1050,13 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
     # dropped, and nothing is guessed from it.
     unterminated = 0
     names_from_group3 = 0
+    names_from_block_record = 0
+    # dwg2dxf --as r2000 writes a BLOCK record with no group 2 at all: the name is in the
+    # BLOCK_RECORD table and the BLOCK points at it with 330. Without this lookup every block
+    # in such a file is anonymous, every INSERT misses, and the whole drawing inside blocks is
+    # lost - which is what 167 anonymous definitions and 379 unmatched inserts looked like.
+    block_record_names = {}
+    entities_by_handle = {}
     # Pass one: the header's units, the blocks, and (for a DWG) the converter's own record
     # counts. The blocks are what an INSERT is drawn by, so they have to be in hand before
     # the entities that reference them are read - and they are small next to the entities.
@@ -925,6 +1078,16 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
             continue
         if counted is not None and section in ("ENTITIES", "BLOCKS") and r.kind not in structural:
             counted[r.kind] = counted.get(r.kind, 0) + 1
+        if section == "ENTITIES" and r.kind not in structural:
+            entity_handle = (r.first(5, "") or "").strip().upper()
+            if entity_handle:
+                entities_by_handle[entity_handle] = r
+        if section == "TABLES" and r.kind == "BLOCK_RECORD":
+            record_handle = (r.first(5, "") or "").strip().upper()
+            record_name = (r.first(2, "") or "").strip()
+            if record_handle and record_name:
+                block_record_names[record_handle] = record_name
+            continue
         if r.kind == "ENDSEC":
             section = None
         elif section == "ENTITIES" and r.kind == "INSERT":
@@ -943,6 +1106,11 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
                     name = (r.first(3, "") or "").strip()
                     if name:
                         names_from_group3 += 1
+                if not name:
+                    owner = (r.first(330, "") or "").strip().upper()
+                    name = block_record_names.get(owner, "")
+                    if name:
+                        names_from_block_record += 1
                 block = (name, (r.num(10), r.num(20)), [])
             elif r.kind == "ENDBLK" and block:
                 if block[0] in blocks:
@@ -954,7 +1122,13 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
                 block[2].append(r)
                 if r.kind in entity_kinds:
                     definition_entities += 1
-    expander = _Expander(blocks)
+                    # A hatch inside a block names its boundary with handles too, and those
+                    # handles point at records that live in the block, not in ENTITIES. The map
+                    # covers both so a fill inside a legend is not lost.
+                    inner_handle = (r.first(5, "") or "").strip().upper()
+                    if inner_handle:
+                        entities_by_handle.setdefault(inner_handle, r)
+    expander = _Expander(blocks, entities_by_handle)
 
     def entities():
         """The ENTITIES section, decoded as the expander asks for it."""
@@ -1019,6 +1193,54 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
         block_name = block_by_handle.get((prim.get("owner") or "").strip().upper(), "")
         if block_name in owner_to_layout:
             prim["layout"] = owner_to_layout[block_name]
+    # Paper space kept in the ENTITIES section carries 67=1 and no layout name: the sheet it
+    # belongs to is the layout whose block record owns the entity (330). On 26-3 that is the
+    # whole of D01 - 433 items, its detail legend among them - which read as belonging to no
+    # sheet at all, so the sheet looked empty and its legend looked unplaced.
+    handle_owner = {}
+    for record in _records(text):
+        handle = (record.first(5, "") or "").strip().upper()
+        owner = (record.first(330, "") or "").strip().upper()
+        if handle and owner:
+            handle_owner[handle] = owner
+    # An INSERT carries the sheet; what it holds finds it through the insert, and an ATTRIB
+    # through its own owner. Both chains are walked to the block record, and nothing is
+    # guessed: an entity whose chain never reaches a layout stays on (no sheet).
+    prim_layout = {}
+    for prim in expander.out:
+        if prim.get("layout"):
+            handle = (prim.get("handle") or "").split("/")[0].strip().upper()
+            if handle:
+                prim_layout[handle] = prim["layout"]
+    for _ in range(6):
+        changed = False
+        for prim in expander.out:
+            if prim.get("layout") or prim.get("space") != "paper":
+                continue
+            # Two ways up: the entity's own owner chain, and the insert that placed it. A
+            # block's entity is owned by the block record, which is not a sheet - the sheet is
+            # the insert that stands on it - so the parent has to be walked as well.
+            starts = [(prim.get("handle") or "").split("/")[0].strip().upper(),
+                      (prim.get("parent") or "").split("/")[0].strip().upper()]
+            for handle in [h for h in starts if h]:
+                for _step in range(6):
+                    if not handle:
+                        break
+                    if handle in prim_layout:
+                        prim["layout"] = prim_layout[handle]
+                        break
+                    block_name = block_by_handle.get(handle_owner.get(handle, ""), "")
+                    if block_name in owner_to_layout:
+                        prim["layout"] = owner_to_layout[block_name]
+                        prim_layout[(prim.get("handle") or "").split("/")[0].strip().upper()] = prim["layout"]
+                        break
+                    handle = handle_owner.get(handle, "")
+                if prim.get("layout"):
+                    break
+            if prim.get("layout"):
+                changed = True
+        if not changed:
+            break
     by_layout = {}
     for prim in paper_viewports:
         by_layout.setdefault(prim.get("layout") or "", []).append({
@@ -1046,6 +1268,13 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
         for record in block_records:
             unused_blocks[record.kind] = unused_blocks.get(record.kind, 0) + 1
     if not expander.out:
+        if converted:
+            # A DWG that converts to a DXF with an empty ENTITIES section is not an empty
+            # drawing: LibreDWG writes a large file, exits 0, and hands over nothing, while
+            # dwgread reads tens of thousands of objects from the same bytes. Calling that an
+            # empty file hides a converter failure behind a drawing that looks blank.
+            raise Unreadable(f"{path.name}: the converter produced a DXF with no entities in "
+                             "ENTITIES - converter_loss, not an empty drawing")
         raise Unreadable(f"{path.name}: no readable entities (is this an ASCII DXF?)")
     scale = INSUNITS_TO_MM.get(insunits)
     assumed = scale is None
@@ -1112,6 +1341,8 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
                        # many names came from group 3 because group 2 was empty.
                        "unterminated_definitions": unterminated,
                        "names_from_group3": names_from_group3,
+                       "names_from_block_record": names_from_block_record,
+                       "attribs_drawn": expander.attribs,
                        "collision_records_lost": block_records_lost,
                        "worst_collisions": [{"name": name, "copies": copies}
                                             for name, copies in

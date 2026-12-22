@@ -419,6 +419,38 @@ def _point_to_segment(point, start, end):
     t = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / length))
     return math.hypot(px - (ax + t * dx), py - (ay + t * dy))
 
+def _curtain_segments(drawing):
+    """The lines of a facade assembly: steel, glass, aluminium, or a curtain-wall layer.
+
+    A curtain wall is not a wall body. It is drawn as mullions, glazing and frame lines, and
+    the reader's wall layers do not include them - so a window standing in a curtain wall has
+    no body to be cut into, and a gap rule that only looks at masonry bodies counts it zero.
+    """
+    segs = []
+    for prim in drawing.prims:
+        role = (drawing.layers.get(prim.get("layer")) or {}).get("role")
+        if role not in ("steel", "glass", "aluminium", "curtain"):
+            continue
+        pts = prim.get("pts") or []
+        if len(pts) < 2:
+            continue
+        closed = prim.get("closed") and len(pts) > 2
+        pairs = list(zip(pts, pts[1:])) + ([(pts[-1], pts[0])] if closed else [])
+        for a, b in pairs:
+            segs.append((tuple(a), tuple(b), prim.get("layer")))
+    return segs
+
+
+def _nearest_segment(point, segs):
+    """The distance to the closest of these segments, and which layer carried it."""
+    best, layer = None, None
+    for a, b, name in segs:
+        d = _point_to_segment(point, a, b)
+        if best is None or d < best:
+            best, layer = d, name
+    return best, layer
+
+
 def _doors_from_arcs(drawing, skip_layers, walls=()):
     """A door read from its swing arc: the hinge is the arc's centre, the leaf is its radius.
 
@@ -668,8 +700,14 @@ def _curved(drawing, wall_layers):
 
 
 # ------------------------------------------------------------------ rooms, grid, labels
-def _rooms(segs, min_area=1.0e6):
-    """Closed regions bounded by wall faces, with their area in mm²."""
+def _rooms(segs, min_area=1.0e6, bodies=()):
+    """Closed regions bounded by wall faces, with their area in mm².
+
+    A wall drawn as a closed rectangle - two faces and two end caps - polygonizes into a closed
+    region too, and calling that a room names the wall a room: seven walls came back as seven
+    rooms whose areas were the walls' own areas. A face that is a wall body's own rectangle is
+    the wall, not a space inside it.
+    """
     try:
         from shapely.geometry import LineString
         from shapely.ops import polygonize, unary_union
@@ -681,14 +719,87 @@ def _rooms(segs, min_area=1.0e6):
     if not lines:
         return []
     faces = list(polygonize(unary_union(lines)))
+    # Every wall body's own rectangle, so a closed wall is never mistaken for a room.
+    # A wall body is a rectangle: its area and its two dimensions together are the test. The
+    # edges alone missed three of them - a region whose area equals a wall's but whose faces
+    # sit a few millimetres off is that wall, not a room.
+    wall_boxes = []
+    for body in bodies:
+        lo, hi = sorted((body["f1"], body["f2"]))
+        length = body["b"] - body["a"]
+        thickness = hi - lo
+        if body["o"] == "H":
+            box = (body["a"], lo, body["b"], hi)
+        else:
+            box = (lo, body["a"], hi, body["b"])
+        wall_boxes.append({"box": box, "area": length * thickness,
+                           "length": length, "thickness": thickness})
     rooms = []
+    wall_strips = 0
     for face in faces:
         if face.area < min_area:
             continue
         x0, y0, x1, y1 = face.bounds
-        rooms.append({"area": round(face.area / 1.0e6, 2), "bbox": [round(v, 1) for v in face.bounds],
-                      "centroid": [round(face.centroid.x, 1), round(face.centroid.y, 1)]})
+        width, height = x1 - x0, y1 - y0
+        long_side, short_side = max(width, height), min(width, height)
+        if any(abs(face.area - box["area"]) <= 0.01 * max(box["area"], 1.0)
+               and abs(long_side - max(box["length"], box["thickness"])) <= 10.0
+               and abs(short_side - min(box["length"], box["thickness"])) <= 10.0
+               for box in wall_boxes):
+            wall_strips += 1
+            continue
+        # A space 600 mm across is not a room, it is a wall: the strip between two faces of a
+        # wall whose body was never paired still closes into a region, and its area is the
+        # wall's area. No room is thinner than the thickest wall.
+        if min(x1 - x0, y1 - y0) <= T_MAX:
+            wall_strips += 1
+            continue
+        x0, y0, x1, y1 = face.bounds
+        # A room with no boundary is a room a page can only draw as a rectangle, and a room with
+        # no id is one nothing can point at: the page selects it and the model cannot say which
+        # room was selected. Both travel with the room itself.
+        boundary = [[round(x, 1), round(y, 1)] for x, y in face.exterior.coords]
+        rooms.append({"area": round(face.area / 1.0e6, 2), "source": "wall_closure",
+                      "certainty": "derived",
+                      "bbox": [round(v, 1) for v in face.bounds],
+                      "centroid": [round(face.centroid.x, 1), round(face.centroid.y, 1)],
+                      "boundary": boundary})
+    _rooms.wall_strips = wall_strips
     rooms.sort(key=lambda r: -r["area"])
+    return rooms
+
+
+def _floor_rooms(drawing, floor_layers, min_area=1.0e6) -> list:
+    """Rooms from the floors the drawing draws: a closed floor boundary is the space itself.
+
+    A room closed out of the walls around it is derived, and it is right only when the walls
+    close. A floor is drawn as the space it covers, so its area is measured rather than
+    inferred - and a drawing that has floors and no closed wall loop had no rooms at all until
+    they were read from here.
+    """
+    rooms = []
+    for prim in drawing.prims:
+        if prim["layer"] not in floor_layers or prim["type"] != "poly" or not prim.get("closed"):
+            continue
+        pts = prim.get("pts") or []
+        if len(pts) < 3:
+            continue
+        area = 0.0
+        for index, (x1, y1) in enumerate(pts):
+            x2, y2 = pts[(index + 1) % len(pts)]
+            area += x1 * y2 - x2 * y1
+        area = abs(area) / 2.0
+        if area < min_area:
+            continue
+        xs = [p[0] for p in pts]
+        ys = [p[1] for p in pts]
+        rooms.append({"area": round(area / 1.0e6, 2),
+                      "bbox": [round(min(xs), 1), round(min(ys), 1),
+                               round(max(xs), 1), round(max(ys), 1)],
+                      "centroid": [round(sum(xs) / len(xs), 1), round(sum(ys) / len(ys), 1)],
+                      "boundary": [[round(x, 1), round(y, 1)] for x, y in pts],
+                      "source": "floor_boundary", "certainty": "measured",
+                      "prim": prim.get("id")})
     return rooms
 
 
@@ -838,6 +949,106 @@ def _ledger(drawing, used_prims):
     }
 
 
+def _openings_from_gaps(walls, symbols, min_width=100.0, max_width=4000.0):
+    """An opening is a gap in a wall, and a door or window symbol is a leaf.
+
+    The drawing states an opening the same way a builder builds one: the wall stops, the space
+    is left, and the wall carries on. A door symbol is what fills that space, so it names the
+    kind and it is reported as the leaf - counting the symbol as the opening counted one
+    opening twice and put it where the leaf is drawn, not where the wall is cut. A symbol with
+    no gap around it is a leaf on its own, and no opening at all.
+    """
+    groups = defaultdict(list)
+    for wall in walls:
+        start, end = wall.get("start") or (0, 0), wall.get("end") or (0, 0)
+        horizontal = abs(start[1] - end[1]) <= 1.0
+        if horizontal:
+            a, b, off = sorted((start[0], end[0])) + [start[1]]
+        else:
+            a, b, off = sorted((start[1], end[1])) + [start[0]]
+        groups[("H" if horizontal else "V", round(off / 25.0))].append((a, b, off, wall))
+    openings, used_symbols = [], set()
+    for (orientation, _key), bodies in groups.items():
+        bodies.sort(key=lambda row: row[0])
+        for (a1, b1, off1, first), (a2, b2, off2, second) in zip(bodies, bodies[1:]):
+            gap = a2 - b1
+            if gap < min_width or gap > max_width:
+                continue
+            thickness = max(first.get("thickness") or 0.0, second.get("thickness") or 0.0)
+            reach = max(thickness, 200.0) + 200.0
+            lo, hi = b1 - 1.0, a2 + 1.0
+            inside = []
+            for index, symbol in enumerate(symbols):
+                centre = symbol.get("center") or (0.0, 0.0)
+                along = centre[0] if orientation == "H" else centre[1]
+                across = centre[1] if orientation == "H" else centre[0]
+                if lo <= along <= hi and abs(across - (off1 + off2) / 2.0) <= reach:
+                    inside.append(index)
+            for index in inside:
+                used_symbols.add(index)
+            kind = "opening"
+            kinds = {(symbols[index].get("kind") or "").lower() for index in inside}
+            if "door" in kinds:
+                kind = "door"
+            elif "window" in kinds:
+                kind = "window"
+            centre = ((b1 + a2) / 2.0, (off1 + off2) / 2.0) if orientation == "H" \
+                else ((off1 + off2) / 2.0, (b1 + a2) / 2.0)
+            openings.append({
+                "kind": kind, "width": round(gap, 1),
+                "center": [round(centre[0], 1), round(centre[1], 1)],
+                "axis_point": [round(centre[0], 1), round(centre[1], 1)],
+                "host": first.get("id") or second.get("id"),
+                "host_type": "wall",
+                "inside_wall": True,
+                "station_mm": round((b1 + a2) / 2.0, 1),
+                "offset": round((off1 + off2) / 2.0, 1),
+                "lateral_mm": round(abs(off2 - off1) / 2.0, 1),
+                "source": "gap_between_walls",
+                "certainty": "measured",
+                "layer": first.get("layer") or second.get("layer") or "",
+                "prims": [],
+                "symbol": [symbols[index].get("id") for index in inside],
+                "gap_between": [first.get("id"), second.get("id")],
+            })
+    # A window is not drawn as a gap: it is drawn inside the wall, between the two faces, and
+    # the wall runs straight through it. Under a gap-only rule every window in the drawing
+    # stopped being an opening - 32 of them on one file - which is a loss, not a definition. A
+    # symbol standing inside a wall's thickness is an opening in that wall; a symbol standing
+    # nowhere near a wall is only a leaf.
+    for index, symbol in enumerate(symbols):
+        if index in used_symbols:
+            continue
+        centre = symbol.get("center") or (0.0, 0.0)
+        for wall in walls:
+            start, end = wall.get("start") or (0, 0), wall.get("end") or (0, 0)
+            horizontal = abs(start[1] - end[1]) <= 1.0
+            along, across = (centre[0], centre[1]) if horizontal else (centre[1], centre[0])
+            lo, hi = (sorted((start[0], end[0])) if horizontal else sorted((start[1], end[1])))
+            axis = start[1] if horizontal else start[0]
+            if not (lo - 1.0 <= along <= hi + 1.0):
+                continue
+            if abs(across - axis) > (wall.get("thickness") or 0.0) / 2.0 + 150.0:
+                continue
+            openings.append({
+                "kind": (symbol.get("kind") or "opening").lower(),
+                "width": round(symbol.get("width") or 0.0, 1),
+                "center": [round(centre[0], 1), round(centre[1], 1)],
+                "axis_point": [round(centre[0], 1), round(centre[1], 1)],
+                "host": wall.get("id"), "host_type": "wall", "inside_wall": True,
+                "station_mm": round(along, 1), "offset": round(axis, 1),
+                "lateral_mm": round(abs(across - axis), 1),
+                "source": "symbol_in_wall", "certainty": "observed",
+                "layer": symbol.get("layer") or "", "prims": symbol.get("prims") or [],
+                "symbol": [symbol.get("id")], "gap_between": None,
+            })
+            used_symbols.add(index)
+            break
+    leaves = [dict(symbol, leaf=True, is_opening=False)
+              for index, symbol in enumerate(symbols) if index not in used_symbols]
+    return openings, leaves, used_symbols
+
+
 def _attach_hosts(walls, openings):
     """Which wall each opening is cut into, and where along it.
 
@@ -860,7 +1071,9 @@ def _attach_hosts(walls, openings):
             lateral = (min(laterals) + max(laterals)) / 2.0
             if not (-300.0 <= station <= length + 300.0):
                 continue
-            if abs(lateral) > wall["thickness"] / 2.0 + 1500.0:
+            # A wall drawn as one line has no thickness in the file; the tolerance is the
+            # only thing left to match on, and it is not a default thickness.
+            if abs(lateral) > (wall.get("thickness") or 0.0) / 2.0 + 1500.0:
                 continue
             if best is None or abs(lateral) < abs(best[0]):
                 best = (lateral, wall, station, max(stations) - min(stations))
@@ -884,7 +1097,7 @@ def _attach_hosts(walls, openings):
         near = []
         for px, py in jamb_pts:
             here_lat = (px - x1) * (-uy) + (py - y1) * ux
-            if abs(here_lat) <= wall["thickness"] / 2.0 + 100.0:
+            if abs(here_lat) <= (wall.get("thickness") or 0.0) / 2.0 + 100.0:
                 near.append(((px - x1) * ux + (py - y1) * uy, here_lat))
         if len(near) >= 2:
             station = (min(t for t, _ in near) + max(t for t, _ in near)) / 2.0
@@ -902,7 +1115,7 @@ def _attach_hosts(walls, openings):
         opening["lateral_mm"] = round(lateral, 1)
         opening["clear_width_mm"] = round(span if span > 1.0 else (opening.get("width") or 0.0), 1)
         opening["measured_from"] = "symbol extent on the axis"
-        opening["inside_wall"] = abs(lateral) <= wall["thickness"] / 2.0 + TOL
+        opening["inside_wall"] = abs(lateral) <= (wall.get("thickness") or 0.0) / 2.0 + TOL
     return openings
 
 
@@ -1493,24 +1706,34 @@ def _plot_scale(drawing) -> dict:
     do not agree the drawing is not rescaled - a wrong factor multiplies every number on the
     sheet - and the disagreement is written out with every number that took part in it.
     """
+    # The unit is decided once, in the drawing, and applied there. This function reads that
+    # decision; it does not take a second one. When the two disagreed the plan's factor was
+    # used for recognition and the drawing's for everything drawn, and a 36 m plan came out on
+    # a sheet 0.25 m wide.
+    units_detail = drawing.meta.get("units_detail") or {}
+    units_bit = {"units_source": units_detail.get("source") or "file_header",
+                 "units_derived_from_walls": bool(units_detail.get("derived_from_walls")),
+                 "units_unresolved": bool(units_detail.get("unresolved")),
+                 "units_applied_mm": units_detail.get("applied_mm"),
+                 "units_declared_mm": units_detail.get("declared_mm")}
     roles = {name: state.get("role") for name, state in drawing.layers.items()}
     wall_layers = {name for name, role in roles.items() if role == "wall"}
     door_layers = {name for name, role in roles.items() if role == "door"}
     window_layers = {name for name, role in roles.items() if role == "window"}
     if not wall_layers:
         return {"factor": 1.0, "source": "no_layer_is_named_for_walls", "signals": {},
-                "units_source": "file_header", "assumed_unit": None}
+                "assumed_unit": None, **units_bit}
     building = _BuildingOnly(drawing)
     cut = {name for name in wall_layers if _is_cut(name)} or wall_layers
     segs = _segments(building, cut)
     if len(segs) < 8:
         return {"factor": 1.0, "source": "too_little_wall_linework", "signals": {},
-                "units_source": "file_header", "assumed_unit": None}
+                "assumed_unit": None, **units_bit}
     walls, _plates, _bodies = _walls(segs)
     if walls:
         thickness = sorted(w["thickness"] for w in walls if w.get("thickness"))
         return {"factor": 1.0, "source": "walls_already_paired_at_file_scale",
-                "units_source": "file_header", "assumed_unit": None,
+                "assumed_unit": None, **units_bit,
                 "signals": {"thickness_median": (round(thickness[len(thickness) // 2], 1)
                                                  if thickness else None),
                             "walls": len(walls)}}
@@ -1574,6 +1797,11 @@ def _plot_scale(drawing) -> dict:
     base = {"signals": signals, "thickness_band": thickness_ok, "door_band": door_ok,
             "window_band": window_ok, "storey_band": storey_ok,
             "signals_available": sorted(available), **units}
+    if units_bit["units_unresolved"]:
+        # A file whose header and walls disagree about the unit is not rescaled and not
+        # measured: a wrong factor multiplies every number on the sheet.
+        return dict(base, factor=1.0, plot_scale_value=1.0, ambiguous=True,
+                    source="units_unresolved", **units_bit)
     if len(available) >= 3 and len(agreed) == 1:
         adopted = float(agreed[0])
         declared = float(drawing.meta.get("scale_mm") or 1.0)
@@ -1588,9 +1816,9 @@ def _plot_scale(drawing) -> dict:
                     source="three_signals_agree", ambiguous=False)
     if not available:
         return dict(base, factor=1.0, plot_scale_value=1.0, ambiguous=True,
-                    source="no_signal_lands")
+                    source="no_signal_lands", **units_bit)
     return dict(base, factor=1.0, plot_scale_value=1.0, ambiguous=True,
-                source="signals_do_not_agree")
+                source="signals_do_not_agree", **units_bit)
 
 
 UNITS_MM = (1.0, 10.0, 25.4, 304.8, 1000.0)
@@ -1868,16 +2096,79 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
             prim = swing.pop("_prim", None)
             if prim is not None:
                 used.setdefault(id(prim), "door swing arc")
-        openings = _attach_hosts(walls + plates, named + arcs)
-        legend_items = _legend_items(openings)
+        gap_openings, leaves, used_symbols = _openings_from_gaps(walls, named + arcs)
+        # The gap is the opening; the symbols inside it are the leaves it is filled with. What
+        # the symbols said about the kind is kept on the opening, and a symbol with no gap is
+        # reported as a leaf rather than counted as an opening.
+        if gap_openings:
+            openings = gap_openings
+        elif walls or axis_walls:
+            # A wall drawn as one line still hosts its doors: the wall is there, only its
+            # thickness is not. The symbol is an opening in that wall line.
+            openings = _attach_hosts(walls + plates + axis_walls, named + arcs)
+        else:
+            # No wall body in the file at all: a door or window symbol there is a symbol, not
+            # an opening in something that is not there. The ASCII museum drew 36 door symbols
+            # over a plan with no wall face pair, and calling them 36 openings put a number on
+            # the page that the drawing cannot support. They stay leaves, and the frame says
+            # how many and why.
+            openings = []
+        opening_leaves = leaves
         if legend_items:
             gone = {id(o) for o in legend_items}
             openings = [o for o in openings if id(o) not in gone]
         columns = _columns(drawing, column_layers)
         stairs = _stairs(drawing, stair_layers)
+    opening_leaves = locals().get("opening_leaves") or []
+    # Where a window stands when no wall body holds it. A window in a masonry wall is a gap in
+    # that wall; a window in a curtain wall has no body to be cut into, because the facade is
+    # mullions, glazing and frame lines and those are not wall layers. Calling that nothing is
+    # how 32 windows read as zero. Each one is measured against the nearest facade line, and
+    # the distance travels with it.
+    curtain = _curtain_segments(building)
+    for leaf in opening_leaves:
+        if (leaf.get("kind") or "").lower() != "window":
+            continue
+        centre = leaf.get("center") or (0.0, 0.0)
+        dist, layer = _nearest_segment(centre, curtain)
+        leaf["host"] = "curtain_wall" if dist is not None and dist <= 300.0 else "none"
+        leaf["host_distance_mm"] = None if dist is None else round(dist, 1)
+        leaf["host_layer"] = layer
+    # A leaf belongs to the opening it fills. Counted apart, the two leaves of one double door
+    # read as "1 opening, 0 leaves" beside "2 loose symbols" - the same drawing, two answers.
+    # The leaf is attached to the opening whose span it stands in, and what is left over is
+    # counted as unattached rather than folded in.
+    for opening in openings:
+        opening.setdefault("leaves", [])
+    for leaf in opening_leaves:
+        centre = leaf.get("center") or (0.0, 0.0)
+        best, best_d = None, None
+        for position, opening in enumerate(openings, start=1):
+            mid = opening.get("center") or (0.0, 0.0)
+            reach = (opening.get("width") or 0.0) / 2.0 + 700.0
+            d = math.hypot(centre[0] - mid[0], centre[1] - mid[1])
+            if d <= reach and (best_d is None or d < best_d):
+                best, best_d = position, d
+        if best is not None:
+            # The opening is named by its position here; the model gives it its id, and the
+            # leaf carries the same index so the two cannot drift apart.
+            leaf["opening_index"] = best
+            leaf["opening_distance_mm"] = round(best_d, 1)
+            openings[best - 1]["leaves"].append(leaf.get("center"))
     curved = _curved(building, cut_wall_layers)
     _rooms.error = None
-    rooms = _rooms(segs)
+    rooms = _rooms(segs, bodies=bodies)
+    floor_rooms = _floor_rooms(building, {n for n, r in roles.items() if r == "floor"})
+    if floor_rooms:
+        # A floor is a space the drawing states; a room closed out of walls is one it implies.
+        # Both are reported, and the stated one is not displaced by the implied one.
+        seen = {(round(r["area"], 1), tuple(r["bbox"])) for r in floor_rooms}
+        rooms = floor_rooms + [r for r in rooms
+                               if (round(r["area"], 1), tuple(r["bbox"])) not in seen]
+    # One numbering across both kinds of space: two rooms called R001 is two rooms nothing can
+    # point at.
+    for index, room in enumerate(rooms, start=1):
+        room["id"] = f"R{index:03d}"
     slabs = []
     if bim["walls"] or bim["columns"] or bim["openings"]:
         slabs = bim["slabs"]
@@ -1927,19 +2218,42 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         "walls_axis_only": len(axis_walls),
         "plates": len(plates),
         "openings": len(openings),
+        "opening_leaves": len(opening_leaves),
         "legend_items": len(legend_items),
         "doors": sum(1 for o in openings if o["kind"] == "door"),
+        # A gap in a wall with no door or window symbol in it is still an opening: the wall is
+        # cut. It is counted here rather than folded into doors or windows, because the drawing
+        # did not say which it is.
+        "openings_unclassified": sum(1 for o in openings if o["kind"] == "opening"),
+        # Two numbers, two meanings. `windows` counts windows that are openings in a wall
+        # body; `window_symbols` counts every window symbol the drawing carries, wherever it
+        # stands. A definition that only sees gaps drops the second to zero in silence, so the
+        # difference is counted and named: in a curtain wall, or in no wall at all.
         "windows": sum(1 for o in openings if o["kind"] == "window"),
+        "window_symbols": (sum(1 for o in openings if o["kind"] == "window")
+                           + sum(1 for l in opening_leaves if (l.get("kind") or "").lower() == "window")),
+        "windows_on_curtain_wall": sum(1 for l in opening_leaves if l.get("host") == "curtain_wall"),
+        "windows_unhosted": sum(1 for l in opening_leaves
+                                if (l.get("kind") or "").lower() == "window" and l.get("host") == "none"),
         "columns": len(columns),
         "stairs": len(stairs),
         "curved_walls": len(curved),
-        "rooms": len(rooms),
+        "rooms": sum(1 for room in rooms if room.get("certainty") == "measured"),
+        # A room closed out of the walls around it is derived, not measured: the drawing never
+        # states the space, the reader infers it. Counted apart so a number that stands on the
+        # file is never mixed with a number that stands on an inference.
+        "rooms_derived": sum(1 for room in rooms if room.get("certainty") != "measured"),
         "grid_lines": len(grid),
         "dimensions": len(dimensions),
         "dimension_chains": len(dimension_chains),
         "axis_labels": len(axis_labels),
         "hatched_walls": sum(1 for wall in walls if wall.get("hatched")),
         "openings_inside_wall": sum(1 for opening in openings if opening.get("inside_wall")),
+        # The leaf count that belongs to the opening, and the one that belongs to no opening:
+        # a door leaf inside its gap is a leaf of that door, not a loose symbol on the page.
+        "leaves_in_openings": sum(len(opening.get("leaves") or []) for opening in openings),
+        "leaves_unattached": sum(1 for leaf in opening_leaves if not leaf.get("opening_index")),
+        "openings_with_leaves": sum(1 for opening in openings if opening.get("leaves")),
         "openings_on_plate": sum(1 for opening in openings if opening.get("host_type") == "plate"),
         **coverage,
     }
@@ -1950,6 +2264,8 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         "wall_form_reason": wall_form_reason,
         "plates": plates,
         "openings": openings,
+        # A door or window symbol that is not a gap in a wall is a leaf, not an opening.
+        "opening_leaves": opening_leaves,
         "legend_items": legend_items,
         "columns": columns,
         "stairs": stairs,
