@@ -1638,6 +1638,17 @@ def _wall_hatches(drawing, walls):
              if prim.get("fill") or prim.get("pattern") is not None]
     if not fills or not walls:
         return {}
+    # A fill's own bounding box, computed once. Every wall was being tested against every
+    # fill point by point - 200 walls against 5,192 fills is two million point tests for a
+    # question a box answers: a fill whose box is outside the wall cannot be inside it.
+    boxes = []
+    for prim in fills:
+        points = prim.get("pts") or ()
+        if not points:
+            continue
+        xs = [p[0] for p in points]
+        ys = [p[1] for p in points]
+        boxes.append((min(xs), min(ys), max(xs), max(ys), prim))
     found = {}
     for wall in walls:
         (x1, y1), (x2, y2) = wall["start"], wall["end"]
@@ -1645,10 +1656,10 @@ def _wall_hatches(drawing, walls):
         low_x, high_x = min(x1, x2) - half, max(x1, x2) + half
         low_y, high_y = min(y1, y2) - half, max(y1, y2) + half
         inside = []
-        for prim in fills:
-            points = prim.get("pts") or ()
-            if not points:
+        for bx0, by0, bx1, by1, prim in boxes:
+            if bx0 < low_x or bx1 > high_x or by0 < low_y or by1 > high_y:
                 continue
+            points = prim.get("pts") or ()
             if all(low_x <= px <= high_x and low_y <= py <= high_y for px, py in points):
                 inside.append(prim.get("id"))
         if inside:
