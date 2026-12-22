@@ -899,6 +899,11 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
     # quietly drop half a drawing, so the collisions are counted with the records they cost.
     block_collisions = {}
     block_records_lost = 0
+    # A definition that opens and never closes is not a definition: its records are a fragment,
+    # and reading them as a block would invent content. The count is reported, the fragment is
+    # dropped, and nothing is guessed from it.
+    unterminated = 0
+    names_from_group3 = 0
     # Pass one: the header's units, the blocks, and (for a DWG) the converter's own record
     # counts. The blocks are what an INSERT is drawn by, so they have to be in hand before
     # the entities that reference them are read - and they are small next to the entities.
@@ -926,7 +931,19 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
             inserts_placed += 1
         elif section == "BLOCKS":
             if r.kind == "BLOCK":
-                block = (r.first(2, "").strip(), (r.num(10), r.num(20)), [])
+                if block is not None:
+                    # A new definition started before the last one closed: the open one is a
+                    # fragment and never becomes a block.
+                    unterminated += 1
+                name = (r.first(2, "") or "").strip()
+                if not name:
+                    # An anonymous block keeps its real name in group 3; group 2 is the name a
+                    # program may assign, and a writer that leaves it empty is not a block with
+                    # no name.
+                    name = (r.first(3, "") or "").strip()
+                    if name:
+                        names_from_group3 += 1
+                block = (name, (r.num(10), r.num(20)), [])
             elif r.kind == "ENDBLK" and block:
                 if block[0] in blocks:
                     block_collisions[block[0]] = block_collisions.get(block[0], 1) + 1
@@ -1091,6 +1108,10 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
                        # Names defined more than once, worst first, and the records the
                        # overwritten definitions held.
                        "name_collisions": len(block_collisions),
+                       # Definitions that opened and never closed, counted and dropped; and how
+                       # many names came from group 3 because group 2 was empty.
+                       "unterminated_definitions": unterminated,
+                       "names_from_group3": names_from_group3,
                        "collision_records_lost": block_records_lost,
                        "worst_collisions": [{"name": name, "copies": copies}
                                             for name, copies in
