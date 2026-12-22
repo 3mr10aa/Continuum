@@ -993,6 +993,269 @@ def _turn_back(plan: dict, deg: float) -> None:
         line["p2"] = turn(list(end))
 
 
+def _closed_pair(segs, body, tol=5.0, gap=MERGE_GAP * 2.0) -> bool:
+    """Two faces that run the same length and are joined at both ends.
+
+    This is what makes a pair a wall rather than two lines that happen to be parallel: the
+    faces of a wall start and stop together, and something closes the thickness at each end.
+    The check is used on layers whose name does not claim to be a wall, where the name cannot
+    be the evidence and the geometry has to be.
+    """
+    faces = body.get("faces") or ()
+    if len(faces) != 2:
+        return False
+    first, second = faces
+    a1 = max((seg["b"] - seg["a"] for seg in segs if seg["prim"] is first), default=0.0)
+    b1 = max((seg["b"] - seg["a"] for seg in segs if seg["prim"] is second), default=0.0)
+    if a1 <= 0.0 or b1 <= 0.0:
+        return False
+    if abs(a1 - b1) > max(tol * 10.0, 0.05 * max(a1, b1)):
+        return False
+    low, high = sorted((body["f1"], body["f2"]))
+    closes = 0
+    for end in (body["a"], body["b"]):
+        for seg in segs:
+            if seg["o"] == body["o"]:
+                continue
+            if abs(seg["off"] - end) > gap:
+                continue
+            if low - gap <= seg["a"] <= high + gap and low - gap <= seg["b"] <= high + gap:
+                closes += 1
+                break
+    return closes == 2
+
+
+def _walls_by_geometry(building, known_walls, min_pairs=2):
+    """Layers that carry walls but do not say so in their name.
+
+    A layer called Paredes can hold 60 short marks and no wall at all while the building stands
+    on a layer called 1. The name is a hint, not the evidence: a layer whose own segments pair
+    into closed, equal-length faces inside the thickness band carries walls, whatever it is
+    called. Only layers the names did not already claim are examined here, so a drawing whose
+    layers are named correctly reads exactly as it did before.
+    """
+    found = {}
+    for name in building.layers:
+        if name in known_walls:
+            continue
+        segs = _segments(building, {name})
+        if len(segs) < 4:
+            continue
+        closed = [body for body in _bodies(segs) if _closed_pair(segs, body)]
+        closed = [body for body in closed if body["b"] - body["a"] >= MIN_WALL]
+        if len(closed) < min_pairs:
+            continue
+        # A table is two parallel sides closed at both ends, so a pair alone cannot tell a wall
+        # from a sofa. A wall joins other walls; furniture stands alone. Most of the layer's
+        # pairs have to meet another pair of the same layer for the layer to be structure.
+        connected = 0
+        for index, body in enumerate(closed):
+            for other_index, other in enumerate(closed):
+                if other_index == index or other["o"] != body["o"]:
+                    continue
+                if abs(other["off"] - body["off"]) > T_MAX:
+                    continue
+                if (abs(other["a"] - body["a"]) <= 50.0 or abs(other["a"] - body["b"]) <= 50.0
+                        or abs(other["b"] - body["a"]) <= 50.0
+                        or abs(other["b"] - body["b"]) <= 50.0):
+                    connected += 1
+                    break
+        if connected < 0.6 * len(closed):
+            continue
+        # A building is drawn to a few thicknesses; a site plan's contour lines are not. Pairs
+        # whose thickness scatters across the whole band are linework that happened to pair.
+        thicknesses = sorted(body["t"] for body in closed)
+        median = thicknesses[len(thicknesses) // 2]
+        agree = sum(1 for t in thicknesses if abs(t - median) <= 0.1 * max(median, 1.0))
+        if agree < 0.7 * len(thicknesses):
+            continue
+        found[name] = len(closed)
+    return found
+
+
+def _dimensions(drawing):
+    """The dimensions a drawing states, and the chains they are drawn in.
+
+    A chain is one line of dimension divided into segments: 1.75 + 1.75 + 1.30 + 0.50 + 2.65
+    under one overall. The reader used to draw each dimension's block and keep none of it, so
+    the number on the sheet was the only record. Each dimension now carries its own measurement
+    and the two points it runs between, and dimensions that sit on one line are grouped into
+    the chain the drawing means.
+    """
+    items = []
+    raw = []
+    for prim in drawing.prims:
+        if prim.get("type") == "dimension":
+            pts = prim.get("pts") or []
+            if len(pts) >= 2:
+                drawn = math.hypot(pts[-1][0] - pts[0][0], pts[-1][1] - pts[0][1])
+                stated = prim.get("measure") or 0.0
+                if drawn > 0.0 and stated > 0.0:
+                    raw.append(drawn / stated)
+    # The number a dimension states is in the drawing's own dimension unit, which need not be
+    # the geometry's: one file states 3.50 for a 3,500 mm wall and another states 8,400 for the
+    # same distance. The ratio is measured across the whole drawing and applied, so a stated
+    # value is compared with the geometry in one unit instead of two.
+    factor = 1.0
+    if raw:
+        raw.sort()
+        median = raw[len(raw) // 2]
+        for candidate in (1.0, 1000.0, 25.4, 10.0, 100.0, 0.001, 0.001 / 25.4):
+            if abs(median - candidate) <= 0.01 * candidate:
+                factor = candidate
+                break
+    for prim in drawing.prims:
+        if prim.get("type") != "dimension":
+            continue
+        pts = prim.get("pts") or []
+        if len(pts) < 2:
+            continue
+        (x1, y1), (x2, y2) = pts[0], pts[-1]
+        angle = round(math.degrees(math.atan2(y2 - y1, x2 - x1)) % 180.0, 1)
+        horizontal = min(angle, 180.0 - angle) <= 1.0
+        line = prim.get("dim_line") or [x1, y1]
+        offset = round(line[1] if horizontal else line[0], 1)
+        along = (x1 + x2) / 2.0 if horizontal else (y1 + y2) / 2.0
+        items.append({
+            "id": f"DM{len(items) + 1:04d}",
+            "start": [round(x1, 1), round(y1, 1)],
+            "end": [round(x2, 1), round(y2, 1)],
+            # The distance between the two points is what the dimension measures; group 42 is
+            # what the drawing states on the sheet. Both are reported, and where they disagree
+            # the drawing is saying something a reader must not overwrite.
+            "measured_mm": round(math.hypot(x2 - x1, y2 - y1), 1),
+            # A dimension that carries no stated value is an associative one: the drawing
+            # computes it when it opens. That is not a mismatch, it is a number the file does
+            # not hold, and the geometry is the only measurement there is.
+            "stated_mm": round((prim.get("measure") or 0.0) * factor, 1) if prim.get("measure") else None,
+            "stated_factor": factor,
+            # Where the number on the sheet and the distance between the points disagree by more
+            # than one per cent, one of them is wrong: an overridden dimension or a misdrawn one.
+            # The difference is on the element so the sheet can mark it instead of hiding it.
+            "stated_vs_measured_mm": (round((prim.get("measure") or 0.0) * factor
+                                            - math.hypot(x2 - x1, y2 - y1), 1)
+                                      if prim.get("measure") else None),
+            "stated_mismatch": bool(prim.get("measure")) and (
+                abs((prim.get("measure") or 0.0) * factor - math.hypot(x2 - x1, y2 - y1))
+                > 0.01 * max(math.hypot(x2 - x1, y2 - y1), 1.0)),
+            "angle": angle,
+            "type": prim.get("dim_type"),
+            "text": prim.get("text") or "",
+            "layer": prim["layer"] or "(no layer)",
+            "prims": [prim.get("id")] if prim.get("id") else [],
+            "_offset": offset,
+            "_along": along,
+        })
+    chains = {}
+    for item in items:
+        chains.setdefault((item["angle"], item["_offset"]), []).append(item)
+    out = []
+    for index, (key, members) in enumerate(sorted(chains.items(), key=lambda kv: (-len(kv[1]), kv[0])), start=1):
+        members.sort(key=lambda m: m["_along"])
+        chain_id = f"DC{index:02d}"
+        measured = sum(m["measured_mm"] for m in members)
+        longest = max((m["measured_mm"] for m in members), default=0.0)
+        for position, member in enumerate(members, start=1):
+            member["chain"] = chain_id
+            member["position"] = position
+        out.append({
+            "id": chain_id,
+            "angle": key[0],
+            "offset": key[1],
+            "segments": len(members),
+            "measured_total_mm": round(measured, 1),
+            "longest_mm": round(longest, 1),
+            "layer": members[0]["layer"],
+            "members": [m["id"] for m in members],
+        })
+    for item in items:
+        item.pop("_offset", None)
+        item.pop("_along", None)
+    return items, out
+
+
+def _axis_labels(drawing, axis_layers, grid, max_gap=None):
+    """The bubbles a drawing numbers its grid with, tied to the grid line each one names.
+
+    An axis is drawn three times: a dash-dot line across the plan, a circle at its end, and the
+    number inside the circle. Read separately they are lines, circles and texts, and the sheet
+    shows a grid with no names. Here each label is tied to its circle and to the grid line it
+    sits on, so the number and the line are one thing.
+    """
+    if not axis_layers:
+        return []
+    labels = []
+    circles = [prim for prim in drawing.prims
+               if prim["type"] == "circle" and prim["layer"] in axis_layers and prim.get("r")]
+    texts = [prim for prim in drawing.prims
+             if prim["type"] == "text" and prim.get("text")
+             and len((prim.get("text") or "").strip()) <= 4
+             and prim["layer"] in axis_layers]
+    for text_prim in texts:
+        centre = (text_prim.get("pts") or [[0.0, 0.0]])[0]
+        best, best_gap = None, None
+        for circle in circles:
+            circle_centre = circle.get("center") or (circle.get("pts") or [[0.0, 0.0]])[0]
+            gap = math.dist(centre, circle_centre)
+            if gap <= max(2.0 * (circle.get("r") or 0.0), 500.0) and (best_gap is None or gap < best_gap):
+                best, best_gap = circle, gap
+        anchor = (best.get("center") or (best.get("pts") or [[0.0, 0.0]])[0]) if best else centre
+        line = None
+        for candidate in grid:
+            if candidate["o"] == "H":
+                along, off = anchor[0], anchor[1]
+                if not (candidate["a"] - 1.0 <= along <= candidate["b"] + 1.0):
+                    continue
+            else:
+                along, off = anchor[1], anchor[0]
+                if not (candidate["a"] - 1.0 <= along <= candidate["b"] + 1.0):
+                    continue
+            distance = abs(candidate["off"] - off)
+            if max_gap is not None and distance > max_gap:
+                continue
+            if line is None or distance < line[1]:
+                line = (candidate, distance)
+        labels.append({
+            "text": (text_prim.get("text") or "").strip(),
+            "at": [round(centre[0], 1), round(centre[1], 1)],
+            "bubble": [round(v, 1) for v in anchor] if best else None,
+            "radius": round(best.get("r") or 0.0, 1) if best else None,
+            "grid": {"o": line[0]["o"], "off": line[0]["off"]} if line else None,
+            "layer": text_prim["layer"],
+            "prims": [text_prim.get("id")] + ([best.get("id")] if best and best.get("id") else []),
+        })
+    return labels
+
+
+def _wall_hatches(drawing, walls):
+    """The fill inside each wall, tied to the wall it fills.
+
+    A wall is drawn as two faces and the space between them is hatched. The fill was read (5,001
+    lines on 26-3) and then sat in the model on its own, so a sheet could not tell a hatched wall
+    from an unhatched one. Each wall now names the fill primitives inside it.
+    """
+    fills = [prim for prim in drawing.prims
+             if prim.get("fill") or prim.get("pattern") is not None]
+    if not fills or not walls:
+        return {}
+    found = {}
+    for wall in walls:
+        (x1, y1), (x2, y2) = wall["start"], wall["end"]
+        half = (wall.get("thickness") or 0.0) / 2.0 + 1.0
+        low_x, high_x = min(x1, x2) - half, max(x1, x2) + half
+        low_y, high_y = min(y1, y2) - half, max(y1, y2) + half
+        inside = []
+        for prim in fills:
+            points = prim.get("pts") or ()
+            if not points:
+                continue
+            if all(low_x <= px <= high_x and low_y <= py <= high_y for px, py in points):
+                inside.append(prim.get("id"))
+        if inside:
+            found[wall["id"]] = [pid for pid in inside if pid]
+    return found
+
+
 def recognise(drawing, wall_height: float = 3000.0) -> dict:
     """A plan Drawing -> the model the page draws and the numbers it prints.
 
@@ -1027,8 +1290,56 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
     text_layers = {n for n, r in roles.items() if r in ("text", "other")}
 
     building = _BuildingOnly(drawing)
+    # A wall is two faces, and the drawing's own layer names are a hint about where to look, not
+    # proof of what is there. The names are read first, and they are trusted while they produce
+    # a plan: a drawing whose named wall layers give walls is read exactly as it was before. It
+    # is when they do not - a layer named for walls that carries none, or a drawing with almost
+    # no walls at all - that the geometry is asked, because then the names have already failed
+    # and a zero with no reason is the worst answer available.
+    by_geometry = {}
     segs = _segments(building, cut_wall_layers)
+    named_walls, _named_plates, _named_bodies = _walls(segs)
+    named_layers_with_walls = {wall["layer"] for wall in named_walls}
+    # A hatch layer called A-WALL-PATT is named for walls and is a fill: it carries no wall by
+    # design, and warning about it would bury the layer that really is misnamed. Only layers
+    # with real linework on them are asked to produce a wall.
+    def _linework(name):
+        return sum(1 for prim in building.prims
+                   if prim["layer"] == name and prim["type"] in ("line", "poly")
+                   and not prim.get("fill") and prim.get("pattern") is None)
+    empty_named = {name for name in cut_wall_layers if name not in named_layers_with_walls
+                   and _linework(name) >= 20}
+    if len(named_walls) < 4 or empty_named:
+        by_geometry = _walls_by_geometry(building, cut_wall_layers)
+        if by_geometry:
+            cut_wall_layers = set(cut_wall_layers) | set(by_geometry)
+            segs = _segments(building, cut_wall_layers)
     walls, plates, bodies = _walls(segs)
+    # A layer called Paredes that carries no wall is a fact, not a detail: say which layer is
+    # named for walls and empty, and which layers do carry wall-like face pairs, so a zero has
+    # a reason written next to it instead of a shrug.
+    wall_layer_warnings = []
+    if empty_named:
+        elsewhere = {}
+        for name in building.layers:
+            if name in cut_wall_layers:
+                continue
+            candidate = _segments(building, {name})
+            if len(candidate) < 4:
+                continue
+            pairs = len(_bodies(candidate))
+            if pairs:
+                elsewhere[name] = pairs
+        ranked = sorted(elsewhere.items(), key=lambda kv: -kv[1])[:3]
+        for name in sorted(empty_named):
+            wall_layer_warnings.append({
+                "layer": name,
+                "primitives": _linework(name),
+                "walls": 0,
+                "carried_by": [layer for layer, _ in ranked],
+                "note": (f"layer {name} is named for walls and carries none; the drawing's "
+                         f"wall-like face pairs are on {', '.join(layer for layer, _ in ranked) or 'no layer'}"),
+            })
     used = {}
     for body in bodies:
         for face in body.get("faces") or ():
@@ -1116,13 +1427,19 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         rooms = bim["rooms"]
         suspects = _implausible(walls)
     grid = _grid(drawing, axis_layers)
+    dimensions, dimension_chains = _dimensions(drawing)
+    hatches = _wall_hatches(drawing, walls)
+    for wall in walls:
+        wall["hatch_prims"] = hatches.get(wall["id"], [])
+        wall["hatched"] = bool(wall["hatch_prims"])
+    axis_labels = _axis_labels(drawing, axis_layers, grid)
 
     # Coverage: how much of the file has a shape in the model. `unread` counts record types
     # the decoder does not support; it never said whether a primitive that was read became
     # anything. This does: every primitive has an id, every element names the primitives it
     # was measured from, and the difference is the number that is printed.
     referenced = set()
-    for group in (walls, plates, openings, columns, stairs, curved, legend_items):
+    for group in (walls, plates, openings, columns, stairs, curved, legend_items, dimensions):
         for element in group:
             for prim_id in element.get("prims") or ():
                 if prim_id:
@@ -1154,6 +1471,10 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         "curved_walls": len(curved),
         "rooms": len(rooms),
         "grid_lines": len(grid),
+        "dimensions": len(dimensions),
+        "dimension_chains": len(dimension_chains),
+        "axis_labels": len(axis_labels),
+        "hatched_walls": sum(1 for wall in walls if wall.get("hatched")),
         **coverage,
     }
     return {
@@ -1166,13 +1487,20 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         "curved_walls": curved,
         "rooms": rooms,
         "grid": grid,
+        "dimensions": dimensions,
+        "dimension_chains": dimension_chains,
+        "axis_labels": axis_labels,
         "counts": counts,
         "room_note": getattr(_rooms, "error", None),
         "suspects": suspects,
         "slabs": slabs,
         "ledger": _ledger(drawing, used),
         "wall_height": wall_height,
-        "layers_used": {"wall": sorted(cut_wall_layers), "door": sorted(door_layers),
+        "walls_by_geometry": by_geometry,
+        "wall_layer_warnings": wall_layer_warnings,
+        "layers_used": {"wall": sorted(cut_wall_layers),
+                        "wall_from_name": sorted(wall_layers - set(by_geometry)),
+                        "wall_from_geometry": sorted(by_geometry), "door": sorted(door_layers),
                         "window": sorted(window_layers), "column": sorted(column_layers),
                         "stair": sorted(stair_layers), "axis": sorted(axis_layers)},
     }

@@ -313,6 +313,11 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         "rooms": [dict(room, id=room.get("id") or f"R{index:03d}", certainty=room.get("certainty") or "derived")
                   for index, room in enumerate(plan["rooms"], start=1)],
         "grid": plan["grid"],
+        # A dimension states a number the drawing already carries; a chain is the line of them.
+        "dimensions": plan.get("dimensions") or [],
+        "dimension_chains": plan.get("dimension_chains") or [],
+        # A grid with no names is a grid nobody can read: each bubble is tied to its line.
+        "axis_labels": plan.get("axis_labels") or [],
         "counts": counts,
         "ledger": plan["ledger"],
         "layers": {name: {"role": state.get("role"), "off": state.get("off", False),
@@ -331,6 +336,11 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         # A layer the reader could not name is not silently "other": it is listed with what it
         # carries, so an unknown naming convention shows up as a number instead of a zero.
         "unclassified_layers": _unclassified(drawing),
+        # Which layers the walls were read from, and whether the names or the geometry found
+        # them: a layer named for walls that carries none is a fact the sheet has to show.
+        "walls_by_geometry": plan.get("walls_by_geometry") or {},
+        "wall_layer_warnings": plan.get("wall_layer_warnings") or [],
+        "layers_used": plan.get("layers_used") or {},
     }
     if svg_path:
         svg = plan_svg(model, drawing)
