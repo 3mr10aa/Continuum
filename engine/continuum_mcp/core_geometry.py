@@ -320,6 +320,30 @@ def draw_items(drawing) -> list[dict]:
             items.append({"k": kind, "t": "circle", "c": colour, "w": round(weight, 2),
                           "l": prim.get("layer") or "",
                           "p": [[round(cx, 1), round(cy, 1), round(prim.get("r") or 0.0, 1)]]})
+        elif prim.get("type") == "dimension":
+            # A dimension is a line and a number, and it was neither: the block that draws it
+            # was walked, the record that measures it was dropped, and this function only ever
+            # emitted line, poly, circle and text. A sheet of dimensions drew none of them.
+            pts = prim.get("pts") or []
+            if len(pts) < 2:
+                continue
+            start, end = pts[0], pts[-1]
+            items.append({"k": "dimension", "t": "line", "c": colour, "w": round(weight, 2),
+                          "l": prim.get("layer") or "",
+                          "p": [[round(start[0], 1), round(start[1], 1)],
+                                [round(end[0], 1), round(end[1], 1)]]})
+            number = (prim.get("text") or "").strip()
+            if not number:
+                measured = prim.get("measure") or 0.0
+                number = f"{measured:.0f}" if measured else ""
+            if number:
+                mid = [(start[0] + end[0]) / 2.0, (start[1] + end[1]) / 2.0]
+                items.append({"k": "dimension", "t": "text", "c": colour,
+                              "w": round(weight, 2), "l": prim.get("layer") or "",
+                              "p": [[round(mid[0], 1), round(mid[1], 1),
+                                     round(prim.get("height") or 0.0, 1),
+                                     round(prim.get("rotation") or 0.0, 1)]],
+                              "s": number[:200]})
         elif prim.get("type") == "text":
             text = (prim.get("text") or "").strip()
             if not text:
