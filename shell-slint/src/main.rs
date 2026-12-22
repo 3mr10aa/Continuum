@@ -13714,7 +13714,13 @@ fn main() -> Result<(), slint::PlatformError> {
         // page's own control sets.
         #[cfg(feature = "frames")]
         if let Ok(z) = std::env::var("PROTO_CORE_ZOOM") {
-            let want: f32 = z.parse().unwrap_or(1.0);
+            // "z" or "z,dx,dy": the zoom the page's own control sets, and the pan a drag makes,
+            // so a frame can hold one corner of a page at reading size. Both go through the
+            // same state the mouse writes.
+            let mut parts = z.split(',');
+            let want: f32 = parts.next().unwrap_or("1").trim().parse().unwrap_or(1.0);
+            let dx: f32 = parts.next().unwrap_or("0").trim().parse().unwrap_or(0.0);
+            let dy: f32 = parts.next().unwrap_or("0").trim().parse().unwrap_or(0.0);
             let ui_weak = ui.as_weak();
             let st = core_state.clone();
             // Leaked on purpose: a Timer is stopped by its own drop, and this one has to
@@ -13728,6 +13734,11 @@ fn main() -> Result<(), slint::PlatformError> {
                 timer.stop();
                 if let Some(ui) = ui_weak.upgrade() {
                     ui.invoke_core_zoom_set(want);
+                    if dx != 0.0 || dy != 0.0 {
+                        let mut c = lock_core(&st2);
+                        c.pan_by(dx, dy);
+                        core_apply(&ui, &mut c);
+                    }
                 }
             });
         }

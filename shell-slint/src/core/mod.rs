@@ -253,6 +253,23 @@ impl Core {
 
     fn load_value(&mut self, value: &serde_json::Value, name: &str, path: &str, demo: bool) -> Result<(), String> {
         let model = model_json::parse(value)?;
+        // A file that states a sheet is a page even when nothing is drawn on it: an empty
+        // sheet is a legitimate drawing, and the page shows it as one. What is refused is a
+        // file that says nothing at all - no geometry and no sheet - because there is nothing
+        // to draw and nothing to say.
+        let states_sheet = value
+            .get("sheet_index")
+            .and_then(|x| x.as_array())
+            .map(|l| !l.is_empty())
+            .unwrap_or(false)
+            || value
+                .get("layouts")
+                .and_then(|x| x.as_array())
+                .map(|l| !l.is_empty())
+                .unwrap_or(false);
+        if model.elements.is_empty() && !states_sheet {
+            return Err("الملف مفيهوش هندسة ومفيهوش شيت: مش رسمة".to_string());
+        }
         let scene = geom::build_scene(&model);
         // A drawing with no walls in it is still a drawing. The reader was told to hand over
         // whatever the file holds, so the page draws what came instead of refusing it: an empty
@@ -1316,9 +1333,23 @@ mod tests {
 
     #[test]
     fn an_empty_model_is_refused_rather_than_drawn() {
+        // No geometry and no sheet: there is nothing to draw and nothing to say.
         let mut c = Core::default();
         let empty = serde_json::json!({"schema": "continuum/model-1", "units": "mm", "levels": []});
         assert!(c.load_value(&empty, "x", "", false).is_err());
+    }
+
+    #[test]
+    fn an_empty_sheet_is_a_page_and_not_a_refusal() {
+        // The same empty model, but the file states a sheet: an empty sheet is a legitimate
+        // drawing, so the page opens on it instead of refusing the file.
+        let mut c = Core::default();
+        let empty_sheet = serde_json::json!({
+            "schema": "continuum/model-1", "units": "mm", "levels": [],
+            "layouts": [{"name": "A1", "paper_width_mm": 841.0, "paper_height_mm": 594.0, "viewports": []}],
+            "sheet_index": [{"name": "A1", "items": 0, "paper_width_mm": 841.0, "paper_height_mm": 594.0, "viewports": 0}]
+        });
+        assert!(c.load_value(&empty_sheet, "x", "", false).is_ok());
     }
 
     #[test]

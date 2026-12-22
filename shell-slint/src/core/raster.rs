@@ -925,6 +925,7 @@ mod fit_tests {
         let args = PlanArgs {
             ss: 1,
             shapes: &[],
+            sheet: &[],
             center,
             span: side * 1.12,
             extents: [side, side],
