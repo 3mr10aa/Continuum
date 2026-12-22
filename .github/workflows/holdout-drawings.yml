@@ -18,7 +18,7 @@ on:
   workflow_dispatch:
     inputs:
       drawings_url:
-        description: "Zip of the holdout drawings (52 DWG + 7 RVT). Empty reads them from the repository."
+        description: "Zip of the holdout drawings, or its parts joined by commas. Empty reads them from the repository."
         type: string
         default: ""
       drawings_path:
@@ -77,8 +77,24 @@ jobs:
           DRAWINGS_PATH: ${{ inputs.drawings_path }}
         run: |
           if ($env:DRAWINGS_URL) {
+            # The zip can arrive in parts: a host that caps an upload at 25 MB needs them, and
+            # the parts are joined back into one archive before it is opened.
             $zip = Join-Path $env:RUNNER_TEMP "drawings.zip"
-            curl.exe -sSL -o $zip $env:DRAWINGS_URL
+            if (Test-Path $zip) { Remove-Item $zip }
+            $parts = $env:DRAWINGS_URL -split ","
+            $index = 0
+            foreach ($part in $parts) {
+              $part = $part.Trim()
+              if (-not $part) { continue }
+              $file = Join-Path $env:RUNNER_TEMP ("part-{0:D2}" -f $index)
+              Write-Host "downloading part $index"
+              curl.exe -sSL -o $file $part
+              if (-not (Test-Path $file)) { throw "part $index did not download: $part" }
+              cmd /c "copy /b `"$zip`"+`"$file`" `"$zip`"" | Out-Null
+              $index++
+            }
+            if (-not (Test-Path $zip)) { throw "no drawings downloaded from $env:DRAWINGS_URL" }
+            Write-Host ("archive: {0:N0} bytes" -f (Get-Item $zip).Length)
             Expand-Archive -Path $zip -DestinationPath (Join-Path $env:RUNNER_TEMP "drawings") -Force
             "HOLDOUT_DIR=$env:RUNNER_TEMP\drawings" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           } else {
