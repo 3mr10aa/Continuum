@@ -477,7 +477,20 @@ def _windows(drawing, window_layers):
             (x1, y1), (x2, y2) = pts[0], pts[-1]
             ticks.append({"insert": False, "center": ((x1 + x2) / 2.0, (y1 + y2) / 2.0),
                           "span": ((x1, y1), (x2, y2)), "layer": prim["layer"]})
-    pairs, used = [], set()
+    # A window block is drawn with its own jamb lines through it. Those lines are that
+    # window's, not a tick of their own: paired with the next window's line they invent a
+    # window between two windows - on the sample plan two 1350 windows 6 m apart became one
+    # 6000 opening, and the two real ones were counted beside it.
+    insert_centres = [t["center"] for t in ticks if t.get("insert")]
+    own = set()
+    if insert_centres:
+        for index, tick in enumerate(ticks):
+            if tick.get("insert"):
+                continue
+            cx, cy = tick["center"]
+            if any(abs(cx - ix) <= 5.0 and abs(cy - iy) <= 5.0 for ix, iy in insert_centres):
+                own.add(index)
+    pairs, used = [], set(own)
     ordered = sorted(range(len(ticks)), key=lambda i: (ticks[i]["center"][0], ticks[i]["center"][1]))
     for pos, i in enumerate(ordered):
         if i in used or ticks[i].get("insert"):
