@@ -3146,6 +3146,55 @@ jobs:
           $line | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       # ---- the proof, before anything is published -------------------------------------
+      # The setup and the payload manifest are two lists of the same files, and they were built
+      # in two places: the manifest from the package folder, the installer from its own Source
+      # lines. README.txt sat in the folder, was listed in the manifest, and no Source line
+      # installed it - so the setup's own payload check failed at exit 21 after a full build.
+      # This step compares the two lists before anything is installed, and names every file
+      # they disagree about, so the next file of that kind is caught here and not by a person.
+      - name: The setup installs exactly the files the payload manifest names
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $manifest = @(Get-Content 'installer/payload-manifest.txt' | Where-Object { $_ -match '^[0-9a-f]{64}  ' })
+          if ($manifest.Count -lt 100) { throw "the manifest holds $($manifest.Count) entries; that is not the payload" }
+          $listed = @{}
+          foreach ($line in $manifest) {
+            $rel = ($line -replace '^[0-9a-f]{64}  ', '') -replace '\\', '/'
+            $listed[$rel] = $true
+          }
+          $root = (Resolve-Path 'package').Path
+          $installed = @{}
+          foreach ($line in Get-Content 'installer/continuum.iss') {
+            $m = [regex]::Match($line, '^\s*Source:\s*"\.\.\\package\\(.+?)";\s*DestDir:\s*"\{app\}([^"]*)"')
+            if (-not $m.Success) { continue }
+            $pattern = $m.Groups[1].Value
+            $dir = Split-Path -Parent $pattern
+            $leaf = Split-Path -Leaf $pattern
+            $base = if ($dir) { Join-Path $root $dir } else { $root }
+            if (-not (Test-Path $base)) { continue }
+            $items = if ($pattern.EndsWith('*')) { Get-ChildItem -Path $base -Filter $leaf -Recurse -File }
+                     else { Get-ChildItem -Path $base -Filter $leaf -File }
+            foreach ($f in $items) {
+              $rel = $f.FullName.Substring($root.Length).TrimStart('\') -replace '\\', '/'
+              $installed[$rel] = $true
+            }
+          }
+          $missing = @($listed.Keys | Where-Object { -not $installed.ContainsKey($_) } | Sort-Object)
+          $extra = @($installed.Keys | Where-Object { -not $listed.ContainsKey($_) } | Sort-Object)
+          Write-Host ("payload manifest: {0} file(s); the setup installs {1} file(s)" -f $listed.Count, $installed.Count)
+          if ($missing.Count -gt 0) {
+            Write-Host "in the manifest and not installed:"
+            $missing | Select-Object -First 40 | ForEach-Object { Write-Host "  $_" }
+          }
+          if ($extra.Count -gt 0) {
+            Write-Host "installed and not in the manifest:"
+            $extra | Select-Object -First 40 | ForEach-Object { Write-Host "  $_" }
+          }
+          if ($missing.Count -gt 0 -or $extra.Count -gt 0) {
+            throw "the setup and the payload manifest disagree about $($missing.Count + $extra.Count) file(s)"
+          }
+          Write-Host 'the setup installs exactly the files the manifest names'
+
       - name: Install it silently, the way a person's machine would get it
         run: |
           $ErrorActionPreference = 'Stop'

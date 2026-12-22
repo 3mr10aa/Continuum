@@ -130,8 +130,10 @@ Source: "..\package\*.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\package\*.py"; DestDir: "{app}"; Flags: ignoreversion
 ; The publication date, written by the same build step that writes version.txt. The About
 ; page labels it "تاريخ النشر" and shows no row at all when it is missing, so a stale or
-; absent date can never be presented as this build's publication.
-Source: "..\package\build.txt"; DestDir: "{app}"; Flags: ignoreversion
+; absent date can never be presented as this build's publication. The line carries every text
+; file at the package root, not just build.txt: README.txt sat in the payload, was listed in
+; the manifest, and was never installed, so the setup's own payload check failed on it.
+Source: "..\package\*.txt"; DestDir: "{app}"; Flags: ignoreversion
 ; The geometry kernel behind «اعمل سوليد»: upstream's own artifact, its licence text and the
 ; note naming the version, commit and digest. See native/sculta/SOURCE.md.
 Source: "..\package\sculta\*"; DestDir: "{app}\sculta"; Flags: recursesubdirs createallsubdirs ignoreversion
