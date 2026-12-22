@@ -8896,7 +8896,9 @@ fn core_show_answer(
                                     // An element with no layout at all is not this sheet's
                                     // either: it belongs to a sheet the reader could not name,
                                     // and drawing it here puts another border on this page.
-                                    if !sheet_name.is_empty() && lay != sheet_name {
+                                    // A sheet with no name is still a sheet: the paper the file files under no
+                                    // name at all is the sixth tab, not "everything".
+                                    if !c.sheets.is_empty() && lay != sheet_name {
                                         continue;
                                     }
                                     paper_drawn += 1;
