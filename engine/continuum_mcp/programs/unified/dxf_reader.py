@@ -825,10 +825,33 @@ def _converter_version(tool: str) -> str:
     return "version not reported"
 
 
+def _dwg2dxf_path() -> str | None:
+    """Where dwg2dxf is: the packaged LibreDWG first, then the person's own PATH.
+
+    The packaged copy is the one the product downloaded and verified against a pinned hash
+    (`local_runtime/libredwg.py`). PATH is honoured second, so a person who installed LibreDWG
+    themselves keeps working exactly as before. This lookup was lost when the reader was merged -
+    the file went back to `shutil.which` alone - so a packaged install was ignored and a DWG read
+    failed with "needs dwg2dxf on PATH" while the program sat in the tools folder.
+    """
+    packaged = os.environ.get("CONTINUUM_LIBREDWG_DIR", "")
+    if packaged:
+        for name in ("dwg2dxf.exe", "dwg2dxf"):
+            candidate = Path(packaged) / name
+            if candidate.is_file():
+                return str(candidate)
+        for candidate in sorted(Path(packaged).rglob("dwg2dxf.exe")) + \
+                sorted(Path(packaged).rglob("dwg2dxf")):
+            if candidate.is_file():
+                return str(candidate)
+    return shutil.which("dwg2dxf")
+
+
 def _dwg_to_dxf(path: Path) -> bytes:
-    tool = shutil.which("dwg2dxf")
+    tool = _dwg2dxf_path()
     if not tool:
-        raise ReaderMissing("DWG needs LibreDWG's dwg2dxf on PATH (or save the drawing as ASCII DXF)")
+        raise ReaderMissing("DWG needs LibreDWG's dwg2dxf on PATH or in the packaged tools "
+                            "directory (or save the drawing as ASCII DXF)")
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "out.dxf"
         try:

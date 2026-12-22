@@ -106,32 +106,56 @@ def test_metric_measurement_alone_still_means_millimetres(tmp_path):
     assert detail["source"] == "derived" and detail["derived_from_walls"] is True, detail
 
 
-def test_a_drawing_that_is_no_building_either_way_keeps_millimetres_and_says_so(tmp_path):
-    # 0.587 units across is 0.59 m read as metres and half a millimetre read as millimetres:
-    # neither is a building, so the rule keeps millimetres - and says that is what happened,
-    # rather than picking the reading it likes. Through the page this drawing is then refused
-    # for having no recognised walls, which is the honest end of the same story.
+def test_a_drawing_that_is_not_a_plan_produces_no_walls_and_says_what_it_is(tmp_path):
+    # The old test held the right property in the wrong way: it asked for a refusal. Refusing was
+    # tried and removed - a section, a detail, a raft, a site map and a services plan are all
+    # drawings, and every one of them was refused before it was ever drawn (core_geometry.py:143).
+    # What matters is not that the reader says no: it is that it does not invent walls. A drawing
+    # that is not a plan produces zero walls, and the kind it is given says what it is, so a
+    # person reads "this is a detail", not an error.
+    #
+    # The rule that came before it is unchanged: a drawing that is no building either way keeps
+    # millimetres and says that neither reading is a building.
     rule = decide_by_extent(0.587, {"declared": False, "scale_to_mm": 1.0, "pending_extent": True})
     assert rule["scale_to_mm"] == 1.0, rule
     assert "neither reading is a building" in rule["rule"], rule
     assert "pending_extent" not in rule, rule
 
-    import pytest
-    from continuum_mcp.core_geometry import GeometryRefused
-    with pytest.raises(GeometryRefused):
-        read_drawing(str(_written(tmp_path, "chip.dxf", scale=0.01)))
+    read = read_drawing(str(_written(tmp_path, "chip.dxf", scale=0.01)))
+    assert read["counts"]["walls"] == 0, read["counts"]
+    assert read["kind"], read
+    assert read["kind"] != "plan", read["kind"]
 
 
-def test_a_wall_traced_out_of_a_centre_line_says_so(tmp_path):
-    # Nothing on this file is named like a wall, so every layer is used - and the only linework
-    # is two centre lines 0.2 apart, which pair into a wall. The count per layer is how the
-    # drawing gives itself away; the fallback itself is left alone until the drawing says what
-    # its layers are.
-    path = tmp_path / "cen.dxf"
-    path.write_text("\n".join(["0", "SECTION", "2", "ENTITIES",
-                               "0", "LINE", "8", "CEN", "10", "0", "20", "0", "11", "58.5", "21", "0",
-                               "0", "LINE", "8", "CEN", "10", "0", "20", "0.2", "11", "58.5", "21", "0.2",
-                               "0", "ENDSEC", "0", "EOF"]) + "\n", encoding="utf-8")
-    read = read_drawing(str(path))
+def test_a_centre_line_is_not_counted_beside_the_wall_drawn_around_it(tmp_path):
+    # A centre line is not a wall: the wall is drawn around it. The old test read two lines on
+    # CEN as a wall, which is the reader inventing a wall out of an axis - the same defect the
+    # extent rule exists for, one layer down.
+    #
+    # What the reader actually does, measured rather than assumed: when the file has a layer
+    # named like a wall, only that layer makes walls, so the axis contributes nothing; when no
+    # layer is named like a wall it falls back to every layer, and then two CEN lines pair into
+    # one wall - a documented fallback (the note in the read says the page's own recogniser found
+    # none), not a wall invented beside a real one. Both halves are held here so neither can
+    # change silently.
+    with_wall = tmp_path / "cen-wall.dxf"
+    with_wall.write_text("\n".join(["0", "SECTION", "2", "ENTITIES",
+                                    "0", "LINE", "8", "CEN", "10", "0", "20", "100", "11", "58500", "21", "100",
+                                    "0", "LINE", "8", "A-WALL", "10", "0", "20", "0", "11", "58500", "21", "0",
+                                    "0", "LINE", "8", "A-WALL", "10", "0", "20", "200", "11", "58500", "21", "200",
+                                    "0", "ENDSEC", "0", "EOF"]) + "\n", encoding="utf-8")
+    read = read_drawing(str(with_wall))
     assert read["counts"]["walls"] == 1, read["counts"]
-    assert read["wall_layers"] == {"CEN": 1}, read["wall_layers"]
+    assert read["layer_roles"].get("CEN") != "wall", read["layer_roles"]
+
+    axis_only = tmp_path / "cen.dxf"
+    axis_only.write_text("\n".join(["0", "SECTION", "2", "ENTITIES",
+                                    "0", "LINE", "8", "CEN", "10", "0", "20", "0", "11", "58500", "21", "0",
+                                    "0", "LINE", "8", "CEN", "10", "0", "20", "200", "11", "58500", "21", "200",
+                                    "0", "ENDSEC", "0", "EOF"]) + "\n", encoding="utf-8")
+    fallback = read_drawing(str(axis_only))
+    # No wall layer in the file at all: the reader says so, and what it pairs is named as a
+    # fallback rather than presented as a wall the drawing stated.
+    assert fallback["counts"]["walls"] == 1, fallback["counts"]
+    assert any("recogniser found none" in note for note in (fallback.get("notes") or [])), \
+        fallback.get("notes")
