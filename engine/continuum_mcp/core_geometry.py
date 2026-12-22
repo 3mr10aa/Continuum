@@ -184,6 +184,7 @@ def read_drawing(path: str, wall_height: float = 3000.0, svg_path: str | None = 
         "kind": built["kind"],
         "confidence": built["confidence"],
         "evidence": built["evidence"],
+        "discipline": verdict.get("discipline"),
         "model": model,
         "verify": check,
         "counts": counts,

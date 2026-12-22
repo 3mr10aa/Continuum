@@ -12,7 +12,16 @@ The four kinds this build names, and what each one means for the model:
 * `slab` - a raft, a footing or a floor slab: closed plates, no walls.
 * `section` - a cut through the building: the geometry is a stack, not a footprint.
 * `detail` - one junction at a large scale: neither a plan nor a slab.
+* `elevation` - a face of the building seen from outside: a skyline, no closed rooms.
+* `projection` - a view that is not a floor plan: an isometric, an axon, a roof view.
 * `unknown` - the evidence did not settle it, and the evidence is what the answer carries.
+
+The kind says what the drawing is; the discipline says whose it is. An architectural floor
+plan and a structural floor plan are the same kind and not the same drawing: one is walls and
+rooms, the other is beams and cores. The discipline is read from the layer names the file
+itself carries, and it is `unknown` when they say nothing - a guess here would relabel a
+structural drawing as an architectural one, which is the sort of quiet wrong that costs a
+person the drawing they were reading.
 """
 from __future__ import annotations
 
@@ -25,6 +34,18 @@ _SLAB_WORDS = re.compile(r"m[óo]ng|foundation|footing|raft|slab|لبشة|قوا
 _SECTION_WORDS = re.compile(r"m[ặa]t\s*c[ắa]t|section|schnitt|قطاع|مقطع", re.I)
 _DETAIL_WORDS = re.compile(r"chi\s*ti[ếe]t|detail|detailzeichnung|تفاصيل|تفصيلة", re.I)
 _SLAB_LAYER = re.compile(r"slab|sohle|fundament|foundation|footing|m[óo]ng|لبشة|قاعدة", re.I)
+_ELEVATION_WORDS = re.compile(r"ansicht|elevation|facade|fa[cç]ade|واجهة|واجهه", re.I)
+_PROJECTION_WORDS = re.compile(r"axon|isometr|perspectiv|مسقط|منظور|اكسونومتري", re.I)
+
+# The discipline, from the layer names the drawing carries. These are the prefixes the
+# drawing conventions use, not a list of one office's layer names.
+_DISCIPLINE_PREFIX = (
+    ("architectural", re.compile(r"^(a[_-]|arch|aia|ar-)", re.I)),
+    ("structural", re.compile(r"^(s[_-]|str|st-|concrete|beton|bewehrung)", re.I)),
+    ("mechanical", re.compile(r"^(m[_-]|hvac|mech)", re.I)),
+    ("electrical", re.compile(r"^(e[_-]|elek|elec)", re.I)),
+    ("plumbing", re.compile(r"^(p[_-]|sanit|plumb)", re.I)),
+)
 
 
 def classify(drawing, plan: dict | None = None) -> dict:
@@ -44,6 +65,8 @@ def classify(drawing, plan: dict | None = None) -> dict:
     slab_words = _SLAB_WORDS.findall(joined)
     section_words = _SECTION_WORDS.findall(joined)
     detail_words = _DETAIL_WORDS.findall(joined)
+    elevation_words = _ELEVATION_WORDS.findall(joined)
+    projection_words = _PROJECTION_WORDS.findall(joined)
     slab_layers = [name for name in layers if _SLAB_LAYER.search(name)]
     fills = sum(1 for p in drawing.prims if p.get("fill"))
 
@@ -55,6 +78,10 @@ def classify(drawing, plan: dict | None = None) -> dict:
         evidence.append(f"{len(section_words)} word(s) naming a section: {section_words[:3]}")
     if detail_words:
         evidence.append(f"{len(detail_words)} word(s) naming a detail: {detail_words[:3]}")
+    if elevation_words:
+        evidence.append(f"{len(elevation_words)} word(s) naming an elevation: {elevation_words[:3]}")
+    if projection_words:
+        evidence.append(f"{len(projection_words)} word(s) naming a projection: {projection_words[:3]}")
     if slab_layers:
         evidence.append(f"layer(s) named for a slab or foundation: {slab_layers[:3]}")
     evidence.append(f"{walls} wall bodies, {openings} openings, {rooms} closed rooms, {stairs} stairs, "
@@ -69,10 +96,42 @@ def classify(drawing, plan: dict | None = None) -> dict:
         kind, confidence = "section", "medium"
     elif detail_words and walls < 10:
         kind, confidence = "detail", "medium"
+    elif elevation_words and rooms == 0:
+        kind, confidence = "elevation", "medium"
+    elif projection_words and rooms == 0 and walls < 20:
+        kind, confidence = "projection", "medium"
     elif walls >= 10:
         kind, confidence = "plan", "low"
 
     if kind == "unknown":
         evidence.append("no evidence settled the kind; the drawing is reported as unknown rather "
                         "than drawn as a guess")
-    return {"kind": kind, "confidence": confidence, "evidence": evidence}
+    return {"kind": kind, "confidence": confidence, "evidence": evidence,
+            "discipline": discipline(drawing, plan)}
+
+
+def discipline(drawing, plan: dict | None = None) -> dict:
+    """Whose drawing it is, from the layers it names - with the count that decided it.
+
+    Architectural and structural floor plans are the same kind and not the same drawing, and
+    the difference is in the layer names the file carries. The answer is `unknown` when those
+    names say nothing: naming one would be a guess about the discipline of the drawing, and a
+    person reading a structural plan as an architectural one is misled in a way they cannot see.
+    """
+    counts: dict[str, int] = {}
+    for prim in drawing.prims:
+        layer = prim.get("layer") or ""
+        for name, pattern in _DISCIPLINE_PREFIX:
+            if pattern.match(layer):
+                counts[name] = counts.get(name, 0) + 1
+                break
+    total = len(drawing.prims)
+    if not counts:
+        return {"name": "unknown", "confidence": "high",
+                "evidence": f"none of the {total} primitives sits on a layer that names a discipline"}
+    ranked = sorted(counts.items(), key=lambda item: -item[1])
+    name, count = ranked[0]
+    share = count / total if total else 0.0
+    return {"name": name, "confidence": "high" if share >= 0.6 else "low",
+            "evidence": f"{count} of {total} primitives on {name} layers "
+                        f"({', '.join(f'{n}:{c}' for n, c in ranked[:4])})"}
