@@ -331,7 +331,11 @@ fn draw_sheet(
         if s.pts.len() == 1 {
             // A word: drawn where the file puts it, at the height the file gives it. Below
             // six pixels a word is a smudge, so it is not written at all.
-            if !s.label.is_empty() && s.height > 0.0 && words < 500 {
+            // No cap on how many words a sheet may write: a drawing that states 560 numbers has
+            // 560 numbers, and dropping the last sixty because of a number in the source is
+            // the kind of ceiling this project refuses everywhere. What limits the page is
+            // what can be read - the collision test below - not a count.
+            if !s.label.is_empty() && s.height > 0.0 {
                 let p = v.to(s.pts[0]);
                 let px = s.height * v.s / ss as f32;
                 // A word smaller than three and a half pixels is a smudge; at that size the
@@ -393,6 +397,16 @@ fn draw_sheet(
     }
     if std::env::var("PROTO_CORE_COUNT").is_ok() {
         eprintln!("draw_sheet {from_rank}..{to_rank}: saw {seen} shapes");
+        if from_rank == 5 {
+            for s in args.sheet.iter().filter(|s| s.rank == 7).take(3) {
+                let a = v.to(s.pts[0]);
+                let b = v.to(s.pts[s.pts.len() - 1]);
+                eprintln!(
+                    "  dim: colour {:?} weight {} closed {} world {:?}->{:?} screen {:?}->{:?} canvas {}x{}",
+                    s.color, s.weight, s.closed, s.pts[0], s.pts[s.pts.len() - 1], a, b, v.w, v.h
+                );
+            }
+        }
     }
 }
 

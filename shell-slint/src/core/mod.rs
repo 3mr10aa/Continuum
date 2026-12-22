@@ -894,6 +894,12 @@ impl Core {
         } else {
             let args = self.plan_args();
             let (frame, labels, hidden) = raster::plan_frame(w, h, &args);
+            if std::env::var("PROTO_CORE_COUNT").is_ok() {
+                let n = labels.len();
+                let dims: Vec<&raster::Label> = labels.iter().filter(|l| l.text == "8400").take(4).collect();
+                eprintln!("labels: {n} total, {} say 8400, first: {:?}", dims.len(),
+                    dims.iter().map(|l| (l.x, l.y, l.size)).collect::<Vec<_>>());
+            }
             self.labels = labels;
             self.hidden_numbers = hidden;
             Some(frame)
