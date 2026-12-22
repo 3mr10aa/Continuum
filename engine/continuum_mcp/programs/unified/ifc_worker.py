@@ -125,8 +125,47 @@ def _item_geometry(item, depth=0):
     return None, item.is_a()
 
 
+def _placement_matrix(product):
+    """Where the product stands in the building: its own placement, and every one above it.
+
+    A solid's profile is written in its own coordinates. Reading those as the drawing's
+    coordinates put every wall of a school on top of the origin: 146 walls, and the plan showed
+    a small dense knot. The placement chain is what puts them where they belong.
+    """
+    placement = getattr(product, "ObjectPlacement", None)
+    if placement is None:
+        return None
+    try:
+        import ifcopenshell.util.placement as placement_util
+
+        return placement_util.get_local_placement(placement)
+    except Exception:
+        return None
+
+
+def _place(built, matrix):
+    """The outline and elevations moved by the product's placement."""
+    if matrix is None:
+        return built
+    try:
+        m = matrix
+        moved = []
+        for point in built["footprint"]:
+            x, y = float(point[0]), float(point[1])
+            moved.append([m[0][0] * x + m[0][1] * y + m[0][3],
+                          m[1][0] * x + m[1][1] * y + m[1][3]])
+        built["footprint"] = moved
+        lift = float(m[2][3])
+        built["z0"] = round(float(built.get("z0") or 0.0) + lift, 1)
+        built["z1"] = round(float(built.get("z1") or 0.0) + lift, 1)
+        built["placed"] = True
+    except Exception:
+        pass
+    return built
+
+
 def _footprint(product):
-    """The product's plan outline and its two elevations, whatever kind of solid it is."""
+    """The product's plan outline and its two elevations, wherever it stands in the building."""
     representation = getattr(product, "Representation", None)
     if not representation:
         return None
@@ -136,7 +175,7 @@ def _footprint(product):
             built, why = _item_geometry(item)
             if built:
                 built["representation"] = item.is_a()
-                return built
+                return _place(built, _placement_matrix(product))
             defeated.append(why)
     if defeated:
         return {"defeated": sorted(set(defeated))}
