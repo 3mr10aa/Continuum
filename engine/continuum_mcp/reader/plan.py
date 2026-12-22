@@ -1895,6 +1895,34 @@ def _level_gaps(drawing) -> list:
     return [round(b - a, 3) for a, b in zip(ordered, ordered[1:]) if b - a > 0.05]
 
 
+def _level_annotations(drawing) -> list:
+    """Every text on the drawing that states an elevation, with the value it states.
+
+    A drawing says its storeys in its own words - +18.00, ±0.000, +9.00 above sea level - and
+    the reader had one hard-coded "Level 1" while the file carried dozens of elevations. Each
+    one is named here with the number it states, where it stands and which space it is in, so
+    a page can draw them and a count can say how many the file carries.
+    """
+    import re as _re
+    marks = []
+    pattern = _re.compile(r"([\u00b1+\-])\s?(\d{1,3})[.,](\d{1,3})")
+    for prim in drawing.prims:
+        if prim.get("type") != "text":
+            continue
+        text = (prim.get("text") or "").strip()
+        match = pattern.search(text)
+        if not match:
+            continue
+        sign = -1.0 if match.group(1) == "-" else 1.0
+        value = sign * float(f"{match.group(2)}.{match.group(3)}")
+        pts = prim.get("pts") or [(0.0, 0.0)]
+        marks.append({"text": text[:80], "elevation": round(value, 3),
+                      "at": [round(pts[0][0], 1), round(pts[0][1], 1)],
+                      "layer": prim.get("layer"), "space": prim.get("space") or "model",
+                      "id": prim.get("id")})
+    return marks
+
+
 def _merge_axis(pieces):
     """Collinear wall lines that meet are one wall, with no length floor applied.
 
@@ -2207,6 +2235,13 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         suspects = _implausible(walls)
     rooms = _rooms_bound_by(rooms, walls)
     grid = _grid(drawing, axis_layers)
+    level_annotations = _level_annotations(drawing)
+    storeys = sorted({m["elevation"] for m in level_annotations})
+    # The sheet keeps its own copy of the elevations, as it keeps its own copy of the grid: a
+    # storey written on the printed sheet is the sheet's, and counting it as a storey of the
+    # building would count the same level twice.
+    sheet_prims = getattr(drawing, "sheet_prims", ()) or ()
+    level_annotations_on_paper = len(_level_annotations(type("S", (), {"prims": sheet_prims})()))
     dimensions, dimension_chains = _dimensions(drawing)
     dimension_ids = {prim_id for dimension in dimensions for prim_id in dimension["prims"]}
     for prim in drawing.prims:
@@ -2278,6 +2313,12 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         # and what turns. A total alone was the number that misled.
         "grid_lines": len(grid),
         **_axis_tally(drawing, axis_layers),
+        # A storey is a level the building has; a level annotation is a place the drawing
+        # writes one down. One drawing states the same storey on several sheets, so the two
+        # numbers differ and neither is the other: 92 marks, 8 elevations.
+        "level_annotations": len(level_annotations),
+        "level_annotations_on_paper": level_annotations_on_paper,
+        "storeys": len(storeys),
         "dimensions": len(dimensions),
         "dimension_chains": len(dimension_chains),
         "axis_labels": len(axis_labels),
@@ -2306,6 +2347,8 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         "curved_walls": curved,
         "rooms": rooms,
         "grid": grid,
+        "level_annotations": level_annotations,
+        "storeys": storeys,
         "dimensions": dimensions,
         "dimension_chains": dimension_chains,
         "axis_labels": axis_labels,
