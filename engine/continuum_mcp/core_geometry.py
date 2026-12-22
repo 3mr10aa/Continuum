@@ -184,6 +184,9 @@ def read_drawing(path: str, wall_height: float = 3000.0, svg_path: str | None = 
         "discipline": verdict.get("discipline"),
         "model": model,
         "draw": draw_items(drawing),
+        # The sheets the file states, with the windows cut in them: a page that draws a sheet
+        # needs the paper size and each viewport's own scale, and nothing else will do.
+        "layouts": getattr(drawing, "meta", {}).get("layouts") or [],
         "draw_count": len(drawing.prims),
         # A block reference is drawn by the primitives it expanded into, which are in the list
         # themselves; the reference is counted here so the two numbers can be reconciled.
@@ -313,11 +316,13 @@ def draw_items(drawing) -> list[dict]:
         pts = prim.get("pts") or []
         if prim.get("type") in ("line", "poly") and len(pts) >= 2:
             items.append({"k": kind, "t": "poly" if prim.get("closed") else "line",
+                          "sp": prim.get("space") or "model", "lay": prim.get("layout") or "",
                           "c": colour, "w": round(weight, 2), "l": prim.get("layer") or "",
                           "p": [[round(x, 1), round(y, 1)] for x, y in pts]})
         elif prim.get("type") == "circle" and prim.get("center"):
             cx, cy = prim["center"]
-            items.append({"k": kind, "t": "circle", "c": colour, "w": round(weight, 2),
+            items.append({"k": kind, "t": "circle", "sp": prim.get("space") or "model",
+                          "lay": prim.get("layout") or "", "c": colour, "w": round(weight, 2),
                           "l": prim.get("layer") or "",
                           "p": [[round(cx, 1), round(cy, 1), round(prim.get("r") or 0.0, 1)]]})
         elif prim.get("type") == "text":
@@ -325,7 +330,8 @@ def draw_items(drawing) -> list[dict]:
             if not text:
                 continue
             at = pts[0] if pts else (0.0, 0.0)
-            items.append({"k": "text", "t": "text", "c": colour, "w": round(weight, 2),
+            items.append({"k": "text", "t": "text", "sp": prim.get("space") or "model",
+                          "lay": prim.get("layout") or "", "c": colour, "w": round(weight, 2),
                           "l": prim.get("layer") or "",
                           "p": [[round(at[0], 1), round(at[1], 1), round(prim.get("height") or 0.0, 1),
                                  round(prim.get("rotation") or 0.0, 1)]],

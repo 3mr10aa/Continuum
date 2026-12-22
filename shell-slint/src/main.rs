@@ -8652,6 +8652,50 @@ fn core_show_answer(
                         // gave it. The plan draws these under the elements, so the page is the
                         // sheet he drew and not a diagram of what we recognised in it.
                         c.sheet.clear();
+                        // A file that states sheets is drawn as a sheet: the paper at its own
+                        // size, and the model inside the window each viewport cuts in it at the
+                        // viewport's own scale. Drawn any other way a 1:100 sheet becomes a
+                        // tiny model standing beside a big piece of paper.
+                        let sheet_layout = v
+                            .get("layouts")
+                            .and_then(|x| x.as_array())
+                            .and_then(|list| {
+                                list.iter().find_map(|l| {
+                                    let w = l.get("paper_width_mm")?.as_f64()? as f32;
+                                    let h = l.get("paper_height_mm")?.as_f64()? as f32;
+                                    if w <= 1.0 || h <= 1.0 {
+                                        return None;
+                                    }
+                                    let to_mm = l.get("coordinate_scale_to_mm").and_then(|x| x.as_f64()).unwrap_or(1.0) as f32;
+                                    let vps = l.get("viewports")?.as_array()?;
+                                    let window = vps.iter().find_map(|vp| {
+                                        let c = vp.get("paper_center_mm")?.as_array()?;
+                                        let m = vp.get("model_view_center_mm")?.as_array()?;
+                                        let pw = vp.get("paper_width_mm")?.as_f64()? as f32;
+                                        let ph = vp.get("paper_height_mm")?.as_f64()? as f32;
+                                        let mh = vp.get("model_view_height_mm")?.as_f64()? as f32;
+                                        if mh <= 0.0 || ph <= 0.0 || pw <= 0.0 {
+                                            return None;
+                                        }
+                                        // A window bigger than the paper is the sheet's own
+                                        // frame, not a view of the building.
+                                        if ph > h * 1.5 || pw > w * 1.5 {
+                                            return None;
+                                        }
+                                        Some((
+                                            c[0].as_f64()? as f32,
+                                            c[1].as_f64()? as f32,
+                                            pw,
+                                            ph,
+                                            m[0].as_f64()? as f32,
+                                            m[1].as_f64()? as f32,
+                                            ph / (mh * to_mm),
+                                        ))
+                                    })?;
+                                    Some((w, h, window))
+                                })
+                            });
+                        let mut model_shapes: Vec<core::geom::SheetShape> = Vec::new();
                         // The frame is the sheet's own border where the file draws one: the
                         // paper edge, not the plan inside it. A file that states its border
                         // says where the sheet ends, and that is the frame.
@@ -8675,6 +8719,7 @@ fn core_show_answer(
                                 }
                             }
                         }
+                        let mut model_items: Vec<serde_json::Value> = Vec::new();
                         if let Some(list) = v.get("draw").and_then(|x| x.as_array()) {
                             let color_of = |s: &str| -> [f32; 3] {
                                 let h = s.trim_start_matches('#');
@@ -8701,6 +8746,15 @@ fn core_show_answer(
                                 }
                             };
                             for item in list {
+                                if sheet_layout.is_some()
+                                    && item.get("sp").and_then(|x| x.as_str()) == Some("model")
+                                {
+                                    // Held back until the paper is down: the model is drawn
+                                    // inside a viewport, at that viewport's scale, not at its
+                                    // own coordinates on top of the sheet.
+                                    model_items.push(item.clone());
+                                    continue;
+                                }
                                 let kind = item.get("k").and_then(|x| x.as_str()).unwrap_or("other");
                                 let t = item.get("t").and_then(|x| x.as_str()).unwrap_or("line");
                                 let mut color = color_of(item.get("c").and_then(|x| x.as_str()).unwrap_or(""));
@@ -8784,6 +8838,71 @@ fn core_show_answer(
                                 });
                             }
                         }
+                        // The paper is down; the model goes into its window.
+                        if let Some((paper_w, paper_h, (cx, cy, pw, ph, mx, my, scale))) = sheet_layout {
+                            for item in &model_items {
+                                let kind = item.get("k").and_then(|x| x.as_str()).unwrap_or("other");
+                                let t = item.get("t").and_then(|x| x.as_str()).unwrap_or("line");
+                                let mut pts: Vec<[f32; 2]> = Vec::new();
+                                let mut third = 0.0f32;
+                                if let Some(points) = item.get("p").and_then(|x| x.as_array()) {
+                                    for q in points {
+                                        let Some(pair) = q.as_array() else { continue };
+                                        let f = |i: usize| pair.get(i).and_then(|x| x.as_f64()).unwrap_or(0.0) as f32;
+                                        let (px, py) = (f(0), f(1));
+                                        if t == "text" && pts.is_empty() {
+                                            third = f(2) * scale;
+                                        }
+                                        pts.push([cx + (px - mx) * scale, cy + (py - my) * scale]);
+                                    }
+                                }
+                                if pts.is_empty() {
+                                    continue;
+                                }
+                                // Anything outside the window is not on the sheet: a viewport is
+                                // a cut, and drawing past its edge would put model on the paper
+                                // where the sheet says there is none.
+                                let (x0, x1) = (cx - pw / 2.0, cx + pw / 2.0);
+                                let (y0, y1) = (cy - ph / 2.0, cy + ph / 2.0);
+                                if pts.iter().all(|p| p[0] < x0 || p[0] > x1 || p[1] < y0 || p[1] > y1) {
+                                    continue;
+                                }
+                                for p in pts.iter_mut() {
+                                    p[0] = p[0].clamp(x0, x1);
+                                    p[1] = p[1].clamp(y0, y1);
+                                }
+                                let color = item.get("c").and_then(|x| x.as_str()).unwrap_or("");
+                                let mut rgb = [0.86f32, 0.90, 0.95];
+                                let hh = color.trim_start_matches('#');
+                                if hh.len() >= 6 {
+                                    let n = |i: usize| u8::from_str_radix(&hh[i..i + 2], 16).unwrap_or(200) as f32 / 255.0;
+                                    let c = [n(0), n(2), n(4)];
+                                    rgb = if c[0].max(c[1]).max(c[2]) < 0.62 { [0.86, 0.90, 0.95] } else { c };
+                                }
+                                if kind == "text" {
+                                    rgb = [0.97, 0.98, 1.0];
+                                }
+                                c.sheet.push(core::geom::SheetShape {
+                                    pts,
+                                    color: rgb,
+                                    weight: 1.0,
+                                    closed: t == "poly",
+                                    rank: match kind {
+                                        "floor_covering" => 0, "hatch" => 1, "facade" => 2, "other" => 3,
+                                        "axis" => 4, "wall_face" => 5, "opening_symbol" => 6,
+                                        "dimension" => 7, "text" => 8, _ => 3,
+                                    },
+                                    label: item.get("s").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                                    height: third,
+                                });
+                            }
+                            // The page is the paper, edge to edge.
+                            c.plan_center = [paper_w / 2.0, paper_h / 2.0];
+                            c.plan_extents = [paper_w * 1.02, paper_h * 1.02];
+                            c.plan_span = paper_w.max(paper_h) * 1.02;
+                            c.plan_zoom = 1.0;
+                            c.pan = [0.0, 0.0];
+                        }
                         #[cfg(feature = "frames")]
                         println!(
                             "gate sheet: drawn={} of {} primitives, {} in the plan",
@@ -8843,7 +8962,7 @@ fn core_show_answer(
                             (Some(b), Some(k)) => Some((b.0.min(k.0), b.1.min(k.1), b.2.max(k.2), b.3.max(k.3))),
                             (b, k) => b.or(k),
                         };
-                        if let Some((x0, y0, x1, y1)) = frame {
+                        if let Some((x0, y0, x1, y1)) = frame.filter(|_| sheet_layout.is_none()) {
                             let (w, h) = ((x1 - x0).max(1.0), (y1 - y0).max(1.0));
                             c.plan_center = [(x0 + x1) / 2.0, (y0 + y1) / 2.0];
                             c.plan_extents = [w * 1.05, h * 1.05];
