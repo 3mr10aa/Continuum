@@ -61,6 +61,10 @@ pub struct Core {
     pub plan: Vec<PlanShape>,
     /// The drawing itself, primitive by primitive: what the sheet is made of.
     pub sheet: Vec<geom::SheetShape>,
+    /// How many dimensions the sheet carries a number for, and how many of them disagree
+    /// with the length they measure. Both are counted, so the page can say either.
+    pub dims_drawn: usize,
+    pub dims_mismatch: usize,
     /// Every sheet the file states, and which one the page is on.
     pub sheets: Vec<String>,
     /// The raw name each sheet carries in the file, empty for the paper it names none for:
@@ -157,6 +161,8 @@ impl Default for Core {
             plan: Vec::new(),
             sheet: Vec::new(),
             sheets: Vec::new(),
+            dims_drawn: 0,
+            dims_mismatch: 0,
             sheet_keys: Vec::new(),
             sheet_i: 0,
             sheet_i_set: false,
@@ -240,6 +246,8 @@ impl Core {
             .to_string();
         let verify = value.get("verify").cloned().unwrap_or(serde_json::Value::Null);
         self.load_value(&model, &name, &path, false)?;
+        // The dimensions sit beside the model in the engine's answer, not inside it.
+        self.load_annotations(value);
         self.unknown = value
             .get("unknown")
             .and_then(|v| v.as_array())
@@ -250,6 +258,96 @@ impl Core {
         self.verify_errors = verify.get("errors").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
         self.verify_warnings = verify.get("warnings").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
         Ok(())
+    }
+
+    /// The dimensions the file states, as the sheet's own shapes.
+    ///
+    /// The reader hands them over in `annotation`: one entry per dimension, with the two
+    /// points of its line in `p`, the number the drawing writes in `stated_mm` (and in `s`
+    /// as the same number written out), the length it measures in `measured_mm`, and
+    /// `stated_mismatch` when the two disagree. The page draws the line and writes the
+    /// number on it, because a dimension that is read and not drawn is a measurement the
+    /// person never sees. A mismatch is drawn in the warning colour: a number that does not
+    /// match its own line is the one thing on a sheet that must not look ordinary.
+    fn load_annotations(&mut self, value: &serde_json::Value) {
+        let Some(list) = value.get("annotation").and_then(|x| x.as_array()) else {
+            return;
+        };
+        for a in list {
+            let pts: Vec<[f32; 2]> = a
+                .get("p")
+                .and_then(|x| x.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|p| {
+                            let q = p.as_array()?;
+                            Some([
+                                q.first()?.as_f64()? as f32,
+                                q.get(1)?.as_f64()? as f32,
+                            ])
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            if pts.len() < 2 {
+                continue;
+            }
+            let stated = a.get("stated_mm").and_then(|x| x.as_f64());
+            let measured = a.get("measured_mm").and_then(|x| x.as_f64());
+            // What the drawing writes wins, because it is what a person reads on the paper.
+            // Where it writes nothing, the measured length is the honest number.
+            let number = stated.or(measured).unwrap_or(0.0);
+            let text = if (number.fract()).abs() < 0.05 {
+                format!("{:.0}", number)
+            } else {
+                format!("{number:.1}")
+            };
+            let mismatch = a
+                .get("stated_mismatch")
+                .and_then(|x| x.as_bool())
+                .unwrap_or(false);
+            let color = if mismatch {
+                [0.98, 0.72, 0.30]
+            } else {
+                [0.60, 0.84, 0.97]
+            };
+            // The line first, then the number as its own word: the page writes a word only
+            // for a shape that is one point (raster::draw_sheet), so a label hung on the line
+            // would never be drawn. The word sits at the middle of the line it measures.
+            let mid = [
+                (pts[0][0] + pts[1][0]) / 2.0,
+                (pts[0][1] + pts[1][1]) / 2.0,
+            ];
+            let text_color = color;
+            self.sheet.push(geom::SheetShape {
+                pts,
+                color,
+                weight: 0.18,
+                closed: false,
+                rank: 7,
+                label: String::new(),
+                height: 0.0,
+            });
+            self.sheet.push(geom::SheetShape {
+                pts: vec![mid],
+                color: text_color,
+                weight: 0.0,
+                closed: false,
+                rank: 8,
+                label: text,
+                height: 420.0,
+            });
+        }
+        self.dims_drawn = self
+            .sheet
+            .iter()
+            .filter(|s| s.rank == 7 && !s.label.is_empty())
+            .count();
+        self.dims_mismatch = self
+            .sheet
+            .iter()
+            .filter(|s| s.rank == 7 && s.color == [0.98, 0.72, 0.30])
+            .count();
     }
 
     fn load_value(&mut self, value: &serde_json::Value, name: &str, path: &str, demo: bool) -> Result<(), String> {
@@ -326,6 +424,8 @@ impl Core {
         self.no_solid = no_solid;
         self.scene = Some(scene);
         self.model = Some(model);
+        // The sheet's own dimensions, read from the answer the file came with.
+        self.sheet.clear();
         self.loaded = true;
         Ok(())
     }

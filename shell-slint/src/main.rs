@@ -3955,7 +3955,16 @@ slint::slint! {
                 border-width: 1px;
                 border-color: root.pal-docked ? root.hairline : root.hairline-strong;
                 clip: true;
-                Flickable {
+                // The list is dragged, and a list with no bar needs a mark that says it moves:
+                // one dot on the trailing edge, its place taken from the flickable's own
+                // scroll. No bar anywhere in the page, as the design says.
+                if palcol.height > pal.height + 1px : Rectangle {
+                    x: parent.width - 7px;
+                    y: 6px + (pal.viewport-y / (palcol.height - pal.height)) * (parent.height - 34px);
+                    width: 3px; height: 22px; border-radius: 2px;
+                    background: root.ink-muted;
+                }
+                pal := Flickable {
                     x: 4px; y: 4px; width: parent.width - 8px; height: parent.height - 8px;
                     content-width: self.width;
                     content-height: palcol.height;
@@ -14169,6 +14178,49 @@ fn main() -> Result<(), slint::PlatformError> {
         // The details layer is not set here: every load resets it (Core::load_value sets
         // details = false), so a flag set before the open is cleared by the open itself. The
         // PROTO_CORE_PATH branch below sets it after the drawing is in.
+    }
+    // A frame that has to photograph a reader's own answer, without an engine running: the
+    // file the engine would have sent, read from a path and handed to the same loader. Behind
+    // the frames feature, like the other test entry points, so the shipped app carries none
+    // of it and no variable can put a file on a person's page.
+    #[cfg(feature = "frames")]
+    if let Ok(path) = std::env::var("PROTO_CORE_JSON") {
+        let ui_weak = ui.as_weak();
+        let st = core_state.clone();
+        slint::Timer::single_shot(std::time::Duration::from_millis(300), move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            let v: serde_json::Value =
+                serde_json::from_str(&text).unwrap_or(serde_json::Value::Null);
+            let mut c = lock_core(&st);
+            match c.load_file(&v) {
+                Ok(()) => {
+                    // A frame of a sheet needs a zoom a person would use: a number 8 m long
+                    // on a 90 m site is not readable at the fitted view, and a picture of
+                    // lines with no numbers proves nothing about dimensions.
+                    // `zoom` or `zoom,pan-x,pan-y`: the fitted view of a 90 m site cannot
+                    // show a number 8 m long, and a frame of dimensions has to be taken at a
+                    // zoom and a place where a person would read one.
+                    if let Ok(z) = std::env::var("PROTO_CORE_ZOOM") {
+                        let parts: Vec<f32> = z
+                            .split(',')
+                            .filter_map(|t| t.trim().parse::<f32>().ok())
+                            .collect();
+                        if let Some(zoom) = parts.first() {
+                            c.plan_zoom = zoom.clamp(0.2, 40.0);
+                        }
+                        if parts.len() >= 3 {
+                            c.pan = [parts[1], parts[2]];
+                        }
+                    }
+                    core_apply(&ui, &mut c)
+                }
+                Err(e) => {
+                    c.note = format!("json: {e}");
+                    core_apply(&ui, &mut c);
+                }
+            }
+        });
     }
     // A frame that has to photograph a real drawing opens one, through the same road a
     // person's click takes: the engine's route, the page's loader, and nothing faked.
