@@ -187,6 +187,24 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(body["error"]["code"], "not_found")
         self.assertIn("no file at", body["error"]["message"])
 
+    def test_every_count_in_the_answer_has_its_elements_in_the_answer(self):
+        # A count on the frame that is missing from the JSON is a number nobody downstream can
+        # check. The plates were counted and left out of the model once, and the page said 20
+        # plates while the answer carried none.
+        out = read_drawing(str(SAMPLE))
+        pairs = {"walls": "walls", "openings": "openings", "columns": "columns",
+                 "stairs": "stairs", "rooms": "rooms", "plates": "plates",
+                 "curved_walls": "curved_walls", "grid_lines": "grid"}
+        for count_key, model_key in pairs.items():
+            if not out["counts"].get(count_key):
+                continue
+            self.assertIn(model_key, out["model"], f"{count_key} is counted but {model_key} is absent")
+            self.assertEqual(len(out["model"][model_key]), out["counts"][count_key],
+                             f"{count_key}: counted {out['counts'][count_key]}, "
+                             f"carried {len(out['model'][model_key])}")
+        for key in ("ledger", "notes"):
+            self.assertIn(key, out["model"], key)
+
     def test_a_drawing_with_no_preview_says_so_and_names_its_streams(self):
         # /v1/preview is what a page shows beside a refusal. A file with no picture of itself
         # is refused by name, not answered with an empty image.
