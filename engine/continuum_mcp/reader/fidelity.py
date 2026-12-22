@@ -131,6 +131,22 @@ def reference_from_csv(paths, scale_mm=1000.0):
 #: The frames a reference may be written in. A ground truth drawn in the drawing's own
 #: coordinates is not always in the model's: a sheet can be mirrored, or its Y can point the
 #: other way. Guessing which one is wrong is how a faithful reading gets reported as 99 errors.
+# The certainty ladder. Nothing is auto-approved: "approved" is only ever set by a person
+# signing off on an element, and this module never writes it.
+CERTAINTY = ("observed", "derived", "inferred", "assumed", "approved")
+
+
+def certainty_problems(model):
+    """Every element must say how sure we are; an unlabelled element is a hole in the ledger."""
+    bad = []
+    for kind in ("walls", "openings", "columns", "stairs", "plates", "rooms"):
+        for element in model.get(kind) or []:
+            value = element.get("certainty")
+            if value not in CERTAINTY:
+                bad.append({"kind": kind, "id": element.get("id"), "certainty": value})
+    return bad
+
+
 FRAMES = {
     "identity": (1.0, 1.0, False),
     "flip_x": (-1.0, 1.0, False),
@@ -192,6 +208,29 @@ def _nearest(candidates, point, key):
             best, best_distance = item, distance
     return best, best_distance
 
+def _assign(model_items, ref_items, distance_fn, max_match_mm):
+    """One-to-one matching, shortest pair first.
+
+    Matching each model element to its own nearest reference lets a wrong pair win a
+    reference that a right pair needed, and the loser is then reported as a deviation it
+    never had. Sorting every pair by distance and taking the shortest free one keeps the
+    matching symmetric.
+    """
+    pairs = []
+    for mi, element in enumerate(model_items):
+        for ri, ref in enumerate(ref_items):
+            distance = distance_fn(element, ref)
+            if distance <= max_match_mm:
+                pairs.append((distance, mi, ri))
+    pairs.sort()
+    used_model, used_ref, match = set(), set(), {}
+    for distance, mi, ri in pairs:
+        if mi in used_model or ri in used_ref:
+            continue
+        used_model.add(mi); used_ref.add(ri)
+        match[mi] = (ri, distance)
+    return match
+
 
 def compare(model, reference, tolerance_mm=150.0, max_match_mm=3000.0, frame=None):
     """The model against the reference, element by element, with the numbers and the verdict."""
@@ -214,26 +253,31 @@ def compare(model, reference, tolerance_mm=150.0, max_match_mm=3000.0, frame=Non
                     element["bbox"] = [min(c1[0], c2[0]), min(c1[1], c2[1]),
                                        max(c1[0], c2[0]), max(c1[1], c2[1])]
         reference = moved
-    report = {"tolerance_mm": tolerance_mm, "max_match_mm": max_match_mm, "groups": {},
+    report = {"certainty_ladder": list(CERTAINTY), "certainty_problems": certainty_problems(model),
+              "tolerance_mm": tolerance_mm, "max_match_mm": max_match_mm, "groups": {},
               "frame": frame, "frame_residual_mm": residual, "errors": [], "acceptance": None}
     total = {"matched": 0, "missing": 0, "without_reference": 0, "deviations": 0}
 
     # -- walls: a wall is matched to the reference wall whose midpoint is nearest and whose
     #    direction agrees, because two parallel walls a corridor apart are not the same wall.
     ref_walls = reference.get("walls") or []
-    used = set()
-    wall_rows = []
-    for wall in model.get("walls") or []:
+    model_walls = model.get("walls") or []
+
+    def _wall_distance(wall, ref):
         start, end = wall["start"], wall["end"]
         mid = ((start[0] + end[0]) / 2.0, (start[1] + end[1]) / 2.0)
-        best, best_distance, best_index = None, float("inf"), None
-        for index, ref in enumerate(ref_walls):
-            if index in used:
-                continue
-            rmid = ((ref["start"][0] + ref["end"][0]) / 2.0, (ref["start"][1] + ref["end"][1]) / 2.0)
-            distance = math.hypot(mid[0] - rmid[0], mid[1] - rmid[1])
-            if distance < best_distance and distance <= max_match_mm:
-                best, best_distance, best_index = ref, distance, index
+        rmid = ((ref["start"][0] + ref["end"][0]) / 2.0, (ref["start"][1] + ref["end"][1]) / 2.0)
+        return math.hypot(mid[0] - rmid[0], mid[1] - rmid[1])
+
+    wall_match = _assign(model_walls, ref_walls, _wall_distance, max_match_mm)
+    used = {index for index, _ in wall_match.values()}
+    wall_rows = []
+    for position, wall in enumerate(model_walls):
+        start, end = wall["start"], wall["end"]
+        best, best_index = None, None
+        if position in wall_match:
+            best_index, _distance = wall_match[position]
+            best = ref_walls[best_index]
         if best is None:
             wall_rows.append({"id": wall.get("id"), "reference": None,
                               "certainty": "observed", "note": "no reference wall within reach"})
@@ -241,7 +285,6 @@ def compare(model, reference, tolerance_mm=150.0, max_match_mm=3000.0, frame=Non
             report["errors"].append({"code": "ELEMENTS_WITHOUT_REFERENCE", "kind": "wall",
                                      "id": wall.get("id")})
             continue
-        used.add(best_index)
         length = math.hypot(end[0] - start[0], end[1] - start[1])
         length_delta = length - best["length"]
         area_model = length * (wall.get("thickness") or 0.0)
@@ -275,11 +318,22 @@ def compare(model, reference, tolerance_mm=150.0, max_match_mm=3000.0, frame=Non
     #    that the centre is the element.
     for kind, key, size_key in (("openings", "center", "width"), ("columns", "center", "width")):
         refs = reference.get(kind) or []
+        elements = model.get(kind) or []
+
+        def _centre_distance(element, ref, _key=key):
+            centre = element.get(_key) or [0.0, 0.0]
+            other = ref.get(_key) or [0.0, 0.0]
+            return math.hypot(centre[0] - other[0], centre[1] - other[1])
+
+        centre_match = _assign(elements, refs, _centre_distance, max_match_mm)
         rows, seen = [], set()
-        for element in model.get(kind) or []:
+        for position, element in enumerate(elements):
             centre = element.get("center") or [0.0, 0.0]
-            best, distance = _nearest(refs, centre, "center")
-            if best is None or distance > max_match_mm or id(best) in seen:
+            best, distance = None, float("inf")
+            if position in centre_match:
+                index, distance = centre_match[position]
+                best = refs[index]
+            if best is None:
                 rows.append({"id": element.get("id"), "reference": None, "certainty": "observed",
                              "note": "no reference element within reach"})
                 total["without_reference"] += 1
