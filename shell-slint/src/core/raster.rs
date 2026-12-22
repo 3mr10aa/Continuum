@@ -702,7 +702,11 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
     // Longest dimension first, then each number only where its box meets no other box.
     ann_text.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
     for (_, l) in ann_text {
-        let r = label_box(l.x, l.y, l.w);
+        // A dimension's label carries the left edge of its box, because that is where the
+        // page draws the word: label_box centres a box on the point it is given, and giving it
+        // a left edge put the box half a word to the left of the text - so two numbers that
+        // met each other were not seen to meet.
+        let r = [l.x - 2.0, l.y - 10.0, l.w + 4.0, 16.0];
         let hits = placed.iter().any(|p| {
             r[0] < p[0] + p[2] && p[0] < r[0] + r[2] && r[1] < p[1] + p[3] && p[1] < r[1] + r[3]
         });
