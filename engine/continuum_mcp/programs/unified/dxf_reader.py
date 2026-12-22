@@ -562,6 +562,24 @@ class _Expander:
                 e["handle"] = "g" + hashlib.sha1(repr((e["type"], e["pts"])).encode()).hexdigest()[:10]
             self.emit(e)
 
+    def _inline_loop(self, record):
+        """The record's own vertex pairs, as one loop, when the path reader cannot follow them."""
+        pairs, pending = [], None
+        seen_first = False
+        for code, value in record.data:
+            if code == 10:
+                if pending is not None:
+                    continue
+                if not seen_first:
+                    seen_first = True
+                    pending = "skip"
+                    continue
+                pending = float(value)
+            elif code == 20 and pending not in (None, "skip"):
+                pairs.append((pending, float(value)))
+                pending = None
+        return [pairs] if len(pairs) >= 3 else []
+
     def _referenced_loops(self, record):
         """Boundary loops built from the entities a hatch points at."""
         loops, current = [], []
@@ -609,6 +627,13 @@ class _Expander:
             # entities are read into a loop here, in the order the record lists them.
             loops = [[_apply(transform, point) for point in loop]
                      for loop in self._referenced_loops(r) if len(loop) >= 3]
+        if not loops:
+            # The last resort: the record's own vertex pairs. A boundary written as 10/20 with
+            # a second pair of 11/21 per vertex stops the path reader at the first 11, so a
+            # hatch with a perfectly good inline boundary read as nothing at all. The first
+            # 10/20 is the hatch's elevation point, not a vertex, and is skipped.
+            loops = [[_apply(transform, point) for point in loop]
+                     for loop in self._inline_loop(r) if len(loop) >= 3]
         base = {"layer": layer or r.first(8, "0").strip(), "closed": True,
                 "handle": r.first(5, "") or "", "parent": parent,
                 "pattern": info["name"], "solid": info["solid"],
@@ -1036,6 +1061,12 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
                 block[2].append(r)
                 if r.kind in entity_kinds:
                     definition_entities += 1
+                    # A hatch inside a block names its boundary with handles too, and those
+                    # handles point at records that live in the block, not in ENTITIES. The map
+                    # covers both so a fill inside a legend is not lost.
+                    inner_handle = (r.first(5, "") or "").strip().upper()
+                    if inner_handle:
+                        entities_by_handle.setdefault(inner_handle, r)
     expander = _Expander(blocks, entities_by_handle)
 
     def entities():
