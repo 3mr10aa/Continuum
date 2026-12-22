@@ -538,12 +538,26 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
                     let text = s.label.clone();
                     let w = text.chars().count() as f32 * 6.0 + 10.0;
                     if len / ss as f32 >= w * 1.10 {
-                        let mid = pts[pts.len() / 2];
+                        // The number sits on the dimension's own line: the middle of its
+                        // longest segment, centred on it. It used to sit on the record's
+                        // middle *vertex*, which on a dimension with extension lines is an
+                        // end of the line, so the numbers lined up in a column beside their
+                        // dimensions instead of on them.
+                        let mut best = (0.0f32, [0.0f32, 0.0f32]);
+                        for pair in pts.windows(2) {
+                            let (dx, dy) = (pair[1][0] - pair[0][0], pair[1][1] - pair[0][1]);
+                            let l2 = (dx * dx + dy * dy).sqrt();
+                            if l2 > best.0 {
+                                best = (l2, [(pair[0][0] + pair[1][0]) / 2.0,
+                                             (pair[0][1] + pair[1][1]) / 2.0]);
+                            }
+                        }
+                        let mid = best.1;
                         ann_text.push((
                             len,
                             Label {
-                                x: mid[0] / ss as f32,
-                                y: mid[1] / ss as f32 - 6.0,
+                                x: mid[0] / ss as f32 - w / 2.0,
+                                y: mid[1] / ss as f32 - 10.0,
                                 text,
                                 size: 9.0,
                                 w,

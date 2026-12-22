@@ -3408,42 +3408,6 @@ slint::slint! {
                 TouchArea { x: root.lang == "en" ? 49px : 3px; y: 3px; width: 44px; height: 26px; clicked => { if root.core-solid { root.core_flag("solid"); } } }
             }
 
-            // The level strip: outside the plan, one row per level, an eye per row.
-            if root.core-has-model && !root.core-profile && !root.core-clock : Rectangle {
-                x: !root.is-rtl ? root.col-x : root.col-x + root.col-w - 168px;
-                y: 100px; width: 168px; height: Math.min(parent.height - 124px, 6px + root.core-levels.length * 36px + 8px);
-                border-radius: 12px; background: #181818c7; border-width: 1px; border-color: #ffffff10;
-                Rectangle { x: 6px; y: 6px; width: parent.width - 12px; height: 2px; border-radius: 1px; background: #ffffff14; }
-                for lv[i] in root.core-levels : Rectangle {
-                    x: 6px; y: 12px + i * 36px; width: parent.width - 12px; height: 34px;
-                    border-radius: 10px; background: lv.active ? #ffffff0f : transparent;
-                    Text {
-                        x: 8px; y: 4px; width: parent.width - 40px;
-                        text: lv.name; color: lv.active ? #ffffffff : #ffffffb8; font-size: 12px;
-                        horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
-                    }
-                    Text {
-                        x: 8px; y: 18px; width: parent.width - 40px;
-                        text: lv.elev; color: #ffffff7d; font-size: 9px;
-                        horizontal-alignment: root.is-rtl ? right : left;
-                    }
-                    // the eye: a ring with a pupil, filled when the level is on
-                    Rectangle {
-                        x: !root.is-rtl ? parent.width - 26px : 12px; y: 12px; width: 12px; height: 8px;
-                        border-radius: 6px; border-width: 1.2px;
-                        border-color: lv.on ? #ffffffcc : #ffffff4d;
-                        background: lv.on ? #ffffff2e : transparent;
-                        TouchArea { clicked => { root.core_eye(i); } }
-                    }
-                    // the accent on the reading edge of the level the plan is on
-                    Rectangle {
-                        x: !root.is-rtl ? 0 : parent.width - 2px; y: 8px; width: 2px; height: 18px;
-                        border-radius: 1px; background: lv.active ? #4f8ef7ff : transparent;
-                    }
-                    TouchArea { clicked => { root.core_level(i); } }
-                }
-            }
-
             // The sheets the file states, in one line: the page draws one at a time, and a
             // press on the line walks to the next. One text node, not six: the compiler has
             // one gigabyte of memory here and a row of elements it generates for each one.
@@ -3462,8 +3426,11 @@ slint::slint! {
             }
             // The drawing: the buffer the rasteriser filled, at the size it was given.
             if root.core-has-model && !root.core-profile && !root.core-clock : Rectangle {
-                x: !root.is-rtl ? root.col-x + 176px : root.col-x;
-                y: 100px; width: root.col-w - 176px; height: parent.height - 124px;
+                // The page is the whole column: the level strip floats over it rather than
+                // taking a column of its own, so the sheet gets every pixel between the rail and
+                // the panel. The strip is declared after this block, which is what puts it on top.
+                x: root.col-x;
+                y: 100px; width: root.col-w; height: parent.height - 124px;
                 background: transparent;
                 // The page is the canvas and nothing of it leaves the canvas: the words on a
                 // sheet are drawn at the file's own heights, and at a zoom they reached past
@@ -3510,6 +3477,42 @@ slint::slint! {
                     }
                 }
             }
+            // The level strip: outside the plan, one row per level, an eye per row.
+            if root.core-has-model && !root.core-profile && !root.core-clock : Rectangle {
+                x: !root.is-rtl ? root.col-x : root.col-x + root.col-w - 168px;
+                y: 100px; width: 168px; height: Math.min(parent.height - 124px, 6px + root.core-levels.length * 36px + 8px);
+                border-radius: 12px; background: #181818c7; border-width: 1px; border-color: #ffffff10;
+                Rectangle { x: 6px; y: 6px; width: parent.width - 12px; height: 2px; border-radius: 1px; background: #ffffff14; }
+                for lv[i] in root.core-levels : Rectangle {
+                    x: 6px; y: 12px + i * 36px; width: parent.width - 12px; height: 34px;
+                    border-radius: 10px; background: lv.active ? #ffffff0f : transparent;
+                    Text {
+                        x: 8px; y: 4px; width: parent.width - 40px;
+                        text: lv.name; color: lv.active ? #ffffffff : #ffffffb8; font-size: 12px;
+                        horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                    }
+                    Text {
+                        x: 8px; y: 18px; width: parent.width - 40px;
+                        text: lv.elev; color: #ffffff7d; font-size: 9px;
+                        horizontal-alignment: root.is-rtl ? right : left;
+                    }
+                    // the eye: a ring with a pupil, filled when the level is on
+                    Rectangle {
+                        x: !root.is-rtl ? parent.width - 26px : 12px; y: 12px; width: 12px; height: 8px;
+                        border-radius: 6px; border-width: 1.2px;
+                        border-color: lv.on ? #ffffffcc : #ffffff4d;
+                        background: lv.on ? #ffffff2e : transparent;
+                        TouchArea { clicked => { root.core_eye(i); } }
+                    }
+                    // the accent on the reading edge of the level the plan is on
+                    Rectangle {
+                        x: !root.is-rtl ? 0 : parent.width - 2px; y: 8px; width: 2px; height: 18px;
+                        border-radius: 1px; background: lv.active ? #4f8ef7ff : transparent;
+                    }
+                    TouchArea { clicked => { root.core_level(i); } }
+                }
+            }
+
 
             // What a frame costs, on the page, with the details layer: milliseconds, the
             // rate those imply, and the sample factor the frame was drawn at. The number's
