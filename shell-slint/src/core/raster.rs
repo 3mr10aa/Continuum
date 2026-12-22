@@ -462,16 +462,13 @@ fn draw_sheet(
                 // dimensions and the short ones crowd each other, so a number is written
                 // only where its box meets no other. Longest line first, so the building's
                 // own measurements are the ones that survive.
-                dim_text.push((
-                    best.0 / ss as f32,
-                    Label {
-                        x: best.1[0] / ss as f32 - w / 2.0,
-                        y: best.1[1] / ss as f32 - size - 2.0,
-                        text,
-                        size,
-                        w,
-                    },
-                ));
+                labels.push(Label {
+                    x: best.1[0] / ss as f32 - w / 2.0,
+                    y: best.1[1] / ss as f32 - size - 2.0,
+                    text,
+                    size,
+                    w,
+                });
             }
         }
     }
