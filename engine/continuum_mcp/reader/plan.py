@@ -859,8 +859,30 @@ def _grid(drawing, axis_layers):
             bent.append({"id": prim.get("id"), "layer": prim["layer"], "points": len(pts),
                          "space": prim.get("space") or "model",
                          "tail_segments": len(runs) - 1})
+    # The same axes are drawn twice on this file: 50 in the ENTITIES section and 50 inside a
+    # layout block, vertex for vertex. Counting primitives says 200 on paper; counting distinct
+    # drawings says 100. Both are reported, and the duplicates are named by the layouts that
+    # hold them, because a sheet count that reads 200 axes where the page has 50 is a number
+    # nobody can check.
+    signatures = {}
+    # One pass over the primitives, not one scan per line: this ran a nested lookup over 22,909
+    # primitives and put the reading outside its budget.
+    by_id = {prim.get("id"): prim for prim in drawing.prims}
+    for line in lines:
+        if line.get("space") != "paper":
+            continue
+        prim = next((by_id.get(pid) for pid in line.get("prims", ()) if by_id.get(pid)), None)
+        if not prim:
+            continue
+        pts = prim.get("pts") or []
+        if len(pts) < 2:
+            continue
+        sig = (round(pts[0][0], 1), round(pts[0][1], 1),
+               round(pts[-1][0], 1), round(pts[-1][1], 1))
+        signatures.setdefault(sig, set()).add(line.get("layout") or prim.get("layout") or "")
     _grid.bent = bent
     _grid.skipped = skipped
+    _grid.paper_signatures = signatures
     return lines
 
 
@@ -2291,6 +2313,12 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         # are not the same number and calling both "grid lines" is how 16 axes went missing.
         "grid_lines_model": sum(1 for line in grid if line.get("space") != "paper"),
         "grid_axes_on_paper": sum(1 for line in grid if line.get("space") == "paper"),
+        # The same axis drawn in two places is one axis: primitives on paper, and the distinct
+        # drawings they make once vertex-identical copies are folded together.
+        "grid_axes_on_paper_distinct": len(getattr(_grid, "paper_signatures", {}) or {}),
+        "grid_axes_on_paper_duplicated": (
+            sum(1 for line in grid if line.get("space") == "paper")
+            - len(getattr(_grid, "paper_signatures", {}) or {})),
         "grid_axes_bent": len(getattr(_grid, "bent", []) or []),
         # The axis layer adds up: a line of the grid, an axis with a bent tail, a bubble leader
         # drawn at an angle, and a bubble block. Four things, four names, and their sum is what
