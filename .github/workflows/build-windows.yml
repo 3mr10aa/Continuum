@@ -3179,6 +3179,10 @@ jobs:
               $installed[$rel] = $true
             }
           }
+          # The exception below is exactly two kinds of file and it stays that way: Python's
+          # bytecode caches, and the setup's own install-complete.txt. A third kind is a
+          # decision for whoever makes it, never a quiet addition - widen this and the check
+          # stops catching the next README.txt.
           # Two kinds of file are not payload, and both were generated after the manifest was
           # written: Python's own bytecode caches, created when the build runs the payload to
           # photograph it, and install-complete.txt, which the setup itself writes at the end of
