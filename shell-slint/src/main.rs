@@ -9073,8 +9073,14 @@ fn core_show_answer(
                 }
                 Ok((code, None)) => {
                     clear_core_page(&mut c);
-                    c.note = trf(format!("المحرّك رد ({code}) من غير سبب مكتوب."),
-                                 format!("the engine answered ({code}) with no reason written."));
+                    // A refusal that names only a number is not a refusal: it says nothing he
+                    // can do. What the page knows for certain is the status and what a file
+                    // like this one needs, and it says both.
+                    c.note = trf(
+                        format!("المحرّك رفض الرسمة ({code}). لو الملف DWG: لازم يتحوّل بـdwg2dxf على الجهاز قبل القراءة، ولو الأداة مش مسطّبة مفيش قراءة — احفظه DXF وافتحه. ولو الملف DXF: افتحه تاني، ولو الرفض رجع ابعتلي اسم الملف."),
+                        format!("the engine refused the drawing ({code}). If the file is a DWG it has to be converted with dwg2dxf on this machine before it can be read, and with the tool missing there is no reading - save it as DXF and open that. If it is a DXF, open it again and send me the file name if the refusal comes back."),
+                    )
+                    .to_string();
                     c.note_detail.clear();
                 }
                 Err(e) => {
