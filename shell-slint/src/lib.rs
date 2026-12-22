@@ -408,6 +408,7 @@ slint::slint! {
         y: float,
         text: string,
         w: float,
+        size: float,
     }
 
     // One line of the engineering palette: a section head, or a tool with its shortcut.
@@ -3688,12 +3689,17 @@ slint::slint! {
                 TouchArea { clicked => { root.core_sheet(-1); } }
             }
             // The drawing: the buffer the rasteriser filled, at the size it was given.
-            if root.core-has-model && !root.core-profile && !root.core-clock : Rectangle {
+            if root.core-has-model && !root.core-profile && !root.core-clock : core-canvas := Rectangle {
                 x: !root.is-rtl ? root.col-x + 176px : root.col-x;
                 y: 100px; width: root.col-w - 176px; height: parent.height - 124px;
                 background: transparent;
                 changed width => { root.core_size(self.width / 1px, self.height / 1px); }
                 changed height => { root.core_size(self.width / 1px, self.height / 1px); }
+                // A box only reports a change, and the first frame is drawn before there is
+                // one: the drawing was painted at the default size and stretched into a
+                // bigger box, which put every number a hundred pixels off its own line.
+                // The box states its own size when it is created as well as when it changes.
+                init => { root.core_size(self.width / 1px, self.height / 1px); }
                 Image {
                     x: 0; y: 0; width: parent.width; height: parent.height;
                     source: root.core-img; image-fit: fill;
@@ -3702,13 +3708,17 @@ slint::slint! {
                     // The box follows the text: a fixed width cut a room's name, and a
                     // bigger constant would cut the next longer name the same way.
                     x: lab.x * 1px - (lab.w / 2) * 1px;
-                    y: lab.y * 1px - 8px;
+                    // The point a sheet gives a word is where the word sits: its baseline
+                    // is eight pixels above that point, so a dimension's number clears its
+                    // own line by eight pixels instead of sitting on it.
+                    y: lab.y * 1px - 8px - (lab.size * 0.8px);
                     // The box is wider than the words it holds: a box the width of the words
                     // elided them - RETRACTABLE SEATING came out RETRACTABLE... - and nothing
                     // the file says is ever shortened. Too small to read is a reason to zoom,
                     // never a reason to cut.
                     width: (lab.w * 2.6) * 1px;
-                    text: lab.text; color: #f2f4f8cc; font-size: 10px; horizontal-alignment: center; overflow: clip;
+                    text: lab.text; color: root.ink-body; font-size: lab.size * 1px;
+                    horizontal-alignment: center; overflow: clip;
                 }
                 TouchArea {
                     x: 0; y: 0; width: parent.width; height: parent.height;
@@ -8074,8 +8084,14 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
     let labels: Vec<CoreLabel> = c
         .labels
         .iter()
-        .map(|l| CoreLabel { x: l.x, y: l.y, text: l.text.clone().into(), w: l.w })
+        .map(|l| CoreLabel { x: l.x, y: l.y, text: l.text.clone().into(), w: l.w, size: l.size })
         .collect();
+    if std::env::var("PROTO_CORE_COUNT").is_ok() {
+        let win = ui.window();
+        eprintln!("ui: window {:?} scale {} view {:?} labels {} first {:?}",
+            win.size(), win.scale_factor(), c.view, c.labels.len(),
+            c.labels.first().map(|l| (l.text.clone(), l.x, l.y, l.w, l.size)));
+    }
     ui.set_core_labels(slint::ModelRc::new(slint::VecModel::from(labels)));
     if let Some(f) = frame {
         let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&f.rgba, f.width, f.height);

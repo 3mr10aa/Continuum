@@ -894,11 +894,26 @@ impl Core {
         } else {
             let args = self.plan_args();
             let (frame, labels, hidden) = raster::plan_frame(w, h, &args);
+            if let Ok(path) = std::env::var("PROTO_CORE_PPM") {
+                // The raster's own bytes, written out: what the page draws is then a fact
+                // about the frame and not about how a screenshot of a window was scaled.
+                let f = &frame;
+                use std::io::Write;
+                if let Ok(mut fh) = std::fs::File::create(&path) {
+                    let _ = write!(fh, "P6\n{} {}\n255\n", f.width, f.height);
+                    let mut rgb = Vec::with_capacity(f.rgba.len() / 4 * 3);
+                    for px in f.rgba.chunks_exact(4) {
+                        rgb.extend_from_slice(&px[..3]);
+                    }
+                    let _ = fh.write_all(&rgb);
+                }
+            }
             if std::env::var("PROTO_CORE_COUNT").is_ok() {
-                let n = labels.len();
-                let dims: Vec<&raster::Label> = labels.iter().filter(|l| l.text == "8400").take(4).collect();
-                eprintln!("labels: {n} total, {} say 8400, first: {:?}", dims.len(),
-                    dims.iter().map(|l| (l.x, l.y, l.size)).collect::<Vec<_>>());
+                eprintln!("probe: view {:?} ss {} frame {}x{} labels {} hidden {}",
+                    self.view, self.ss_used, frame.width, frame.height, labels.len(), hidden);
+                for l in labels.iter().take(6) {
+                    eprintln!("  lab {:?} at ({:.2},{:.2}) size {:.1} w {:.1}", l.text, l.x, l.y, l.size, l.w);
+                }
             }
             self.labels = labels;
             self.hidden_numbers = hidden;
