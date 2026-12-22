@@ -13741,11 +13741,23 @@ fn main() -> Result<(), slint::PlatformError> {
                     return;
                 }
                 ticks.set(ticks.get() + 1);
+                {
+                    let c = lock_core(&st);
+                    eprintln!("gate zoom tick {}: loaded={} sheets={} zoom={}", ticks.get(), c.loaded, c.sheets.len(), c.plan_zoom);
+                }
                 if ticks.get() < 2 {
                     return;
                 }
                 timer.stop();
-                eprintln!("gate zoom: want={want} dx={dx} dy={dy} sheets={} zoom={}", lock_core(&st).sheets.len(), lock_core(&st).plan_zoom);
+                // One lock, one guard: two lock_core() calls in one statement keep the first
+                // guard alive to the end of the statement, and the second call then waits on
+                // it forever. That is what held the first zoom frame at 1.0 - the log line
+                // deadlocked before the zoom was ever invoked.
+                let (n_sheets, z_now) = {
+                    let c = lock_core(&st);
+                    (c.sheets.len(), c.plan_zoom)
+                };
+                eprintln!("gate zoom: want={want} dx={dx} dy={dy} sheets={n_sheets} zoom={z_now}");
                 if let Some(ui) = ui_weak.upgrade() {
                     ui.invoke_core_zoom_set(want);
                     if dx != 0.0 || dy != 0.0 {
