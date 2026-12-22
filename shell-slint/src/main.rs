@@ -8761,7 +8761,9 @@ fn core_show_answer(
                                 // arrives a thousand times too big and every viewport falls
                                 // outside it. The paper is divided back; the model is left as
                                 // it is read.
-                                let paper_div = sheet_layout.map(|(_, _, w)| w.7).unwrap_or(1.0);
+                                // The reader states the paper's own scale now, so the sheet
+                                // arrives in millimetres already and is not divided again.
+                                let paper_div = 1.0f32;
                                 if sheet_layout.is_some()
                                     && item.get("sp").and_then(|x| x.as_str()) == Some("model")
                                 {
