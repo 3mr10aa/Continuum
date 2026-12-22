@@ -3270,7 +3270,11 @@ slint::slint! {
             Text {
                 x: !root.is-rtl ? root.col-x + 62px : root.col-x;
                 y: 22px; width: 180px;
-                text: (root.lang == "en" ? "last sync  " : "آخر مزامنة  ") + (root.core-sync == "" ? "—" : root.core-sync);
+                // The stamp is an LTR run inside an Arabic sentence: without isolation the
+                // bidi algorithm reorders its hyphens and the date reads as 22T16:37:19Z-12-2026.
+                // LRI ... PDI keeps it one block, in its own order, wherever the sentence puts it.
+                text: (root.lang == "en" ? "last sync  " : "آخر مزامنة  ")
+                    + (root.core-sync == "" ? "—" : "\u{2066}" + root.core-sync + "\u{2069}");
                 color: root.dim; font-size: 10.5px; horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
             }
             Text {
