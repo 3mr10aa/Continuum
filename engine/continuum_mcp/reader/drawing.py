@@ -261,12 +261,25 @@ def _from_ifc(path: Path) -> Drawing:
     except IfcReadError as exc:
         raise Refusal("read_failed", f"{path.name} could not be read: {exc}") from exc
     prims, layers = [], {}
+    proxy_walls = 0
     for product in record.get("products") or ():
         footprint = product.get("footprint") or []
         if len(footprint) < 3:
             continue
         layer = f"IFC/{product.get('type', 'element')}"
-        layers.setdefault(layer, {"role": _ifc_role(product.get("type"))})
+        # A model does not always name its walls walls. Revit exports a lot of a building as
+        # IfcBuildingElementProxy and IfcBeam, and a reader that takes the type at its word
+        # draws a school with 160 m2 of wall in it. A long thin solid is a wall whatever the
+        # file calls it, and it is named as such in the ledger.
+        if _ifc_role(product.get("type")) == "other":
+            xs = [q[0] for q in footprint]
+            ys = [q[1] for q in footprint]
+            width, depth = max(xs) - min(xs), max(ys) - min(ys)
+            thin = min(width, depth) * 1000.0
+            if width > 0 and depth > 0 and max(width, depth) / min(width, depth) >= 3 and 80 <= thin <= 600:
+                layer = "IFC/IFCWALL"
+                proxy_walls += 1
+        layers.setdefault(layer, {"role": _ifc_role(layer.split("/")[-1])})
         prims.append({"type": "poly", "layer": layer, "handle": product.get("guid") or "",
                       "closed": True, "pts": [(p[0] * 1000.0, p[1] * 1000.0) for p in footprint]})
     if not prims:
@@ -274,6 +287,9 @@ def _from_ifc(path: Path) -> Drawing:
                       f"{path.name} opened as IFC but carries no product with a plan footprint")
     notes = ["IFC is read with IfcOpenShell; a product's plan footprint is its own solid's "
              "bounding footprint, not its axis"]
+    if proxy_walls:
+        notes.append(f"{proxy_walls} elements the file does not call walls are long thin solids "
+                     f"and are read as walls (proxy, beam or member with a wall's proportions)")
     meta = {"suffix": ".ifc", "insunits": 6, "units": "mm", "scale_mm": 1000.0,
             "sha256": _sha256(path), "unsupported": {}, "records_source": "IfcOpenShell"}
     return Drawing(path, prims, layers, meta, notes)

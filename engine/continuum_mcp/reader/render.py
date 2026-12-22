@@ -135,6 +135,7 @@ def plan_svg(model: dict, drawing, width_px: int = 1800, title: str = "", frame:
     # model's own elements are drawn below; from the file's own primitives only the rooms and
     # the slab edges are drawn here, faint, because those are what a plan shows.
     bim = any(str(layer).startswith("IFC/") for layer in layer_state)
+    late = []  # walls and columns, drawn after the fabric so nothing washes them out
     for prim in getattr(drawing, "prims", ()):
         if bim:
             upper = str(prim.get("layer") or "").upper()
@@ -173,8 +174,8 @@ def plan_svg(model: dict, drawing, width_px: int = 1800, title: str = "", frame:
                     # three pixels is the drawing convention that keeps a wall readable
                     # without claiming it is thicker than it is.
                     weight = max(faint, span * 0.0028)
-                    out.append(f'<polygon points="{points}" fill="#5c5c5c" fill-opacity="0.9" '
-                               f'stroke="#2a2a2a" stroke-width="{weight:.1f}"/>')
+                    late.append(f'<polygon points="{points}" fill="#5c5c5c" fill-opacity="0.9" '
+                                f'stroke="#2a2a2a" stroke-width="{weight:.1f}"/>')
                 else:
                     out.append(f'<polygon points="{points}" fill="none" stroke="{PLATE_LINE}" '
                                f'stroke-width="{faint:.1f}" stroke-opacity="0.45"/>')
@@ -204,6 +205,7 @@ def plan_svg(model: dict, drawing, width_px: int = 1800, title: str = "", frame:
             out.append(f'<text x="{x:.1f}" y="{y:.1f}" font-family="DejaVu Sans, sans-serif" '
                        f'font-size="{height:.1f}" fill="{colour}"{spin}>{html.escape(text)}</text>')
 
+    out.extend(late)
     for line in model.get("grid") or []:
         if line["o"] == "H":
             out.append(f'<line x1="{line["a"]:.1f}" y1="{line["off"]:.1f}" x2="{line["b"]:.1f}" '
