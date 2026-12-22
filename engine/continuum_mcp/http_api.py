@@ -647,6 +647,34 @@ class ApiApp:
         """The Core page's one read: a drawing file -> canonical model + verify."""
         return read_drawing(path)
 
+    def preview(self, path: str) -> dict:
+        """A drawing this build cannot turn into lines -> the preview picture it carries.
+
+        A Revit model keeps a small image of itself, and it is readable without Revit. A page
+        that shows that picture has shown the person their file; a page that shows only a
+        refusal has shown them a wall. The geometry is still not read, and the answer says so.
+        """
+        import base64
+
+        from .reader.compound import preview_of, rvt_facts
+
+        named = (path or "").strip()
+        if not named:
+            raise GeometryRefused("no_path", "no drawing was named: call /v1/preview?path=<file>")
+        if not Path(named).exists():
+            raise GeometryRefused("not_found", f"there is no file at {named}")
+        found = preview_of(named)
+        if not found or not found.get("bytes"):
+            raise GeometryRefused(
+                "no_preview",
+                f"{Path(named).name} carries no preview image this build can read "
+                f"(streams: {', '.join((found or {}).get('streams') or []) or 'none'})")
+        return {"ok": True, "name": Path(named).stem, "kind": found["kind"],
+                "stream": found["stream"],
+                "png_base64": base64.b64encode(found["bytes"]).decode("ascii"),
+                "bytes": len(found["bytes"]),
+                "facts": rvt_facts(named)}
+
     def provider_rows(self) -> list:
         described = self.key_store.describe()
         stored = set(described.get("providers", []))
@@ -1230,6 +1258,15 @@ class ApiServer:
                     return self.wfile.write(body)
                 if rest == ["definitions"]:
                     return self._send(200, app.definitions())
+                if rest == ["preview"]:
+                    # A drawing this build cannot draw as lines, but that carries a picture of
+                    # itself: a Revit model's own preview. The refusal for its geometry still
+                    # stands; this is what the page shows beside it.
+                    named = (query.get("path") or [""])[0]
+                    try:
+                        return self._send(200, app.preview(named))
+                    except GeometryRefused as refused:
+                        return self._fail(422, refused.code, refused.message)
                 if rest == ["geometry"]:
                     # One drawing on this machine -> the canonical model the Core page draws.
                     # A refusal carries its reason, because a page that draws nothing for a

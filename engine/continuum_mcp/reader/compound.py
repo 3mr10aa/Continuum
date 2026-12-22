@@ -132,6 +132,11 @@ def _image_kind(data: bytes) -> str | None:
     return None
 
 
+def _first(xml: str, tag: str) -> str | None:
+    found = re.search(rf"<A:{tag}[^>]*>(.*?)</A:{tag}>", xml, re.S)
+    return found.group(1).strip() if found else None
+
+
 def rvt_facts(path: str | Path) -> dict:
     """What a Revit model says about itself, read from its own streams.
 
@@ -146,16 +151,37 @@ def rvt_facts(path: str | Path) -> dict:
         return {"summary": "not a compound document, so its streams could not be read",
                 "streams": [], "version": None}
     names = compound.names()
-    version = None
-    transmission = compound.stream("TransmissionData")
-    if transmission:
-        text = transmission.decode("utf-16-le", "replace").lstrip("\ufeff\x00")
-        found = re.search(r"RVT (\d{4})", text) or re.search(r'version="(\d{4})"', text)
-        version = found.group(1) if found else None
+    version, title, updated = None, None, None
+    # PartAtom: the model's own description of itself, as XML inside ProjectInformation.
+    project = compound.stream("ProjectInformation")
+    if project:
+        try:
+            import io
+            import zipfile
+
+            archive = zipfile.ZipFile(io.BytesIO(project))
+            for name in archive.namelist():
+                xml = archive.read(name).decode("utf-8", "replace")
+                version = version or _first(xml, "product-version")
+                title = title or _first(xml, "title")
+                updated = updated or _first(xml, "updated")
+        except Exception:
+            pass
+    if not version:
+        transmission = compound.stream("TransmissionData")
+        if transmission:
+            text = transmission.decode("utf-16-le", "replace").lstrip("\ufeff\x00")
+            found = re.search(r"RVT (\d{4})", text)
+            version = found.group(1) if found else None
     summary = f"{len(names)} streams, among them {', '.join(names[:4])}"
+    if title:
+        summary += f"; its own title is {title}"
     if version:
         summary += f"; written by Revit {version}"
-    return {"summary": summary, "streams": names, "version": version}
+    if updated:
+        summary += f"; last saved {updated}"
+    return {"summary": summary, "streams": names, "version": version,
+            "title": title, "updated": updated}
 
 
 def preview_of(path: str | Path) -> dict | None:
@@ -174,7 +200,14 @@ def preview_of(path: str | Path) -> dict | None:
         stream = compound.stream(name)
         if not stream:
             continue
-        kind = _image_kind(stream)
-        return {"stream": name, "kind": kind, "bytes": stream,
-                "streams": compound.names()}
+        # The stream opens with a header of its own, and the picture inside it is a PNG: the
+        # signature sits at a fixed offset in the header this file uses, and scanning for it
+        # is what makes the preview readable instead of "a format nobody documents".
+        at = stream.find(b"\x89PNG\r\n\x1a\n")
+        if at < 0:
+            at = stream.find(b"\xff\xd8\xff")
+        image = stream[at:] if at >= 0 else stream
+        kind = _image_kind(image)
+        return {"stream": name, "kind": kind, "bytes": image if kind else None,
+                "header_bytes": at, "streams": compound.names()}
     return {"stream": None, "kind": None, "bytes": None, "streams": compound.names()}

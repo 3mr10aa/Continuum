@@ -187,6 +187,14 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(body["error"]["code"], "not_found")
         self.assertIn("no file at", body["error"]["message"])
 
+    def test_a_drawing_with_no_preview_says_so_and_names_its_streams(self):
+        # /v1/preview is what a page shows beside a refusal. A file with no picture of itself
+        # is refused by name, not answered with an empty image.
+        status, body = self.get("/v1/preview?path=" + str(SAMPLE).replace("/", "%2F"))
+        self.assertEqual(status, 422, body)
+        self.assertEqual(body["error"]["code"], "no_preview")
+        self.assertIn(SAMPLE.name, body["error"]["message"])
+
     def test_the_route_still_needs_the_token(self):
         conn = http.client.HTTPConnection("127.0.0.1", self.info["port"], timeout=10)
         conn.request("GET", "/v1/geometry?path=x")
