@@ -1083,6 +1083,27 @@ def _dimensions(drawing):
     the chain the drawing means.
     """
     items = []
+    raw = []
+    for prim in drawing.prims:
+        if prim.get("type") == "dimension":
+            pts = prim.get("pts") or []
+            if len(pts) >= 2:
+                drawn = math.hypot(pts[-1][0] - pts[0][0], pts[-1][1] - pts[0][1])
+                stated = prim.get("measure") or 0.0
+                if drawn > 0.0 and stated > 0.0:
+                    raw.append(drawn / stated)
+    # The number a dimension states is in the drawing's own dimension unit, which need not be
+    # the geometry's: one file states 3.50 for a 3,500 mm wall and another states 8,400 for the
+    # same distance. The ratio is measured across the whole drawing and applied, so a stated
+    # value is compared with the geometry in one unit instead of two.
+    factor = 1.0
+    if raw:
+        raw.sort()
+        median = raw[len(raw) // 2]
+        for candidate in (1.0, 1000.0, 25.4, 10.0, 100.0, 0.001, 0.001 / 25.4):
+            if abs(median - candidate) <= 0.01 * candidate:
+                factor = candidate
+                break
     for prim in drawing.prims:
         if prim.get("type") != "dimension":
             continue
@@ -1103,7 +1124,20 @@ def _dimensions(drawing):
             # what the drawing states on the sheet. Both are reported, and where they disagree
             # the drawing is saying something a reader must not overwrite.
             "measured_mm": round(math.hypot(x2 - x1, y2 - y1), 1),
-            "stated_mm": round(prim.get("measure") or 0.0, 1),
+            # A dimension that carries no stated value is an associative one: the drawing
+            # computes it when it opens. That is not a mismatch, it is a number the file does
+            # not hold, and the geometry is the only measurement there is.
+            "stated_mm": round((prim.get("measure") or 0.0) * factor, 1) if prim.get("measure") else None,
+            "stated_factor": factor,
+            # Where the number on the sheet and the distance between the points disagree by more
+            # than one per cent, one of them is wrong: an overridden dimension or a misdrawn one.
+            # The difference is on the element so the sheet can mark it instead of hiding it.
+            "stated_vs_measured_mm": (round((prim.get("measure") or 0.0) * factor
+                                            - math.hypot(x2 - x1, y2 - y1), 1)
+                                      if prim.get("measure") else None),
+            "stated_mismatch": bool(prim.get("measure")) and (
+                abs((prim.get("measure") or 0.0) * factor - math.hypot(x2 - x1, y2 - y1))
+                > 0.01 * max(math.hypot(x2 - x1, y2 - y1), 1.0)),
             "angle": angle,
             "type": prim.get("dim_type"),
             "text": prim.get("text") or "",
@@ -1138,6 +1172,59 @@ def _dimensions(drawing):
         item.pop("_offset", None)
         item.pop("_along", None)
     return items, out
+
+
+def _axis_labels(drawing, axis_layers, grid, max_gap=None):
+    """The bubbles a drawing numbers its grid with, tied to the grid line each one names.
+
+    An axis is drawn three times: a dash-dot line across the plan, a circle at its end, and the
+    number inside the circle. Read separately they are lines, circles and texts, and the sheet
+    shows a grid with no names. Here each label is tied to its circle and to the grid line it
+    sits on, so the number and the line are one thing.
+    """
+    if not axis_layers:
+        return []
+    labels = []
+    circles = [prim for prim in drawing.prims
+               if prim["type"] == "circle" and prim["layer"] in axis_layers and prim.get("r")]
+    texts = [prim for prim in drawing.prims
+             if prim["type"] == "text" and prim.get("text")
+             and len((prim.get("text") or "").strip()) <= 4
+             and prim["layer"] in axis_layers]
+    for text_prim in texts:
+        centre = (text_prim.get("pts") or [[0.0, 0.0]])[0]
+        best, best_gap = None, None
+        for circle in circles:
+            circle_centre = circle.get("center") or (circle.get("pts") or [[0.0, 0.0]])[0]
+            gap = math.dist(centre, circle_centre)
+            if gap <= max(2.0 * (circle.get("r") or 0.0), 500.0) and (best_gap is None or gap < best_gap):
+                best, best_gap = circle, gap
+        anchor = (best.get("center") or (best.get("pts") or [[0.0, 0.0]])[0]) if best else centre
+        line = None
+        for candidate in grid:
+            if candidate["o"] == "H":
+                along, off = anchor[0], anchor[1]
+                if not (candidate["a"] - 1.0 <= along <= candidate["b"] + 1.0):
+                    continue
+            else:
+                along, off = anchor[1], anchor[0]
+                if not (candidate["a"] - 1.0 <= along <= candidate["b"] + 1.0):
+                    continue
+            distance = abs(candidate["off"] - off)
+            if max_gap is not None and distance > max_gap:
+                continue
+            if line is None or distance < line[1]:
+                line = (candidate, distance)
+        labels.append({
+            "text": (text_prim.get("text") or "").strip(),
+            "at": [round(centre[0], 1), round(centre[1], 1)],
+            "bubble": [round(v, 1) for v in anchor] if best else None,
+            "radius": round(best.get("r") or 0.0, 1) if best else None,
+            "grid": {"o": line[0]["o"], "off": line[0]["off"]} if line else None,
+            "layer": text_prim["layer"],
+            "prims": [text_prim.get("id")] + ([best.get("id")] if best and best.get("id") else []),
+        })
+    return labels
 
 
 def recognise(drawing, wall_height: float = 3000.0) -> dict:
@@ -1312,6 +1399,7 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         suspects = _implausible(walls)
     grid = _grid(drawing, axis_layers)
     dimensions, dimension_chains = _dimensions(drawing)
+    axis_labels = _axis_labels(drawing, axis_layers, grid)
 
     # Coverage: how much of the file has a shape in the model. `unread` counts record types
     # the decoder does not support; it never said whether a primitive that was read became
@@ -1352,6 +1440,7 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         "grid_lines": len(grid),
         "dimensions": len(dimensions),
         "dimension_chains": len(dimension_chains),
+        "axis_labels": len(axis_labels),
         **coverage,
     }
     return {
@@ -1366,6 +1455,7 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         "grid": grid,
         "dimensions": dimensions,
         "dimension_chains": dimension_chains,
+        "axis_labels": axis_labels,
         "counts": counts,
         "room_note": getattr(_rooms, "error", None),
         "suspects": suspects,
