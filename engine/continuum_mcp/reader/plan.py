@@ -993,6 +993,86 @@ def _turn_back(plan: dict, deg: float) -> None:
         line["p2"] = turn(list(end))
 
 
+def _closed_pair(segs, body, tol=5.0, gap=MERGE_GAP * 2.0) -> bool:
+    """Two faces that run the same length and are joined at both ends.
+
+    This is what makes a pair a wall rather than two lines that happen to be parallel: the
+    faces of a wall start and stop together, and something closes the thickness at each end.
+    The check is used on layers whose name does not claim to be a wall, where the name cannot
+    be the evidence and the geometry has to be.
+    """
+    faces = body.get("faces") or ()
+    if len(faces) != 2:
+        return False
+    first, second = faces
+    a1 = max((seg["b"] - seg["a"] for seg in segs if seg["prim"] is first), default=0.0)
+    b1 = max((seg["b"] - seg["a"] for seg in segs if seg["prim"] is second), default=0.0)
+    if a1 <= 0.0 or b1 <= 0.0:
+        return False
+    if abs(a1 - b1) > max(tol * 10.0, 0.05 * max(a1, b1)):
+        return False
+    low, high = sorted((body["f1"], body["f2"]))
+    closes = 0
+    for end in (body["a"], body["b"]):
+        for seg in segs:
+            if seg["o"] == body["o"]:
+                continue
+            if abs(seg["off"] - end) > gap:
+                continue
+            if low - gap <= seg["a"] <= high + gap and low - gap <= seg["b"] <= high + gap:
+                closes += 1
+                break
+    return closes == 2
+
+
+def _walls_by_geometry(building, known_walls, min_pairs=2):
+    """Layers that carry walls but do not say so in their name.
+
+    A layer called Paredes can hold 60 short marks and no wall at all while the building stands
+    on a layer called 1. The name is a hint, not the evidence: a layer whose own segments pair
+    into closed, equal-length faces inside the thickness band carries walls, whatever it is
+    called. Only layers the names did not already claim are examined here, so a drawing whose
+    layers are named correctly reads exactly as it did before.
+    """
+    found = {}
+    for name in building.layers:
+        if name in known_walls:
+            continue
+        segs = _segments(building, {name})
+        if len(segs) < 4:
+            continue
+        closed = [body for body in _bodies(segs) if _closed_pair(segs, body)]
+        closed = [body for body in closed if body["b"] - body["a"] >= MIN_WALL]
+        if len(closed) < min_pairs:
+            continue
+        # A table is two parallel sides closed at both ends, so a pair alone cannot tell a wall
+        # from a sofa. A wall joins other walls; furniture stands alone. Most of the layer's
+        # pairs have to meet another pair of the same layer for the layer to be structure.
+        connected = 0
+        for index, body in enumerate(closed):
+            for other_index, other in enumerate(closed):
+                if other_index == index or other["o"] != body["o"]:
+                    continue
+                if abs(other["off"] - body["off"]) > T_MAX:
+                    continue
+                if (abs(other["a"] - body["a"]) <= 50.0 or abs(other["a"] - body["b"]) <= 50.0
+                        or abs(other["b"] - body["a"]) <= 50.0
+                        or abs(other["b"] - body["b"]) <= 50.0):
+                    connected += 1
+                    break
+        if connected < 0.6 * len(closed):
+            continue
+        # A building is drawn to a few thicknesses; a site plan's contour lines are not. Pairs
+        # whose thickness scatters across the whole band are linework that happened to pair.
+        thicknesses = sorted(body["t"] for body in closed)
+        median = thicknesses[len(thicknesses) // 2]
+        agree = sum(1 for t in thicknesses if abs(t - median) <= 0.1 * max(median, 1.0))
+        if agree < 0.7 * len(thicknesses):
+            continue
+        found[name] = len(closed)
+    return found
+
+
 def recognise(drawing, wall_height: float = 3000.0) -> dict:
     """A plan Drawing -> the model the page draws and the numbers it prints.
 
@@ -1027,8 +1107,56 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
     text_layers = {n for n, r in roles.items() if r in ("text", "other")}
 
     building = _BuildingOnly(drawing)
+    # A wall is two faces, and the drawing's own layer names are a hint about where to look, not
+    # proof of what is there. The names are read first, and they are trusted while they produce
+    # a plan: a drawing whose named wall layers give walls is read exactly as it was before. It
+    # is when they do not - a layer named for walls that carries none, or a drawing with almost
+    # no walls at all - that the geometry is asked, because then the names have already failed
+    # and a zero with no reason is the worst answer available.
+    by_geometry = {}
     segs = _segments(building, cut_wall_layers)
+    named_walls, _named_plates, _named_bodies = _walls(segs)
+    named_layers_with_walls = {wall["layer"] for wall in named_walls}
+    # A hatch layer called A-WALL-PATT is named for walls and is a fill: it carries no wall by
+    # design, and warning about it would bury the layer that really is misnamed. Only layers
+    # with real linework on them are asked to produce a wall.
+    def _linework(name):
+        return sum(1 for prim in building.prims
+                   if prim["layer"] == name and prim["type"] in ("line", "poly")
+                   and not prim.get("fill") and prim.get("pattern") is None)
+    empty_named = {name for name in cut_wall_layers if name not in named_layers_with_walls
+                   and _linework(name) >= 20}
+    if len(named_walls) < 4 or empty_named:
+        by_geometry = _walls_by_geometry(building, cut_wall_layers)
+        if by_geometry:
+            cut_wall_layers = set(cut_wall_layers) | set(by_geometry)
+            segs = _segments(building, cut_wall_layers)
     walls, plates, bodies = _walls(segs)
+    # A layer called Paredes that carries no wall is a fact, not a detail: say which layer is
+    # named for walls and empty, and which layers do carry wall-like face pairs, so a zero has
+    # a reason written next to it instead of a shrug.
+    wall_layer_warnings = []
+    if empty_named:
+        elsewhere = {}
+        for name in building.layers:
+            if name in cut_wall_layers:
+                continue
+            candidate = _segments(building, {name})
+            if len(candidate) < 4:
+                continue
+            pairs = len(_bodies(candidate))
+            if pairs:
+                elsewhere[name] = pairs
+        ranked = sorted(elsewhere.items(), key=lambda kv: -kv[1])[:3]
+        for name in sorted(empty_named):
+            wall_layer_warnings.append({
+                "layer": name,
+                "primitives": _linework(name),
+                "walls": 0,
+                "carried_by": [layer for layer, _ in ranked],
+                "note": (f"layer {name} is named for walls and carries none; the drawing's "
+                         f"wall-like face pairs are on {', '.join(layer for layer, _ in ranked) or 'no layer'}"),
+            })
     used = {}
     for body in bodies:
         for face in body.get("faces") or ():
@@ -1172,7 +1300,11 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         "slabs": slabs,
         "ledger": _ledger(drawing, used),
         "wall_height": wall_height,
-        "layers_used": {"wall": sorted(cut_wall_layers), "door": sorted(door_layers),
+        "walls_by_geometry": by_geometry,
+        "wall_layer_warnings": wall_layer_warnings,
+        "layers_used": {"wall": sorted(cut_wall_layers),
+                        "wall_from_name": sorted(wall_layers - set(by_geometry)),
+                        "wall_from_geometry": sorted(by_geometry), "door": sorted(door_layers),
                         "window": sorted(window_layers), "column": sorted(column_layers),
                         "stair": sorted(stair_layers), "axis": sorted(axis_layers)},
     }
