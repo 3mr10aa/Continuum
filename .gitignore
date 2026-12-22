@@ -38,3 +38,4 @@ package/autodesk_mcp/
 package/server.py
 build-signing-key.pem
 installer/payload-manifest.txt
+shell-slint/off/

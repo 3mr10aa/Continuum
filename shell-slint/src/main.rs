@@ -520,6 +520,10 @@ slint::slint! {
         callback dir_pick(string);
         // ---- النواة: one model, two views, one toolbar ----
         in-out property <image> core-img;
+        // The sheets the file states, as one line with the current one marked, and which
+        // one that is. A press on the line walks to the next sheet.
+        in-out property <string> core-sheet-line;
+        in-out property <int> core-sheet-i;
         in property <bool> core-has-model;
         in property <bool> core-demo;
         in property <string> core-name;
@@ -550,6 +554,7 @@ slint::slint! {
         callback opening_choose(int);
         callback core_mode(bool);
         callback core_flag(string);
+        callback core_sheet(int);
         callback core_level(int);
         callback core_eye(int);
         // ---- القايمة الهندسية وسطر الأوامر: the page's own tool list, its command line
@@ -3522,7 +3527,7 @@ slint::slint! {
             // typed is what runs, and what ran is said beside it.
             if !root.core-profile && !root.core-clock : Rectangle {
                 x: root.bar-fixed ? root.col-x : (root.is-rtl ? root.col-x + 10px : root.col-x + 186px);
-                y: root.bar-fixed ? parent.height - 56px : parent.height - 92px;
+                y: root.bar-fixed ? parent.height - 90px : parent.height - 126px;
                 width: root.bar-fixed ? root.col-w : Math.min(root.col-w - 200px, 560px);
                 height: 26px;
                 border-radius: 13px;
@@ -3541,7 +3546,7 @@ slint::slint! {
             }
             if !root.core-profile && !root.core-clock && root.cmd-note != "" : Text {
                 x: root.bar-fixed ? root.col-x : (root.is-rtl ? root.col-x + 10px : root.col-x + 186px);
-                y: root.bar-fixed ? parent.height - 78px : parent.height - 114px;
+                y: root.bar-fixed ? parent.height - 112px : parent.height - 148px;
                 width: Math.min(root.col-w - 40px, 620px);
                 text: root.cmd-note;
                 color: root.ink-dim; font-size: 10px;
@@ -3552,7 +3557,7 @@ slint::slint! {
             // the zoom and the coordinates. Each aid is a real state in core/tools.rs, and
             // the four are AutoCAD's F3/F8/F9/F10 modes.
             if !root.core-profile && !root.core-clock : Rectangle {
-                x: root.col-x; y: parent.height - 26px; width: root.col-w; height: 20px;
+                x: root.col-x; y: parent.height - 60px; width: root.col-w; height: 20px;
                 background: transparent;
                 Text {
                     x: 2px; y: 0; width: 96px; height: parent.height; vertical-alignment: center;
@@ -3610,6 +3615,22 @@ slint::slint! {
                 }
             }
 
+            // The sheets the file states, in one line: the page draws one at a time, and a
+            // press on the line walks to the next. One text node, not six: the compiler has
+            // one gigabyte of memory here and a row of elements it generates for each one.
+            if root.core-has-model && !root.core-profile && !root.core-clock && root.core-sheet-line != "" : Rectangle {
+                x: !root.is-rtl ? root.col-x + 176px : root.col-x;
+                y: parent.height - 34px; width: root.col-w - 176px; height: 26px;
+                background: #ffffff0a; border-radius: 8px;
+                border-width: 1px; border-color: #ffffff14;
+                Text {
+                    x: 10px; width: parent.width - 20px; height: parent.height;
+                    vertical-alignment: center; horizontal-alignment: left;
+                    text: root.core-sheet-line; color: #ffffffc4; font-size: 10px;
+                    overflow: elide;
+                }
+                TouchArea { clicked => { root.core_sheet(-1); } }
+            }
             // The drawing: the buffer the rasteriser filled, at the size it was given.
             if root.core-has-model && !root.core-profile && !root.core-clock : Rectangle {
                 x: !root.is-rtl ? root.col-x + 176px : root.col-x;
@@ -7833,6 +7854,22 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
         .map(|l| CoreLevel { name: l.name.into(), elev: l.elev.into(), active: l.active, on: l.on })
         .collect();
     ui.set_core_levels(slint::ModelRc::new(slint::VecModel::from(levels)));
+    // One line: every sheet the file states, the one on the page marked with brackets.
+    let mut line = String::new();
+    for (i, name) in c.sheets.iter().enumerate() {
+        if !line.is_empty() {
+            line.push_str("   ·   ");
+        }
+        if i == c.sheet_i {
+            line.push('[');
+            line.push_str(name);
+            line.push(']');
+        } else {
+            line.push_str(name);
+        }
+    }
+    ui.set_core_sheet_line(slint::SharedString::from(line));
+    ui.set_core_sheet_i(c.sheet_i as i32);
 
     let rows = core_rows(&c.profile_rows());
     ui.set_core_rows(slint::ModelRc::new(slint::VecModel::from(rows)));
@@ -8869,6 +8906,15 @@ fn core_show_answer(
                         c.answer = Some(v.clone());
                         // The reader's own sheet index: one row per sheet with what it carries,
                         // and a last row for the paper the file names no sheet for.
+                        c.sheet_keys = v
+                            .get("sheet_index")
+                            .and_then(|x| x.as_array())
+                            .map(|list| {
+                                list.iter()
+                                    .map(|l| l.get("name").and_then(|n| n.as_str()).unwrap_or("").to_string())
+                                    .collect::<Vec<String>>()
+                            })
+                            .unwrap_or_default();
                         c.sheets = v
                             .get("sheet_index")
                             .and_then(|x| x.as_array())
@@ -8964,12 +9010,13 @@ fn core_show_answer(
                                 }
                             }
                         }
-                        let sheet_name = v
-                            .get("sheet_index")
-                            .and_then(|x| x.as_array())
-                            .and_then(|list| list.get(c.sheet_i))
-                            .and_then(|e| e.get("name").and_then(|n| n.as_str()).map(|s| s.to_string()))
-                            .unwrap_or_else(|| c.sheets.get(c.sheet_i).cloned().unwrap_or(sheet_default));
+                        // The key the elements are filed under, which is the file's own name
+                        // and empty for the paper it names no sheet for.
+                        let sheet_name = c
+                            .sheet_keys
+                            .get(c.sheet_i)
+                            .cloned()
+                            .unwrap_or(sheet_default);
                         let mut model_shapes: Vec<core::geom::SheetShape> = Vec::new();
                         // The frame is the sheet's own border where the file draws one: the
                         // paper edge, not the plan inside it. A file that states its border
@@ -9869,6 +9916,31 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
     {
         let ui_weak = ui.as_weak();
         let st = state.clone();
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let st = state.clone();
+        ui.on_core_sheet(move |i: i32| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let answer = {
+                let mut c = lock_core(&st);
+                if c.sheets.is_empty() {
+                    return;
+                }
+                // A negative index is the strip's own press: walk to the next sheet.
+                let i = if i < 0 { (c.sheet_i + 1) % c.sheets.len() } else { i as usize };
+                if i >= c.sheets.len() {
+                    return;
+                }
+                c.sheet_i = i;
+                c.sheet_i_set = true;
+                c.answer.clone()
+            };
+            // The same reading, drawn again on another sheet: no second read of the file.
+            if let Some(v) = answer {
+                core_show_answer(ui.as_weak(), st.clone(), Ok((200, Some(v))), std::time::Instant::now());
+            }
+        });
     }
     {
         let ui_weak = ui.as_weak();

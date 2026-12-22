@@ -63,6 +63,9 @@ pub struct Core {
     pub sheet: Vec<geom::SheetShape>,
     /// Every sheet the file states, and which one the page is on.
     pub sheets: Vec<String>,
+    /// The raw name each sheet carries in the file, empty for the paper it names none for:
+    /// the label the page shows is not the key the elements are filed under.
+    pub sheet_keys: Vec<String>,
     pub sheet_i: usize,
     /// The person chose a sheet, so the file's own first sheet no longer overrides it.
     pub sheet_i_set: bool,
@@ -154,6 +157,7 @@ impl Default for Core {
             plan: Vec::new(),
             sheet: Vec::new(),
             sheets: Vec::new(),
+            sheet_keys: Vec::new(),
             sheet_i: 0,
             sheet_i_set: false,
             answer: None,
