@@ -199,6 +199,51 @@ class TheReadIsReportedTests(unittest.TestCase):
                          "the model answered about the drawing that was read and was overruled")
         self.assertIn("183", str(done.get("text") or ""))
 
+    def test_the_read_line_joins_the_one_system_block_at_the_front(self):
+        """One system message, first: a template that refuses any other position never answers."""
+        drawing = self.root / "plan.dwg"
+        drawing.write_bytes(b"AC1015" + b"\0" * 64)
+        with mock.patch("continuum_mcp.agent.chat_tools.execute_call", return_value=dict(READ)):
+            with FakeProvider(body=ANSWER) as fake:
+                self.ask(fake, f"افتح الملف {drawing} وقولي فيه إيه")
+                sent = list(fake.seen[-1]["messages"])
+        roles = [str(m.get("role") or "") for m in sent]
+        self.assertEqual(roles, ["system", "user"],
+                         f"the request carried a system message after the person's: {roles}")
+        self.assertIn("the engine read the drawing before you answered",
+                      str(sent[0].get("content") or ""),
+                      "the reader's numbers are not in the system block")
+
+    def test_correct_numbers_from_the_drawing_are_not_a_contradiction(self):
+        """A right answer with the drawing's own numbers is kept, not replaced.
+
+        The first cut of the barrier treated any number as a claim about the element count and
+        replaced "384 حيطة و292 فتحة" - a correct answer - with the engine's sentence.
+        """
+        drawing = self.root / "plan.dwg"
+        drawing.write_bytes(b"AC1015" + b"\0" * 64)
+        good = json.dumps({"choices": [{"message": {
+            "content": "plan.dwg فيها 384 حيطة و292 فتحة و99 عمود."}}]}).encode()
+        with mock.patch("continuum_mcp.agent.chat_tools.execute_call", return_value=dict(READ)):
+            with FakeProvider(body=good) as fake:
+                status, body = self.ask(fake, f"افتح الملف {drawing} وقولي فيه إيه")
+        done = self.done(body)
+        self.assertEqual(done.get("answer_from"), "model",
+                         "an answer with the drawing's own numbers was replaced")
+        self.assertIn("384", str(done.get("text") or ""))
+
+    def test_a_wrong_element_count_is_a_contradiction(self):
+        drawing = self.root / "plan.dwg"
+        drawing.write_bytes(b"AC1015" + b"\0" * 64)
+        wrong = json.dumps({"choices": [{"message": {
+            "content": "plan.dwg فيها 1484 عنصر."}}]}).encode()
+        with mock.patch("continuum_mcp.agent.chat_tools.execute_call", return_value=dict(READ)):
+            with FakeProvider(body=wrong) as fake:
+                status, body = self.ask(fake, f"افتح الملف {drawing} وقولي فيه إيه")
+        done = self.done(body)
+        self.assertEqual(done.get("answer_from"), "engine",
+                         "a wrong element count was left on the screen")
+
     def test_a_reply_that_does_not_contradict_the_read_is_kept(self):
         """No file name, no count: that is not a contradiction, and the words stay."""
         drawing = self.root / "plan.dwg"

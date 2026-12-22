@@ -2389,10 +2389,23 @@ class ApiServer:
                                             memory_block, _shorter)
                                     except Exception:  # noqa: BLE001 - memory is never worth a turn
                                         pass
-                                messages.append({"role": "system", "content": (
+                                # Into the system block that is already there, never after the
+                                # person's message: fold_system_messages ran before this line
+                                # existed, so appending here left ['system','user','system'] - and
+                                # a template that refuses a system message past the first one
+                                # (qwen3.5 answers "System message must be at the beginning")
+                                # never saw the turn at all, on exactly the path where the engine
+                                # already knew the numbers. One system message, at the front.
+                                _read_line = (
                                     "[the engine read the drawing before you answered] " + _numbers +
                                     " The numbers are the reader's own; answer the person from them "
-                                    "and from the drawing, and say what you cannot tell from it.")})
+                                    "and from the drawing, and say what you cannot tell from it.")
+                                if messages and str(messages[0].get("role") or "") == "system":
+                                    messages[0]["content"] = (str(messages[0].get("content") or "")
+                                                              + "\n\n" + _read_line)
+                                else:
+                                    messages.insert(0, {"role": "system", "content": _read_line})
+                                messages = fold_system_messages(messages)
                                 app.run_log.append({"event": "intent_numbers_given_to_model",
                                                     "intent": _plan["intent"],
                                                     "tool": _plan.get("tool"),
@@ -2800,8 +2813,14 @@ class ApiServer:
                             # not to make every answer sound like the engine.
                             _named = [n for n in re.findall(r"[^\s\"']+\.(?:dwg|dxf|rvt)", str(text or ""), re.I)
                                       if os.path.basename(n).lower() != _read_file.lower()]
-                            _counts = re.findall(r"\b(\d{2,7})\b", str(text or ""))
-                            _wrong_count = bool(_read_count and _counts and _read_count not in _counts)
+                            # A number is a claim about this drawing only when it sits beside the
+                            # word for an element. "384 حيطة و292 فتحة" is a correct answer about
+                            # the drawing, and replacing it would hide a good answer - the first
+                            # cut of this barrier did exactly that, because it treated any number
+                            # between two and seven digits as a claim about the element count.
+                            _claimed = re.findall(r"(\d{1,7})\s*(?:عنصر|عناصر|elements?|element)",
+                                                  str(text or ""), re.I)
+                            _wrong_count = bool(_read_count and _claimed and _read_count not in _claimed)
                             _contradicts = bool(_named) or _wrong_count
                             if str(text or "").strip() and _contradicts and _intent_read.get("said"):
                                 app.run_log.append({"event": "answer_from_engine",

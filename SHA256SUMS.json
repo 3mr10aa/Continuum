@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-22T00:46Z",
+ "generated_at": "2026-12-22T00:55Z",
  "root": "continuum",
  "excludes": [
   "SHA256SUMS.json",
@@ -11,7 +11,7 @@
   "native/revit-appbundle/Contents/*.dll"
  ],
  "file_count": 1302,
- "total_bytes": 25802705,
+ "total_bytes": 25807179,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -911,8 +911,8 @@
   },
   {
    "path": "engine/continuum_mcp/http_api.py",
-   "bytes": 206965,
-   "sha256": "a59eb990abe96a0c3f3e1ebe2086749abc7b0b71fdb416336af7f61ec6c09a10"
+   "bytes": 208683,
+   "sha256": "b2043a187bbc938b0e3a542afc050055640e2951434c3b37fe70a133b9092f96"
   },
   {
    "path": "engine/continuum_mcp/images.py",
@@ -2146,8 +2146,8 @@
   },
   {
    "path": "engine/tests/test_intent_read_is_reported.py",
-   "bytes": 12081,
-   "sha256": "d794794092e969b904db9ed5df9d14bbb1614b52c186230690a9e52b2c76c256"
+   "bytes": 14837,
+   "sha256": "0945dbcee35b9c7791c68988f4f18755039feba8b70eaeb1c02dc4a28b0478e1"
   },
   {
    "path": "engine/tests/test_key_lifecycle.py",
