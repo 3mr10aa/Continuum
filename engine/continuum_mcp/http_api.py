@@ -85,31 +85,6 @@ def _note_instructions(app, blocks: list, session_id: str, memory_chars: int = 0
                             "error": f"{type(exc).__name__}: {exc}"})
 
 
-def _remember_run(app, record: dict, messages: list, session_id: str = "") -> None:
-    """A round of the arena, or a panel, in the same memory the chat writes to.
-
-    The round's own record goes to runs/<id>.json, and the history index needs an embedder
-    this build does not ship, so a round was remembered nowhere a later model could read.
-    One record here puts it beside the chat turns: the question, how many models answered,
-    which one the judge named, and why.
-    """
-    try:
-        arena = record.get("arena") or {}
-        judge = arena.get("judge") or {}
-        winner = judge.get("winner") or ""
-        reasons = judge.get("reasons") or ""
-        results = record.get("results") or []
-        answer = f"arena: {len(results)} model(s) answered; the judge named {winner or 'no winner'}"
-        if reasons:
-            answer += f" - {reasons}"
-        chat_memory.write(app.collector, chat_memory.turn_record(
-            question=chat_memory.question_of(messages), answer=answer,
-            model=winner or "arena", session_id=session_id, status="arena", source="arena"),
-            session_id=session_id)
-    except Exception as exc:  # noqa: BLE001 - a run is not lost because its memory is
-        app.run_log.append({"event": "run_not_remembered",
-                            "error": f"{type(exc).__name__}: {exc}"})
-
 
 class ClientGone(Exception):
     """The person's window went away while an answer was being written to it.
@@ -330,6 +305,31 @@ def routed_model(app, body: dict) -> dict:
             "why": picked["why"], "tier": picked["tier"],
             "why_code": picked.get("why_code", ""), "why_args": picked.get("why_args") or {}}
 
+
+
+def listed_models_within(app, provider: str, budget: float = 2.0) -> list:
+    """The provider's list, but never longer than `budget` seconds of waiting.
+
+    `provider_models` is cached for five minutes, so the usual call is a dictionary lookup. A
+    cold cache is the case that hurt: the fetch sits in front of a request a person is waiting
+    on, with the provider's own timeout, and an unreachable provider spends all of it. Here the
+    fetch gets `budget` seconds and no more; past that the caller is told to name a model, which
+    is a sentence a person can act on, instead of a request that hangs.
+    """
+    import threading
+    box = {}
+
+    def work():
+        try:
+            box["out"] = app.provider_models(provider)
+        except Exception:   # noqa: BLE001 - a fetch that fails is an empty list, said below
+            box["out"] = {}
+
+    thread = threading.Thread(target=work, name=f"models-{provider}", daemon=True)
+    thread.start()
+    thread.join(budget)
+    rows = (box.get("out") or {}).get("models") or []
+    return [row.get("id") for row in rows if isinstance(row, dict) and row.get("id")]
 
 
 def fold_system_messages(messages: list) -> list:
@@ -704,20 +704,6 @@ def offline_local_model(app, picture: bool) -> dict | None:
     return {"provider": LOCAL_PROVIDER_ID, "model": local.model_id, "keyless": True,
             "why": "the machine has no network, so the local model answers"}
 
-
-def offline_local_model(app, picture: bool) -> dict | None:
-    """The local model when this machine has no network, or None to carry on as before.
-
-    Offline means local, immediately: no provider is tried, nothing is waited on, and the local
-    route is the first move rather than the thing reached after a ConnectError. A picture is the
-    one exception - the local model reads text only - and then the caller's refusal says so.
-    """
-    from . import netcheck
-    local = getattr(app, "local_runtime", None)
-    if local is None or picture or netcheck.online():
-        return None
-    return {"provider": LOCAL_PROVIDER_ID, "model": local.model_id, "keyless": True,
-            "why": "the machine has no network, so the local model answers"}
 
 
 # True while local steps have been taken with no network and no provider has answered since.

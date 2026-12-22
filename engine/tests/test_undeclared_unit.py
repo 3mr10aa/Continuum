@@ -52,7 +52,7 @@ def _written(tmp_path, name: str, **kw) -> Path:
 
 def test_a_drawing_that_declares_nothing_is_read_from_its_own_extent(tmp_path):
     read = read_drawing(str(_written(tmp_path, "metres.dxf")))
-    rule = read["unit_rule"]
+    rule = read["units_detail"]
 
     # 58.5 units across is 58.5 m as metres and 5.85 cm as millimetres: one of those is a
     # building and the other is a chip, so the drawing itself decides.
@@ -76,7 +76,7 @@ def test_a_drawing_that_declares_nothing_is_read_from_its_own_extent(tmp_path):
 
 def test_the_same_drawing_in_millimetres_still_reads_as_millimetres(tmp_path):
     read = read_drawing(str(_written(tmp_path, "mm.dxf", scale=1000.0)))
-    rule = read["unit_rule"]
+    rule = read["units_detail"]
     assert rule["declared"] is False
     assert rule["scale_to_mm"] == 1.0, rule
     assert rule["extent_units"] == 58700.0, rule
@@ -85,13 +85,13 @@ def test_the_same_drawing_in_millimetres_still_reads_as_millimetres(tmp_path):
 
 def test_declared_units_win_over_the_extent(tmp_path):
     read = read_drawing(str(_written(tmp_path, "declared.dxf", header=["9", "$INSUNITS", "70", "6"])))
-    assert read["unit_rule"]["declared"] is True
-    assert read["unit_rule"]["scale_to_mm"] == 1000.0, read["unit_rule"]
+    assert read["units_detail"]["declared"] is True
+    assert read["units_detail"]["scale_to_mm"] == 1000.0, read["units_detail"]
 
 
 def test_metric_measurement_alone_still_means_millimetres(tmp_path):
     read = read_drawing(str(_written(tmp_path, "metric.dxf", header=["9", "$MEASUREMENT", "70", "1"])))
-    rule = read["unit_rule"]
+    rule = read["units_detail"]
     assert rule["declared"] is False and rule["scale_to_mm"] == 1.0, rule
     assert "$MEASUREMENT 1" in rule["rule"], rule
 

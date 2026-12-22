@@ -224,10 +224,19 @@ def read_drawing(path: str, wall_height: float = 3000.0, svg_path: str | None = 
     # reading. A file that declares nothing gets a size that is measured and a rule that says so -
     # the number on screen must never read as if the file had stated it.
     detail = dict(model.get("units_detail") or {})
-    extent = _extent_of(answer.get("draw") or [])
-    if extent > 0.0:
+    # The primitives are already in millimetres - the reader scaled them - so a number taken
+    # from them is millimetres and says so. `extent_units` is the drawing's own measure, in the
+    # units the file is in, which is what the page prints: "it measures 58.7 units across,
+    # 0.0587 m read as millimetres and 58.7 m read as metres". Dividing by the scale is what
+    # turns the measured millimetres back into the file's own units; without it the same number
+    # was printed as both 58700 units and 58700 m.
+    extent_mm = _extent_of(answer.get("draw") or [])
+    scale = float(detail.get("applied_mm") or 1.0) or 1.0
+    if extent_mm > 0.0:
+        extent = extent_mm / scale
         detail["extent_units"] = round(extent, 4)
-        detail["scale_to_mm"] = float(detail.get("applied_mm") or 1.0)
+        detail["scale_to_mm"] = scale
+        detail["extent_mm"] = round(extent_mm, 4)
         detail["size_as_millimetres_m"] = round(extent / 1000.0, 4)
         detail["size_as_metres_m"] = round(extent, 4)
     unit_name = str(answer.get("units") or detail.get("length") or "")

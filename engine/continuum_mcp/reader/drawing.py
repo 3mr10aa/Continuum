@@ -387,18 +387,35 @@ def _implied_unit_mm(prims, layers, declared):
         thickness = sorted(w["thickness"] for w in found if w.get("thickness"))
         median = thickness[len(thickness) // 2] if thickness else None
         qualifies = bool(len(found) >= 4 and median and 80.0 <= median <= 610.0)
+        # A wall that measures 100-350 mm is a wall in a building; one that measures 490 mm is
+        # a drawing read in the wrong unit. The share of walls inside that band is a physical
+        # property of the plan, so it ranks above how many lines happened to pair up: reading a
+        # drawing in a smaller unit always pairs more lines, so counting walls rewards the unit
+        # that invents the impossible ones. Decided by Amr, 23 December, after a metre drawing
+        # was read as inches (8 walls at 490 mm beating 7 at 200 mm).
+        plausible = [t for t in thickness if 100.0 <= t <= 350.0]
+        share = (len(plausible) / len(thickness)) if thickness else 0.0
+        xs = [p for seg in scaled for p in (seg["a"], seg["b"])]
+        longest_mm = (max(xs) - min(xs)) if xs else 0.0
+        # A plan is a building: metres across, not centimetres and not kilometres.
+        dims_ok = 3000.0 <= longest_mm <= 500000.0
         table[f"{unit:g}"] = {"walls": len(found),
                               "thickness_median_mm": round(median, 1) if median else None,
+                              "plausible_wall_share": round(share, 3),
+                              "longest_side_m": round(longest_mm / 1000.0, 2),
+                              "dims_plausible": dims_ok,
                               "qualifies": qualifies}
         if qualifies:
-            qualifying.append((unit, len(found), median))
+            qualifying.append((unit, len(found), median, share, dims_ok))
     if not qualifying:
         return {"chosen": None, "runner_up": None, "reason": "no_unit_makes_walls",
                 "evidence": table}
-    # Most wall bodies first; a tie goes to the thickness nearest 225 mm, the middle of the
-    # band a real partition or wall sits in.
-    ranked = sorted(qualifying, key=lambda row: (-row[1], abs(row[2] - 225.0), row[2]))
-    chosen, walls_chosen, thickness_chosen = ranked[0]
+    # The order is plausibility, not volume: the share of walls a building could have, then a
+    # size a building could have, and only then how many walls paired up. A tie goes to the
+    # thickness nearest 225 mm, the middle of the band a real partition or wall sits in.
+    ranked = sorted(qualifying,
+                    key=lambda row: (-row[3], not row[4], -row[1], abs(row[2] - 225.0), row[2]))
+    chosen, walls_chosen, thickness_chosen, share_chosen, dims_chosen = ranked[0]
     runner = ranked[1] if len(ranked) > 1 else None
     same_count = bool(runner and runner[1] == walls_chosen)
     close_thickness = bool(runner and abs(runner[2] - thickness_chosen) / thickness_chosen <= 0.15)
@@ -406,7 +423,8 @@ def _implied_unit_mm(prims, layers, declared):
         # Two readings of the same walls: the file does not say which unit it is in.
         return {"chosen": None, "runner_up": runner[0], "reason": "two_units_read_the_same_walls",
                 "evidence": table}
-    reason = (f"{walls_chosen} walls at {thickness_chosen:.0f} mm beats "
+    reason = (f"{walls_chosen} walls at {thickness_chosen:.0f} mm, "
+              f"{share_chosen:.0%} of them a wall's thickness, beats "
               f"{runner[1]} walls at {runner[2]:.0f} mm" if runner else
               f"{walls_chosen} walls at {thickness_chosen:.0f} mm, and no other unit makes walls")
     return {"chosen": chosen, "runner_up": runner[0] if runner else None,
