@@ -266,8 +266,11 @@ def _primitive(r: _Record):
 
 
 class _Expander:
-    def __init__(self, blocks):
+    def __init__(self, blocks, include_paperspace=True):
         self.blocks = blocks
+        self.include_paperspace = include_paperspace
+        self._paper = False         # whether the record being walked sits on a sheet
+        self.paperspace = 0         # entities read from paper space
         self.out = []
         self.unsupported = {}
         self._extents = {}
@@ -318,14 +321,25 @@ class _Expander:
     def emit(self, entity):
         if len(self.out) >= MAX_ENTITIES:
             raise DxfError(f"drawing expands to more than {MAX_ENTITIES} entities")
+        # Which space the entity is drawn in travels with it: the sheet is drawn from both
+        # spaces, and the building is built from the model space alone.
+        entity["space"] = "paper" if self._paper else "model"
         self.out.append(entity)
+        if self._paper:
+            self.paperspace += 1
 
-    def walk(self, records, transform=IDENTITY, parent="", layer="", depth=0):
+    def walk(self, records, transform=IDENTITY, parent="", layer="", depth=0, paper=False):
         for r in records:
-            if r.first(67, "0").strip() == "1":
-                continue  # paper space
+            # Group 67 says which space a record is drawn in: 1 is a sheet, 0 is the model.
+            # A printed sheet holds most of what a drawing shows - notes, the title block,
+            # dimensions placed on the sheet - so both spaces are read by default, and the
+            # count of what came from the sheet is kept so the two can be told apart.
+            here_paper = paper or r.first(67, "0").strip() == "1"
+            if here_paper and not self.include_paperspace:
+                continue  # paper space, only when the caller asked for the model alone
+            self._paper = here_paper
             if r.kind == "INSERT":
-                self.insert(r, transform, parent, layer, depth)
+                self.insert(r, transform, parent, layer, depth, here_paper)
                 continue
             if r.kind == "DIMENSION":
                 # A dimension is drawn by the anonymous block it names: the extension lines, the
@@ -340,7 +354,7 @@ class _Expander:
                     handle = r.first(5, "").strip() or f"d{len(self.out)}"
                     if parent:
                         handle = f"{parent}/{handle}"
-                    self.walk(records, transform, handle, layer, depth + 1)
+                    self.walk(records, transform, handle, layer, depth + 1, here_paper)
                     continue
                 self.unsupported["DIMENSION"] = self.unsupported.get("DIMENSION", 0) + 1
                 continue
@@ -361,7 +375,7 @@ class _Expander:
                 e["handle"] = "g" + hashlib.sha1(repr((e["type"], e["pts"])).encode()).hexdigest()[:10]
             self.emit(e)
 
-    def insert(self, r, transform, parent, layer, depth):
+    def insert(self, r, transform, parent, layer, depth, paper=False):
         name = r.first(2, "").strip()
         self.expanded += 1
         self.block_names.add(name)
@@ -390,9 +404,9 @@ class _Expander:
                            "width": (extent[2] - extent[0]) * scale_x, "depth": (extent[3] - extent[1]) * scale_y,
                            "angle": math.atan2(m[1], m[0])})
                 if depth < MAX_DEPTH:
-                    self.walk(records, m, key, own_layer, depth + 1)
+                    self.walk(records, m, key, own_layer, depth + 1, paper)
         for attribute in r.children:
-            self.walk([attribute], transform, parent, layer, depth)
+            self.walk([attribute], transform, parent, layer, depth, paper)
 
 
 def records_of_text(text: str) -> dict:
@@ -467,7 +481,7 @@ class Unreadable(DxfError):
     exit_code = EXIT_REFUSED
 
 
-def read_dxf(path, unitless_mm: float = 1.0) -> dict:
+def read_dxf(path, unitless_mm: float = 1.0, include_paperspace: bool = True) -> dict:
     path = Path(path)
     if path.stat().st_size > MAX_BYTES:
         raise Unreadable("file larger than 200 MB")
@@ -501,7 +515,7 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
                 block = None
             elif block:
                 block[2].append(r)
-    expander = _Expander(blocks)
+    expander = _Expander(blocks, include_paperspace=include_paperspace)
     expander.walk(_group(entity_records))
     if not expander.out:
         raise Unreadable(f"{path.name}: no readable entities (is this an ASCII DXF?)")
@@ -516,6 +530,7 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
             if key in e:
                 e[key] *= scale
     return {"file": path.name, "sha256": hashlib.sha256(original).hexdigest(), "insunits": insunits,
+            "include_paperspace": include_paperspace, "paperspace_entities": expander.paperspace,
             "units_assumed": assumed, "scale_mm": scale, "entities": expander.out, "exit_code": EXIT_READ,
             "unsupported": dict(sorted(expander.unsupported.items())),
             # A DWG is decoded by dwg2dxf first, so these are the converter's records, not the

@@ -354,12 +354,23 @@ def build_model(project: dict, readings: dict | None = None) -> dict:
         level = levels[d["level"]]
         floor, height = level["elevation"], level["height"]
         classed, texts, skip_parents = [], [], set()
+        # A sheet holds the same drawing printed: notes, the title block, dimensions placed on
+        # the paper. It is drawn, but it is not the building - a wall read off a sheet is a
+        # wall on a sheet. The model is built from model space alone.
+        sheet_entities = [e for e in data["entities"] if e.get("space") == "paper"]
+        if sheet_entities:
+            model["notes"].append(
+                f"{data['file']}: {len(sheet_entities)} entities sit on the printed sheet (paper "
+                f"space) and are drawn with it; the model is built from the {len(data['entities']) - len(sheet_entities)} "
+                f"in model space")
         for e in data["entities"]:
             e["pts"] = [move(p) for p in e["pts"]]
             if "center" in e:
                 e["center"] = move(e["center"])
             if "angle" in e:
                 e["angle"] += angle
+            if e.get("space") == "paper":
+                continue
             if e.get("parent") and any(e["parent"] == p or e["parent"].startswith(p + "/") for p in skip_parents):
                 continue
             if e["type"] == "text":

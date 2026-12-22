@@ -873,7 +873,92 @@ impl Core {
     /// The camera the solid view draws with, deltas applied on top of the fit.
     /// Put the solid view's camera on the box the page is fitted to: the same box in 2D and
     /// 3D, so one picture cannot say two stories.
+    /// How much of the solid's own box the frame shows: the share of the box's eight corners
+    /// that project inside the frame, and the share of every vertex that does. A frame that
+    /// shows the whole box shows one hundred per cent, and says so.
+    pub fn solid_coverage(&self) -> (f32, f32) {
+        let Some(scene) = self.scene.as_ref() else {
+            return (0.0, 0.0);
+        };
+        let (lo, hi) = (scene.bbox_min, scene.bbox_max);
+        if !lo[0].is_finite() || !hi[0].is_finite() {
+            return (0.0, 0.0);
+        }
+        let cam = self.live_camera();
+        let m = cam.view_proj(1.0, 1.0);
+        let inside = |p: [f32; 3]| -> bool {
+            let x = m[0][0] * p[0] + m[1][0] * p[1] + m[2][0] * p[2] + m[3][0];
+            let y = m[0][1] * p[0] + m[1][1] * p[1] + m[2][1] * p[2] + m[3][1];
+            let w = m[0][3] * p[0] + m[1][3] * p[1] + m[2][3] * p[2] + m[3][3];
+            w > 1.0 && (x / w).abs() <= 1.0 && (y / w).abs() <= 1.0
+        };
+        let mut box_in = 0usize;
+        for i in 0..8 {
+            let p = [
+                if i & 1 == 0 { lo[0] } else { hi[0] },
+                if i & 2 == 0 { lo[1] } else { hi[1] },
+                if i & 4 == 0 { lo[2] } else { hi[2] },
+            ];
+            if inside(p) {
+                box_in += 1;
+            }
+        }
+        let mut verts_in = 0usize;
+        let mut verts_all = 0usize;
+        for v in scene.vertices.iter().step_by(4) {
+            verts_all += 1;
+            if inside(v.pos) {
+                verts_in += 1;
+            }
+        }
+        let share = |a: usize, b: usize| if b == 0 { 0.0 } else { a as f32 / b as f32 };
+        (share(box_in, 8), share(verts_in, verts_all))
+    }
+
     pub fn fit_camera(&mut self) {
+        // A drawing of solids has no element list to fit to, so its own box is the frame: the
+        // eye stands off by the box's diagonal and looks at its middle, and the distance grows
+        // until every one of the box's eight corners is inside the frame. A distance taken
+        // from a file's element list would be a distance for a different drawing.
+        if self.fit_index < 0 && self.fit_file.is_none() {
+            if let Some(scene) = self.scene.as_ref() {
+                let (lo, hi) = (scene.bbox_min, scene.bbox_max);
+                if lo[0].is_finite() && hi[0].is_finite() && hi[0] > lo[0] {
+                    let centre = scene.center();
+                    let d = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
+                    let diag = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt().max(1.0);
+                    let mut corners = Vec::with_capacity(8);
+                    for i in 0..8 {
+                        corners.push([
+                            if i & 1 == 0 { lo[0] } else { hi[0] },
+                            if i & 2 == 0 { lo[1] } else { hi[1] },
+                            if i & 4 == 0 { lo[2] } else { hi[2] },
+                        ]);
+                    }
+                    let mut cam = self.cam.clone();
+                    cam.target = centre;
+                    let mut dist = diag * 1.8;
+                    for _ in 0..80 {
+                        cam.distance = dist;
+                        let m = cam.view_proj(1.0, 1.0);
+                        let all_in = corners.iter().all(|p| {
+                            let x = m[0][0] * p[0] + m[1][0] * p[1] + m[2][0] * p[2] + m[3][0];
+                            let y = m[0][1] * p[0] + m[1][1] * p[1] + m[2][1] * p[2] + m[3][1];
+                            let w = m[0][3] * p[0] + m[1][3] * p[1] + m[2][3] * p[2] + m[3][3];
+                            w > 1.0 && (x / w).abs() <= 0.94 && (y / w).abs() <= 0.94
+                        });
+                        if all_in {
+                            break;
+                        }
+                        dist *= 1.05;
+                    }
+                    self.cam = cam;
+                    self.pivot3d = centre;
+                    self.zoom = 1.0;
+                    return;
+                }
+            }
+        }
         let (span, center) = if self.fit_index < 0 {
             match self.fit_file {
                 Some(v) => v,

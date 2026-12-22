@@ -7810,10 +7810,50 @@ stairs={stairs} foundations={foundations} rooms={rooms} points={points}");
 /// changes: this decides how much of the page the drawing fills, not what the drawing is.
 /// The box a drawing with no recognised element still has: every primitive of the sheet,
 /// folded into one frame. Without this the page fits nothing and the file draws off-screen.
-fn fit_plan_to_sheet(c: &mut core::Core) {
+fn fit_plan_to_sheet(c: &mut core::Core) -> (usize, usize) {
+    // The frame is the drawing's body, not the reach of its stray parts. A file can hold a
+    // handful of elements parked far outside the drawing - a block reference dropped at a
+    // wrong scale, an axis carried over from another sheet - and one of them in the box
+    // shrinks the whole drawing to a stamp. Each element is judged by where it sits, and an
+    // element far outside the middle of the file is left out of the box and counted.
+    let mut centres: Vec<(f32, f32)> = Vec::with_capacity(c.sheet.len());
+    for shape in &c.sheet {
+        let n = shape.pts.len().max(1) as f32;
+        let (mut sx, mut sy) = (0.0f32, 0.0f32);
+        for p in &shape.pts {
+            sx += p[0];
+            sy += p[1];
+        }
+        centres.push((sx / n, sy / n));
+    }
+    let median = |v: &mut Vec<f32>| -> f32 {
+        if v.is_empty() {
+            return 0.0;
+        }
+        v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        v[v.len() / 2]
+    };
+    let mx = median(&mut centres.iter().map(|p| p.0).collect());
+    let my = median(&mut centres.iter().map(|p| p.1).collect());
+    let madx = median(&mut centres.iter().map(|p| (p.0 - mx).abs()).collect());
+    let mady = median(&mut centres.iter().map(|p| (p.1 - my).abs()).collect());
     let (mut x0, mut y0) = (f32::INFINITY, f32::INFINITY);
     let (mut x1, mut y1) = (f32::NEG_INFINITY, f32::NEG_INFINITY);
-    for shape in &c.sheet {
+    let mut kept = 0usize;
+    let mut total = 0usize;
+    for (shape, ctr) in c.sheet.iter().zip(centres.iter()) {
+        total += 1;
+        // Six deviations from the middle of the file: wide enough for a drawing that runs to
+        // its own corners, narrow enough that a part parked at ten times the size is not it.
+        let inside = if madx > 1.0 && mady > 1.0 {
+            (ctr.0 - mx).abs() <= madx * 6.0 + 1.0 && (ctr.1 - my).abs() <= mady * 6.0 + 1.0
+        } else {
+            true
+        };
+        if !inside {
+            continue;
+        }
+        kept += 1;
         for p in &shape.pts {
             x0 = x0.min(p[0]);
             y0 = y0.min(p[1]);
@@ -7822,7 +7862,7 @@ fn fit_plan_to_sheet(c: &mut core::Core) {
         }
     }
     if !(x0.is_finite() && y0.is_finite() && x1.is_finite() && y1.is_finite()) {
-        return;
+        return (0, total);
     }
     let w = (x1 - x0).max(1.0);
     let h = (y1 - y0).max(1.0);
@@ -7831,13 +7871,14 @@ fn fit_plan_to_sheet(c: &mut core::Core) {
     c.plan_span = w.max(h) * 1.08;
     c.plan_zoom = 1.0;
     c.pan = [0.0, 0.0];
+    (kept, total)
 }
 
 fn fit_plan_to_plan(c: &mut core::Core) {
     if c.plan.is_empty() {
         // No element to fit to - but the drawing still has a box, and the sheet's own
         // primitives are what decides it. A file of lines is framed by its lines.
-        fit_plan_to_sheet(c);
+        let _ = fit_plan_to_sheet(c);
         return;
     }
     // Boxes and sizes, one per shape: the unit the clustering works in is a shape, not a vertex,
@@ -8369,6 +8410,7 @@ fn core_open_set(
     };
     let ink = [0.86f32, 0.90, 0.95];
     let mut drawn = 0usize;
+    let mut points: Vec<[f32; 2]> = Vec::new();
     if let Ok(list) = serde_json::from_str::<serde_json::Value>(&lines) {
         if let Some(items) = list.as_array() {
             for item in items {
@@ -8383,6 +8425,12 @@ fn core_open_set(
                     }
                 }
                 if pts.len() < 2 {
+                    // A point is a place, not a line: a block reference, a dimension's dot.
+                    // It is kept and drawn as a mark, so the count on the header and the
+                    // number of marks on the page are the same number.
+                    if let Some(p) = pts.first() {
+                        points.push(*p);
+                    }
                     continue;
                 }
                 drawn += 1;
@@ -8464,20 +8512,53 @@ fn core_open_set(
         scene.vertices.extend_from_slice(&part.vertices);
         scene.indices.extend(part.indices.iter().map(|i| i + offset));
     }
+    // The frame is the drawing's own body, decided before the marks go in: a mark is two
+    // pixels wide and has no say in how big the drawing is.
+    let (kept, total) = fit_plan_to_sheet(&mut c);
+    let outside = total.saturating_sub(kept);
+    // A mark for every point element, at the size the frame gives two pixels, so nothing the
+    // file lists is silently missing from the page.
+    let unit = (c.plan_span / 700.0).max(0.0001);
+    for p in &points {
+        c.sheet.push(core::geom::SheetShape {
+            pts: vec![
+                [p[0] - unit, p[1] - unit],
+                [p[0] + unit, p[1] - unit],
+                [p[0] + unit, p[1] + unit],
+                [p[0] - unit, p[1] + unit],
+            ],
+            color: ink,
+            weight: 0.25,
+            closed: true,
+            rank: 3,
+            label: String::new(),
+            height: 0.0,
+        });
+    }
     // Six indices are one quad, which is the unit the solids are written in.
     let faces = scene.indices.len() / 6;
+    let (mut bbox_in, mut verts_in) = (0.0f32, 0.0f32);
     if faces > 0 {
         c.scene = Some(scene);
         c.loaded = true;
         c.demo = false;
-        fit_plan_to_sheet(&mut c);
         c.fit_camera();
+        let (b, v) = c.solid_coverage();
+        bbox_in = b;
+        verts_in = v;
     }
     c.status = trf(
-        format!("{drawn} خط · {words} نص · {faces} وش"),
-        format!("{drawn} lines · {words} texts · {faces} faces"),
+        format!("{drawn} خط · {words} نص · {points_n} نقطة · {faces} وش", points_n = points.len()),
+        format!("{drawn} lines · {words} texts · {points_n} points · {faces} faces", points_n = points.len()),
     )
     .to_string();
+    if outside > 0 {
+        c.note = trf(
+            format!("{outside} عنصر بره إطار الرسم"),
+            format!("{outside} elements outside the drawing frame"),
+        )
+        .to_string();
+    }
     c.note.clear();
     c.note_detail.clear();
     // Which of the two views the page opens on, the same way the ordinary open is told.
@@ -8506,7 +8587,13 @@ fn core_open_set(
         ui.invoke_core_fit();
         return;
     }
-    println!("core set: lines={drawn} texts={words} faces={faces} mode3d={} in {} ms", want_3d, started.elapsed().as_millis());
+    println!(
+        "core set: lines={drawn} texts={words} points={} faces={faces} out={outside} kept={kept} bbox_in={:.0}% verts_in={:.1}% mode3d={want_3d} in {} ms",
+        points.len(),
+        bbox_in * 100.0,
+        verts_in * 100.0,
+        started.elapsed().as_millis()
+    );
     #[cfg(feature = "frames")]
     gate_counters(&c);
 }

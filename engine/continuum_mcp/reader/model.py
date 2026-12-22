@@ -24,7 +24,24 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                 svg3d_path: str | None = None):
     """A drawing's path -> the model, the counts, the ledger and (optionally) the SVG file."""
     drawing = open_drawing(path, pdf_scale=pdf_scale)
-    plan = recognise(drawing, wall_height=wall_height)
+    # A printed sheet is read and drawn, but it is not the building: the same plan printed at
+    # 1:100 has its own frame, its own title block and its own copies of the walls, and a wall
+    # read off the sheet is a wall on a sheet. The model is recognised from model space alone,
+    # and the sheet's share of the read is said out loud rather than quietly dropped.
+    on_sheet = [p for p in drawing.prims if p.get("space") == "paper"]
+    if on_sheet:
+        from .drawing import Drawing
+
+        drawing.notes.append(
+            f"{len(on_sheet)} of {len(drawing.prims)} primitives sit on the printed sheet "
+            f"(paper space): they are drawn with the sheet, and the model is built from the "
+            f"{len(drawing.prims) - len(on_sheet)} in model space")
+        model_only = Drawing(drawing.path, [p for p in drawing.prims if p.get("space") != "paper"],
+                             drawing.layers, drawing.meta, drawing.notes)
+        model_only.sheet_prims = on_sheet
+    else:
+        model_only = drawing
+    plan = recognise(model_only, wall_height=wall_height)
     verdict = classify(drawing, plan)
 
     walls = [{"id": w["id"], "level": "L1", "start": w["start"], "end": w["end"],

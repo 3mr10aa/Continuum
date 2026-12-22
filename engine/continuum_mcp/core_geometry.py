@@ -242,7 +242,11 @@ def _reader_stamp() -> str:
     folder = here.parent / "reader"
     stamps = []
     # This file draws the answer together with the reader, so its own change counts too.
-    for file in [here] + sorted(folder.glob("*.py")):
+    # The reader's own programs are the other half of the reading: a fix in the DXF reader is
+    # a different answer for the same file, and a cache keyed on the shell's files alone would
+    # serve the old answer for ever.
+    programs = here.parent / "programs" / "unified"
+    for file in [here] + sorted(folder.glob("*.py")) + sorted(programs.glob("*.py")):
         try:
             stamps.append(int(file.stat().st_mtime))
         except OSError:
@@ -328,21 +332,24 @@ def draw_items(drawing) -> list[dict]:
         pts = prim.get("pts") or []
         if prim.get("type") in ("line", "poly") and len(pts) >= 2:
             items.append({"k": kind, "t": "poly" if prim.get("closed") else "line",
+                          "sp": prim.get("space") or "model",
                           "c": colour, "w": round(weight, 2), "l": prim.get("layer") or "",
                           "p": [[round(x, 1), round(y, 1)] for x, y in pts]})
         elif prim.get("type") == "circle" and prim.get("center"):
             cx, cy = prim["center"]
-            items.append({"k": kind, "t": "circle", "c": colour, "w": round(weight, 2),
-                          "l": prim.get("layer") or "",
+            items.append({"k": kind, "t": "circle", "sp": prim.get("space") or "model",
+                          "c": colour, "w": round(weight, 2), "l": prim.get("layer") or "",
                           "p": [[round(cx, 1), round(cy, 1), round(prim.get("r") or 0.0, 1)]]})
         elif prim.get("type") == "text":
             text = (prim.get("text") or "").strip()
             if not text:
                 continue
             at = pts[0] if pts else (0.0, 0.0)
-            items.append({"k": "text", "t": "text", "c": colour, "w": round(weight, 2),
-                          "l": prim.get("layer") or "",
+            items.append({"k": "text", "t": "text", "sp": prim.get("space") or "model",
+                          "c": colour, "w": round(weight, 2), "l": prim.get("layer") or "",
                           "p": [[round(at[0], 1), round(at[1], 1), round(prim.get("height") or 0.0, 1),
                                  round(prim.get("rotation") or 0.0, 1)]],
-                          "s": text[:200]})
+                          # Not shortened: a note cut at two hundred characters is a note
+                          # the page states and the file does not say.
+                          "s": text})
     return items
