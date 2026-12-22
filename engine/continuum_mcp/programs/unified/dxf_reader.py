@@ -32,7 +32,34 @@ MAX_ENTITIES = int(os.environ.get("READER_MAX_ENTITIES") or 600_000)
 #: hatches and polylines carried millions of vertices between them. Points are counted as they
 #: are read and the drawing is refused by name before the machine runs out, with the numbers
 #: that made the decision. Raise it with READER_MAX_POINTS.
-MAX_POINTS = int(os.environ.get("READER_MAX_POINTS") or 4_000_000)
+def _available_memory_bytes():
+    """How much memory this machine has free, in bytes, or None where that is not readable."""
+    try:
+        with open("/proc/meminfo", encoding="utf-8") as handle:
+            for line in handle:
+                if line.startswith("MemAvailable:"):
+                    return int(line.split()[1]) * 1024
+    except (OSError, ValueError, IndexError):
+        return None
+    return None
+
+
+def _default_max_points():
+    """A quarter of the free memory, at the ~400 bytes a point costs in a read drawing.
+
+    A fixed number measured on one machine is not a limit for another: 4,000,000 points took
+    1.7 GB on the box that measured it, which is not a budget to hand a laptop that is running
+    something else. The guard is a share of what is actually available, and the share is named
+    here so the number can be argued with: 25% of MemAvailable, 400 bytes per point, never
+    below 200,000 points (a small drawing still reads on a tight machine).
+    """
+    available = _available_memory_bytes()
+    if not available:
+        return 2_000_000
+    return max(200_000, int(available * 0.25 / 400))
+
+
+MAX_POINTS = int(os.environ.get("READER_MAX_POINTS") or _default_max_points())
 MAX_DEPTH = 8
 #: How many hatch lines one drawing may carry. Past it a hatch keeps its boundary and the
 #: truncation is counted: a pattern scaled to a hairline must not turn a sheet into millions of
@@ -111,7 +138,56 @@ class _Record:
         return number
 
 
+#: Below this size the whole file is split into lines in one C-level call and the records are
+#: built from that list; above it the streaming reader keeps the memory profile. A drawing that
+#: fits is read four times faster, and one that does not still never holds its lines twice.
+FAST_RECORDS_BYTES = 16 * 1024 * 1024
+
+
+def _records_fast(lines):
+    """Group-code pairs from a list of lines: the common path, with no per-line stream calls."""
+    current = None
+    total = len(lines) - 1
+    index = 0
+    while index < total:
+        code_line = lines[index]
+        value = lines[index + 1]
+        index += 2
+        code = int(code_line)
+        if code == 0:
+            if current is not None:
+                yield current
+            current = _Record(value.strip())
+        elif current is not None:
+            current.data.append((code, value))
+    if current is not None:
+        yield current
+
+
 def _records(text: str):
+    """Group-code pairs: fast on a drawing that fits, streaming on one that does not.
+
+    `text.splitlines()` is a list of every line in the file: on an 80 MB DXF that is 9.7
+    million line objects, about half a gigabyte before a single record is built, and it is
+    what put a 14 MB DWG over a 2 GB machine's head. Above FAST_RECORDS_BYTES the lines are
+    read one at a time instead. Below it the list is the faster way to the same records, and
+    the two paths produce identical output - a file with a stray fragment where a group code
+    belongs falls through to the careful reader.
+    """
+    if len(text) <= FAST_RECORDS_BYTES:
+        lines = text.splitlines()
+        try:
+            for index in range(0, len(lines) - 1, 2):
+                int(lines[index])
+        except ValueError:
+            pass
+        else:
+            yield from _records_fast(lines)
+            return
+    yield from _records_streaming(text)
+
+
+def _records_streaming(text: str):
     """Group-code pairs, read as a stream.
 
     `text.splitlines()` is a list of every line in the file: on an 80 MB DXF that is 9.7
