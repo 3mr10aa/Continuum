@@ -357,6 +357,7 @@ fn draw_sheet(
     from_rank: u8,
     to_rank: u8,
     labels: &mut Vec<Label>,
+    dim_text: &mut Vec<(f32, Label)>,
 ) {
     let lw = ss as f32;
     // A sheet can carry thousands of words; at a wide view they are unreadable and only
@@ -449,17 +450,26 @@ fn draw_sheet(
                     }
                 }
             }
-            if best.0 > 1.0 {
+            // A dimension shorter than six pixels on the page is a tick, not a measurement:
+            // its number is noise, and noise hides the numbers that mean something.
+            if best.0 / ss as f32 >= 6.0 {
                 let text = s.label.clone();
                 let size = (s.height * v.s / ss as f32).clamp(7.0, 16.0);
                 let w = text.chars().count() as f32 * size * 0.62 + 6.0;
-                labels.push(Label {
-                    x: best.1[0] / ss as f32 - w / 2.0,
-                    y: best.1[1] / ss as f32 - size - 2.0,
-                    text,
-                    size,
-                    w,
-                });
+                // Through the same box test as the model's numbers: a sheet has hundreds of
+                // dimensions and the short ones crowd each other, so a number is written
+                // only where its box meets no other. Longest line first, so the building's
+                // own measurements are the ones that survive.
+                dim_text.push((
+                    best.0 / ss as f32,
+                    Label {
+                        x: best.1[0] / ss as f32 - w / 2.0,
+                        y: best.1[1] / ss as f32 - size - 2.0,
+                        text,
+                        size,
+                        w,
+                    },
+                ));
             }
         }
     }
@@ -486,7 +496,7 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
     let centre = [v.w / 2.0, v.h / 2.0, 0.0];
 
     // The sheet goes down first: covering, facade, dimensions, text, hatch, axis, other.
-    draw_sheet(&mut buf, &v, args, ss, 0, 4, &mut labels);
+    draw_sheet(&mut buf, &v, args, ss, 0, 4, &mut labels, &mut ann_text);
 
     for (i, s) in args.shapes.iter().enumerate() {
         // Walls and columns come last: they are drawn over what they stand on.
@@ -687,7 +697,7 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
     // And the sheet's own lines that belong on top: the wall faces and the opening symbols.
     // Above the elements: the wall faces, the opening symbols, and - over everything - the
     // dimensions and the words the drawing is read for.
-    draw_sheet(&mut buf, &v, args, ss, 5, 8, &mut labels);
+    draw_sheet(&mut buf, &v, args, ss, 5, 8, &mut labels, &mut ann_text);
 
     // Longest dimension first, then each number only where its box meets no other box.
     ann_text.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
