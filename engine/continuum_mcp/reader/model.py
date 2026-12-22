@@ -51,8 +51,10 @@ def _heights(texts):
                 value = float(match.group(1).replace(",", ".").replace("±", "").replace("+", "").replace(" ", ""))
             except (TypeError, ValueError):
                 continue
-            if kind != "level":
-                value *= 1000.0        # "7 m" is metres; the model is millimetres
+            # A level is written in metres like every other height on a drawing: "+18.00" is
+            # 18 m, not 18 mm. Left unscaled, a 200 mm pair of elevations read as 0.2 and every
+            # storey gap (16 m) fell under a 250 mm threshold, so six heights became one storey.
+            value *= 1000.0
             found.append({"kind": kind, "value_mm": round(value, 1), "text": body,
                           "layer": text.get("layer") or "",
                           "at": [round(v, 1) for v in
@@ -69,13 +71,57 @@ def _elevations(heights):
         if item.get("kind") != "level":
             continue
         key = round(float(item.get("value_mm") or 0.0), 2)
-        entry = grouped.setdefault(key, {"value_mm": key, "marks": 0, "texts": [], "layers": []})
+        entry = grouped.setdefault(key, {"value_mm": key, "marks": 0, "texts": [], "layers": [],
+                                         "spaces": []})
         entry["marks"] += 1
         if item.get("text") not in entry["texts"]:
             entry["texts"].append(item.get("text"))
         if item.get("layer") and item["layer"] not in entry["layers"]:
             entry["layers"].append(item["layer"])
+        space = item.get("space") or "model"
+        if space not in entry["spaces"]:
+            entry["spaces"].append(space)
     return sorted(grouped.values(), key=lambda row: row["value_mm"])
+
+
+#: Two elevations closer than this are one storey stated twice - a structural level and its
+#: finished level, or the same slab measured to two faces. On 26-3 the pairs are 200 mm,
+#: 70 mm and 70 mm apart: six values, three storeys.
+FLOOR_PAIR_MM = 250.0
+
+
+def _levels(heights):
+    """The one place a level number comes from: the marks, the elevations, and the storeys.
+
+    Three numbers, one source, and each says what it counts: `marks` is how many level texts
+    the drawing carries, `elevations` is the distinct heights they state, and `floors` is the
+    storeys those heights describe once values within FLOOR_PAIR_MM are paired. Printing a
+    fourth number from somewhere else is how one drawing ends up with 48, 80, 6 and 4 for the
+    same thing.
+    """
+    marks = [item for item in (heights or ()) if item.get("kind") == "level"]
+    elevations = _elevations(marks)
+    floors, group = [], []
+    for row in elevations:
+        if group and row["value_mm"] - group[-1]["value_mm"] > FLOOR_PAIR_MM:
+            floors.append(group)
+            group = []
+        group.append(row)
+    if group:
+        floors.append(group)
+    return {
+        "marks": len(marks),
+        "marks_by_space": {space: sum(1 for item in marks if (item.get("space") or "model") == space)
+                           for space in sorted({(item.get("space") or "model") for item in marks})},
+        "elevations": elevations,
+        "floors": [{"floor": index + 1,
+                    "elevations": [row["value_mm"] for row in group],
+                    "marks": sum(row["marks"] for row in group)}
+                   for index, group in enumerate(floors)],
+        "floor_pair_mm": FLOOR_PAIR_MM,
+        "rule": ("one source: the level texts on the drawing; two elevations within "
+                 f"{FLOOR_PAIR_MM:.0f} mm are one storey stated twice"),
+    }
 
 
 _FLOOR_LEVEL_LAYER = re.compile(r"bodenspiegel|floor.?level|niveau|ffb|fok", re.I)
@@ -392,16 +438,14 @@ def _zero_notes(drawing, plan, counts, heights=()):
             "line": (f"0 rooms measured · {derived} spaces derived from walls closing on each other, "
                      f"0 closed floor outlines to measure"),
         })
-    floors = _floor_levels(heights)
-    marks = _elevations(heights)
-    if not floors.get("levels") and marks:
+    levels = _levels(heights)
+    if not _floor_levels(heights).get("levels") and levels["marks"]:
         notes.append({
-            "count": "levels", "value": 0, "seen": sum(row["marks"] for row in marks),
-            "line": ("0 floor levels · " + str(sum(row["marks"] for row in marks))
-                     + " elevation marks over " + str(len(marks)) + " values ("
-                     + ", ".join("%+.2f" % row["value_mm"] for row in marks[:4])
-                     + (" ..." if len(marks) > 4 else "")
-                     + ") · " + str(floors.get("reason"))),
+            "count": "levels", "value": 0, "seen": levels["marks"],
+            "line": (f"0 declared floor levels · {levels['marks']} level marks over "
+                     f"{len(levels['elevations'])} elevations = {len(levels['floors'])} storeys "
+                     f"(one source: the marks) · "
+                     + str(_floor_levels(heights).get("reason"))),
         })
     if not counts.get("plates"):
         notes.append({"count": "plates", "value": 0, "seen": 0,
@@ -646,7 +690,12 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         # number: 26-3 states 80 elevation marks over 7 values and declares one floor. The
         # marks are reported as they were read, the floor levels only from a layer that names
         # itself for floors, and the difference says which is which instead of printing 1.
-        "elevations": _elevations(heights),
+        # One source for every level number. `levels.marks` counts the texts, `levels.elevations`
+        # the heights they state, `levels.floors` the storeys those heights describe; nothing
+        # else in the model states a level.
+        "levels": _levels(heights),
+        # Floor levels declared by a layer named for floors - a different fact from the marks,
+        # and empty with its reason when the file has no such layer.
         "floor_levels": _floor_levels(heights),
         "origin_suspects": _origin_suspects(drawing.prims),
         "rooms": [dict(room, id=room.get("id") or f"R{index:03d}", certainty=room.get("certainty") or "derived")

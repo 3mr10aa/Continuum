@@ -182,10 +182,14 @@ def test_levels_are_marks_and_floors_and_rooms_are_counted_both_ways():
     were derived: the shell read 0 and asked where the three went.
     """
     model = build_model(str(DRAWING))
-    marks = model["elevations"]
-    assert sum(row["marks"] for row in marks) == 80
-    assert len(marks) == 7
-    assert [round(row["value_mm"], 2) for row in marks] == [-0.2, 0.0, 0.2, 16.4, 16.5, 17.9, 18.0]
+    levels = model["levels"]
+    assert levels["marks"] == 80
+    assert len(levels["elevations"]) == 7
+    assert [round(row["value_mm"], 1) for row in levels["elevations"]] == [
+        -200.0, 0.0, 200.0, 16430.0, 16500.0, 17930.0, 18000.0]
+    # Six heights within 250 mm of each other are three storeys, not six.
+    assert len(levels["floors"]) == 3
+    assert levels["marks_by_space"] == {"model": 80}
     assert model["floor_levels"]["levels"] == []
     assert "no layer" in model["floor_levels"]["reason"]
     assert model["rooms_total"] == 3

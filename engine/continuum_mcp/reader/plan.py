@@ -857,21 +857,52 @@ def _grid(drawing, axis_layers):
             bent.append({"id": prim.get("id"), "layer": prim["layer"], "points": len(pts),
                          "space": prim.get("space") or "model",
                          "tail_segments": len(runs) - 1})
+    # The same axes are drawn twice on this file: 50 in the ENTITIES section and 50 inside a
+    # layout block, vertex for vertex. Counting primitives says 200 on paper; counting distinct
+    # drawings says 100. Both are reported, and the duplicates are named by the layouts that
+    # hold them, because a sheet count that reads 200 axes where the page has 50 is a number
+    # nobody can check.
+    signatures = {}
+    # One pass over the primitives, not one scan per line: this ran a nested lookup over 22,909
+    # primitives and put the reading outside its budget.
+    by_id = {prim.get("id"): prim for prim in drawing.prims}
+    for line in lines:
+        if line.get("space") != "paper":
+            continue
+        prim = next((by_id.get(pid) for pid in line.get("prims", ()) if by_id.get(pid)), None)
+        if not prim:
+            continue
+        pts = prim.get("pts") or []
+        if len(pts) < 2:
+            continue
+        sig = (round(pts[0][0], 1), round(pts[0][1], 1),
+               round(pts[-1][0], 1), round(pts[-1][1], 1))
+        signatures.setdefault(sig, set()).add(line.get("layout") or prim.get("layout") or "")
     _grid.bent = bent
     _grid.skipped = skipped
+    _grid.paper_signatures = signatures
     return lines
 
 
 
-def _axis_on_paper(drawing, axis_layers) -> int:
-    """Axis linework on the printed sheet, which the model never sees."""
-    count = 0
+def _axis_on_paper(drawing, axis_layers):
+    """Axis linework on the printed sheet: the primitives, and the distinct drawings.
+
+    The model is recognised from model space, so the grid never carries a sheet axis. Two
+    vertex-identical copies are one drawing - the sheet repeats a grid across its layouts -
+    and the reader folds them the same way, by the ends of the line rounded to a tenth of a
+    millimetre. Returns (primitives, distinct drawings).
+    """
+    prims = 0
+    signatures = set()
     for prim in getattr(drawing, "sheet_prims", ()) or ():
         if prim.get("layer") in axis_layers and prim.get("type") in ("line", "poly"):
             pts = prim.get("pts") or []
             if len(pts) >= 2:
-                count += 1
-    return count
+                prims += 1
+                signatures.add((round(pts[0][0], 1), round(pts[0][1], 1),
+                                round(pts[-1][0], 1), round(pts[-1][1], 1)))
+    return prims, len(signatures)
 
 
 def _labels(drawing, text_layers, limit=400):
@@ -2351,12 +2382,19 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         "grid_lines_model": sum(1 for line in grid if line.get("space") != "paper"),
         # An axis is a direction and an offset: the same axis drawn on two layers is one axis
         # drawn twice. 50 lines, 33 axes, because 13 offsets are drawn on both axis layers.
-        "grid_axes_distinct": len({(line.get("o"), round(float(line.get("off") or 0.0), 1))
-                                   for line in grid if line.get("space") != "paper"}),
+        # The name carries the space, because a number without its space is what confused two
+        # readers counting the same drawing: 33 here, 100 on the sheet.
+        "grid_axes_distinct_model": len({(line.get("o"), round(float(line.get("off") or 0.0), 1))
+                                         for line in grid if line.get("space") != "paper"}),
         # The sheet's own copy of the grid: the model is recognised from model space, so no
-        # line of `grid` is ever on paper and the field read zero. Counted from the sheet's
-        # primitives directly, which is where the 200 axes on the printed sheet live.
-        "grid_axes_on_paper": _axis_on_paper(drawing, axis_layers),
+        # line of `grid` is ever on paper and the reader's paper count reads zero. Counted from
+        # the sheet's primitives instead, and folded the reader's way - two vertex-identical
+        # copies are one drawing - so the primitive count, the distinct drawings and the
+        # duplicates all come from the same place and add up.
+        "grid_axes_on_paper": _axis_on_paper(drawing, axis_layers)[0],
+        "grid_axes_on_paper_distinct": _axis_on_paper(drawing, axis_layers)[1],
+        "grid_axes_on_paper_duplicated": (
+            _axis_on_paper(drawing, axis_layers)[0] - _axis_on_paper(drawing, axis_layers)[1]),
         "grid_axes_bent": len(getattr(_grid, "bent", []) or []),
         # The axis layer adds up: a line of the grid, an axis with a bent tail, a bubble leader
         # drawn at an angle, and a bubble block. Four things, four names, and their sum is what
