@@ -57,7 +57,14 @@ def _apply(m, p):
 
 def _clean_text(s: str) -> str:
     s = re.sub(r"\\U\+([0-9A-Fa-f]{4})", lambda m: chr(int(m.group(1), 16)), s)
-    s = s.replace("%%c", "Ø").replace("%%C", "Ø").replace("%%d", "°").replace("%%p", "±")
+    # AutoCAD writes the symbols a font cannot hold as %% codes, in either case: %%p is the
+    # plus-or-minus of a level marker, %%d the degree of an angle, %%c a diameter. A reader that
+    # only matched the lower-case forms put "%%P0.000" on the sheet instead of "+/-0.000" and
+    # every level on the drawing lost its sign.
+    s = re.sub(r"%%[cC]", "Ø", s)
+    s = re.sub(r"%%[dD]", "°", s)
+    s = re.sub(r"%%[pP]", "±", s)
+    s = s.replace("%%%", "%")
     s = s.replace("\\P", " ").replace("\\~", " ")
     s = re.sub(r"\\[ACFHQTWfp][^;\\{}]*;", "", s)
     s = re.sub(r"\\[LlOoKk]", "", s)
@@ -278,7 +285,8 @@ def _primitive(r: _Record):
         # what the program asks the draughtsman, never what the drawing shows: an empty default
         # is an empty field, and putting the prompt on the sheet would invent text.
         point = (r.num(10), r.num(20))
-        return {**base, "type": "text", "pts": [point], "text": (r.first(1, "") or "").strip(),
+        return {**base, "type": "text", "pts": [point],
+                "text": _clean_text((r.first(1, "") or "").strip()),
                 "height": r.num(40, 0.0), "rotation": r.num(50, 0.0),
                 "attdef": True, "tag": (r.first(2, "") or "").strip()}
     if k == "SOLID" or k == "TRACE":
@@ -650,6 +658,10 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
     counted = {} if converted else None
     structural = {"BLOCK", "ENDBLK", "SECTION", "ENDSEC", "EOF", "TABLE", "ENDTAB", "CLASS"}
     insunits, section, blocks = 0, None, {}
+    # Paper space is measured in paper units, and the drawing says which: $PLOTPAPERUNITS 0 is
+    # inches, 1 is millimetres. It is a separate declaration from $INSUNITS because it is a
+    # separate space, and it is what a sheet is drawn in.
+    plot_paper_units = 1
     block = None
     # Pass one: the header's units, the blocks, and (for a DWG) the converter's own record
     # counts. The blocks are what an INSERT is drawn by, so they have to be in hand before
@@ -664,6 +676,11 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
                         variable = value.strip()
                     elif variable == "$INSUNITS" and code == 70:
                         insunits = int(value.strip())
+                    elif variable == "$PLOTPAPERUNITS" and code == 70:
+                        try:
+                            plot_paper_units = int(value.strip())
+                        except ValueError:
+                            plot_paper_units = 1
             continue
         if counted is not None and section in ("ENTITIES", "BLOCKS") and r.kind not in structural:
             counted[r.kind] = counted.get(r.kind, 0) + 1
@@ -773,18 +790,28 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
     scale = INSUNITS_TO_MM.get(insunits)
     assumed = scale is None
     scale = scale or unitless_mm
+    # A sheet is not drawn in the model's unit. Paper space is already in paper units (mm for
+    # $PLOTPAPERUNITS=1), and multiplying it by the model scale a second time put a 1,643 mm
+    # title block at 1,643,863 mm, 1000x too big, while the layout's own viewports stayed in
+    # paper millimetres at 1,293-1,399. The sheet and its windows then could not be drawn in one
+    # space and the title block fell off the page. The two spaces are converted separately, and
+    # both factors are reported so the next reader never has to guess which one a number used.
+    paper_scale = 25.4 if plot_paper_units == 0 else 1.0
     for e in expander.out:
-        e["pts"] = [(p[0] * scale, p[1] * scale) for p in e["pts"]]
+        factor = paper_scale if e.get("space") == "paper" else scale
+        e["pts"] = [(p[0] * factor, p[1] * factor) for p in e["pts"]]
         if "center" in e:
-            e["center"] = (e["center"][0] * scale, e["center"][1] * scale)
+            e["center"] = (e["center"][0] * factor, e["center"][1] * factor)
         for key in ("r", "width", "depth", "height"):
             if key in e:
-                e[key] *= scale
+                e[key] *= factor
         for key in ("insertion_pt", "align_pt"):
             if key in e:
-                e[key] = [e[key][0] * scale, e[key][1] * scale]
+                e[key] = [e[key][0] * factor, e[key][1] * factor]
     return {"file": path.name, "sha256": digest, "insunits": insunits,
-            "units_assumed": assumed, "scale_mm": scale, "entities": expander.out, "exit_code": EXIT_READ,
+            "units_assumed": assumed, "scale_mm": scale, "paper_scale_mm": paper_scale,
+            "plot_paper_units": plot_paper_units,
+            "entities": expander.out, "exit_code": EXIT_READ,
             "unsupported": dict(sorted(expander.unsupported.items())),
             "ignored": dict(sorted(expander.ignored.items())),
             "read_by_kind": dict(sorted(expander.read_by_kind.items())),

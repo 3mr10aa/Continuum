@@ -25,29 +25,59 @@ SUPPORTED_SUFFIXES = (".dxf", ".dwg", ".ifc", ".rvt", ".pdf", ".png", ".jpg", ".
 #: English (A-WALL) and Arabic. A rule that matches nothing leaves the layer as "other",
 #: which the ledger counts rather than hides.
 _ROLE_RULES = (
-    ("wall", re.compile(r"(^|[_\-\s])(drywall|masonry|concrete|wall|walls|partition)([_\-\s]|$)"
-                        r"|a-wal|جدار|حوائط|حائط|مباني|duvar|duvarlar|dolgu", re.I)),
-    ("column", re.compile(r"(^|[_\-\s])(col|cols|column|columns|stütze|stuetze)([_\-\s]|$)"
-                          r"|s-cols|عمود|أعمدة|اعمدة|kolon|kolonlar", re.I)),
-    ("door", re.compile(r"(^|[_\-\s])(door|doors|tür|tuer|dr)([_\-\s]|$)|a-door|باب|أبواب"
-                         r"|kapi|kapı|kapilar|kapılar", re.I)),
-    ("window", re.compile(r"(^|[_\-\s])(window|windows|fenster|win)([_\-\s]|$)|a-glaz|شباك|نافذة"
-                           r"|pencere|pencereler", re.I)),
-    ("glass", re.compile(r"glass|verre|زجاج", re.I)),
-    ("aluminium", re.compile(r"alu|aluminium|aluminum|ألمنيوم|الومنيوم", re.I)),
-    ("stair", re.compile(r"stair|stairs|treppe|سلم|سلالم|درج|merdiven", re.I)),
-    ("axis", re.compile(r"axis|axes|raster|achse|محور|محاور|(^|[_\-\s])aks([_\-\s]|$)", re.I)),
-    ("dimension", re.compile(r"dim|bem|بعد|أبعاد|ابعاد|ölçü|olcu", re.I)),
-    ("fill", re.compile(r"floorcover|floor|boden|belag|hatch|fill|تغطية|أرضية|tarama", re.I)),
-    ("text", re.compile(r"text|lettering|beschrift|نص|كتابة|metin", re.I)),
-    ("frame", re.compile(r"frame|plankopf|rahmen|border|إطار", re.I)),
-    ("steel", re.compile(r"steel|stahl|حديد", re.I)),
-    ("stone", re.compile(r"naturalstone|stone|marmor|حجر|رخام", re.I)),
-    ("insulation", re.compile(r"insulation|dämm|damm|عزل", re.I)),
-    ("facing", re.compile(r"facing|verkleid|تشطيب|واجهة", re.I)),
-    ("detail", re.compile(r"detail|تفاصيل|تفصيل", re.I)),
-    ("legend", re.compile(r"legend|index|جدول|مفتاح", re.I)),
-    ("reference", re.compile(r"hilf|helper|defpoints|insert_block|referenz", re.I)),
+    ("wall", re.compile(r"(^|[_.\-\s])(drywall|masonry|concrete|wall|walls|partition)([_.\-\s]|$)"
+                        r"|a-wal|جدار|حوائط|حائط|مباني|duvar|duvarlar|dolgu"
+                        r"|pared|paredes|parede|muro|muros|tabique|tabiques"
+                        r"|alvenaria|alvenarias|parete|pareti|tramezzo|tramezzi"
+                        r"|mur|murs|cloison|cloisons|wand|waende|wände|mauer|trennwand"
+                        r"|стен|перегородк", re.I)),
+    ("column", re.compile(r"(^|[_.\-\s])(col|cols|column|columns|stütze|stuetze)([_.\-\s]|$)"
+                          r"|s-cols|عمود|أعمدة|اعمدة|kolon|kolonlar"
+                          r"|pilar|pilares|columna|columnas|coluna|colunas"
+                          r"|poteau|poteaux|colonne|colonnes|pilastro|pilastri|колонн|стоек",
+                          re.I)),
+    ("door", re.compile(r"(^|[_.\-\s])(door|doors|tür|tuer|dr)([_.\-\s]|$)|a-door|باب|أبواب"
+                         r"|kapi|kapı|kapilar|kapılar"
+                         r"|puerta|puertas|porta|portas|porte|portes|двер", re.I)),
+    ("window", re.compile(r"(^|[_.\-\s])(window|windows|fenster|win)([_.\-\s]|$)|a-glaz|شباك|نافذة"
+                           r"|pencere|pencereler|ventana|ventanas|ventanario|ventanarios"
+                           r"|janela|janelas|fenetre|fenêtre|fenetres|fenêtres"
+                           r"|finestra|finestre|окн", re.I)),
+    ("glass", re.compile(r"glass|verre|زجاج|vidrio|cristal|vidro|vetro|(^|[_.\-\s])glas([_.\-\s]|$)",
+                         re.I)),
+    ("aluminium", re.compile(r"alu|aluminium|aluminum|ألمنيوم|الومنيوم|aluminio|alumínio|alluminio",
+                             re.I)),
+    ("stair", re.compile(r"stair|stairs|treppe|سلم|سلالم|درج|merdiven"
+                         r"|escalera|escaleras|escala|escada|escadas|escalier|escaliers"
+                         r"|scala|scale|лестниц", re.I)),
+    ("axis", re.compile(r"axis|axes|raster|achse|محور|محاور|(^|[_.\-\s])aks([_.\-\s]|$)"
+                        r"|eje|ejes|eixo|eixos|(^|[_.\-\s])axe([_.\-\s]|$)|asse|assi|ось|оси",
+                        re.I)),
+    ("dimension", re.compile(r"dim|bem|بعد|أبعاد|ابعاد|ölçü|olcu"
+                             r"|cota|cotas|acotacion|acotación|cotation|cotations|quota|quote"
+                             r"|размер", re.I)),
+    ("fill", re.compile(r"floorcover|floor|boden|belag|hatch|fill|تغطية|أرضية|tarama"
+                        r"|sombreado|relleno|piso|suelo|pavimento|hachura|hachure"
+                        r"|revetement|revêtement|tratteggio", re.I)),
+    ("text", re.compile(r"text|lettering|beschrift|نص|كتابة|metin"
+                        r"|texto|textos|rotulo|rótulo|rotulos|letrero|letreros"
+                        r"|texte|textes|testo|testi|текст", re.I)),
+    ("frame", re.compile(r"frame|plankopf|rahmen|border|إطار"
+                         r"|marco|cajetin|cajetín|cuadro|moldura|carimbo|cadre|cartouche"
+                         r"|cornice|cartiglio", re.I)),
+    ("steel", re.compile(r"steel|stahl|حديد|acero|aço|aco|acier|acciaio|сталь", re.I)),
+    ("stone", re.compile(r"naturalstone|stone|marmor|حجر|رخام|piedra|marmol|mármol|pierre|marbre"
+                         r"|pietra|marmo", re.I)),
+    ("insulation", re.compile(r"insulation|dämm|damm|عزل|aislante|aislamiento|isolation"
+                              r"|isolamento", re.I)),
+    ("facing", re.compile(r"facing|verkleid|تشطيب|واجهة|revestimiento|fachada|façade|facade"
+                          r"|facciata", re.I)),
+    ("detail", re.compile(r"detail|تفاصيل|تفصيل|detalle|detalles|detalhe|detalhes|détail|détails"
+                          r"|dettaglio|dettagli|детал", re.I)),
+    ("legend", re.compile(r"legend|index|جدول|مفتاح|leyenda|leyendas|legenda|legendas"
+                          r"|légende|legende|легенда", re.I)),
+    ("reference", re.compile(r"hilf|helper|defpoints|insert_block|referenz|auxiliar|referencia"
+                             r"|auxiliaire|ausiliario", re.I)),
 )
 
 #: Wall layer suffixes that mean "drawn at this level, cut by the section plane". The
@@ -281,8 +311,17 @@ def _from_dxf(path: Path) -> Drawing:
     if read.get("units_assumed"):
         notes.append("the file declares no drawing unit ($INSUNITS=0); lengths are read as "
                      f"{read['scale_mm']:.0f} mm per unit")
+    paper_scale = read.get("paper_scale_mm", 1.0)
+    if paper_scale != read["scale_mm"]:
+        notes.append(
+            f"the sheet is drawn in paper units: paper space was converted at {paper_scale:g} mm "
+            f"per unit, not at the model's {read['scale_mm']:g}, because a sheet is not drawn in "
+            "the model's unit")
     meta = {"suffix": path.suffix.lower(), "insunits": read["insunits"],
-            "units": "mm", "scale_mm": read["scale_mm"], "sha256": read["sha256"],
+            "units": "mm", "scale_mm": read["scale_mm"],
+            "paper_scale_mm": paper_scale,
+            "plot_paper_units": read.get("plot_paper_units"),
+            "sha256": read["sha256"],
             "unsupported": read.get("unsupported") or {},
             "converted_from": "dwg" if path.suffix.lower() == ".dwg" else None,
             "records_source": read.get("records_source"),
