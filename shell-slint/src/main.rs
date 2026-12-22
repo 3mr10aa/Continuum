@@ -411,6 +411,17 @@ slint::slint! {
         w: float,
     }
 
+    // One line of the engineering palette: a section head, or a tool with its shortcut.
+    // `act` is the tool's own name in core/tools.rs, so the page never invents an action
+    // the machine does not know.
+    export struct PalRow {
+        head: bool,
+        ar: string,
+        key: string,
+        act: string,
+        ready: bool,
+    }
+
     export component AppWindow inherits Window {
         title: "Continuum";
         // The product's own mark, the same one the exe resource carries, so the title bar
@@ -541,6 +552,30 @@ slint::slint! {
         callback core_flag(string);
         callback core_level(int);
         callback core_eye(int);
+        // ---- القايمة الهندسية وسطر الأوامر: the page's own tool list, its command line
+        // and its drafting aids. Every rule lives in core/tools.rs; this side draws what it
+        // is told and hands every key over untouched, so a shortcut and a palette press
+        // cannot disagree and a row that does nothing cannot look like work.
+        in property <bool> pal-docked: false;
+        in property <bool> bar-fixed: true;
+        in property <[PalRow]> pal-rows;
+        in property <string> cmd-buf;
+        in property <string> cmd-note;
+        in property <string> stat-level;
+        in property <string> stat-sheet;
+        in property <string> stat-scale;
+        in property <string> stat-units;
+        in property <string> stat-zoom;
+        in property <string> stat-coords;
+        in property <bool> aid-osnap: true;
+        in property <bool> aid-ortho: false;
+        in property <bool> aid-grid: false;
+        in property <bool> aid-polar: false;
+        callback core_key(text: string, shift: bool, ctrl: bool) -> bool;
+        callback core_tool(act: string);
+        callback core_aid(which: int);
+        callback core_scale(i: int);
+        callback core_look(docked: bool, bar_fixed: bool);
         callback core_size(w: float, h: float);
         callback core_row_pick(int);
         callback core_fit();
@@ -1516,8 +1551,13 @@ slint::slint! {
         property <length> hist-x: root.is-rtl
             ? 8px
             : root.width - 8px - root.hist-w;
-        property <length> col-x: root.is-rtl ? 24px + root.hist-span : 200px;
-        property <length> col-w: root.width - 224px - root.hist-span;
+        // The engineering palette's own width, and nothing outside the Core: form A docks
+        // the list inside the window, so the drawing column starts after it and is that much
+        // narrower. In form B it is zero and the column is exactly what it was. This pair is
+        // the one thin connection between the palette and the page's layout.
+        property <length> pal-w: root.screen == 2 && root.pal-docked && !root.core-profile && !root.core-clock ? 208px : 0px;
+        property <length> col-x: (root.is-rtl ? 24px + root.hist-span : 200px) + (root.is-rtl ? 0px : root.pal-w);
+        property <length> col-w: root.width - 224px - root.hist-span - root.pal-w;
         // The wall the chat's own controls live on: inside the chat's area, at its left
         // edge, so nothing sits above the chat and nothing is tucked into a bottom corner.
         property <length> wall-w: 136px;
@@ -3434,6 +3474,142 @@ slint::slint! {
                 }
             }
 
+            // ---- القايمة الهندسية: eleven sections, every tool with its shortcut. Form A
+            // docks it inside the window, where the column has already moved over for it;
+            // form B floats it over the drawing's own reading edge. One list, drawn once,
+            // and the saved setting decides only where it sits. No scrollbar: a list that
+            // is longer than its box is dragged, and the page shows no bar anywhere.
+            if !root.core-profile && !root.core-clock : Rectangle {
+                x: root.pal-docked
+                    ? (root.is-rtl ? root.col-x : root.col-x - 208px)
+                    : (root.is-rtl ? root.col-x + root.col-w - 218px : root.col-x + 186px);
+                y: 100px;
+                width: 208px;
+                height: root.pal-docked ? parent.height - 190px : Math.min(parent.height - 190px, 560px);
+                border-radius: 12px;
+                background: root.pal-docked ? #ffffff05 : #0e1420c9;
+                border-width: 1px;
+                border-color: root.pal-docked ? #ffffff0a : #ffffff14;
+                clip: true;
+                Flickable {
+                    x: 6px; y: 6px; width: parent.width - 12px; height: parent.height - 12px;
+                    content-height: palcol.preferred-height;
+                    content-width: self.width;
+                    palcol := VerticalLayout {
+                        width: parent.width;
+                        spacing: 0px;
+                        for r in root.pal-rows : Rectangle {
+                            height: r.head ? 25px : 21px;
+                            width: parent.width;
+                            background: r.head ? transparent : (rowtap.has-hover && r.ready ? #ffffff12 : transparent);
+                            Text {
+                                x: 4px; y: 0; width: parent.width - 8px; height: parent.height;
+                                vertical-alignment: center;
+                                text: r.head ? r.ar : (r.ar + (r.key == "" ? "" : "   " + r.key));
+                                color: r.head ? #ffffff7a : (r.ready ? #ffffffd9 : #ffffff55);
+                                font-size: r.head ? 9.5px : 11px;
+                                horizontal-alignment: root.is-rtl ? right : left;
+                                overflow: elide;
+                            }
+                            rowtap := TouchArea { clicked => { root.core_tool(r.act); } }
+                        }
+                    }
+                }
+            }
+
+            // ---- سطر الأوامر: the line AutoCAD keeps. In form B it is a fixed bar under the
+            // drawing; in form A it floats over the drawing above the status bar. What is
+            // typed is what runs, and what ran is said beside it.
+            if !root.core-profile && !root.core-clock : Rectangle {
+                x: root.bar-fixed ? root.col-x : (root.is-rtl ? root.col-x + 12px : root.col-x + 186px);
+                y: root.bar-fixed ? parent.height - 56px : parent.height - 92px;
+                width: root.bar-fixed ? root.col-w : Math.min(root.col-w - 200px, 560px);
+                height: 26px;
+                border-radius: 13px;
+                background: #0e1420d9;
+                border-width: 1px;
+                border-color: #ffffff1c;
+                Text {
+                    x: 12px; y: 0; width: parent.width - 24px; height: parent.height;
+                    vertical-alignment: center;
+                    text: root.cmd-buf == "" ? (root.lang == "en" ? "type a command" : "اكتب أمر") : "> " + root.cmd-buf;
+                    color: root.cmd-buf == "" ? #ffffff4d : #ffffffff;
+                    font-size: 11px;
+                    horizontal-alignment: root.is-rtl ? right : left;
+                    overflow: elide;
+                }
+            }
+            if !root.core-profile && !root.core-clock && root.cmd-note != "" : Text {
+                x: root.bar-fixed ? root.col-x : (root.is-rtl ? root.col-x + 12px : root.col-x + 186px);
+                y: root.bar-fixed ? parent.height - 78px : parent.height - 114px;
+                width: Math.min(root.col-w - 40px, 620px);
+                text: root.cmd-note;
+                color: #ffffff8c; font-size: 10px;
+                horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+            }
+
+            // ---- الشريط السفلي: the level, the sheet, the scale, the unit, the four aids,
+            // the zoom and the coordinates. Each aid is a real state in core/tools.rs, and
+            // the four are AutoCAD's F3/F8/F9/F10 modes.
+            if !root.core-profile && !root.core-clock : Rectangle {
+                x: root.col-x; y: parent.height - 26px; width: root.col-w; height: 20px;
+                background: transparent;
+                Text {
+                    x: 2px; y: 0; width: 96px; height: parent.height; vertical-alignment: center;
+                    text: root.stat-level; color: #ffffff8c; font-size: 9.5px;
+                    horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                }
+                Text {
+                    x: 100px; y: 0; width: 118px; height: parent.height; vertical-alignment: center;
+                    text: root.stat-sheet; color: #ffffff8c; font-size: 9.5px;
+                    horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                }
+                Text {
+                    x: 220px; y: 0; width: 64px; height: parent.height; vertical-alignment: center;
+                    text: root.stat-scale; color: #ffffff8c; font-size: 9.5px;
+                    horizontal-alignment: root.is-rtl ? right : left;
+                }
+                Text {
+                    x: 286px; y: 0; width: 54px; height: parent.height; vertical-alignment: center;
+                    text: root.stat-units; color: #ffffff8c; font-size: 9.5px;
+                    horizontal-alignment: root.is-rtl ? right : left;
+                }
+                Text {
+                    x: 344px; y: 0; width: 22px; height: parent.height; vertical-alignment: center;
+                    text: "F3"; color: root.aid-osnap ? #7fb4ffff : #ffffff45; font-size: 9.5px;
+                    horizontal-alignment: center;
+                    TouchArea { clicked => { root.core_aid(0); } }
+                }
+                Text {
+                    x: 368px; y: 0; width: 22px; height: parent.height; vertical-alignment: center;
+                    text: "F8"; color: root.aid-ortho ? #7fb4ffff : #ffffff45; font-size: 9.5px;
+                    horizontal-alignment: center;
+                    TouchArea { clicked => { root.core_aid(1); } }
+                }
+                Text {
+                    x: 392px; y: 0; width: 22px; height: parent.height; vertical-alignment: center;
+                    text: "F9"; color: root.aid-grid ? #7fb4ffff : #ffffff45; font-size: 9.5px;
+                    horizontal-alignment: center;
+                    TouchArea { clicked => { root.core_aid(2); } }
+                }
+                Text {
+                    x: 416px; y: 0; width: 22px; height: parent.height; vertical-alignment: center;
+                    text: "F10"; color: root.aid-polar ? #7fb4ffff : #ffffff45; font-size: 9.5px;
+                    horizontal-alignment: center;
+                    TouchArea { clicked => { root.core_aid(3); } }
+                }
+                Text {
+                    x: 444px; y: 0; width: 56px; height: parent.height; vertical-alignment: center;
+                    text: root.stat-zoom; color: #ffffff8c; font-size: 9.5px;
+                    horizontal-alignment: root.is-rtl ? right : left;
+                }
+                Text {
+                    x: 506px; y: 0; width: parent.width - 510px; height: parent.height; vertical-alignment: center;
+                    text: root.stat-coords; color: #ffffff6b; font-size: 9.5px;
+                    horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                }
+            }
+
             // The drawing: the buffer the rasteriser filled, at the size it was given.
             if root.core-has-model && !root.core-profile && !root.core-clock : Rectangle {
                 x: !root.is-rtl ? root.col-x + 176px : root.col-x;
@@ -3683,10 +3859,16 @@ slint::slint! {
                 dropped(event) => { root.core_drop(event.data); return event.proposed-action; }
             }
 
-            // Shift+S: solid and edges, the shortcut the frame asks for.
+            // Shift+S: solid and edges, the shortcut the frame asks for. Everything else
+            // goes to core/tools.rs unchanged: one machine, so a typed alias and a palette
+            // press run the same command, and a key the machine does not take is left to
+            // the page rather than swallowed.
             key-pressed(event) => {
                 if (event.modifiers.shift && (event.text == "S" || event.text == "s")) {
                     root.core_flag("solid");
+                    return EventResult.accept;
+                }
+                if (root.core_key(event.text, event.modifiers.shift, event.modifiers.control)) {
                     return EventResult.accept;
                 }
                 return EventResult.reject;
@@ -7665,6 +7847,27 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
     ui.set_core_dim_rows(slint::ModelRc::new(slint::VecModel::from(dims)));
     let det = core_rows(&c.detail_rows());
     ui.set_core_detail_rows(slint::ModelRc::new(slint::VecModel::from(det)));
+    // The status bar's own facts, from the page's state and nowhere else: the level the
+    // plan is on, the sheet, the zoom, and the file's own unit. A field with nothing
+    // behind it says so rather than showing a zero that looks like a measurement.
+    ui.set_stat_level(format!("مستوى: {}", if c.plan_level.is_empty() { "—".to_string() } else { c.plan_level.clone() }).into());
+    let sheet = if c.sheets.is_empty() {
+        "ورقة: —".to_string()
+    } else {
+        let name = c.sheets.get(c.sheet_i).cloned().unwrap_or_default();
+        format!("ورقة: {}/{} {}", c.sheet_i + 1, c.sheets.len(), name)
+    };
+    ui.set_stat_sheet(sheet.into());
+    let z = if c.mode_3d { c.zoom } else { c.plan_zoom };
+    ui.set_stat_zoom(format!("زوم {:.2}×", z).into());
+    let units = c.model.as_ref().map(|m| m.units.clone()).unwrap_or_default();
+    ui.set_stat_units(slint::SharedString::from(if units.is_empty() { "—".to_string() } else { units }));
+    if ui.get_stat_scale().as_str().is_empty() {
+        ui.set_stat_scale(core::tools::SCALES[7].into());
+    }
+    if c.picked.is_none() {
+        ui.set_stat_coords(format!("x —   y —").into());
+    }
     ui.set_core_detail_open(c.picked.is_some() && !c.profile && !c.clock);
     ui.set_core_def_key(c.def_key.clone().into());
     ui.set_core_def_kind(c.def_kind.clone().into());
@@ -9509,6 +9712,94 @@ fn core_show_answer(
             gate_plan(&c);
 }
 
+
+/// The palette's rows: the eleven sections in Amr's order, every tool with the shortcut
+/// it answers to. A row that has no real execution today is marked, and the page dims it
+/// rather than letting it look like work.
+fn pal_rows() -> slint::ModelRc<PalRow> {
+    use slint::Model;
+    let mut rows: Vec<PalRow> = Vec::new();
+    let mut last: Option<core::tools::Sec> = None;
+    for t in core::tools::TOOLS {
+        if last != Some(t.sec) {
+            last = Some(t.sec);
+            rows.push(PalRow {
+                head: true,
+                ar: t.sec.ar().into(),
+                key: "".into(),
+                act: "".into(),
+                ready: false,
+            });
+        }
+        rows.push(PalRow {
+            head: false,
+            ar: t.ar.into(),
+            key: t.key.into(),
+            act: format!("{:?}", t.act).into(),
+            ready: core::tools::Keys::is_ready(t),
+        });
+    }
+    // The scale list, its own section: one row per scale, the current one marked by the
+    // status bar. A scale is a fact about the sheet, so the row that sets it is a row.
+    rows.push(PalRow {
+        head: true,
+        ar: core::tools::Sec::Scale.ar().into(),
+        key: "".into(),
+        act: "".into(),
+        ready: false,
+    });
+    for (i, s) in core::tools::SCALES.iter().enumerate() {
+        rows.push(PalRow {
+            head: false,
+            ar: (*s).into(),
+            key: "".into(),
+            act: format!("SCALE{i}").into(),
+            ready: true,
+        });
+    }
+    slint::ModelRc::new(slint::VecModel::from(rows))
+}
+
+fn aid_name(a: core::tools::Aid, ar: bool) -> &'static str {
+    match (a, ar) {
+        (core::tools::Aid::Osnap, true) => "التقاط",
+        (core::tools::Aid::Osnap, false) => "Osnap",
+        (core::tools::Aid::Ortho, true) => "تعامد",
+        (core::tools::Aid::Ortho, false) => "Ortho",
+        (core::tools::Aid::GridSnap, true) => "شبكة",
+        (core::tools::Aid::GridSnap, false) => "Grid",
+        (core::tools::Aid::Polar, true) => "قطبي",
+        (core::tools::Aid::Polar, false) => "Polar",
+    }
+}
+
+/// The prefs file as it is on disk now, so a setting is added to what is there rather
+/// than written over it.
+fn prefs_json() -> serde_json::Value {
+    let raw = std::fs::read_to_string(prefs_path()).unwrap_or_default();
+    serde_json::from_str(&raw).unwrap_or_else(|_| serde_json::json!({}))
+}
+
+/// Set one key in the prefs and keep everything else: the page's own settings and the
+/// voice's are in the same file.
+fn prefs_set(key: &str, value: serde_json::Value) {
+    let mut v = prefs_json();
+    if !v.is_object() {
+        v = serde_json::json!({});
+    }
+    if let Some(o) = v.as_object_mut() {
+        o.insert(key.to_string(), value);
+    }
+    let path = prefs_path();
+    if path.as_os_str().is_empty() {
+        return;
+    }
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(path, serde_json::to_string_pretty(&v).unwrap_or_default());
+}
+
 fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>) {
     {
         let ui_weak = ui.as_weak();
@@ -9656,6 +9947,116 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
             }
             core_apply(&ui, &mut c);
         });
+
+    // ---- القايمة الهندسية وسطر الأوامر: one machine for the palette and the keyboard.
+    // The rules are core::tools'; this is the only place the page and the machine meet.
+    let keys = std::sync::Arc::new(std::sync::Mutex::new(core::tools::Keys::default()));
+    {
+        let look = core::tools::Look::from_json(&prefs_json());
+        ui.set_pal_docked(look.docked);
+        ui.set_bar_fixed(look.bar_fixed);
+        let mut k = keys.lock().unwrap();
+        k.look = look;
+        ui.set_pal_rows(pal_rows());
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let st = state.clone();
+        let ks = keys.clone();
+        ui.on_core_key(move |text: slint::SharedString, shift: bool, ctrl: bool| -> bool {
+            let Some(ui) = ui_weak.upgrade() else { return false };
+            let mut k = ks.lock().unwrap();
+            let did = k.press(text.as_str(), shift, ctrl);
+            match did {
+                core::tools::Did::Ignored => false,
+                core::tools::Did::Typing => {
+                    ui.set_cmd_buf(k.buf.clone().into());
+                    true
+                }
+                core::tools::Did::Cancelled => {
+                    ui.set_cmd_buf("".into());
+                    ui.set_cmd_note("".into());
+                    true
+                }
+                core::tools::Did::Ran(said) | core::tools::Did::Waiting(said) => {
+                    ui.set_cmd_buf(k.buf.clone().into());
+                    ui.set_cmd_note(said.into());
+                    if let Some(act) = k.last.take() {
+                        let mut c = lock_core(&st);
+                        let said = core::tools::Keys::apply(&mut c, &mut k, act);
+                        ui.set_cmd_note(said.into());
+                        core_apply(&ui, &mut c);
+                    }
+                    true
+                }
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let st = state.clone();
+        let ks = keys.clone();
+        ui.on_core_tool(move |act: slint::SharedString| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let name = act.to_string();
+            let Some(t) = core::tools::TOOLS.iter().find(|t| format!("{:?}", t.act) == name) else {
+                return;
+            };
+            let mut k = ks.lock().unwrap();
+            let said = match k.press_tool(t) {
+                core::tools::Did::Ran(s) | core::tools::Did::Waiting(s) => s,
+                _ => return,
+            };
+            ui.set_cmd_note(said.into());
+            if let Some(a) = k.last.take() {
+                if core::tools::Keys::is_ready(t) {
+                    let mut c = lock_core(&st);
+                    let said = core::tools::Keys::apply(&mut c, &mut k, a);
+                    ui.set_cmd_note(said.into());
+                    core_apply(&ui, &mut c);
+                }
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let ks = keys.clone();
+        ui.on_core_aid(move |which: i32| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let mut k = ks.lock().unwrap();
+            let aid = match which {
+                0 => core::tools::Aid::Osnap,
+                1 => core::tools::Aid::Ortho,
+                2 => core::tools::Aid::GridSnap,
+                _ => core::tools::Aid::Polar,
+            };
+            let on = k.toggle_aid(aid);
+            ui.set_aid_osnap(k.aid(core::tools::Aid::Osnap));
+            ui.set_aid_ortho(k.aid(core::tools::Aid::Ortho));
+            ui.set_aid_grid(k.aid(core::tools::Aid::GridSnap));
+            ui.set_aid_polar(k.aid(core::tools::Aid::Polar));
+            ui.set_cmd_note(format!("{}: {}", aid_name(aid, true), if on { "شغال" } else { "مقفول" }).into());
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let st = state.clone();
+        let ks = keys.clone();
+        ui.on_core_look(move |docked: bool, bar_fixed: bool| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let look = core::tools::Look { docked, bar_fixed };
+            {
+                let mut k = ks.lock().unwrap();
+                k.look = look;
+            }
+            ui.set_pal_docked(docked);
+            ui.set_bar_fixed(bar_fixed);
+            prefs_set("core_look", look.to_json());
+            // The column moved, so the page has to draw itself at its new width.
+            let mut c = lock_core(&st);
+            core_apply(&ui, &mut c);
+        });
+    }
     }
     {
         // The opening block reads the same function that writes the line into a new

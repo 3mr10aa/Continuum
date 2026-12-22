@@ -9,6 +9,7 @@
 pub mod geom;
 pub mod model_json;
 pub mod raster;
+pub mod tools;
 
 use geom::{Camera, Model, PlanShape};
 
