@@ -3491,10 +3491,10 @@ slint::slint! {
             if root.core-note != "" : Rectangle {
                 x: root.lang == "en" ? root.col-x : root.col-x + root.col-w - 392px;
                 y: 100px; width: 392px; height: root.core-note-detail == "" ? 56px : 78px;
-                border-radius: 12px; background: #2a1414f2; border-width: 1px; border-color: #ff8a8a55;
+                border-radius: 12px; background: #0c1117d9; border-width: 0px;
                 Text {
                     x: 12px; y: 8px; width: parent.width - 24px; height: 34px;
-                    text: root.core-note; color: #ffc9c9ff; font-size: 11px; wrap: word-wrap;
+                    text: root.core-note; color: #dfe7efd9; font-size: 11px; wrap: word-wrap;
                     horizontal-alignment: root.lang == "en" ? left : right;
                 }
                 // The press area is declared last so it sits on top of the words it belongs to:
@@ -3505,7 +3505,7 @@ slint::slint! {
                 }
                 if root.core-note-detail != "" : Text {
                     x: 12px; y: 44px; width: parent.width - 24px; height: 28px;
-                    text: root.core-note-detail; color: #ffffff7a; font-size: 9.5px; wrap: word-wrap;
+                    text: root.core-note-detail; color: #ffffff59; font-size: 9.5px; wrap: word-wrap;
                     horizontal-alignment: root.lang == "en" ? left : right;
                 }
             }
@@ -7744,7 +7744,11 @@ fn core_refusal(code: &str, message: &str) -> (String, String) {
         "no_entities" => "الملف اتقرأ ومفيهوش أي عنصر في الموديل سبيس.",
         "no_elements" => "الملف اتقرأ بس مفيش فيه حوائط ولا أعمدة. الطبقات اللي شافها مكتوبة تحت: قول لي أنهي طبقة فيها الشغل.",
         "read_failed" => "الـDXF مقروءش. السبب تحت.",
-        _ => "المحرّك رفض الرسمة دي.",
+        // An unknown code is not a reason to flatten every refusal into one sentence: the engine
+        // named the reason, and that sentence is what he needs. The generic line is the last
+        // resort, for a refusal that arrived with no words at all.
+        _ if !message.trim().is_empty() => message,
+        _ => "المحرّك رفض الرسمة دي، ومبعتش سبب مكتوب.",
     };
     (line.to_string(), message.trim().to_string())
 }
@@ -8256,6 +8260,38 @@ fn core_open(ui: slint::Weak<AppWindow>, st: std::sync::Arc<std::sync::Mutex<cor
                         // How much of the page the drawing fills is decided here, from the
                         // drawing itself, on every load.
                         fit_plan_to_plan(&mut c);
+                        // What the sheet is, and which trade it belongs to, beside the numbers:
+                        // a detail and a plan are not the same drawing, and a reader that knows
+                        // which one it read says so where he looks first. A kind the reader did
+                        // not name stays silent rather than claiming one.
+                        let kind = v.get("kind").and_then(|x| x.as_str()).unwrap_or("");
+                        let disc = v
+                            .get("discipline")
+                            .and_then(|d| d.get("name"))
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("");
+                        let kind_ar = match kind {
+                            "plan" => "مخطط",
+                            "slab" => "مسقط أفقي",
+                            "section" => "قطاع",
+                            "detail" => "تفاصيل",
+                            "elevation" => "واجهة",
+                            "projection" => "مسقط",
+                            _ => "",
+                        };
+                        let disc_ar = match disc {
+                            "architectural" => "معماري",
+                            "structural" => "إنشائي",
+                            "electrical" => "كهرباء",
+                            "mechanical" => "ميكانيكا",
+                            "plumbing" => "صحي",
+                            _ => "",
+                        };
+                        let named: Vec<&str> =
+                            [kind_ar, disc_ar].into_iter().filter(|x| !x.is_empty()).collect();
+                        if !named.is_empty() {
+                            c.status = format!("{} · {}", c.status, named.join(" · "));
+                        }
                         // The drawing's annotation, as shapes on the plan: a dimension is the
                         // line between its own extension-line origins with the number the file
                         // states beside it, a hatch and a solid are their closed outline, a
@@ -8504,7 +8540,16 @@ fn core_open(ui: slint::Weak<AppWindow>, st: std::sync::Arc<std::sync::Mutex<cor
                 }
                 Err(e) => {
                     clear_core_page(&mut c);
-                    c.note = tr("مش قادر أوصل للمحرّك.", "Cannot reach the engine.").to_string();
+                    // An engine that is not running is something he fixes; an engine that took
+                    // too long is something he waits out. One sentence for both hid which it was.
+                    let low = e.to_lowercase();
+                    let slow = low.contains("timed out") || low.contains("timeout") || low.contains("deadline");
+                    c.note = if slow {
+                        tr("المحرّك شغال بس بطيء: مردّش في الوقت. جرّب تاني بعد شوية، والملف زي ما هو.",
+                           "The engine is running but slow: it did not answer in time. Try again in a moment; the file is untouched.").to_string()
+                    } else {
+                        tr("مش قادر أوصل للمحرّك — مش شغال.", "Cannot reach the engine - it is not running.").to_string()
+                    };
                     c.note_detail = e;
                 }
             }
