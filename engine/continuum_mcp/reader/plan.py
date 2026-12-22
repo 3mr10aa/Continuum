@@ -379,7 +379,7 @@ def _circumcentre(a, b, c):
     return (ux, uy)
 
 
-def _doors_from_arcs(drawing, skip_layers):
+def _doors_from_arcs(drawing, skip_layers, walls=()):
     """A door read from its swing arc: the hinge is the arc's centre, the leaf is its radius.
 
     A plan that draws its doors as lines and arcs - no door block anywhere - read as zero
@@ -406,6 +406,16 @@ def _doors_from_arcs(drawing, skip_layers):
             continue
         hinge = _circumcentre(pts[0], pts[len(pts) // 2], pts[-1]) or prim.get("center")
         if not hinge:
+            continue
+        # A swing hangs between two wall faces. Without that, a 900 mm arc is a tree, a
+        # manhole cover, a table or a fan symbol - a city map carries thousands of them, and
+        # read as doors they made 10,042 openings in a drawing with no walls at all.
+        spans = [(tuple(w["start"]), tuple(w["end"])) for w in walls
+                 if w.get("start") and w.get("end")]
+        if not spans:
+            continue
+        if any(min(_point_to_segment(end, a, b) for a, b in spans) > 400.0
+               for end in (tuple(pts[0]), tuple(pts[-1]))):
             continue
         out.append({"kind": "door", "center": [round(hinge[0], 1), round(hinge[1], 1)],
                     "width": round(radius, 1), "layer": prim["layer"],
@@ -830,7 +840,8 @@ def recognise(drawing, wall_height: float = 3000.0) -> dict:
         # The swing arcs the layer names did not reach: a door is a door at 900 mm on any
         # layer, and a drawing whose layers the table has never met is still a drawing.
         arcs = _doors_from_arcs(drawing, door_layers | window_layers | cut_wall_layers
-                                | column_layers | stair_layers | axis_layers)
+                                | column_layers | stair_layers | axis_layers,
+                                walls)
         for swing in arcs:
             prim = swing.pop("_prim", None)
             if prim is not None:
