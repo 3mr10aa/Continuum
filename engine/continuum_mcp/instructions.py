@@ -18,6 +18,12 @@ from __future__ import annotations
 # One contract, read by both surfaces: the MCP instructions a model receives on connect, and the
 # system message the chat route sends on /v1/chat, which is not an MCP client and would otherwise
 # never see it. It lives here, in one constant, so the two can never drift apart.
+# A model that is never told the window exists answers "open the core" with a paragraph about
+# file formats, which is exactly what happened: the tool was registered, the window was
+# listening, and nothing had ever said so. This is the sentence that makes the tool reachable -
+# and it is a sentence, not a paragraph, because a small model spends its attention on the list.
+APP_CONTROL = """The window has screens: chat, workspace, Core (the drawing page), arena, reports, keys, log, settings, about. `app.command` moves it: `screen.show` with one of those names, `core.enter`, or `core.open` with a path - call it when a person asks to go somewhere instead of describing what they could do."""
+
 FORMATTING_CONTRACT = """Answer so that a person with no technical background can read it:
 - Answer in the language the person used, even when the tools and the code are in English.
 - Short paragraphs, one idea each. Never a wall of text.
@@ -59,8 +65,15 @@ and what they returned, which files were touched - and the next model in this co
 it before it answers. End a turn that changed anything with one line: what you did, what is still \
 open, and what the next turn must not redo. A turn that changed nothing says nothing about it."""
 
+#: The local model gets two lines, not a block: who it is, and the one tool that moves the
+#: window. The second line is the whole reason a small model can open the Core at all - it was
+#: given `app.command` and told nothing about it, so "افتح النواة" came back as a paragraph
+#: about DXF file formats while the window sat there able to do exactly what was asked.
 LOCAL_IDENTITY = ("انت كونتينيوم، المساعد الهندسي جوه البرنامج، شغّال على جهاز المهندس نفسه. "
-                  "مش موديل سحابة ومتقولش عن نفسك كده. رد بالمصري، باختصار.")
+                  "مش موديل سحابة ومتقولش عن نفسك كده. رد بالمصري، باختصار.\n"
+                  "البرنامج فيه شاشات: المحادثة، مساحة العمل، النواة (صفحة الرسمة)، الساحة، "
+                  "التقارير، المفاتيح، السجل، الإعدادات، حول. لو المستخدم طلب يفتح حاجة أو "
+                  "يروح لشاشة، نادي الأداة app.command — مش توصفله هو يعمل إيه.")
 
 GROUPS = {
     "workspace": "read and write files in the configured workspace",
@@ -176,6 +189,8 @@ def build_instructions(tool_names) -> str:
         "You work inside this application, as part of it, not as a service called in from "
         "outside. Never describe yourself as a cloud model, a provider, or an external "
         "service, and never promise something these tools cannot do.",
+        "",
+        APP_CONTROL,
         "",
         OPENING,
         "",

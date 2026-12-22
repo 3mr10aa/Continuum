@@ -150,7 +150,7 @@ LANGS = {"ar": "للعربي", "en": "للإنجليزي"}
 # 0.6B has to weigh before it answers. Measured on 20 December: with twelve named, the pinned
 # 0.6B stopped choosing a tool for a drawing question at all.
 ADVERTISED = (
-    "screen.show", "lang.set", "core.open", "list",
+    "screen.show", "core.enter", "lang.set", "core.open", "list",
 )
 
 _BY_NAME = {row[0]: row for row in TABLE}
@@ -272,11 +272,18 @@ def spec() -> dict:
     listed = "\n".join(
         (f"- {n}({', '.join(get(n)[1])})" if get(n) else "- list - every command, with its arguments")
         for n in ADVERTISED)
+    # The names are generated from the table, and so is the screen vocabulary: `core.enter` was
+    # implemented in the window and missing from this sentence, so a model that wanted to open
+    # the Core had to know a name nobody had told it. A screen list beside `screen.show` is the
+    # same fix one level down - "open the core" is only reachable if "core" is a word it has.
     return {
         "name": "app.command",
-        "description": ("Run one command in the application: move to a screen, switch the "
-                        "language, change a setting, load a page. One call does it - there is "
-                        "no second round trip.\n" + listed),
+        "description": ("The application is a window with screens: the chat, the workspace, the "
+                        "Core (the drawing page), the arena, the reports, the keys, the log, "
+                        "settings and about. Use this tool to move it - open a screen, open a "
+                        "drawing in the Core, switch the language, load a page. One call does "
+                        "it: there is no second round trip.\n" + listed +
+                        "\n- screens: " + ", ".join(SCREENS.keys())),
         "parameters": {"type": "object",
                        "properties": {
                            "action": {"type": "string",

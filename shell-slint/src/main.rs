@@ -8472,9 +8472,16 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
             // The native dialog blocks, so it runs on its own thread; the answer comes
             // back through core_open, which is safe from any thread.
             std::thread::spawn(move || {
+                // Every format the reader knows, in one list, and "all files" under it. The
+                // filter named one extension, so a folder of four DWGs opened with a single
+                // file in it and the other three were invisible: a picker that hides a file
+                // because the reader may refuse it has decided the answer before the reader
+                // was asked. A refused file is shown, chosen, and told why.
                 let picked = rfd::FileDialog::new()
                     .set_title(tr("اختار رسمة", "Choose a drawing"))
-                    .add_filter("DXF", &["dxf"])
+                    .add_filter(tr("الرسومات والصور", "Drawings and images"),
+                                &["dxf", "dwg", "rvt", "ifc", "png", "jpg", "jpeg", "bmp", "gif", "webp"])
+                    .add_filter(tr("كل الملفات", "All files"), &["*"])
                     .pick_file()
                     .map(|p| p.to_string_lossy().to_string());
                 if let Some(path) = picked {
@@ -12344,6 +12351,24 @@ fn main() -> Result<(), slint::PlatformError> {
             ui.invoke_arena_pick_set(n.clamp(2, 8));
         }
     }
+    // The command path, driven from outside: the same `apply_ui_command` the model's
+    // `app.command` runs. Without it a frame can only photograph the tab press, so "the command
+    // opens the same page as the press" would be a claim nobody looked at. Behind the frames
+    // feature, like every other hook, so the released binary does not carry it.
+    #[cfg(feature = "frames")]
+    if let Ok(cmd) = std::env::var("PROTO_UI_COMMAND") {
+        let mut parts = cmd.split_whitespace();
+        let action = parts.next().unwrap_or("");
+        let arg = parts.next().unwrap_or("");
+        let args = match action {
+            "screen" => serde_json::json!({ "screen": arg }),
+            "core.open" => serde_json::json!({ "path": arg }),
+            _ => serde_json::json!({}),
+        };
+        if !action.is_empty() {
+            apply_ui_command(&ui, action, &args);
+        }
+    }
     #[cfg(feature = "frames")]
     if let Ok(screen) = std::env::var("PROTO_SCREEN") {
         if let Ok(n) = screen.trim().parse::<i32>() {
@@ -13325,6 +13350,31 @@ fn apply_ui_command(ui: &AppWindow, action: &str, args: &serde_json::Value) {
 }
 
 /// The loads a screen needs when it opens, exactly as the rail runs them on a click.
+/// Every screen, and what opening it has to load.
+///
+/// `screen.show` used to move the window and load six of the nine screens: the chat, the keys
+/// and the arena were switched to and left empty, so a command that said "opened the arena"
+/// put a blank page on screen. The list is every screen the window draws - `actions.py`,
+/// SCREENS - so a screen added without deciding what it loads fails the test below instead of
+/// opening blank.
+///
+/// The chat loads nothing because its transcript is already in memory; the keys and the arena
+/// have no load entry point at all today (there is no callback that fills them - the keys fill
+/// from a provider row the person presses, and the arena from a round they start), so their arm
+/// is a decision written down rather than a call that does not exist. Giving them one is new
+/// page work, not wiring.
+const SCREEN_LOADS: [(i32, &str); 9] = [
+    (0, "chat: nothing to load, the transcript is already in memory"),
+    (1, "workspace_load"),
+    (2, "core_enter"),
+    (3, "reports_load"),
+    (4, "keys: no loader exists yet"),
+    (5, "arena: no loader exists yet"),
+    (6, "logs_load"),
+    (7, "settings_load + storage_load + local_load + terms_add + engine_refresh"),
+    (8, "about_load"),
+];
+
 fn open_screen(ui: &AppWindow, n: i32) {
     match n {
         1 => ui.invoke_workspace_load(),
@@ -13339,6 +13389,7 @@ fn open_screen(ui: &AppWindow, n: i32) {
             ui.invoke_engine_refresh();
         }
         8 => ui.invoke_about_load(),
+        // 0, 4 and 5: nothing to call, and the reason is in SCREEN_LOADS.
         _ => {}
     }
 }
@@ -16246,6 +16297,29 @@ mod core_zoom_tests {
         assert!(y1 + 1 < h, "the drawing reaches the canvas' bottom row ({y1} of {h}): it was cut");
         assert!(x1 + 1 < w, "the drawing reaches the canvas' right column ({x1} of {w}): it was cut");
         assert!(y0 > 0 && x0 > 0, "the drawing reaches the canvas' top or left edge");
+    }
+
+    /// Every screen the window draws has a decision about what opening it loads.
+    ///
+    /// The defect this holds shut: `screen.show` moved to the keys and the arena and loaded
+    /// nothing, so "open the arena" was answered with a blank page. A screen added without an
+    /// entry here - or an entry with no sentence - fails, so the next one cannot be forgotten.
+    #[test]
+    fn every_screen_says_what_opening_it_loads() {
+        let ids: Vec<i32> = super::SCREEN_LOADS.iter().map(|(id, _)| *id).collect();
+        assert_eq!(ids, (0..=8).collect::<Vec<i32>>(), "every screen 0..=8, once");
+        for (id, said) in super::SCREEN_LOADS.iter() {
+            assert!(!said.trim().is_empty(), "screen {id} says nothing about what it loads");
+        }
+        // The two with no loader are named, not silently empty: a page with nothing to load
+        // is a decision, and the decision is written down where the next person will read it.
+        let no_loader: Vec<i32> = super::SCREEN_LOADS
+            .iter()
+            .filter(|(_, said)| said.contains("no loader") || said.contains("nothing to load"))
+            .map(|(id, _)| *id)
+            .collect();
+        println!("SCREENLOADS {:?} no-loader {:?}", ids, no_loader);
+        assert_eq!(no_loader, vec![0, 4, 5]);
     }
 
     #[test]

@@ -47,21 +47,66 @@ _TOOLS = {
 # this layer is the understanding, not the source: `actions.py` decides what exists, what it
 # takes and whether it writes, and every row there is callable whether or not a phrase here
 # reaches it.
+#: What a screen is called, in every language this layer knows. A language is one entry: add
+#: "fr": ("noyau",) to a screen and its name works, with no new pattern to write.
+#:
+#: The names are the ones the window really has - `actions.py`, SCREENS - and nothing is here
+#: for a screen the shell does not draw. A word for a place that does not exist is a promise the
+#: press cannot keep.
+SCREEN_WORDS = {
+    "chat": {"ar": ("المحادثة", "محادثة", "الشات", "شات", "الدردشة"),
+             "en": ("chat", "conversation")},
+    "workspace": {"ar": ("مساحة العمل", "مساحة", "الملفات", "ملفات", "المستندات"),
+                  "en": ("workspace", "files", "documents")},
+    "core": {"ar": ("النواة", "نواة", "الكور", "كور", "الرسمة", "الرسم"),
+             "en": ("core", "drawing", "drawings")},
+    "reports": {"ar": ("التقارير", "تقارير"), "en": ("reports", "report")},
+    "keys": {"ar": ("المفاتيح", "مفاتيح", "الحساب", "حساب"),
+             "en": ("keys", "account", "profile")},
+    "arena": {"ar": ("الساحة", "ساحة", "الأرينا", "ارينا"), "en": ("arena",)},
+    "log": {"ar": ("السجل", "سجل", "اللوج"), "en": ("log", "logs")},
+    "settings": {"ar": ("الإعدادات", "اعدادات", "الضبط"), "en": ("settings", "preferences")},
+    "about": {"ar": ("حول", "عن التطبيق"), "en": ("about",)},
+}
+
+#: The words that mean "put me there", by language. `افتح` alone is not enough: the same request
+#: arrives as «روح»، «وديني»، «خدني»، «ورّيني».
+GO_WORDS = {
+    "ar": ("افتح", "افتحلي", "روح", "وديني", "خدني", "وريني", "ورّيني", "اذهب", "انتقل"),
+    "en": ("open", "go to", "show", "show me", "take me to", "switch to", "bring up", "jump to"),
+}
+
+
+def _screen_rules():
+    """The screen rows, generated from the words rather than typed one by one.
+
+    Two shapes per language: a verb and then the place ("open the core", «افتح النواة»), and the
+    place on its own as the whole message ("core", «النواة»). The Arabic article is optional
+    because it is glued to the name in speech and dropped in typing; the English "the" is
+    optional for the same reason. A message that is a question about a file - "settings.json فيه
+    إيه" - does not match either shape, because a verb has to put the person there or the place
+    has to be the whole message.
+    """
+    rows = []
+    for screen, names in SCREEN_WORDS.items():
+        patterns = []
+        for lang, words in GO_WORDS.items():
+            for name in names.get(lang, ()):
+                escaped = re.escape(name)
+                if lang == "ar":
+                    patterns.append(rf"(?:{'|'.join(map(re.escape, words))})\s*(?:ال)?{escaped}")
+                    patterns.append(rf"^\s*{escaped}\s*[.!]?\s*$")
+                else:
+                    patterns.append(
+                        rf"\b(?:{'|'.join(map(re.escape, words))})\s+(?:the\s+)?{escaped}\b")
+                    patterns.append(rf"^\s*(?:the\s+)?{escaped}\s*[.!]?\s*$")
+        rows.append(("screen.show", {"screen": screen}, tuple(patterns)))
+    return rows
+
+
 _UI = (
     ("diag.selfcheck", {}, (r"افحص التطبيق", r"\bselfcheck\b", r"\bself-check\b")),
-    # A command, not a word. "settings.json فيه إيه" is a question about a file and must stay
-    # one, so the name of the place only counts when a verb puts the person there, or when the
-    # message is nothing but the place.
-    ("screen.show", {"screen": "core"},
-     (r"(روح|افتح|وديني|خدني|open|go to|take me to)\s*(ال)?(كور|نواة)",
-      r"^\s*(الكور|النواة|core)\s*[.!]?\s*$")),
-    ("screen.show", {"screen": "settings"},
-     (r"(افتح|روح|وديني|open|go to)\s*(ال)?إعدادات",
-      r"^\s*(الإعدادات|settings)\s*[.!]?\s*$")),
-    ("screen.show", {"screen": "log"},
-     (r"(افتح|وريني|روح|open|show me)\s*(ال)?سجل", r"^\s*(السجل|log|logs)\s*[.!]?\s*$")),
-    ("screen.show", {"screen": "reports"},
-     (r"(افتح|وريني|open|show me)\s*(ال)?تقارير", r"^\s*(التقارير|reports)\s*[.!]?\s*$")),
+    *_screen_rules(),
     ("lang.set", {"lang": "en"},
      (r"(حوّل|حول|خلي|خليها|اعمل|غيّر|غير|switch|make|change|set)\b[^.]*إنجليزي",
       r"\bin english\b", r"^\s*(english|en)\s*[.!]?\s*$")),

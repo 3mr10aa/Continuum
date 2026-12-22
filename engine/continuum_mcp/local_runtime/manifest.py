@@ -160,6 +160,11 @@ LOCAL_SYSTEM_PROMPT = (
     "model_to_dxf، model_verify.\n"
     "الشغل على نسخة من ملفه، والأصل مايتلمسش.\n"
     "لو الأداة رجّعت خطأ، قول الخطأ زي ما هو. لو مش عارف، قول مش عارف.\n"
+    # The line that makes the tabs reachable. The prompt named them and never said they could
+    # be opened, so "افتح النواة" was answered with a paragraph about DXF while the window sat
+    # there able to do it. Four words and a tool name, because the block has a 500-character
+    # ceiling and a test that fails when it is passed.
+    "تنقّل بين التابات بأداة app.command.\n"
     "أجب بالعربية."
 )
 
