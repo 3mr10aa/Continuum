@@ -320,11 +320,15 @@ def open_drawing(path, pdf_scale: float | None = None) -> Drawing:
     if suffix == ".ifc":
         return _from_ifc(file)
     if suffix == ".rvt":
-        raise Refusal(
-            "rvt_needs_revit",
-            f"{file.name} is a Revit model. A Revit model is read by the Revit reader running inside "
-            "Revit; without Revit installed there is nothing on this machine that can open it. "
-            "Open it in Revit and export IFC or DXF, and this reads that.")
+        from .compound import rvt_facts
+
+        facts = rvt_facts(file)
+        said = (f"{file.name} is a Revit model. Its own file carries: {facts['summary']}. "
+                f"The drawing itself is stored in a compressed format that is not published, so "
+                f"no reader here can turn it into lines without Revit; the file is not empty and "
+                f"nothing about it is broken. Export it from Revit as IFC or DXF, and this reads "
+                f"that.")
+        raise Refusal("rvt_geometry_unpublished", said)
     if suffix == ".pdf":
         return _from_pdf(file, pdf_scale)
     if suffix in (".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp"):
