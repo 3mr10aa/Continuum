@@ -1,0 +1,193 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""A HATCH record -> the lines its pattern puts inside its boundary.
+
+A solid fill has no lines: it is a region, and drawing it as a grey band is the renderer's
+choice, not the drawing's. A patterned hatch (ANSI31, ANSI33, ...) is a set of straight lines
+at an angle, and the record carries the whole definition: the pattern's own lines (angle, base
+point, offset between lines), the pattern scale and the rotation applied to all of it. So the
+lines are generated from what the record says, not from a table of pattern names, and a pattern
+this reader has never seen still comes out right.
+
+Nothing here guesses: a record with no pattern lines produces no lines, and the caller reports
+that as a solid fill rather than as a hatch whose pattern was lost.
+"""
+import math
+
+
+def _first(data, code, default=None):
+    for key, value in data:
+        if key == code:
+            return value
+    return default
+
+
+def _bulge_points(points, bulges):
+    """A bulged boundary is an arc; it is walked as short chords, the same way an ARC is."""
+    out = []
+    for index, point in enumerate(points):
+        out.append(point)
+        bulge = bulges[index] if index < len(bulges) else 0.0
+        if not bulge or index + 1 >= len(points):
+            continue
+        nxt = points[index + 1]
+        chord = math.dist(point, nxt)
+        if chord <= 0:
+            continue
+        sweep = 4.0 * math.atan(bulge)
+        radius = chord / (2.0 * math.sin(abs(sweep) / 2.0))
+        mx, my = (point[0] + nxt[0]) / 2.0, (point[1] + nxt[1]) / 2.0
+        dx, dy = nxt[0] - point[0], nxt[1] - point[1]
+        length = math.hypot(dx, dy) or 1.0
+        sign = 1.0 if sweep > 0 else -1.0
+        h = math.sqrt(max(0.0, radius * radius - (chord / 2.0) ** 2))
+        cx = mx - sign * (-dy / length) * h
+        cy = my - sign * (dx / length) * h
+        start = math.atan2(point[1] - cy, point[0] - cx)
+        steps = max(2, int(abs(sweep) / (math.pi / 18.0)))
+        for step in range(1, steps):
+            angle = start + sweep * step / steps
+            out.append((cx + radius * math.cos(angle), cy + radius * math.sin(angle)))
+    return out
+
+
+def parse(data):
+    """The record, in the order DXF writes it: boundary paths first, then the pattern."""
+    loops, pattern_lines = [], []
+    index, size = 0, len(data)
+    while index < size and data[index][0] != 91:
+        index += 1
+    if index < size:
+        count = int(float(data[index][1]))
+        index += 1
+        for _ in range(count):
+            if index < size and data[index][0] == 92:
+                index += 1
+            # 72/73 and the entity pointers sit between a path's flags and its vertex count.
+            while index < size and data[index][0] not in (93, 91):
+                index += 1
+            if index < size and data[index][0] == 93:
+                vertices = int(float(data[index][1]))
+                index += 1
+            else:
+                break
+            points, bulges = [], []
+            for _vertex in range(vertices):
+                x = y = 0.0
+                bulge = 0.0
+                seen = False
+                while index < size and data[index][0] in (10, 20, 72, 42):
+                    seen = True
+                    code, value = data[index]
+                    if code == 10:
+                        x = float(value)
+                    elif code == 20:
+                        y = float(value)
+                    elif code in (72, 42):
+                        bulge = float(value)
+                    index += 1
+                if not seen:
+                    break          # the vertex list ended before the count said it would
+                points.append((x, y))
+                bulges.append(bulge)
+            if points:
+                loops.append(_bulge_points(points, bulges) if any(bulges) else points)
+            if index < size and data[index][0] == 97:
+                sources = int(float(data[index][1]))
+                index += 1 + sources
+    while index < size and data[index][0] != 78:
+        index += 1
+    if index < size:
+        lines = int(float(data[index][1]))
+        index += 1
+        for _ in range(lines):
+            angle = base_x = base_y = offset_x = offset_y = 0.0
+            while index < size and data[index][0] in (53, 43, 44, 45, 46, 79, 49):
+                code, value = data[index]
+                if code == 53:
+                    angle = float(value)
+                elif code == 43:
+                    base_x = float(value)
+                elif code == 44:
+                    base_y = float(value)
+                elif code == 45:
+                    offset_x = float(value)
+                elif code == 46:
+                    offset_y = float(value)
+                index += 1
+            pattern_lines.append({"angle_deg": angle, "base": (base_x, base_y),
+                                  "offset": (offset_x, offset_y)})
+    return {
+        "name": (_first(data, 2, "") or "").strip(),
+        "solid": (_first(data, 70, "0") or "0").strip() == "1",
+        "scale": float(_first(data, 41, 1.0) or 1.0),
+        "angle_deg": float(_first(data, 52, 0.0) or 0.0),
+        "double": (_first(data, 77, "0") or "0").strip() not in ("", "0"),
+        "loops": loops,
+        "pattern_lines": pattern_lines,
+    }
+
+
+def _intersections(polygon, origin, direction):
+    """Where a line crosses a closed polygon, as distances along the line."""
+    ox, oy = origin
+    dx, dy = direction
+    hits = []
+    for index, start in enumerate(polygon):
+        end = polygon[(index + 1) % len(polygon)]
+        ex, ey = end[0] - start[0], end[1] - start[1]
+        denominator = dx * ey - dy * ex
+        if abs(denominator) < 1e-12:
+            continue
+        t = ((start[0] - ox) * ey - (start[1] - oy) * ex) / denominator
+        u = ((start[0] - ox) * dy - (start[1] - oy) * dx) / denominator
+        if -1e-9 <= u <= 1 + 1e-9:
+            hits.append(t)
+    return sorted(hits)
+
+
+def generate(loops, pattern_lines, scale=1.0, angle_deg=0.0, double=False, limit=4000):
+    """The pattern's lines, clipped to the boundary: even-odd pairing of the crossings."""
+    if not loops or not pattern_lines:
+        return []
+    rotation = math.radians(angle_deg)
+    cos_r, sin_r = math.cos(rotation), math.sin(rotation)
+    scale = scale or 1.0
+    segments = []
+    families = []
+    for line in pattern_lines:
+        angle = math.radians(line["angle_deg"]) + rotation
+        families.append((math.cos(angle), math.sin(angle), line))
+    if double:
+        families = families + [(ux, -uy, line) for ux, uy, line in families]
+    for ux, uy, line in families:
+        bx, by = line["base"]
+        ox, oy = line["offset"]
+        step_x = (ox * cos_r - oy * sin_r) * scale
+        step_y = (ox * sin_r + oy * cos_r) * scale
+        spacing = math.hypot(step_x, step_y)
+        if spacing < 1e-9:
+            continue
+        extent = 0.0
+        for loop in loops:
+            for x, y in loop:
+                extent = max(extent, abs((x - bx) * -uy + (y - by) * ux))
+        # A pattern scaled to a hairline would ask for millions of lines: the cap is a budget,
+        # and hitting it is reported by the caller rather than silently drawing a solid block.
+        count = min(int(extent / spacing) + 2, 4000)
+        origin_x = bx * cos_r - by * sin_r
+        origin_y = bx * sin_r + by * cos_r
+        for index in range(-count, count + 1):
+            px = origin_x + step_x * index
+            py = origin_y + step_y * index
+            hits = []
+            for loop in loops:
+                hits.extend(_intersections(loop, (px, py), (ux, uy)))
+            hits.sort()
+            for start, end in zip(hits[0::2], hits[1::2]):
+                if end - start <= 1e-6:
+                    continue
+                segments.append([(px + ux * start, py + uy * start),
+                                 (px + ux * end, py + uy * end)])
+                if len(segments) > limit:
+                    return segments
+    return segments
