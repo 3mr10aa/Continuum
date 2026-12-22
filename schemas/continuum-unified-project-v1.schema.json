@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://continuum.local/schemas/continuum-unified-project-v1.schema.json",
+  "title": "Continuum Unified Engineering Project Snapshot v1",
+  "description": "Structural contract for a combined FoundationProject and BIMModel snapshot. Semantic validity, cross-reference integrity and engineering acceptance are checked by the runtime domain validators, not by this schema alone.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "foundation", "bim", "element_bindings", "revision", "content_digest"],
+  "properties": {
+    "schema": {"const": "continuum-unified-project/1"},
+    "foundation": {
+      "type": "object",
+      "required": ["schema", "project", "sites", "buildings", "levels", "elements", "geometries", "relationships", "sources", "derivations", "approvals", "facts", "reference_frames", "coordinate_transforms", "ground_models"],
+      "properties": {
+        "schema": {"const": "continuum-foundation/1"},
+        "project": {"type": "object", "required": ["id", "name", "units", "revision", "hierarchy_revision"]},
+        "sites": {"type": "array"},
+        "buildings": {"type": "array"},
+        "levels": {"type": "array"},
+        "elements": {"type": "array"},
+        "geometries": {"type": "array"},
+        "relationships": {"type": "array"},
+        "sources": {"type": "array"},
+        "derivations": {"type": "array"},
+        "approvals": {"type": "array"},
+        "facts": {"type": "array"},
+        "reference_frames": {"type": "array"},
+        "coordinate_transforms": {"type": "array"},
+        "ground_models": {"type": "array"}
+      },
+      "additionalProperties": false
+    },
+    "bim": {
+      "type": "object",
+      "required": ["schema", "project_id", "units", "horizontal_crs", "vertical_datum", "revision", "reference_frame_ids", "unit_definitions", "property_sets", "types", "spatial", "elements", "materials", "material_assignments", "ports", "connections", "systems", "relationships", "source_refs", "geometry_refs"],
+      "properties": {
+        "schema": {"const": "continuum-bim/1"},
+        "project_id": {"type": "string", "minLength": 1},
+        "units": {"type": "string", "minLength": 1},
+        "horizontal_crs": {"type": "string", "minLength": 1},
+        "vertical_datum": {"type": "string", "minLength": 1},
+        "revision": {"type": "integer", "minimum": 0},
+        "reference_frame_ids": {"type": "array", "items": {"type": "string"}},
+        "unit_definitions": {"type": "array"},
+        "property_sets": {"type": "array"},
+        "types": {"type": "array"},
+        "spatial": {"type": "array"},
+        "elements": {"type": "array"},
+        "materials": {"type": "array"},
+        "material_assignments": {"type": "array"},
+        "ports": {"type": "array"},
+        "connections": {"type": "array"},
+        "systems": {"type": "array"},
+        "relationships": {"type": "array"},
+        "source_refs": {"type": "array", "items": {"type": "string"}},
+        "geometry_refs": {"type": "array", "items": {"type": "string"}}
+      },
+      "additionalProperties": false
+    },
+    "element_bindings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["bim_element_id", "engineering_element_id"],
+        "properties": {
+          "bim_element_id": {"type": "string", "minLength": 1},
+          "engineering_element_id": {"type": "string", "minLength": 1}
+        }
+      }
+    },
+    "revision": {"type": "integer", "minimum": 0},
+    "content_digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+  }
+}

@@ -1,0 +1,25 @@
+# Optional native integrations. Validate and lock exact versions per target OS/Python.
+# Native BREP/Solid kernel, Boolean operations and STEP IO (module name OCP)
+cadquery-ocp>=7.9,<8
+# IFC parsing, authoring, geometry and schema validation
+ifcopenshell>=0.8
+# IDS authoring and validation CLI
+ifctester>=0.8
+# COBie workbook contract validation
+openpyxl>=3.1
+# DXF source-preserving adapter
+ezdxf
+# Numerical kernels for Tet4 FEM, modal analysis and MEP network solvers
+numpy>=1.26
+scipy>=1.10
+# 2D wall-footprint buffering for explicit DXF wall reconstruction
+shapely>=2.0
+# Optional facilities-management exports (if using the upstream IfcFM adapter)
+ifcfm
+# Optional BCF high-level API client; package preflight works with stdlib alone
+bcf-client
+# JSON Schema validation of portable project and BIM contracts
+jsonschema>=4.18
+
+# CRS/datum transformations; PROJ operations, datum grids and epoch handling
+pyproj>=3.7,<4

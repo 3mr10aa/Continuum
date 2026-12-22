@@ -1,0 +1,15 @@
+{
+  "name": "CONTINUUM Universal Engineering Platform",
+  "version": "0.8.0",
+  "last_approved_baseline": "0.8.0",
+  "target_version": "0.9.0",
+  "development_build": "0.9.0-dev.5",
+  "release_name": "Parametric BREP Regeneration & Seven-Stage BIM Lifecycle Integration",
+  "base_release": "0.8.0",
+  "python_minimum_syntax": "3.10",
+  "build_runtime": "3.13.5",
+  "build_platform": "Linux",
+  "overlay_only": true,
+  "release_approved": false,
+  "engineering_acceptance": "not_certified"
+}

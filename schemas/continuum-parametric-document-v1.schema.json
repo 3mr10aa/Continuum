@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://continuum.local/schemas/continuum-parametric-document-v1.schema.json",
+  "title": "CONTINUUM Parametric Document v1",
+  "type": "object",
+  "required": ["schema", "project_id", "frame_id", "linear_unit", "tolerance_mm", "sources", "sketches", "features"],
+  "properties": {
+    "schema": {"const": "continuum-parametric-document/1"},
+    "project_id": {"type": "string", "minLength": 1},
+    "frame_id": {"type": "string", "minLength": 1},
+    "linear_unit": {"const": "mm"},
+    "tolerance_mm": {"type": "number", "exclusiveMinimum": 0},
+    "sources": {
+      "type": "array",
+      "items": {
+        "type": "object", "required": ["id", "sha256", "media_type"],
+        "properties": {
+          "id": {"type": "string", "minLength": 1},
+          "sha256": {"type": "string", "pattern": "^[0-9a-fA-F]{64}$"},
+          "media_type": {"type": "string", "minLength": 1},
+          "revision": {"type": ["string", "null"]}
+        },
+        "additionalProperties": false
+      }
+    },
+    "sketches": {
+      "type": "array",
+      "items": {
+        "type": "object", "required": ["id", "points", "segments", "constraints"],
+        "properties": {
+          "id": {"type": "string", "minLength": 1},
+          "points": {"type": "array", "minItems": 1, "items": {
+            "type": "object", "required": ["id", "x_mm", "y_mm"],
+            "properties": {"id": {"type": "string"}, "x_mm": {"type": "number"}, "y_mm": {"type": "number"}},
+            "additionalProperties": false
+          }},
+          "segments": {"type": "array", "items": {
+            "type": "object", "required": ["id", "start_point_id", "end_point_id"],
+            "properties": {"id": {"type": "string"}, "start_point_id": {"type": "string"}, "end_point_id": {"type": "string"}},
+            "additionalProperties": false
+          }},
+          "constraints": {"type": "array", "items": {
+            "type": "object", "required": ["id", "kind", "refs", "value", "target_xy_mm"],
+            "properties": {
+              "id": {"type": "string"},
+              "kind": {"enum": ["fixed", "horizontal", "vertical", "coincident", "distance", "equal_length", "parallel", "perpendicular"]},
+              "refs": {"type": "array", "items": {"type": "string"}},
+              "value": {"type": ["number", "null"]},
+              "target_xy_mm": {"type": ["array", "null"], "minItems": 2, "maxItems": 2, "items": {"type": "number"}}
+            },
+            "additionalProperties": false
+          }}
+        },
+        "additionalProperties": false
+      }
+    },
+    "features": {
+      "type": "array",
+      "items": {
+        "type": "object", "required": ["id", "operation", "output_body_id", "name", "parameters", "input_feature_ids", "source_refs", "sketch_id"],
+        "properties": {
+          "id": {"type": "string", "minLength": 1},
+          "operation": {"enum": ["box", "cylinder", "sphere", "extrude_profile", "boolean_cut", "boolean_fuse", "boolean_common", "transform_rigid"]},
+          "output_body_id": {"type": "string", "minLength": 1},
+          "name": {"type": "string", "minLength": 1},
+          "parameters": {"type": "object"},
+          "input_feature_ids": {"type": "array", "uniqueItems": true, "items": {"type": "string"}},
+          "source_refs": {"type": "array", "uniqueItems": true, "items": {"type": "string"}},
+          "sketch_id": {"type": ["string", "null"]}
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

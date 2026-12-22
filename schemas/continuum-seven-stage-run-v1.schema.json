@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://continuum.local/schemas/continuum-seven-stage-run-v1.schema.json",
+  "title": "CONTINUUM Seven-Stage BIM Lifecycle Run v1",
+  "type": "object",
+  "required": ["schema", "project_id", "run_id", "runtime_status", "acceptance", "professional_engineering_approval", "production_certification", "stage_count", "stages", "quality_gate_failures", "review_reasons", "blockers", "plan_digest", "event_history"],
+  "properties": {
+    "schema": {"const": "continuum-seven-stage-bim-lifecycle/1"},
+    "project_id": {"type": "string", "minLength": 1},
+    "run_id": {"type": "string", "minLength": 1},
+    "runtime_status": {"enum": ["pending", "running", "awaiting_approval", "completed", "failed"]},
+    "acceptance": {"enum": ["failed_or_blocked", "quality_gate_failed", "awaiting_human_approval", "incomplete", "software_checks_complete_professional_review_required"]},
+    "professional_engineering_approval": {"const": false},
+    "production_certification": {"const": false},
+    "stage_count": {"const": 7},
+    "stages": {"type": "array", "minItems": 7, "maxItems": 7, "items": {
+      "type": "object", "required": ["stage_id", "name", "status", "runtime_status", "attempts", "quality_gate", "approved", "output", "output_digest"],
+      "properties": {
+        "stage_id": {"enum": ["01_site_survey", "02_architecture", "03_structural", "04_mep", "05_bim_exchange", "06_construction_delivery", "07_digital_twin"]},
+        "name": {"type": "string"},
+        "status": {"type": "string"},
+        "runtime_status": {"type": "string"},
+        "attempts": {"type": "integer", "minimum": 0},
+        "quality_gate": {"enum": ["not_executed", "passed", "review_required", "failed"]},
+        "approved": {"type": "boolean"},
+        "approver": {"type": ["string", "null"]},
+        "approval_evidence": {"type": ["string", "null"]},
+        "output_digest": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
+        "output": {"type": "object"}
+      },
+      "additionalProperties": true
+    }},
+    "quality_gate_failures": {"type": "array", "uniqueItems": true, "items": {"type": "string"}},
+    "review_reasons": {"type": "array", "items": {"type": "string"}},
+    "blockers": {"type": "array", "items": {"type": "object"}},
+    "plan_digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "event_history": {"type": "array", "items": {"type": "object"}}
+  },
+  "additionalProperties": false
+}

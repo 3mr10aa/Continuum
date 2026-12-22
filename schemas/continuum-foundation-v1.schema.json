@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://continuum.local/schemas/continuum-foundation-v1.schema.json",
+  "title": "CONTINUUM Foundation Snapshot v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "project", "sites", "buildings", "levels", "elements", "geometries", "relationships", "sources", "derivations", "approvals", "facts", "reference_frames", "coordinate_transforms", "ground_models"],
+  "properties": {
+    "schema": {"const": "continuum-foundation/1"},
+    "project": {
+      "type": "object",
+      "required": ["id", "name", "units", "revision", "hierarchy_revision"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "name": {"type": "string", "minLength": 1},
+        "units": {"type": "object"},
+        "revision": {"type": "integer", "minimum": 0},
+        "hierarchy_revision": {"type": "integer", "minimum": 0}
+      }
+    },
+    "sites": {"type": "array", "items": {"type": "object", "required": ["id", "name", "reference_frame"]}},
+    "buildings": {"type": "array", "items": {"type": "object", "required": ["id", "name", "site_id", "level_ids"]}},
+    "levels": {"type": "array", "items": {"type": "object", "required": ["id", "name", "elevation", "units"]}},
+    "elements": {"type": "array", "items": {"type": "object", "required": ["id", "discipline", "kind", "confidence"]}},
+    "geometries": {"type": "array", "items": {"type": "object", "required": ["element_id", "geometry"], "properties": {"element_id": {"type": "string"}, "geometry": {"type": "object", "required": ["id", "kind", "vertices", "unit", "frame_id"]}}}},
+    "relationships": {"type": "array", "items": {"type": "array", "prefixItems": [{"type": "string"}, {"type": "string"}, {"type": "string"}], "minItems": 3, "maxItems": 3}},
+    "sources": {"type": "array", "items": {"type": "object", "required": ["id", "uri_or_path", "media_type", "sha256"]}},
+    "derivations": {"type": "array", "items": {"type": "object", "required": ["id", "output_element_id", "input_refs", "result_digest"]}},
+    "approvals": {"type": "array", "items": {"type": "object", "required": ["id", "subject_id", "approver_id", "decision", "reason", "evidence_refs", "scope"]}},
+    "facts": {"type": "array", "items": {"type": "object", "required": ["subject_id", "predicate", "value", "source_refs", "confidence"]}},
+    "reference_frames": {"type": "array", "items": {"type": "object", "required": ["id", "horizontal_crs", "vertical_datum", "linear_unit"]}},
+    "coordinate_transforms": {"type": "array", "items": {"type": "object", "required": ["id", "source_frame_id", "target_frame_id", "matrix", "operation", "authority"]}},
+    "ground_models": {"type": "array", "items": {"type": "object", "required": ["id", "site_id", "horizontal_crs", "vertical_datum", "linear_unit", "surfaces", "boreholes"]}}
+  }
+}

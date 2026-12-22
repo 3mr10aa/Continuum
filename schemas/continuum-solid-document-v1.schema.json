@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://continuum.local/schemas/continuum-solid-document-v1.schema.json",
+  "title": "CONTINUUM Native Solid Document v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "project_id", "frame_id", "linear_unit", "tolerance_mm", "kernel", "kernel_version", "sources", "features", "bodies", "document_digest"],
+  "properties": {
+    "schema": {"const": "continuum-solid-document/1"},
+    "project_id": {"type": "string", "minLength": 1},
+    "frame_id": {"type": "string", "minLength": 1},
+    "linear_unit": {"const": "mm"},
+    "tolerance_mm": {"type": "number", "exclusiveMinimum": 0},
+    "kernel": {"const": "OpenCascade"},
+    "kernel_version": {"type": "string", "minLength": 1},
+    "sources": {"type": "array", "items": {"$ref": "#/$defs/source"}},
+    "features": {"type": "array", "items": {"$ref": "#/$defs/feature"}},
+    "bodies": {"type": "array", "items": {"$ref": "#/$defs/body"}, "minItems": 1},
+    "document_digest": {"$ref": "#/$defs/sha256"}
+  },
+  "$defs": {
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "source": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "sha256", "media_type", "revision"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "sha256": {"$ref": "#/$defs/sha256"},
+        "media_type": {"type": "string", "minLength": 1},
+        "revision": {"type": ["string", "null"]}
+      }
+    },
+    "feature": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "operation", "name", "output_body_id", "input_body_ids", "parameters", "source_refs", "result_signature", "kernel", "kernel_version"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "operation": {"type": "string", "minLength": 1},
+        "name": {"type": "string", "minLength": 1},
+        "output_body_id": {"type": "string", "minLength": 1},
+        "input_body_ids": {"type": "array", "items": {"type": "string", "minLength": 1}, "uniqueItems": true},
+        "parameters": {"type": "object"},
+        "source_refs": {"type": "array", "items": {"type": "string", "minLength": 1}, "uniqueItems": true},
+        "result_signature": {"$ref": "#/$defs/sha256"},
+        "kernel": {"const": "OpenCascade"},
+        "kernel_version": {"type": "string", "minLength": 1}
+      }
+    },
+    "report": {
+      "type": "object", "additionalProperties": false,
+      "required": ["valid", "linear_unit", "solids", "shells", "faces", "edges", "vertices", "volume_mm3", "surface_area_mm2", "bounds_mm", "center_of_mass_mm"],
+      "properties": {
+        "valid": {"const": true}, "linear_unit": {"const": "mm"},
+        "solids": {"type": "integer", "minimum": 1},
+        "shells": {"type": "integer", "minimum": 1},
+        "faces": {"type": "integer", "minimum": 1},
+        "edges": {"type": "integer", "minimum": 1},
+        "vertices": {"type": "integer", "minimum": 1},
+        "volume_mm3": {"type": "number", "exclusiveMinimum": 0},
+        "surface_area_mm2": {"type": "number", "exclusiveMinimum": 0},
+        "bounds_mm": {"type": "array", "prefixItems": [{"type": "number"}, {"type": "number"}, {"type": "number"}, {"type": "number"}, {"type": "number"}, {"type": "number"}], "minItems": 6, "maxItems": 6},
+        "center_of_mass_mm": {"type": ["array", "null"], "items": {"type": "number"}, "minItems": 3, "maxItems": 3}
+      }
+    },
+    "stepEntry": {
+      "type": ["object", "null"], "additionalProperties": false,
+      "required": ["path", "sha256", "bytes"],
+      "properties": {
+        "path": {"type": "string", "pattern": "^bodies/[A-Za-z0-9_.-]+\\.step$"},
+        "sha256": {"$ref": "#/$defs/sha256"},
+        "bytes": {"type": "integer", "minimum": 1}
+      }
+    },
+    "body": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "name", "frame_id", "linear_unit", "feature_id", "source_refs", "engineering_element_id", "bim_element_ids", "report", "shape_signature", "step_entry"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "name": {"type": "string", "minLength": 1},
+        "frame_id": {"type": "string", "minLength": 1},
+        "linear_unit": {"const": "mm"},
+        "feature_id": {"type": "string", "minLength": 1},
+        "source_refs": {"type": "array", "items": {"type": "string", "minLength": 1}, "uniqueItems": true, "minItems": 1},
+        "engineering_element_id": {"type": ["string", "null"]},
+        "bim_element_ids": {"type": "array", "items": {"type": "string", "minLength": 1}, "uniqueItems": true},
+        "report": {"$ref": "#/$defs/report"},
+        "shape_signature": {"$ref": "#/$defs/sha256"},
+        "step_entry": {"$ref": "#/$defs/stepEntry"}
+      }
+    }
+  }
+}

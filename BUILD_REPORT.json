@@ -1,0 +1,101 @@
+{
+  "product": "CONTINUUM Universal Engineering Platform",
+  "version": "0.8.0",
+  "target_version": "0.9.0",
+  "development_build": "0.9.0-dev.5",
+  "release_name": "Parametric BREP Regeneration & Seven-Stage BIM Lifecycle Integration",
+  "base_release": "0.8.0",
+  "release_type": "cumulative_development_overlay",
+  "overlay_only": true,
+  "release_approved": false,
+  "engineering_acceptance": "software_integration_tests_passed_professional_review_required",
+  "build_date": "2026-12-22",
+  "validation": {
+    "combined_suite": {
+      "tests": 366,
+      "result": "passed",
+      "test_command": "PYTHONPATH=overlay pytest -q overlay/tests/engineering_platform",
+      "python_runtime": "3.13.5",
+      "platform": "Linux",
+      "previous_dev4_suite": 340,
+      "new_dev5_acceptance_tests": 26
+    },
+    "python_compatibility": {
+      "python_3_10_grammar_files": 106,
+      "syntax_errors": 0,
+      "compileall": "passed",
+      "python_3_10_runtime": "not executed"
+    },
+    "json_schemas": {
+      "schema_count": 6,
+      "schema_meta_validation": "passed",
+      "sample_seven_stage_report": "validated",
+      "sample_parametric_manifest": "validated"
+    },
+    "examples": {
+      "foundation": "passed",
+      "bim_semantic": "passed",
+      "unified_project": "passed",
+      "native_solid": "passed",
+      "parametric_architectural": "passed; fully constrained rectangular wall sketch, native extrusion, door Boolean Cut, manifest rebuild, STEP bundle reopen",
+      "seven_stage_lifecycle": "passed; all seven executors completed; structural, MEP, BIM exchange and digital twin retain explicit review_required gates; professional approval false"
+    },
+    "seven_stage_integration": {
+      "site_survey": "survey controls, boundary/chainage and explicit PROJ transform path",
+      "architecture": "walls/openings/spaces + parametric manifest BREP regeneration and body-to-BIM mapping",
+      "structural": "2D frame + Q4/MITC4 plate + Tet4 solid optional analyses; equilibrium checks",
+      "mep": "network connectivity, clashes/clearances, hydraulic headloss and optional unbalanced ABC power flow",
+      "bim_exchange": "semantic requirements, optional IFC native authoring/validation, IDS/COBie/BCF hooks",
+      "construction": "evidence-backed rule QTO, native BREP volume QTO and calendar CPM",
+      "digital_twin": "telemetry validation and SQLite idempotent event storage"
+    },
+    "runtime_guards": {
+      "quality_gate_failure_blocks_downstream": "passed",
+      "dependency_output_digests": "passed",
+      "approval_gate_pause_and_resume": "passed",
+      "external_parametric_manifest_content_cache_invalidation": "passed",
+      "failed_parametric_recompute_keeps_previous_document": "passed",
+      "vertical_transform_requires_declared_vertical_crs": "passed"
+    },
+    "native_kernels": {
+      "opencascade_binding": "OCP",
+      "opencascade_version": "7.9.3.1",
+      "numpy": "2.3.5",
+      "scipy": "1.17.0",
+      "ezdxf": "1.4.4",
+      "shapely": "2.1.2",
+      "pyproj": "3.7.2",
+      "proj": "9.5.1",
+      "openpyxl": "3.1.5",
+      "jsonschema": "4.26.0"
+    },
+    "optional_integrations": {
+      "ifcopenshell": "not installed; no real IFC authoring/parsing/round-trip executed",
+      "ifctester": "not installed; IDS runtime execution not performed",
+      "bcf_client": "not installed; BCF package create/read runtime not performed",
+      "ifc_native_authoring_contract": "tested using injected fake API adapter only",
+      "autodesk_aps_revit": "not connected; no credentials, app bundle, work item or real Revit runtime test",
+      "cobie": "openpyxl is available, but no client-provided production workbook was tested in this build"
+    },
+    "release_limits": {
+      "windows_runtime": "not tested",
+      "python_3_10_runtime": "not tested",
+      "real_project_dxf_ifc_rvt_files": "not supplied/exercised",
+      "professional_engineering_approval": false,
+      "production_certification": false,
+      "last_approved_baseline": "0.8.0"
+    },
+    "coordinate_reference_safety": {
+      "horizontal_2d_crs": "XY transformed; Z reported as pass-through without modification",
+      "vertical_transform": "requires explicit vertical axes in source and target CRS; otherwise rejected when requested",
+      "ballpark_transformations": "disabled",
+      "review_gate": "vertical datum/geoid-dependent use requires a suitable compound/3D CRS and verified grid/operation"
+    },
+    "schema_validation": {
+      "schema_count": 6,
+      "all_schema_meta_validation": "passed",
+      "actual_seven_stage_report": "validated against continuum-seven-stage-run-v1.schema.json",
+      "actual_parametric_manifest": "validated against continuum-parametric-document-v1.schema.json"
+    }
+  }
+}

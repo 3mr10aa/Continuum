@@ -1,0 +1,772 @@
+{
+  "algorithm": "SHA-256",
+  "manifest_excludes_self": true,
+  "file_count": 153,
+  "entries": [
+    {
+      "path": "BUILD_REPORT.json",
+      "bytes": 4767,
+      "sha256": "767d265194df8882913f6210ea1bf9de33938e291c5b6c2e066d8c3d88002e28"
+    },
+    {
+      "path": "README_AR.md",
+      "bytes": 5294,
+      "sha256": "93289de536f68fccbcbe3464a3218f6dd179a7f6a8957850d62ba2d4647a8810"
+    },
+    {
+      "path": "VERSION.json",
+      "bytes": 491,
+      "sha256": "05d31f37a6837526b098cef4a3551dd611e2203f72aa397f2e13aad6006c2603"
+    },
+    {
+      "path": "apply_overlay.ps1",
+      "bytes": 2919,
+      "sha256": "bde977e5833d1740bdde1d271d7cc7967a069e1a30079e6ac88268a1f85a72ce"
+    },
+    {
+      "path": "continuum-v095-solid-demo/parametric-model.json",
+      "bytes": 3949,
+      "sha256": "406091edce99307765f9f143411e5014e2f0e6ef0ebc331c5f7c1ead028d3361"
+    },
+    {
+      "path": "continuum-v095-solid-demo/wall-with-door.stepbundle.zip",
+      "bytes": 15285,
+      "sha256": "be5497de7793bb38d41840c3f39fbab0c641838f357bcf3ebd233a86366caebe"
+    },
+    {
+      "path": "docs/BIM_SEMANTIC_CORE_V092_AR.md",
+      "bytes": 7812,
+      "sha256": "646fe7786aa7c64f494771d07d5ed3100ee7a745d3bc99113bb062e9c665702e"
+    },
+    {
+      "path": "docs/DEEP_RESEARCH_BIM_STACK_AR.md",
+      "bytes": 9836,
+      "sha256": "62e901b184e5bab6a163dc711bf83c113ba5a3917e8bb3510338283adcdac6c8"
+    },
+    {
+      "path": "docs/DEV2_HANDOFF_AR.md",
+      "bytes": 6782,
+      "sha256": "cb8c6f81cbb473cc0a9ee82d7c85d18cf7cb772ddf1bce6ef10c2948d7f707a9"
+    },
+    {
+      "path": "docs/DEV3_HANDOFF_AR.md",
+      "bytes": 6821,
+      "sha256": "1eeee662d538388f3e8940011aacf7e3ceb01ce97f35f7bbbc060ebbdd3e9084"
+    },
+    {
+      "path": "docs/DEV4_HANDOFF_AR.md",
+      "bytes": 5791,
+      "sha256": "76009f4391da1a76ba10042c1229441fb196e21fc59d78f119a397b25136da3a"
+    },
+    {
+      "path": "docs/DEV5_HANDOFF_AR.md",
+      "bytes": 6260,
+      "sha256": "90479a72985f6a920f178122301c72978cfe6a0f3cdd7739cce7586b0d1645f6"
+    },
+    {
+      "path": "docs/FOUNDATION_LAYER_V091_AR.md",
+      "bytes": 11443,
+      "sha256": "8e4eea8da2898f279516e5329d8a5ba8ee92a254858b8555ab08d6428cbc11a4"
+    },
+    {
+      "path": "docs/FOUNDATION_SPEC_AR.md",
+      "bytes": 4901,
+      "sha256": "ac5a796d2947eb865fd7c6e6ed1e1cb4503448be051a26c337215dfb7d779a0f"
+    },
+    {
+      "path": "docs/INTEGRATION_AR.md",
+      "bytes": 1401,
+      "sha256": "1e01586fbc5d8ede4816fa416039bfa41ca1575f83f21b232c045ffbec77b673"
+    },
+    {
+      "path": "docs/INTEGRATION_GUIDE_AR.md",
+      "bytes": 6589,
+      "sha256": "5c69919c0fd510bf5016a911416f7228ab060728ddfc7288a36efd80fb55cf76"
+    },
+    {
+      "path": "docs/INTEGRATION_STATUS_V070_AR.md",
+      "bytes": 3530,
+      "sha256": "fe09928e4aa5cafffb87fcb0d7ccf02608d23c1f099d0bdba63bfb1963276510"
+    },
+    {
+      "path": "docs/INTEGRATION_STATUS_V080_AR.md",
+      "bytes": 2110,
+      "sha256": "171b5b27252ffe17744c325082167c223d4655a69556b51390efeb66f8b3367c"
+    },
+    {
+      "path": "docs/NATIVE_ENGINEERING_VERIFICATION_V070_AR.md",
+      "bytes": 6608,
+      "sha256": "dd382cd9dd9a743031d1e174029ad50324cc08f7332b97a48478fb86d3ca7c99"
+    },
+    {
+      "path": "docs/PARAMETRIC_GEOMETRY_ENGINE_AR.md",
+      "bytes": 3179,
+      "sha256": "c324b21fa0b8444d48817bb9a1b0bbca04b5e140f9e82785d15c732c087675c9"
+    },
+    {
+      "path": "docs/PHASE4_ACCEPTANCE_RESULTS_AR.md",
+      "bytes": 1915,
+      "sha256": "a2281398182c1d93329256c82e4ae94c7f20e59418e92ff6b286330e6561c8e9"
+    },
+    {
+      "path": "docs/PHASE4_NATIVE_BREP_KERNEL_AR.md",
+      "bytes": 8932,
+      "sha256": "6f6cc8d9c5122ff8c4ad4bf5d65a6c5976b4dd477c5e40f8f95d4b292aa69e2b"
+    },
+    {
+      "path": "docs/RELEASE_NOTES_AR.md",
+      "bytes": 4252,
+      "sha256": "ab583bd4a3f691f8fd649ae4d9094ff2252b6dfc1dfc9c84a4db902e2378792e"
+    },
+    {
+      "path": "docs/ROADMAP_AR.md",
+      "bytes": 2522,
+      "sha256": "2d96cdf3a7211c116bcbd160cbecd836fb8ea0fda778a03c1860eca679b009bf"
+    },
+    {
+      "path": "docs/SEVEN_STAGE_IMPLEMENTATION_MATRIX_AR.md",
+      "bytes": 5751,
+      "sha256": "3e510c7dfc5e2d650cd867910ac7bf842054ae69422fdddacb58da46f5b9ae0f"
+    },
+    {
+      "path": "docs/SEVEN_WORKSTREAMS_AR.md",
+      "bytes": 9492,
+      "sha256": "315d584f0b6d302c9eb06a484151c1a387d2762a7f979b044802b555ce492b54"
+    },
+    {
+      "path": "docs/SHA256_manifest_v0.8.0.json",
+      "bytes": 13167,
+      "sha256": "d26b1adc66e1cf17f35a98f730e784d6d32954d6c2262d694a838ef7fd7b1626"
+    },
+    {
+      "path": "docs/STANDARDS_REFERENCES_AR.md",
+      "bytes": 6573,
+      "sha256": "089ef19bb10d2c3cff816a674edf9f99eff34e97a9f39e2bcfed3d8a1bbb3b4f"
+    },
+    {
+      "path": "docs/TEST_RESULTS_AR.md",
+      "bytes": 2209,
+      "sha256": "f131961f9437ed8557a986955df5b1f84ee3a771badcfa9cd7b11c1d5599466c"
+    },
+    {
+      "path": "docs/TEST_RESULTS_DEV3_AR.md",
+      "bytes": 2381,
+      "sha256": "78805afb985de482536744d63a895e9df603f30fea53a1a00338dba88dd426d1"
+    },
+    {
+      "path": "docs/TEST_RESULTS_DEV5_AR.md",
+      "bytes": 4129,
+      "sha256": "73331e681039b3094727886ee1ccb1e02cda28bf7123242cc64d0c9f898bd89d"
+    },
+    {
+      "path": "docs/UNIFIED_FOUNDATION_V060_AR.md",
+      "bytes": 2984,
+      "sha256": "a1f2173e8ae9c3a0ee6931a870f390d15d08d7a8ba01dc239936e798783d8445"
+    },
+    {
+      "path": "docs/UNIFIED_PROJECT_V093_AR.md",
+      "bytes": 5550,
+      "sha256": "bfe3124056aefe64dd58bd31bd454005d67fe04d753160f99ca409d58278ac3a"
+    },
+    {
+      "path": "docs/V080_ENGINEERING_INTELLIGENCE_AR.md",
+      "bytes": 7879,
+      "sha256": "b197aaa05a3a4cf9ee03e8844f54aa8dccea43a6d531a348f49018279ed24418"
+    },
+    {
+      "path": "docs/V090_DEVELOPMENT_HANDOFF_AR.md",
+      "bytes": 14078,
+      "sha256": "724bcb2ff946f5c8c963b389a85cbe85d2c323f38655ef01ff2fc77412783b90"
+    },
+    {
+      "path": "docs/validation/FINAL_BUILD_VALIDATION_AR.md",
+      "bytes": 4154,
+      "sha256": "36c45da2dc574c3cc35d82981ca8f0ecaed3ab8d20981c8b09434338cdd0bc56"
+    },
+    {
+      "path": "overlay/README_AR.md",
+      "bytes": 1500,
+      "sha256": "a4221c9cdcbcd78f317abb1b9d07bc9583adb647caa617f0027cd65691e4f5d0"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/README_AR.md",
+      "bytes": 1442,
+      "sha256": "028e2813c5fc3dc9491c4a461a2fd5298fd783e66e6724dfb923efa36e0aa8db"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/__init__.py",
+      "bytes": 6256,
+      "sha256": "18cc05730bd425137ea2ba213ed8f6782b2f0909ad03b758d6e28a3ab6a44e8c"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/adapters/__init__.py",
+      "bytes": 283,
+      "sha256": "d381c4804c4d013e93526592a4ee55943a7c984d0aadc0c8ffb63c5a80eee035"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/adapters/bcf.py",
+      "bytes": 3551,
+      "sha256": "7cbc0758f25ae9f5f619868e47c777d80ecc706bf1a7b1183d06daf57c56508e"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/adapters/cobie.py",
+      "bytes": 1225,
+      "sha256": "fcede70cfd38a9ab75f828b1ba6035ccc565ac6a64d97c105f70f18310cf5cbc"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/adapters/dxf.py",
+      "bytes": 11868,
+      "sha256": "53f48e1ec40a48e1f334ed94283f07b27f8168c6714fcbdf7b18e52179b4afda"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/adapters/ids.py",
+      "bytes": 1781,
+      "sha256": "846cf2a8ba60877d675f06566142a6cc3096138a0cdcddd351d0376ca770e924"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/adapters/ifc.py",
+      "bytes": 7288,
+      "sha256": "4c7c0818a054a601db489a1c93d58b1683208d4cbd0e782fcde33ab11d5f3c03"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/adapters/ifc_authoring.py",
+      "bytes": 9009,
+      "sha256": "ad4279e78f58efbcbacfd9a0390bb3c613661d3b1cc30dd56ee5fd08aa2061f5"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/adapters/ifc_interop_lab.py",
+      "bytes": 9027,
+      "sha256": "ba4bd843eed9c2c3c829aa2180e5a75e5c93eca69eb2be7dc96f26af39ba58b1"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/adapters/ifc_services.py",
+      "bytes": 13383,
+      "sha256": "757f652fd5b25c431b87daf6e378ef43b192c4bf8e3c8d3a71c7dcc88167257c"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/adapters/opencascade.py",
+      "bytes": 13345,
+      "sha256": "18be308db14183f77d03b593155a31e92f1ffe8a850e447d178ef314cf637acb"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/adapters/proj_transform.py",
+      "bytes": 8438,
+      "sha256": "6b90d541c5c5612db7da57eba29d012ade17c61891a8f23bf1be3399ced3a8b6"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/adapters/standards.py",
+      "bytes": 2889,
+      "sha256": "d6d8d77b2324886e2cb6028574585391bb2c736ce9a47b1f07db74cc9eac094d"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/core/__init__.py",
+      "bytes": 2561,
+      "sha256": "5174d9d2b2ca40ebdcfbe885ac41dfeddf8fdd3d6c01a55aa84c9589855d2ad1"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/core/benchmark_suite.py",
+      "bytes": 10956,
+      "sha256": "fe8c8a5bce03cb66716d769f2b355df86a441abde8dd0ad6b674b7287f8493a4"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/core/bim_domain.py",
+      "bytes": 57045,
+      "sha256": "1abf6d3d2657d3ac82225846cf2bdedc062428a3295a5f8178db4b88d1c0c61c"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/core/bim_lifecycle.py",
+      "bytes": 44296,
+      "sha256": "7ee5d84e2d19e0365ad9a49a9dd0dc328156b59dc4b415d6f5327302b15e7d47"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/core/canonical_model.py",
+      "bytes": 3231,
+      "sha256": "fd4c38b34e6229943cba34ddf8790db0a6a11cc2dd67f61603b0b4265c96398e"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/core/contracts.py",
+      "bytes": 7718,
+      "sha256": "84bc44290d2525c9810badf3b942e0169488403ca4742290dd6a45acf97214e9"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/core/coordinates.py",
+      "bytes": 5071,
+      "sha256": "188a976898dd09ced61acd6fbff2f8287c4599a1f46f831358784142a317dd1a"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/core/evidence_ledger.py",
+      "bytes": 1992,
+      "sha256": "ba20d10ceeb5b7e7f796ea9a21f02d553b814057155116aa96eca6faf339fde4"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/core/execution_runtime.py",
+      "bytes": 26800,
+      "sha256": "4f14be6b7ce037d895945af59c432175883e9fe46498051e09ecf2f5c20e6ca9"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/core/foundation.py",
+      "bytes": 43527,
+      "sha256": "7fe798aaf7d27f7e903468343ec38a13fdfce875528662d9616c0c2748e1dc66"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/core/geometric_roundtrip.py",
+      "bytes": 7544,
+      "sha256": "5b84eebc6998256692daf4fffca733acb35b2082f1bedc79bb2b70d68e4f9e80"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/core/geometry_kernel.py",
+      "bytes": 3957,
+      "sha256": "48f0b639257cf03c07fddfd22fa8dea308d905c4c34bf13389adc9f19e4ee72d"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/core/interoperability_lab.py",
+      "bytes": 2187,
+      "sha256": "1f86a5069c3401f602ec8e6fdcb3f481fb881273ad18287e7a650b039585c4c0"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/core/journal.py",
+      "bytes": 3480,
+      "sha256": "7fb0fa00d0cfc6d66bc552c9e5549eff9e5e9ceb2b4fb52c70d8ea0aa16e5952"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/core/parametric_model.py",
+      "bytes": 27625,
+      "sha256": "75e7d53e1a344bf11d5e15d393154ba560a47612abe6538a80655583b3d4fc5d"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/core/persistent_evidence.py",
+      "bytes": 15881,
+      "sha256": "f4c6dffe06a66bf728011f7b324cc30eca136a69f50e8d21aa1c85b02275568f"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/core/pipeline.py",
+      "bytes": 10173,
+      "sha256": "320b9d711ee12a137c7e9d5d9901725db657e9ee6312e4e0f25429fc4fb7d6e3"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/core/project.py",
+      "bytes": 3184,
+      "sha256": "8cde923161c53465cb042b4ec508c8ce453809d570930ada8804758235edfd09"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/core/project_execution.py",
+      "bytes": 9373,
+      "sha256": "be5328eb16ff95215e86a8206af9ca39731d1cb473606f0f8291bc6ffbd9215c"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/core/project_graph.py",
+      "bytes": 4152,
+      "sha256": "9c80091e7968e48deb06a0e376d3a9dc96880593e55f947fc51e07f28f8e52ec"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/core/provenance.py",
+      "bytes": 3598,
+      "sha256": "98dd4aea5ff2b3db8e3a9c89ef7b1a7f60397999876375680ee47ec8b63bfb9f"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/core/registry.py",
+      "bytes": 1072,
+      "sha256": "c64c9564761d9f5783c1e62803d97c62466582ae6da7d26bf01d633babffbf2f"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/core/solid_model.py",
+      "bytes": 55499,
+      "sha256": "2af03836ae1568c7087f5cabe7079e046db8179d68491b8a092c64e4128a6b41"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/core/solver_framework.py",
+      "bytes": 2351,
+      "sha256": "51f87e71330a548e5323fe8eef4412fc3878d5762cff75245f85d556bd3f3c49"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/core/store.py",
+      "bytes": 8766,
+      "sha256": "8f95269c50f20f7980fb720ecc12a5c7e03e9ba45d0b2829ccf369a84be48493"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/core/unified_project.py",
+      "bytes": 18359,
+      "sha256": "b835a82ffabab15ad6034f49d39d5a3ccbee1018b294ccdca2d4902a57945ce3"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/core/units.py",
+      "bytes": 1781,
+      "sha256": "a92d2e9012b1d0e1804c6e65ce1d0eac2562d50f20e0d384d6ca24ed7d034d32"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/core/validation.py",
+      "bytes": 1183,
+      "sha256": "9dee5de923fea1b13e52d4cea5e27db671c02cd83dcff9e46583421a2fd254ad"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/engines/__init__.py",
+      "bytes": 227,
+      "sha256": "d521e46a604e80610c155f2495468c03dc33188a80239e25282940815c7a9012"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/engines/architecture.py",
+      "bytes": 8189,
+      "sha256": "40cc6e985547f0d38ea1450f40156950ad1261649e6833582f026ffb6fba2824"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/engines/base.py",
+      "bytes": 540,
+      "sha256": "643146d9582667455ac5896865365ac00bdadd3ca07d5b6ed58a5a8921d686a2"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/engines/cad_intelligence.py",
+      "bytes": 9101,
+      "sha256": "4d81b90e6671a8706c0bfe117bd4b1d5cf3fd61757e4bd655a3fa1e09e19e894"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/engines/civil.py",
+      "bytes": 967,
+      "sha256": "b6cf5c5d8ba480c875ec0c1fbd217d5070a8fe928f127ef0d187c9233b36f1f4"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/engines/construction.py",
+      "bytes": 3223,
+      "sha256": "38e51df1245a792ceddd94ee78307a8e00ba8b6437c89b739605eb594380bf8c"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/engines/geotechnical.py",
+      "bytes": 1756,
+      "sha256": "ee680e1ebde3c5f22bb89304d4d58a9f826da60517d25a3ccef880a469a1d0a6"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/engines/mep.py",
+      "bytes": 4178,
+      "sha256": "5fc3195bfc341adac2a2b624d3ab756621a319460131e317e5689b39fc5a32e7"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/engines/operations.py",
+      "bytes": 797,
+      "sha256": "7274950d4aebcc163242c7a55106835bdd20a005d8bf0d39b5995a51d0370928"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/engines/structural.py",
+      "bytes": 3092,
+      "sha256": "ef104be2704bdf514c222cf5894f48f7138e4cb3129e97feb1479a87493ef907"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/engines/terrain.py",
+      "bytes": 3637,
+      "sha256": "23e2e3b78e1a97cd727a7fd65fbbcf311a26df6d6856ee186cedf88548ffdd90"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/engines/terrain_model.py",
+      "bytes": 169,
+      "sha256": "5cadfcc46c1eeea2a7772ca36eded4a43bb174cec27420871d13be8662616791"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/ground.py",
+      "bytes": 3869,
+      "sha256": "6e174593b0ba6876da768dc8087c2c169124c05e841ed456285fb12812980099"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/ground_model.py",
+      "bytes": 5975,
+      "sha256": "a4f14b89d8cd833ca81fe49b0b2faaef207adbe2a3792ecc97a7ee3049e6df80"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/orchestrator.py",
+      "bytes": 2520,
+      "sha256": "1c4a24f32dd8a372ef3f13ed05729b744af69e04689fd62ddd6f8f0de479ae6f"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/stage_engines.py",
+      "bytes": 8679,
+      "sha256": "21ef425a69a0dd10e9cc546ff36d4231b4c2b5958285a29c6d2cf309af1b1acc"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/stages/__init__.py",
+      "bytes": 2414,
+      "sha256": "6cd02ce686b873e478bca22f889c79041a8e2b570731d92b7ab8d8cf3fdfd289"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/stages/architecture.py",
+      "bytes": 3585,
+      "sha256": "ef9f21dccfb50154bbdafddac70d07ec2f434621e5bf4ba72206cbb75530ef18"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/stages/architecture_detail.py",
+      "bytes": 7696,
+      "sha256": "d425c1a103f79bcb4c99fee4aae5f2b7b401e48c6f0b95afe500ff0b0a09f1fb"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/stages/bim.py",
+      "bytes": 1313,
+      "sha256": "1d59f831ce83fea34fdbbf2348724baa8e08a7d0a3666ceed171b7b140f2fb10"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/stages/bim_roundtrip.py",
+      "bytes": 5933,
+      "sha256": "b492daeb978bccf65982e933887da21b5fbbff80df2278b9e55558ca1a239ded"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/stages/calendar_schedule.py",
+      "bytes": 4465,
+      "sha256": "29a3dd51728a52558cd7544f79e0003f911ab950c7bf234c87b48e03b519a2f5"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/stages/construction.py",
+      "bytes": 2323,
+      "sha256": "04fb4d16c1fdb257261d96f339da079067b2f3ae9b24e8fdcba0a27674e773fd"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/stages/cost_engine.py",
+      "bytes": 2249,
+      "sha256": "dc09e334e843aa1253a202d276b77e9c294eb1bc1738bdbee964b663942dfe7c"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/stages/digital_twin.py",
+      "bytes": 3185,
+      "sha256": "5348eb52ddb0ff2cdef412c22a4775ce681d08f3b72889f52e2c628350c53e89"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/stages/digital_twin_stream.py",
+      "bytes": 6029,
+      "sha256": "c1458e24cf9ab3f4635f34d39e9c0fb53df1da5081252e24066d7e44106933a5"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/stages/fem.py",
+      "bytes": 9436,
+      "sha256": "f7de78d82e6f61d89403dc1f39cbac44c9e6d3b7857e33748b64ebb668766dd2"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/stages/geodesy.py",
+      "bytes": 1312,
+      "sha256": "f10a87fb3ca45103536afa661254cb5d3dcffc120404bb46e79c700411f35bda"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/stages/leveling.py",
+      "bytes": 3857,
+      "sha256": "a88b2b660ae47a61420257ab937bbe63ff1f0ed5f76d70e213d615b90225739d"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/stages/mep.py",
+      "bytes": 10193,
+      "sha256": "b56a20164d0102fc607e8077d4f3790c7367dbaf55ef4f4d02788c5d6d64ad6f"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/stages/mep_networks.py",
+      "bytes": 14556,
+      "sha256": "0d9d76a9e0236263d809cb970dcfba3a6d61935eb84778bb0e34dcdf0061cad4"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/stages/quantity_takeoff.py",
+      "bytes": 4740,
+      "sha256": "c5c04a27d33acb777fe03288945bf0c44541eecf559ad5339b590dfe0c516d73"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/stages/shell_fem.py",
+      "bytes": 13260,
+      "sha256": "cb302127b32be1b5217e8f712bad3f9a34c8a90b98a375e708673d10fe2d2bb1"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/stages/solid_fem.py",
+      "bytes": 9426,
+      "sha256": "40caac0dd5381c11324e67278ffe4f5f5e1aa4ba7e02a2f2be1f6800431d3ff9"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/stages/structural.py",
+      "bytes": 1544,
+      "sha256": "e1c53ad76c3eeaea28fc5cb657f22d67a60a2e8bcf7ce2aea990a164523d99c4"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/stages/survey.py",
+      "bytes": 1404,
+      "sha256": "91ece17dbb0c2abccc247cfe4732de9135df171e5a368970f1b12132b238c5ca"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/stages/survey_adjustment.py",
+      "bytes": 10338,
+      "sha256": "d88d9a72b505ead589b0196529ead6bc184a9339e2a78b70cbed58a42d4e3c67"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/stages/three_phase_power.py",
+      "bytes": 13803,
+      "sha256": "c005828b3f44b90b35d73897227f08bea0dfce8b44f6f3ebf6c448a166c48780"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/stages/truss3d.py",
+      "bytes": 4186,
+      "sha256": "d939f2fca48f05a544ab70402adf47b37346acde57adfaae42fb6be61041f580"
+    },
+    {
+      "path": "overlay/continuum_mcp/engineering_platform/terrain.py",
+      "bytes": 15876,
+      "sha256": "e135afc7d223464d7cb9efd80688931444206a0a65f6123f9574f32d48b90341"
+    },
+    {
+      "path": "overlay/examples/data/continuum-seven-stage-demo-payload.json",
+      "bytes": 10058,
+      "sha256": "1494be9c4fd61f1a5e6006e1d05ea1405c3b5a6c5bf6c2cf3ee535dd28d64e53"
+    },
+    {
+      "path": "overlay/examples/unified_project_demo.py",
+      "bytes": 19098,
+      "sha256": "a8d858d7c0beefaf5643809cb28a3a0b08312a5f3c056d96511ab877f964787f"
+    },
+    {
+      "path": "overlay/examples/v070_native_verification_demo.py",
+      "bytes": 3780,
+      "sha256": "01512178d36a4b516e3b79e1cd93042421f1fb9baa4087abd37d5022386ae723"
+    },
+    {
+      "path": "overlay/examples/v080_engineering_intelligence_demo.py",
+      "bytes": 6631,
+      "sha256": "d251ea5d92232f77c9bb6226380d713c192a4014437854529d061027b4d4ec0b"
+    },
+    {
+      "path": "overlay/examples/v091_foundation_demo.py",
+      "bytes": 1668,
+      "sha256": "f052707ed7b5f53da3536e71aec0c706c36f2764a372eaa409d36e447331478b"
+    },
+    {
+      "path": "overlay/examples/v092_bim_semantic_demo.py",
+      "bytes": 3637,
+      "sha256": "bf1ba9fd40c7b0f286d8c9af0473075082cf88bbc9b6e06a9208cc61b0f3e5e9"
+    },
+    {
+      "path": "overlay/examples/v093_unified_project_demo.py",
+      "bytes": 4162,
+      "sha256": "4c5f23f656268a40bcd5fd9e55cefa62aad3cd787f202b74b92b9fc3d113988b"
+    },
+    {
+      "path": "overlay/examples/v094_native_solid_demo.py",
+      "bytes": 3071,
+      "sha256": "ba3d3a9980de9a91f5ee35878548e10bd91be9b5a6e2df9e0df5fef02c0759b9"
+    },
+    {
+      "path": "overlay/examples/v095_parametric_architectural_demo.py",
+      "bytes": 4516,
+      "sha256": "b107d717d851fb2efcb156821dc35f8f9fdaa3fa2b129ec6b1bf590b2e660e38"
+    },
+    {
+      "path": "overlay/examples/v095_seven_stage_bim_lifecycle_demo.py",
+      "bytes": 8843,
+      "sha256": "2dbc266b26f284734ad667b28f761edb57d7c4fd503a851e0e5fde80bd622616"
+    },
+    {
+      "path": "overlay/tests/engineering_platform/test_foundation.py",
+      "bytes": 15739,
+      "sha256": "28262fba5ff9c83b13bd693263ae85b1c55f44cee19220be49e20286405812f1"
+    },
+    {
+      "path": "overlay/tests/engineering_platform/test_platform.py",
+      "bytes": 4117,
+      "sha256": "1f41fac50eb07147fb7012f995711036ebde2211bc38de2fbcd8d9d0acc5c969"
+    },
+    {
+      "path": "overlay/tests/engineering_platform/test_production_kernels.py",
+      "bytes": 24236,
+      "sha256": "ab67791e780977e38fe46665d87b1162cb5bd93afd42a11b70a015812fd92fd5"
+    },
+    {
+      "path": "overlay/tests/engineering_platform/test_seven_stages.py",
+      "bytes": 4729,
+      "sha256": "efd747302db4042d21af497d1d1653a9b3b69bb56b734a031c93bd6145712780"
+    },
+    {
+      "path": "overlay/tests/engineering_platform/test_v050_expansion.py",
+      "bytes": 5332,
+      "sha256": "d736a2305f42224fb785821905c31a2a8ed00cdef89bb6ca21f567ce907d7e19"
+    },
+    {
+      "path": "overlay/tests/engineering_platform/test_v060_foundation.py",
+      "bytes": 3254,
+      "sha256": "a8aead14888ae64c3e2f7d97a2c980bf4f465a9421641c8a10d0072618b41f21"
+    },
+    {
+      "path": "overlay/tests/engineering_platform/test_v070_native_verification.py",
+      "bytes": 16331,
+      "sha256": "5150a380d370ce3eb068019b2912eff4ed24d916a71183f47bfe43540a4d0cac"
+    },
+    {
+      "path": "overlay/tests/engineering_platform/test_v080_intelligence_execution.py",
+      "bytes": 17020,
+      "sha256": "453a654526028133b78bd05b6578e38a6ab7193ebcfae243db48e936aa768fb3"
+    },
+    {
+      "path": "overlay/tests/engineering_platform/test_v090_engineering_extensions.py",
+      "bytes": 19938,
+      "sha256": "ed8d7bb0533534162d9053ab03e7d01c227e16ae22e1ea15c0990c073db6f0be"
+    },
+    {
+      "path": "overlay/tests/engineering_platform/test_v091_foundation_layer.py",
+      "bytes": 19332,
+      "sha256": "fb1046e64bec85f48b11fe84f257ae8ce26ddd336a3aa9ab0839e873587eff08"
+    },
+    {
+      "path": "overlay/tests/engineering_platform/test_v092_bim_domain.py",
+      "bytes": 29475,
+      "sha256": "0e64ae33e4bd54ac2928f041f84560dfe926a1919fc5f75cf81edbac7ba35be1"
+    },
+    {
+      "path": "overlay/tests/engineering_platform/test_v093_unified_project.py",
+      "bytes": 14947,
+      "sha256": "f6729ea7f7d74a7d691adefaf681b94e9d45a420a9c14ffd8804d5b0ba5f3597"
+    },
+    {
+      "path": "overlay/tests/engineering_platform/test_v094_solid_kernel.py",
+      "bytes": 27872,
+      "sha256": "60499af23dc9489aae3340329ebb67d6ec11b8000b10b1cd99672f9ba1e5eefe"
+    },
+    {
+      "path": "overlay/tests/engineering_platform/test_v095_bim_lifecycle.py",
+      "bytes": 19453,
+      "sha256": "725b4342409ed9932ba9e8f5dc0d78caba195ab2370f0e6f7495f0b5eead7635"
+    },
+    {
+      "path": "overlay/tests/engineering_platform/test_v095_parametric_model.py",
+      "bytes": 6681,
+      "sha256": "3f5393f6a1ef3ed0ab0ddb7a0ae8112558018e6dd3ff5a5229e461ab316f0f35"
+    },
+    {
+      "path": "overlay/tests/engineering_platform/test_v095_proj_transform.py",
+      "bytes": 2295,
+      "sha256": "0e3afa02ae8b0a0e732a019dc050dd81e5d66261be4e128fab635fe0441d512d"
+    },
+    {
+      "path": "phase4-demo-solid-document.zip",
+      "bytes": 18291,
+      "sha256": "fb8983489413f1d83942d761d7f11be4468609a002c003d82de1d7d5d85c7717"
+    },
+    {
+      "path": "requirements-optional.txt",
+      "bytes": 925,
+      "sha256": "3658430424afe57abc2ee0a0cccfd83c0ff5deb54d6aa924a1db1ab1bd0589d7"
+    },
+    {
+      "path": "schemas/continuum-bim-v1.schema.json",
+      "bytes": 9056,
+      "sha256": "4e0027344e771f393a840adb3ed54408aca17d8ada955b408c19547e441d1f69"
+    },
+    {
+      "path": "schemas/continuum-foundation-v1.schema.json",
+      "bytes": 2885,
+      "sha256": "410f258978664b56ce2a8bb6ae6c0de1f1f51f09104163d07aec06020ff242d5"
+    },
+    {
+      "path": "schemas/continuum-parametric-document-v1.schema.json",
+      "bytes": 3572,
+      "sha256": "c922a60b2bfbb84ef7cdae02b24d6136396785f8591e8c365dfb53787d9a7554"
+    },
+    {
+      "path": "schemas/continuum-seven-stage-run-v1.schema.json",
+      "bytes": 2492,
+      "sha256": "6a7c30124514cb7a7dacd884f9ef3ff9a633ac36e81fe75ece5ec84e535ee796"
+    },
+    {
+      "path": "schemas/continuum-solid-document-v1.schema.json",
+      "bytes": 4835,
+      "sha256": "c5de2194c284446af1048e3615c6683e13531e6596b369897647e195c977658e"
+    },
+    {
+      "path": "schemas/continuum-unified-project-v1.schema.json",
+      "bytes": 3668,
+      "sha256": "7f9d93c849b3217907dd1310a4ae232cae6769521aeb91745a52d33b7e616f43"
+    }
+  ]
+}

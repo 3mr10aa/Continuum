@@ -1,0 +1,192 @@
+{
+  "schema": "continuum-parametric-document/1",
+  "project_id": "CONTINUUM-PARAMETRIC-DEMO",
+  "frame_id": "LOCAL-MM",
+  "linear_unit": "mm",
+  "tolerance_mm": 1e-07,
+  "sources": [
+    {
+      "id": "design-contract",
+      "sha256": "20cd838505a15f61ac5458b2795373995de182604ca2db8f58caa39e6e057777",
+      "media_type": "application/json",
+      "revision": "r1"
+    }
+  ],
+  "sketches": [
+    {
+      "id": "wall-profile",
+      "points": [
+        {
+          "id": "p0",
+          "x_mm": 0,
+          "y_mm": 0
+        },
+        {
+          "id": "p1",
+          "x_mm": 5000,
+          "y_mm": 2
+        },
+        {
+          "id": "p2",
+          "x_mm": 5003,
+          "y_mm": 200
+        },
+        {
+          "id": "p3",
+          "x_mm": -2,
+          "y_mm": 202
+        }
+      ],
+      "segments": [
+        {
+          "id": "s0",
+          "start_point_id": "p0",
+          "end_point_id": "p1"
+        },
+        {
+          "id": "s1",
+          "start_point_id": "p1",
+          "end_point_id": "p2"
+        },
+        {
+          "id": "s2",
+          "start_point_id": "p2",
+          "end_point_id": "p3"
+        },
+        {
+          "id": "s3",
+          "start_point_id": "p3",
+          "end_point_id": "p0"
+        }
+      ],
+      "constraints": [
+        {
+          "id": "anchor",
+          "kind": "fixed",
+          "refs": [
+            "p0"
+          ],
+          "value": null,
+          "target_xy_mm": [
+            0,
+            0
+          ]
+        },
+        {
+          "id": "bottom-horizontal",
+          "kind": "horizontal",
+          "refs": [
+            "s0"
+          ],
+          "value": null,
+          "target_xy_mm": null
+        },
+        {
+          "id": "right-vertical",
+          "kind": "vertical",
+          "refs": [
+            "s1"
+          ],
+          "value": null,
+          "target_xy_mm": null
+        },
+        {
+          "id": "top-horizontal",
+          "kind": "horizontal",
+          "refs": [
+            "s2"
+          ],
+          "value": null,
+          "target_xy_mm": null
+        },
+        {
+          "id": "left-vertical",
+          "kind": "vertical",
+          "refs": [
+            "s3"
+          ],
+          "value": null,
+          "target_xy_mm": null
+        },
+        {
+          "id": "length",
+          "kind": "distance",
+          "refs": [
+            "p0",
+            "p1"
+          ],
+          "value": 5000,
+          "target_xy_mm": null
+        },
+        {
+          "id": "thickness",
+          "kind": "distance",
+          "refs": [
+            "p1",
+            "p2"
+          ],
+          "value": 200,
+          "target_xy_mm": null
+        }
+      ]
+    }
+  ],
+  "features": [
+    {
+      "id": "door-tool",
+      "operation": "box",
+      "output_body_id": "door-tool-body",
+      "name": "Door opening tool",
+      "parameters": {
+        "dx_mm": 900,
+        "dy_mm": 220,
+        "dz_mm": 2100,
+        "origin_mm": [
+          1000,
+          -10,
+          0
+        ]
+      },
+      "input_feature_ids": [],
+      "source_refs": [
+        "design-contract"
+      ],
+      "sketch_id": null
+    },
+    {
+      "id": "wall-profile-extrusion",
+      "operation": "extrude_profile",
+      "output_body_id": "wall-source",
+      "name": "Wall",
+      "parameters": {
+        "height_mm": 3000,
+        "profile_point_ids": [
+          "p0",
+          "p1",
+          "p2",
+          "p3"
+        ]
+      },
+      "input_feature_ids": [],
+      "source_refs": [
+        "design-contract"
+      ],
+      "sketch_id": "wall-profile"
+    },
+    {
+      "id": "wall-with-door",
+      "operation": "boolean_cut",
+      "output_body_id": "wall-with-door-body",
+      "name": "Wall with door opening",
+      "parameters": {
+        "fuzzy_tolerance_mm": 1e-07
+      },
+      "input_feature_ids": [
+        "wall-profile-extrusion",
+        "door-tool"
+      ],
+      "source_refs": [],
+      "sketch_id": null
+    }
+  ]
+}
