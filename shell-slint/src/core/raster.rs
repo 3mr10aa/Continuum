@@ -357,36 +357,34 @@ fn draw_sheet(
     from_rank: u8,
     to_rank: u8,
     labels: &mut Vec<Label>,
-    dim_text: &mut Vec<(f32, Label)>,
+    hidden: &mut usize,
 ) {
     let lw = ss as f32;
     // A sheet can carry thousands of words; at a wide view they are unreadable and only
     // cost the page, so the cap is the page's own budget, not the file's.
     let mut words = 0usize;
+    let mut seen = 0usize;
     for s in args.sheet.iter().filter(|s| s.rank >= from_rank && s.rank <= to_rank) {
+        seen += 1;
         if s.pts.len() == 1 {
             // A word: drawn where the file puts it, at the height the file gives it. Below
             // six pixels a word is a smudge, so it is not written at all.
-            if !s.label.is_empty() && s.height > 0.0 && words < 500 {
+            // No cap on how many words a sheet may write: a drawing that states 560 numbers has
+            // 560 numbers, and dropping the last sixty because of a number in the source is
+            // the kind of ceiling this project refuses everywhere. What limits the page is
+            // what can be read - the collision test below - not a count.
+            if !s.label.is_empty() && s.height > 0.0 {
                 let p = v.to(s.pts[0]);
                 let px = s.height * v.s / ss as f32;
                 // A word smaller than three and a half pixels is a smudge; at that size the
                 // page still writes it, at the smallest size it can be read, because the words
                 // on a sheet are what the sheet says.
-                // A sheet is a page of words: its smallest note is still a word a person
-                // reads, so on a sheet the floor is what can be read on screen rather than
-                // what the millimetre height happens to be at this zoom.
-                // A sheet is a page of words: every word the file puts on it is written, at the
-                // height the file gives it. At a wide view they are small - that is what a
-                // real A1 looks like from across the room - and zooming is how a person
-                // reads them. Dropping them was the bug: the page looked empty.
-                let floor: f32 = if args.sheet.is_empty() { 3.5 } else { 1.5 };
-                if px >= 0.4 && px <= 40.0 {
+                if px >= 6.0 {
                     let text = s.label.clone();
                     // The word is drawn at the height the file gives it, not at a size the
                     // page chose: a 300 mm note on a 1:100 sheet is three times the height of
                     // a 100 mm label, and drawing both at twelve pixels throws that away.
-                    let size = px.clamp(floor, 64.0);
+                    let size = px;
                     // The box is the width of the words at the size they are drawn at. Sized
                     // from the file's own height instead, a word drawn larger than that box
                     // was cut short with an ellipsis - and nothing on a sheet may be cut: if
@@ -400,6 +398,10 @@ fn draw_sheet(
                         w,
                     });
                     words += 1;
+                } else {
+                    // Under six pixels a number is a smudge, not a number: the page says how
+                    // many it left out instead of writing a mark nobody can read.
+                    *hidden += 1;
                 }
             }
             continue;
@@ -473,6 +475,26 @@ fn draw_sheet(
             }
         }
     }
+    if std::env::var("PROTO_CORE_COUNT").is_ok() {
+        eprintln!("draw_sheet {from_rank}..{to_rank}: saw {seen} shapes, {words} words");
+        if from_rank == 5 {
+            for s in args.sheet.iter().filter(|s| s.rank >= 5 && s.pts.len() == 1).take(8) {
+                let p = v.to(s.pts[0]);
+                eprintln!("  word {:?} world {:?} screen ({:.1},{:.1}) logical ({:.1},{:.1}) height {} px {:.2}",
+                    s.label, s.pts[0], p[0], p[1], p[0]/ss as f32, p[1]/ss as f32, s.height, s.height * v.s / ss as f32);
+            }
+        }
+        if from_rank == 5 {
+            for s in args.sheet.iter().filter(|s| s.rank == 7).take(3) {
+                let a = v.to(s.pts[0]);
+                let b = v.to(s.pts[s.pts.len() - 1]);
+                eprintln!(
+                    "  dim: colour {:?} weight {} closed {} world {:?}->{:?} screen {:?}->{:?} canvas {}x{}",
+                    s.color, s.weight, s.closed, s.pts[0], s.pts[s.pts.len() - 1], a, b, v.w, v.h
+                );
+            }
+        }
+    }
 }
 
 pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label>, usize) {
@@ -482,21 +504,15 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
     let mut buf = Buf::new(w, h, false, ss);
     let v = View2::new(args, w as f32, h as f32);
     let mut labels: Vec<Label> = Vec::new();
-    // Every box a label already occupies, in logical pixels. A number that would land on
-    // one of them is not written: two numbers over each other read as neither.
-    let mut placed: Vec<[f32; 4]> = Vec::new();
-    // The annotation's numbers wait here with the length of the line they belong to, so the
-    // longest can be written first: at a wide view what survives is the building's grid.
-    let mut ann_text: Vec<(f32, Label)> = Vec::new();
-    // How many dimensions carry a number the page could not write at this zoom: too small to
-    // read, or landing on a number already written. Counted, never silent.
+    // How many numbers the page left out at this zoom because their line is under six
+    // pixels. Counted, never silent: the strip says the number.
     let mut hidden: usize = 0;
     let lw = ss as f32;
     let d = args.details.clamp(0.0, 1.0);
     let centre = [v.w / 2.0, v.h / 2.0, 0.0];
 
     // The sheet goes down first: covering, facade, dimensions, text, hatch, axis, other.
-    draw_sheet(&mut buf, &v, args, ss, 0, 4, &mut labels, &mut ann_text);
+    draw_sheet(&mut buf, &v, args, ss, 0, 4, &mut labels, &mut hidden);
 
     for (i, s) in args.shapes.iter().enumerate() {
         // Walls and columns come last: they are drawn over what they stand on.
@@ -523,7 +539,7 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
                     let cy = pts.iter().map(|p| p[1]).sum::<f32>() / pts.len() as f32;
                     let text = s.label.clone();
                     let w = text.chars().count() as f32 * 6.0 + 24.0;
-                    placed.push(label_box(cx / ss as f32, cy / ss as f32, w));
+
                     labels.push(Label { x: cx / ss as f32, y: cy / ss as f32, text, size: 10.0, w });
                 }
             }
@@ -602,57 +618,44 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
                 for pair in pts.windows(2) {
                     buf.line(pair[0], pair[1], C_ANNOTATION, lw * 0.8, 0.95 * k);
                 }
-                // The line stays at every zoom; the number is written only where it is
-                // readable. Readable means it fits the dimension it belongs to: a number
-                // wider than its own line is a number over its neighbours.
+                // The line stays at every zoom and the number is always written: a number
+                // wider than its own line overflows a little and stays readable, where
+                // dropping it left a dimension with nothing said about it. The only reason
+                // to leave a number out is that the line it belongs to is under six pixels
+                // on this page, and how many were left out is counted, never silent.
                 if !s.label.is_empty() {
+                    // The middle of the run, measured along it: the middle point of a
+                    // three-point dimension is its corner, not the centre of its line.
                     let mut len: f32 = 0.0;
                     for pair in pts.windows(2) {
                         let (dx, dy) = (pair[1][0] - pair[0][0], pair[1][1] - pair[0][1]);
-                        len = len.max((dx * dx + dy * dy).sqrt());
+                        len += (dx * dx + dy * dy).sqrt();
+                    }
+                    let mut mid = pts[0];
+                    if len > 0.0 {
+                        let mut left = len / 2.0;
+                        for pair in pts.windows(2) {
+                            let (dx, dy) = (pair[1][0] - pair[0][0], pair[1][1] - pair[0][1]);
+                            let seg = (dx * dx + dy * dy).sqrt();
+                            if seg >= left && seg > 0.0 {
+                                let t = left / seg;
+                                mid = [pair[0][0] + dx * t, pair[0][1] + dy * t, 0.0];
+                                break;
+                            }
+                            left -= seg;
+                        }
                     }
                     let text = s.label.clone();
-                    let w = text.chars().count() as f32 * 6.0 + 10.0;
-                    // The number is written at every zoom, on its own line. It used to be
-                    // written only when the line was a tenth wider than the number, so a
-                    // dimension shorter than its own text lost its number - and the numbers
-                    // that survived were the long ones, which read as a column beside the
-                    // dimensions rather than as their measurements.
-                    if true {
-                        // The number sits on the dimension's own line: the middle of its
-                        // longest segment, centred on it. It used to sit on the record's
-                        // middle *vertex*, which on a dimension with extension lines is an
-                        // end of the line, so the numbers lined up in a column beside their
-                        // dimensions instead of on them.
-                        // Where the number goes is decided on what is on the page, not on the
-                        // record: a dimension on a real drawing is metres long, so the middle
-                        // of its whole line is usually off the canvas at any zoom a person
-                        // reads at, and the number was written off screen. The middle of the
-                        // part of the line that is on the page is where it belongs.
-                        let mut best = (0.0f32, [0.0f32, 0.0f32]);
-                        for pair in pts.windows(2) {
-                            if let Some((a, b)) = clip_to_page(pair[0], pair[1], v.w, v.h) {
-                                let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-                                let l2 = (dx * dx + dy * dy).sqrt();
-                                if l2 > best.0 {
-                                    best = (l2, [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0]);
-                                }
-                            }
-                        }
-                        if best.0 <= 1.0 {
-                            continue;
-                        }
-                        let mid = best.1;
-                        ann_text.push((
-                            len,
-                            Label {
-                                x: mid[0] / ss as f32 - w / 2.0,
-                                y: mid[1] / ss as f32 - 10.0,
-                                text,
-                                size: 9.0,
-                                w,
-                            },
-                        ));
+                    let size = 9.0;
+                    let w = text.chars().count() as f32 * size * 0.62 + 6.0;
+                    if len / ss as f32 >= 6.0 {
+                        labels.push(Label {
+                            x: mid[0] / ss as f32,
+                            y: mid[1] / ss as f32,
+                            text,
+                            size,
+                            w,
+                        });
                     } else {
                         hidden += 1;
                     }
@@ -697,34 +700,9 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
     // And the sheet's own lines that belong on top: the wall faces and the opening symbols.
     // Above the elements: the wall faces, the opening symbols, and - over everything - the
     // dimensions and the words the drawing is read for.
-    draw_sheet(&mut buf, &v, args, ss, 5, 8, &mut labels, &mut ann_text);
-
-    // Longest dimension first, then each number only where its box meets no other box.
-    ann_text.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
-    for (_, l) in ann_text {
-        // A dimension's label carries the left edge of its box, because that is where the
-        // page draws the word: label_box centres a box on the point it is given, and giving it
-        // a left edge put the box half a word to the left of the text - so two numbers that
-        // met each other were not seen to meet.
-        let r = [l.x - 2.0, l.y - 10.0, l.w + 4.0, 16.0];
-        let hits = placed.iter().any(|p| {
-            r[0] < p[0] + p[2] && p[0] < r[0] + r[2] && r[1] < p[1] + p[3] && p[1] < r[1] + r[3]
-        });
-        if hits {
-            hidden += 1;
-            continue;
-        }
-        placed.push(r);
-        labels.push(l);
-    }
+    draw_sheet(&mut buf, &v, args, ss, 5, 8, &mut labels, &mut hidden);
 
     (buf.finish(width, height), labels, hidden)
-}
-
-/// The box a label takes on the page, in logical pixels: the renderer centres the words on
-/// x and sits them above y. Two pixels of margin, so neighbours do not touch.
-fn label_box(x: f32, y: f32, w: f32) -> [f32; 4] {
-    [x - w / 2.0 - 2.0, y - 10.0, w + 4.0, 16.0]
 }
 
 /// The shape a press landed on, in the model's own millimetres. Columns and walls

@@ -9,6 +9,7 @@
 pub mod geom;
 pub mod model_json;
 pub mod raster;
+pub mod tools;
 
 use geom::{Camera, Model, PlanShape};
 
@@ -60,6 +61,10 @@ pub struct Core {
     pub plan: Vec<PlanShape>,
     /// The drawing itself, primitive by primitive: what the sheet is made of.
     pub sheet: Vec<geom::SheetShape>,
+    /// How many dimensions the sheet carries a number for, and how many of them disagree
+    /// with the length they measure. Both are counted, so the page can say either.
+    pub dims_drawn: usize,
+    pub dims_mismatch: usize,
     /// Every sheet the file states, and which one the page is on.
     pub sheets: Vec<String>,
     /// The raw name each sheet carries in the file, empty for the paper it names none for:
@@ -156,6 +161,8 @@ impl Default for Core {
             plan: Vec::new(),
             sheet: Vec::new(),
             sheets: Vec::new(),
+            dims_drawn: 0,
+            dims_mismatch: 0,
             sheet_keys: Vec::new(),
             sheet_i: 0,
             sheet_i_set: false,
@@ -239,6 +246,8 @@ impl Core {
             .to_string();
         let verify = value.get("verify").cloned().unwrap_or(serde_json::Value::Null);
         self.load_value(&model, &name, &path, false)?;
+        // The dimensions sit beside the model in the engine's answer, not inside it.
+        self.load_annotations(value);
         self.unknown = value
             .get("unknown")
             .and_then(|v| v.as_array())
@@ -251,22 +260,107 @@ impl Core {
         Ok(())
     }
 
+    /// The dimensions the file states, as the sheet's own shapes.
+    ///
+    /// The reader hands them over in `annotation`: one entry per dimension, with the two
+    /// points of its line in `p`, the number the drawing writes in `stated_mm` (and in `s`
+    /// as the same number written out), the length it measures in `measured_mm`, and
+    /// `stated_mismatch` when the two disagree. The page draws the line and writes the
+    /// number on it, because a dimension that is read and not drawn is a measurement the
+    /// person never sees. A mismatch is drawn in the warning colour: a number that does not
+    /// match its own line is the one thing on a sheet that must not look ordinary.
+    fn load_annotations(&mut self, value: &serde_json::Value) {
+        let Some(list) = value.get("annotation").and_then(|x| x.as_array()) else {
+            return;
+        };
+        for a in list {
+            let pts: Vec<[f32; 2]> = a
+                .get("p")
+                .and_then(|x| x.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|p| {
+                            let q = p.as_array()?;
+                            Some([
+                                q.first()?.as_f64()? as f32,
+                                q.get(1)?.as_f64()? as f32,
+                            ])
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            if pts.len() < 2 {
+                continue;
+            }
+            let stated = a.get("stated_mm").and_then(|x| x.as_f64());
+            let measured = a.get("measured_mm").and_then(|x| x.as_f64());
+            // What the drawing writes wins, because it is what a person reads on the paper.
+            // Where it writes nothing, the measured length is the honest number.
+            let number = stated.or(measured).unwrap_or(0.0);
+            let text = if (number.fract()).abs() < 0.05 {
+                format!("{:.0}", number)
+            } else {
+                format!("{number:.1}")
+            };
+            let mismatch = a
+                .get("stated_mismatch")
+                .and_then(|x| x.as_bool())
+                .unwrap_or(false);
+            let color = if mismatch {
+                [0.98, 0.72, 0.30]
+            } else {
+                [0.60, 0.84, 0.97]
+            };
+            // The line first, then the number as its own word: the page writes a word only
+            // for a shape that is one point (raster::draw_sheet), so a label hung on the line
+            // would never be drawn. The word sits at the middle of the line it measures.
+            let mid = [
+                (pts[0][0] + pts[1][0]) / 2.0,
+                (pts[0][1] + pts[1][1]) / 2.0,
+            ];
+            let text_color = color;
+            self.sheet.push(geom::SheetShape {
+                pts,
+                color,
+                weight: 2.4,
+                closed: false,
+                rank: 7,
+                label: String::new(),
+                height: 0.0,
+            });
+            self.sheet.push(geom::SheetShape {
+                pts: vec![mid],
+                color: text_color,
+                weight: 0.0,
+                closed: false,
+                rank: 8,
+                label: text,
+                height: 420.0,
+            });
+        }
+        self.dims_drawn = self
+            .sheet
+            .iter()
+            .filter(|s| s.rank == 7 && !s.label.is_empty())
+            .count();
+        self.dims_mismatch = self
+            .sheet
+            .iter()
+            .filter(|s| s.rank == 7 && s.color == [0.98, 0.72, 0.30])
+            .count();
+    }
+
     fn load_value(&mut self, value: &serde_json::Value, name: &str, path: &str, demo: bool) -> Result<(), String> {
         let model = model_json::parse(value)?;
-        // A file that states a sheet is a page even when nothing is drawn on it: an empty
-        // sheet is a legitimate drawing, and the page shows it as one. What is refused is a
-        // file that says nothing at all - no geometry and no sheet - because there is nothing
-        // to draw and nothing to say.
-        let states_sheet = value
-            .get("sheet_index")
-            .and_then(|x| x.as_array())
-            .map(|l| !l.is_empty())
-            .unwrap_or(false)
-            || value
-                .get("layouts")
-                .and_then(|x| x.as_array())
-                .map(|l| !l.is_empty())
-                .unwrap_or(false);
+        // A file that states neither geometry nor a sheet is not a drawing: there is nothing
+        // to draw and no page to put it on, and a blank page is worse than a refusal because
+        // it looks like a successful read. A file that states a sheet is a page even when it
+        // holds no geometry yet - the sheet is what the person opened, and an empty sheet is
+        // a real sheet. The rule was decided on 22 December, in the Core's own lane.
+        let states_sheet = ["sheets", "layouts", "sheet_index"]
+            .iter()
+            .any(|k| value.get(*k).and_then(|v| v.as_array()).map(|a| !a.is_empty()).unwrap_or(false))
+            || value.get("sheet").map(|v| !v.is_null()).unwrap_or(false);
         if model.elements.is_empty() && !states_sheet {
             return Err("الملف مفيهوش هندسة ومفيهوش شيت: مش رسمة".to_string());
         }
@@ -330,6 +424,8 @@ impl Core {
         self.no_solid = no_solid;
         self.scene = Some(scene);
         self.model = Some(model);
+        // The sheet's own dimensions, read from the answer the file came with.
+        self.sheet.clear();
         self.loaded = true;
         Ok(())
     }
@@ -798,6 +894,27 @@ impl Core {
         } else {
             let args = self.plan_args();
             let (frame, labels, hidden) = raster::plan_frame(w, h, &args);
+            if let Ok(path) = std::env::var("PROTO_CORE_PPM") {
+                // The raster's own bytes, written out: what the page draws is then a fact
+                // about the frame and not about how a screenshot of a window was scaled.
+                let f = &frame;
+                use std::io::Write;
+                if let Ok(mut fh) = std::fs::File::create(&path) {
+                    let _ = write!(fh, "P6\n{} {}\n255\n", f.width, f.height);
+                    let mut rgb = Vec::with_capacity(f.rgba.len() / 4 * 3);
+                    for px in f.rgba.chunks_exact(4) {
+                        rgb.extend_from_slice(&px[..3]);
+                    }
+                    let _ = fh.write_all(&rgb);
+                }
+            }
+            if std::env::var("PROTO_CORE_COUNT").is_ok() {
+                eprintln!("probe: view {:?} ss {} frame {}x{} labels {} hidden {}",
+                    self.view, self.ss_used, frame.width, frame.height, labels.len(), hidden);
+                for l in labels.iter().take(6) {
+                    eprintln!("  lab {:?} at ({:.2},{:.2}) size {:.1} w {:.1}", l.text, l.x, l.y, l.size, l.w);
+                }
+            }
             self.labels = labels;
             self.hidden_numbers = hidden;
             Some(frame)
@@ -1332,24 +1449,22 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_model_is_refused_rather_than_drawn() {
-        // No geometry and no sheet: there is nothing to draw and nothing to say.
+    fn a_file_with_no_geometry_and_no_sheet_is_refused_rather_than_drawn() {
         let mut c = Core::default();
         let empty = serde_json::json!({"schema": "continuum/model-1", "units": "mm", "levels": []});
         assert!(c.load_value(&empty, "x", "", false).is_err());
     }
 
     #[test]
-    fn an_empty_sheet_is_a_page_and_not_a_refusal() {
-        // The same empty model, but the file states a sheet: an empty sheet is a legitimate
-        // drawing, so the page opens on it instead of refusing the file.
+    fn a_sheet_with_nothing_on_it_is_a_page_and_opens() {
+        // The other half of the rule: a file that states a sheet is a page, and an empty
+        // sheet is a real sheet. Refusing it would throw away the one thing the file says.
         let mut c = Core::default();
-        let empty_sheet = serde_json::json!({
+        let sheet_only = serde_json::json!({
             "schema": "continuum/model-1", "units": "mm", "levels": [],
-            "layouts": [{"name": "A1", "paper_width_mm": 841.0, "paper_height_mm": 594.0, "viewports": []}],
-            "sheet_index": [{"name": "A1", "items": 0, "paper_width_mm": 841.0, "paper_height_mm": 594.0, "viewports": 0}]
+            "sheets": ["AA4-F04-A01_100"]
         });
-        assert!(c.load_value(&empty_sheet, "x", "", false).is_ok());
+        assert!(c.load_value(&sheet_only, "x", "", false).is_ok());
     }
 
     #[test]
