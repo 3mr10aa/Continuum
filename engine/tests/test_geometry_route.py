@@ -63,16 +63,30 @@ class ReadTests(unittest.TestCase):
 
     def test_a_dwg_without_a_converter_names_the_converter(self):
         # A DWG is read by converting it first. The refusal names the converter, not the
-        # drawing: the drawing is not empty, the machine has no dwg2dxf.
+        # drawing: the drawing is not empty, and there is no dwg2dxf to hand it to.
+        #
+        # "No converter" is made true here rather than assumed. The Windows run puts the
+        # payload's dwg2dxf.exe on PATH before this file runs, so on that machine a converter
+        # is there and the reader went on to read the file - and the file was still open,
+        # which Windows refuses with PermissionError. Two changes: the file is written and
+        # closed before it is read, and PATH and DWG2DXF are emptied for the length of the
+        # read, so the test says what it means on a machine that has LibreDWG installed.
         import os
-        saved = os.environ.pop("DWG2DXF", None)
-        try:
-            with tempfile.NamedTemporaryFile(suffix=".dwg") as f:
+        saved = {name: os.environ.get(name) for name in ("DWG2DXF", "PATH")}
+        with tempfile.TemporaryDirectory() as d:
+            dwg = Path(d) / "plan.dwg"
+            dwg.write_bytes(b"AC1032 not a real dwg, nothing here needs to be one")
+            os.environ.pop("DWG2DXF", None)
+            os.environ["PATH"] = str(Path(d) / "no-converter-here")
+            try:
                 with self.assertRaises(GeometryRefused) as caught:
-                    read_drawing(f.name)
-        finally:
-            if saved is not None:
-                os.environ["DWG2DXF"] = saved
+                    read_drawing(str(dwg))
+            finally:
+                for name, value in saved.items():
+                    if value is None:
+                        os.environ.pop(name, None)
+                    else:
+                        os.environ[name] = value
         self.assertEqual(caught.exception.code, "dwg_needs_converter")
         self.assertIn("dwg2dxf", caught.exception.message)
         self.assertIn("DXF", caught.exception.message)
