@@ -133,7 +133,10 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         "suspects": plan.get("suspects") or [],
         "slabs": plan.get("slabs") or [],
         "curved_walls": plan["curved_walls"],
-        "rooms": plan["rooms"],
+        # A room is not drawn as a room: it is closed out of the walls around it, so it is
+        # derived, not observed, and it carries that word wherever it is used.
+        "rooms": [dict(room, id=room.get("id") or f"R{index:03d}", certainty=room.get("certainty") or "derived")
+                  for index, room in enumerate(plan["rooms"], start=1)],
         "grid": plan["grid"],
         "counts": counts,
         "ledger": plan["ledger"],
