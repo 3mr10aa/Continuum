@@ -640,6 +640,38 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
                 yield r
 
     expander.walk(_group_stream(entities()))
+    # A layout block is the sheet: the title block, the notes, the legend and the sheet's own
+    # axis marks. It is never INSERTed, so the walk above never reaches it, and leaving it out
+    # loses the paper space of every drawing whose sheet lives in a layout block rather than in
+    # the ENTITIES section. Its records are walked as paper space, and a record already read
+    # from ENTITIES (a handle seen twice) is not read again.
+    seen_handles = {prim.get("handle") for prim in expander.out if prim.get("handle")}
+    for block_name in sorted(blocks):
+        if not block_name.startswith("*Paper_Space"):
+            continue
+        before = len(expander.out)
+        expander.walk(list(blocks[block_name][1]))
+        for prim in expander.out[before:]:
+            prim["space"] = "paper"
+        kept = []
+        for prim in expander.out[before:]:
+            handle = prim.get("handle")
+            if handle and handle in seen_handles:
+                continue
+            if handle:
+                seen_handles.add(handle)
+            kept.append(prim)
+        expander.out[before:] = kept
+
+    # Blocks the drawing defines and never places: their records are defined, not drawn. They
+    # are counted here from the decoder's own block table, so a record is never attributed to a
+    # block by a second parser that could disagree with the one that read it.
+    unused_blocks = {}
+    for block_name, (_base, block_records) in blocks.items():
+        if block_name in expander.block_names or block_name.startswith("*"):
+            continue
+        for record in block_records:
+            unused_blocks[record.kind] = unused_blocks.get(record.kind, 0) + 1
     if not expander.out:
         raise Unreadable(f"{path.name}: no readable entities (is this an ASCII DXF?)")
     scale = INSUNITS_TO_MM.get(insunits)
@@ -660,6 +692,8 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
             "unsupported": dict(sorted(expander.unsupported.items())),
             "ignored": dict(sorted(expander.ignored.items())),
             "read_by_kind": dict(sorted(expander.read_by_kind.items())),
+            "block_names": sorted(expander.block_names),
+            "unused_block_records": dict(sorted(unused_blocks.items(), key=lambda kv: -kv[1])),
             # A DWG is decoded by dwg2dxf first, so these are the converter's records, not the
             # DWG container's: the container declares no per-type count of its own.
             "records": dict(sorted(counted.items())) if counted is not None else None,

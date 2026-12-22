@@ -185,6 +185,7 @@ def entity_type_census(path: Path) -> dict:
                     after_section = 2          # the group code line that names the section
                 elif after_section == 2:
                     section = value.upper()
+                    block = None          # a section boundary ends whatever block was open
                     after_section = 0
                 elif previous == "0" and value:
                     name = value.upper()
@@ -197,6 +198,61 @@ def entity_type_census(path: Path) -> dict:
         return {}
     return counts
 
+
+
+def unused_block_records(path: Path, placed) -> dict:
+    """Records that live in block definitions nothing ever places.
+
+    They are defined and not drawn: a legend the drawing carries but never puts on the sheet.
+    Counting them as "unread" would be calling an unused definition a reading failure, so they
+    are counted here and reported in their own column. `placed` is the set of block names the
+    reader actually expanded, which is the only definition of "on the sheet" that matters.
+    """
+    # `*Model_Space` and `*Paper_Space*` are the drawing's own spaces, not reusable blocks: the
+    # model space block repeats the ENTITIES section, and a layout block holds its sheet. They
+    # are never INSERTed, and counting their contents as unused would call the drawing unused.
+    placed = {name for name in (placed or ()) if not name.startswith("*")}
+    block_counts, block = {}, None
+    awaiting_name = False
+    previous = ""
+    section = None
+    after_section = 0
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                value = line.strip()
+                if after_section == 1:
+                    after_section = 2
+                elif after_section == 2:
+                    section = value.upper()
+                    after_section = 0
+                elif previous == "0" and value:
+                    name = value.upper()
+                    if name == "SECTION":
+                        after_section = 1
+                    elif section == "BLOCKS":
+                        if name == "BLOCK":
+                            awaiting_name = True
+                            block = None
+                        elif name == "ENDBLK":
+                            block = None
+                            awaiting_name = False
+                        elif block is not None and _RECORD_NAME.match(name):
+                            block_counts.setdefault(block, {})
+                            block_counts[block][name] = block_counts[block].get(name, 0) + 1
+                elif awaiting_name and previous == "2" and section == "BLOCKS":
+                    block = value
+                    awaiting_name = False
+                previous = value
+    except OSError:
+        return {}
+    unused = {}
+    for name, counts in block_counts.items():
+        if name in placed:
+            continue
+        for kind, count in counts.items():
+            unused[kind] = unused.get(kind, 0) + count
+    return unused
 
 def _roles_for(names) -> dict:
     return {name: {"role": layer_role(name)} for name in names}
@@ -232,7 +288,9 @@ def _from_dxf(path: Path) -> Drawing:
             "records_source": read.get("records_source"),
             "expansion": read.get("expansion") or {},
             "file_types": entity_type_census(path),
-            "read_by_kind": read.get("read_by_kind") or {}}
+            "read_by_kind": read.get("read_by_kind") or {},
+            "blocks_placed": sorted(read.get("block_names") or ()),
+            "unused_block_records": read.get("unused_block_records") or {}}
     return Drawing(path, prims, layers, meta, notes)
 
 

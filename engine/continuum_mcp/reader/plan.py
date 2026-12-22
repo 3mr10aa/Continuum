@@ -761,16 +761,31 @@ def _ledger(drawing, used_prims):
         if was_read < count:
             unread_types[name] = count - was_read
             named[f"UNREAD {name} (no rule reads this type)"] += count - was_read
+    # Records defined in a block the drawing never places are defined, not drawn. They leave the
+    # "unread" column and get their own, because an unused definition is not a reading failure.
+    unused = dict(drawing.meta.get("unused_block_records") or {})
+    for name, count in list(unread_types.items()):
+        spare = min(count, unused.get(name, 0))
+        if not spare:
+            continue
+        unread_types[name] = count - spare
+        if not unread_types[name]:
+            del unread_types[name]
+        label = f"UNREAD {name} (no rule reads this type)"
+        named[label] = max(0, named.get(label, 0) - spare)
+
     types = {kind: {"read": value["read"], "unread": value["unread"],
                     "layers": sorted(value["layers"])[:12]}
              for kind, value in sorted(by_type.items())}
-    unread = sorted(name for name in named if name.startswith("UNREAD"))
+    unread = sorted(name for name, count in named.items()
+                    if name.startswith("UNREAD") and count > 0)
     return {
         "types": types,
         "named": dict(sorted(named.items(), key=lambda kv: -kv[1])),
         "unread": unread,
         "unread_types": dict(sorted(unread_types.items(), key=lambda kv: -kv[1])),
         "record_types": dict(sorted(record_types.items(), key=lambda kv: -kv[1]["in_file"])),
+        "unused_block_records": dict(sorted(unused.items(), key=lambda kv: -kv[1])),
         "complete": not unread,
         "primitives": len(drawing.prims),
         "expansion": drawing.meta.get("expansion") or {},

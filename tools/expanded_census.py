@@ -33,7 +33,7 @@ def census(path):
             continue
         if section == "BLOCKS":
             if record.kind == "BLOCK":
-                block = (record.first(2, "") or "").strip()
+                block = (record.first(2, "") or "").strip().upper()
                 definitions.setdefault(block, [])
                 continue
             if record.kind == "ENDBLK":
@@ -48,7 +48,7 @@ def census(path):
 
     def place(record, depth=0):
         if record.kind == "INSERT" and depth < 16:
-            name = (record.first(2, "") or "").strip()
+            name = (record.first(2, "") or "").strip().upper()
             for child in definitions.get(name, ()):
                 place(child, depth + 1)
             return
