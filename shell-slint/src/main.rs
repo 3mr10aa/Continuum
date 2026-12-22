@@ -3461,6 +3461,10 @@ slint::slint! {
                 x: !root.is-rtl ? root.col-x + 176px : root.col-x;
                 y: 100px; width: root.col-w - 176px; height: parent.height - 124px;
                 background: transparent;
+                // The page is the canvas and nothing of it leaves the canvas: the words on a
+                // sheet are drawn at the file's own heights, and at a zoom they reached past
+                // the canvas into the header above and under the panel beside it.
+                clip: true;
                 changed width => { root.core_size(self.width / 1px, self.height / 1px); }
                 changed height => { root.core_size(self.width / 1px, self.height / 1px); }
                 Image {
