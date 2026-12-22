@@ -19,6 +19,8 @@ What it refuses, and why the refusal is the point:
 from __future__ import annotations
 
 import json
+import math
+import statistics
 import tempfile
 import time
 from pathlib import Path
@@ -127,6 +129,12 @@ def read_drawing(path: str, wall_height: float = 3000.0, svg_path: str | None = 
     except FileNotFoundError as exc:
         raise GeometryRefused("not_found", str(exc)) from exc
 
+    # A wall parked far from the plan is not part of it: it is dropped here, before any count
+    # is taken, so the number on the frame is the number of walls the page draws.
+    dropped = _drop_far_walls(built)
+    if dropped.get("count"):
+        built["counts"]["walls"] = len(built.get("walls") or [])
+        built["counts"]["openings"] = len(built.get("openings") or [])
     counts = dict(built["counts"])
     counts.setdefault("levels", len(built.get("levels") or []))
     counts.setdefault("beams", 0)
@@ -201,6 +209,7 @@ def read_drawing(path: str, wall_height: float = 3000.0, svg_path: str | None = 
         "verify": check,
         "counts": counts,
         "unknown": [],
+        "dropped": dropped,
         "layers": sorted(built.get("layers") or {}),
         "layer_roles": {name: state.get("role") for name, state in (built.get("layers") or {}).items()},
         "ledger": built.get("ledger"),
@@ -266,6 +275,56 @@ def _cache_get(path: str, wall_height: float, include_svg: bool) -> dict | None:
         return None
     answer["cached"] = True
     return answer
+
+
+def _drop_far_walls(model: dict) -> dict:
+    """Lines parked far from the plan are not part of it; drop them, and say how many.
+
+    A real drawing often carries a wall-type detail or a legend drawn off to one side, on the
+    same layer as the plan. Read as walls, two such lines 1.8 km away stretch the model's
+    footprint to 1.8 km, and everything that fits the model to the view then fits 1.8 km: the
+    plan itself becomes a sliver and the storey height, which is real, cannot be seen. So a
+    handful of walls that sit far outside the bulk of the drawing are left out of the model,
+    with the count kept so the read is still honest about what it saw.
+
+    The rule is deliberately timid: it acts only when the far group is a handful (under 5% of
+    the walls), so a drawing that genuinely holds two buildings is left as it is.
+    """
+    walls = model.get("walls") or []
+    if len(walls) < 20:
+        return {"count": 0}
+    cx = [(w["start"][0] + w["end"][0]) * 0.5 for w in walls]
+    cy = [(w["start"][1] + w["end"][1]) * 0.5 for w in walls]
+    mx, my = statistics.median(cx), statistics.median(cy)
+    reach = sorted(math.hypot(x - mx, y - my) for x, y in zip(cx, cy))
+    p95 = reach[min(len(reach) - 1, int(len(reach) * 0.95))]
+    limit = max(50_000.0, p95 * 4.0)
+    keep, far = [], []
+    for w in walls:
+        near = min(
+            math.hypot(w["start"][0] - mx, w["start"][1] - my),
+            math.hypot(w["end"][0] - mx, w["end"][1] - my),
+        )
+        (far if near > limit else keep).append(w)
+    if not far or len(far) > len(walls) // 20:
+        return {"count": 0}
+    kept = {w.get("id") for w in keep}
+    model["walls"] = keep
+    if model.get("openings"):
+        model["openings"] = [o for o in model["openings"] if o.get("host") in kept]
+    # The by-layer tally is what the page reads out loud; it counts the walls the model has,
+    # not the lines the file held, so the numbers on screen add up to the model beside them.
+    layers = model.get("wall_layers")
+    if isinstance(layers, dict):
+        for w in far:
+            name = w.get("layer") or ""
+            if name in layers:
+                layers[name] = max(0, layers[name] - 1)
+    return {
+        "count": len(far),
+        "limit_mm": round(limit, 1),
+        "why": "walls that sit far outside the plan are not part of it",
+    }
 
 
 def _cache_put(path: str, wall_height: float, include_svg: bool, answer: dict) -> None:
