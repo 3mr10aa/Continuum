@@ -264,6 +264,13 @@ def _primitive(r: _Record):
         if len(points) < 2:
             return None
         return {**base, "type": "poly", "pts": points, "closed": bool(int(r.num(70)) & 1), "approx": True}
+    if k == "POINT":
+        return {**base, "type": "point", "pts": [(r.num(10), r.num(20))]}
+    if k == "ATTDEF":
+        point = (r.num(10), r.num(20))
+        text = (r.first(1, "") or "").strip() or (r.first(3, "") or "").strip()
+        return {**base, "type": "text", "pts": [point], "text": text,
+                "height": r.num(40, 0.0), "rotation": r.num(50, 0.0), "attdef": True}
     if k == "SOLID" or k == "TRACE":
         # A filled quadrilateral: four corners, the fourth repeated when the record is a triangle.
         points = [(r.num(10), r.num(20)), (r.num(11), r.num(21)), (r.num(12), r.num(22)), (r.num(13), r.num(23))]
@@ -315,6 +322,8 @@ class _Expander:
         self.blocks = blocks
         self.out = []
         self.unsupported = {}
+        self.ignored = {}
+        self.read_by_kind = {}
         self._extents = {}
         self.max_depth = 0          # how deep block references were expanded
         self.expanded = 0           # block references expanded
@@ -368,7 +377,19 @@ class _Expander:
     def walk(self, records, transform=IDENTITY, parent="", layer="", depth=0):
         for r in records:
             if r.first(67, "0").strip() == "1":
-                continue  # paper space
+                # Paper space is the sheet: the title block, the notes, the height the drawing
+                # declares ("7 m clear") - the sentence a person reads first. Its geometry is
+                # a viewport's copy of the model, so the geometry is left out and named as a
+                # decision, but its text is text, and leaving it out deleted the drawing's own
+                # statement of its height.
+                if r.kind in ("TEXT", "MTEXT", "ATTRIB"):
+                    e = _primitive(r)
+                    if e is not None:
+                        e["space"] = "paper"
+                        self.emit(e)
+                        continue
+                self.ignored[r.kind] = self.ignored.get(r.kind, 0) + 1
+                continue
             if r.kind == "INSERT":
                 self.insert(r, transform, parent, layer, depth)
                 continue
@@ -393,6 +414,7 @@ class _Expander:
             if e is None:
                 self.unsupported[r.kind] = self.unsupported.get(r.kind, 0) + 1
                 continue
+            self.read_by_kind[r.kind] = self.read_by_kind.get(r.kind, 0) + 1
             if parent:
                 e["pts"] = [_apply(transform, p) for p in e["pts"]]
                 if "center" in e:
@@ -592,6 +614,8 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
     return {"file": path.name, "sha256": digest, "insunits": insunits,
             "units_assumed": assumed, "scale_mm": scale, "entities": expander.out, "exit_code": EXIT_READ,
             "unsupported": dict(sorted(expander.unsupported.items())),
+            "ignored": dict(sorted(expander.ignored.items())),
+            "read_by_kind": dict(sorted(expander.read_by_kind.items())),
             # A DWG is decoded by dwg2dxf first, so these are the converter's records, not the
             # DWG container's: the container declares no per-type count of its own.
             "records": dict(sorted(counted.items())) if counted is not None else None,
