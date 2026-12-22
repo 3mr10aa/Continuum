@@ -2217,7 +2217,16 @@ class ApiServer:
                 memory_turns = {}
                 try:
                     memory_turns = chat_memory.recent(app.collector, session_id=session_id)
-                    memory_block = chat_memory.render(memory_turns)
+                    # The block is a ledger, not a transcript: what he asked, which tools ran,
+                    # which files were touched, what the turn's status was and which model
+                    # answered - and not the earlier reply's own words. The words are already
+                    # in the conversation the shell sends with every turn, so handing them over
+                    # again gave the same sentences to the model twice, and a small model copies
+                    # what it is handed twice: prompt_tokens 2727 -> 2813 on the run where it
+                    # answered with the previous turn's file name. The read turn below shortens
+                    # the block for the same reason; with this it is already short, and that
+                    # replacement stays as a guard rather than as the only fix.
+                    memory_block = chat_memory.render(memory_turns, answers=False)
                 except Exception as exc:  # noqa: BLE001 - memory is never worth a turn
                     app.run_log.append({"event": "memory_unreadable",
                                         "error": f"{type(exc).__name__}: {exc}"})

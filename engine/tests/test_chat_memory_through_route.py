@@ -195,3 +195,25 @@ class ChatMemoryThroughTheRouteTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TheBlockIsALedgerTests(ChatMemoryThroughTheRouteTests):
+    """A turn's own words reach the next turn once - in the transcript - and not twice."""
+
+    ANSWER = json.dumps({"choices": [{"message": {
+        "content": "الجواب المميز رقم 4242"}}]}).encode()
+
+    def test_the_earlier_answer_is_not_handed_to_the_next_turn(self):
+        with FakeProvider(body=self.ANSWER) as fake:
+            status, _ = self.ask(fake, "سؤال أول عن الجدول")
+            self.assertEqual(status, 200)
+            status, _ = self.ask(fake, "سؤال تاني")
+            self.assertEqual(status, 200)
+            second = fake.seen[-1]["messages"]
+        block = next((m["content"] for m in second
+                      if m.get("role") == "system" and "This conversation so far" in m.get("content", "")), "")
+        self.assertTrue(block, "the second turn carried no memory of the first")
+        self.assertIn("سؤال أول عن الجدول", block, "what the earlier turn was asked was lost")
+        self.assertIn("he asked:", block)
+        self.assertNotIn("4242", block,
+                         "the earlier reply's words were handed over a second time")

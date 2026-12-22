@@ -137,3 +137,19 @@ def test_a_round_of_the_arena_is_remembered_by_the_route(tmp_path):
     assert turns[0]["question"] == "أي إجابة أحسن؟"
     assert "P2/b" in turns[0]["answer"] and "أوضح إجابة" in turns[0]["answer"]
     assert "4 model(s)" in turns[0]["answer"]
+
+
+def test_the_block_is_a_ledger_and_not_the_earlier_reply(tmp_path):
+    """The earlier answer's words are the transcript's job, not the memory block's."""
+    collector = _collector(tmp_path)
+    memory.write(collector, memory.turn_record(
+        question="كام عنصر في example_r13.dwg؟",
+        answer="example_r13.dwg فيه 1484 عنصر", model="m", session_id="c",
+        tools=["dwg.inspect"], files=["example_r13.dwg"]), session_id="c")
+    turns = memory.recent(collector, session_id="c")
+    assert "1484" in memory.render(turns), "the prose is there when it is asked for"
+    ledger = memory.render(turns, answers=False)
+    assert "1484" not in ledger, "the earlier reply's words were handed to the next turn again"
+    assert "example_r13.dwg" in ledger, "what the turn touched is part of the record"
+    assert "dwg.inspect" in ledger, "which tool ran is part of the record"
+    assert "he asked:" in ledger
