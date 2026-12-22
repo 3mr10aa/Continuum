@@ -3506,7 +3506,7 @@ slint::slint! {
                                 x: 4px; y: 0; width: parent.width - 8px; height: parent.height;
                                 vertical-alignment: center;
                                 text: r.head ? r.ar : (r.ar + (r.key == "" ? "" : "   " + r.key));
-                                color: r.head ? #ffffff7a : (r.ready ? #ffffffd9 : #ffffff55);
+                                color: r.head ? #ffffff8c : (r.ready ? #ffffffd9 : #ffffff77);
                                 font-size: r.head ? 9.5px : 11px;
                                 horizontal-alignment: root.is-rtl ? right : left;
                                 overflow: elide;

@@ -509,8 +509,20 @@ impl Keys {
                     None => "مفيش طبقة حالية".into(),
                 }
             }
-            Act::Undo => "تراجع".into(),
-            Act::Redo => "إعادة".into(),
+            Act::Undo => {
+                if k.view_previous(c) {
+                    "تراجع: الرؤية اللي قبل كده".into()
+                } else {
+                    "مفيش حاجة تتراجع".into()
+                }
+            }
+            Act::Redo => {
+                if k.view_next(c) {
+                    "إعادة: الرؤية اللي بعدها".into()
+                } else {
+                    "مفيش حاجة تتكرر".into()
+                }
+            }
             other => {
                 let t = TOOLS.iter().find(|t| t.act == other);
                 match t {
@@ -584,6 +596,18 @@ impl Keys {
         match self.stack.pop() {
             Some(s) => {
                 self.redo.push(Keys::shot(c));
+                Keys::restore(c, s);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Forward again, the other half of the same stack.
+    pub fn view_next(&mut self, c: &mut Core) -> bool {
+        match self.redo.pop() {
+            Some(s) => {
+                self.stack.push(Keys::shot(c));
                 Keys::restore(c, s);
                 true
             }
