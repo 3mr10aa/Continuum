@@ -8479,8 +8479,16 @@ fn core_open(ui: slint::Weak<AppWindow>, st: std::sync::Arc<std::sync::Mutex<cor
                                 "gate walls by layer: <absent from the engine's answer - this engine \
                                  does not report which layer a wall came from>"),
                         }
-                        c.note.clear();
-                        c.note_detail.clear();
+                        if c.no_solid {
+                            // Inside the page, quietly: the file opened, and this is what it
+                            // holds. Not an error line over the drawing.
+                            c.note = tr("الملف اتقرا ومفيهوش حوائط ولا أعمدة — اللي فيه مرسوم على المسقط.",
+                                        "The file was read and holds no walls or columns; whatever it holds is on the plan.").to_string();
+                            c.note_detail.clear();
+                        } else {
+                            c.note.clear();
+                            c.note_detail.clear();
+                        }
                         // A site a kilometre wide whose walls are centimetres long draws as a
                         // speck, and that is the drawing's own scale, not a fault in the fit.
                         // Saying it is better than leaving the person to wonder why the page

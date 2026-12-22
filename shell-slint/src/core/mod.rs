@@ -52,6 +52,9 @@ pub struct Core {
     /// engine's own words under it, because the engine's reason is the fact.
     pub note: String,
     pub note_detail: String,
+    /// The file was read and its solid view is empty: no wall, no column. Not a refusal - a
+    /// drawing that holds only lines, text or detail is still a drawing, and the plan draws it.
+    pub no_solid: bool,
     pub model: Option<Model>,
     pub scene: Option<geom::Scene>,
     pub plan: Vec<PlanShape>,
@@ -135,6 +138,7 @@ impl Default for Core {
             ss_used: raster::QUALITY,
             note: String::new(),
             note_detail: String::new(),
+            no_solid: false,
             model: None,
             scene: None,
             plan: Vec::new(),
@@ -232,9 +236,11 @@ impl Core {
     fn load_value(&mut self, value: &serde_json::Value, name: &str, path: &str, demo: bool) -> Result<(), String> {
         let model = model_json::parse(value)?;
         let scene = geom::build_scene(&model);
-        if scene.indices.is_empty() {
-            return Err("النموذج وصل فاضي: مفيش حوائط ولا أعمدة".to_string());
-        }
+        // A drawing with no walls in it is still a drawing. The reader was told to hand over
+        // whatever the file holds, so the page draws what came instead of refusing it: an empty
+        // solid view is a fact about the 3D view, said in the note, and never a reason to drop
+        // the file on the floor. This was the last refusal in the whole chain.
+        let no_solid = scene.indices.is_empty();
         self.name = if name.is_empty() { "نموذج".to_string() } else { name.to_string() };
         self.path = path.to_string();
         self.demo = demo;
@@ -286,6 +292,7 @@ impl Core {
         );
         self.verify_errors = 0;
         self.verify_warnings = 0;
+        self.no_solid = no_solid;
         self.scene = Some(scene);
         self.model = Some(model);
         self.loaded = true;
