@@ -8013,18 +8013,6 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
         }
         c.tools_h = h + 8.0;
         ui.set_core_tools_h((h + 8.0).into());
-        // The panel's scroll is a position, not a distance travelled: a drag leaves it where the
-        // finger let go, and Slint's elastic viewport keeps the overscroll, so the rows stayed
-        // 400 px above the top and a second press landed on a different row than the first. It
-        // is pinned to the content every time the content or the window changes.
-        {
-            let height = ui.window().size().height as f32;
-            let most = ((h + 8.0) - (height - 250.0)).max(0.0);
-            let now = ui.get_core_pal_scroll() as f32;
-            if now < 0.0 || now > most {
-                ui.set_core_pal_scroll(now.clamp(0.0, most).into());
-            }
-        }
         ui.set_core_tools_tab(c.tools_tab);
     }
     ui.set_core_profile(c.profile);
