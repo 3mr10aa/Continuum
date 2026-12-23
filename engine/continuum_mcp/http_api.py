@@ -2267,6 +2267,9 @@ class ApiServer:
                 record_host = (urlsplit(str(record.get("api_base") or "")).hostname or "").lower()
                 own_key = str(model.get("api_key") or "")
                 loopback = requested_host in ("127.0.0.1", "localhost", "::1", "")
+                # A keyless call carries no key of ours at all, so there is no secret to
+                # protect: the chain's own hosts are where those providers answer. The guard
+                # stays for every call that could spend a stored key.
                 if requested_host and record_host and requested_host != record_host \
                         and not loopback and not own_key:
                     return self._fail(
@@ -2612,6 +2615,10 @@ class ApiServer:
                 # waiting past the clock he set.
                 rollover_seconds = float(getattr(settings, "rollover_seconds", 60.0) or 60.0)
                 rollover_deadline = time.monotonic() + rollover_seconds
+                # Every provider the turn tried and what it said, in order. The last message
+                # names all of them: "the model did not answer" is true and useless, and
+                # "change the model" is advice that does not help when every provider refused.
+                failed_rows: list[str] = []
                 for _attempt in range(ROLLOVER_ATTEMPTS):   # first try, then down the chain
                     app.run_log.append({"event": "model_attempt", "attempt": _attempt + 1,
                                         "of": min(ROLLOVER_ATTEMPTS, 1 + len(fallbacks)),
@@ -3099,6 +3106,9 @@ class ApiServer:
                         emit("error", {"code": "permission_denied", "message": str(exc)})
                         break
                     except Exception as exc:
+                        _row_provider = str(model.get("provider") or model.get("model") or "")
+                        _row_status = getattr(exc, "status", None) or type(exc).__name__
+                        failed_rows.append(f"{_row_provider}: {_row_status}")
                         if (not vocab_stripped
                                 and isinstance(exc, ModelCallError)
                                 and getattr(exc, "status", None) in (400, 401, 403)

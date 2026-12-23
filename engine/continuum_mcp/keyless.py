@@ -34,12 +34,6 @@ CHAIN = [
     # The old host, gen.pollinations.ai, answered 401 to everything without a key
     # and is not used.
 
-    # Measured on 23 December 2026: 429 "Daily limit reached", and 402 "needs ~100 tokens,
-    # you have 5 available" before that. It is in the chain first and it refuses; the order
-    # is kept as it is until the person decides, because moving it changes what a fresh
-    # install does before it reaches a provider that answers.
-    {"id": "free.ai", "base_url": "https://api.free.ai/v1", "model": "qwen25-vl",
-     "timeout_s": 20.0, "languages": ["ar", "en"]},
     {"id": "kilo", "base_url": "https://ai-gateway.kilo.ai/api/v1",
      "model": "nvidia/nemotron-3.5-lightning:free", "timeout_s": 25.0,
      "languages": ["ar", "en"],
@@ -53,6 +47,12 @@ CHAIN = [
     {"id": "pollinations", "base_url": "https://text.pollinations.ai", "path": "/openai",
      "model": "openai", "timeout_s": 20.0, "languages": ["ar", "en"],
      "min_interval_s": 45.0},
+    # Last, and measured: on 23 December it answered 429 "Daily limit reached" (and 402 "needs
+    # ~100 tokens, you have 5 available" before that). It is still in the chain - it may answer
+    # again - but it is behind the two that answer now, because a fresh install that reaches a
+    # refusal first waits on it before it reaches a provider that works.
+    {"id": "free.ai", "base_url": "https://api.free.ai/v1", "model": "qwen25-vl",
+     "timeout_s": 20.0, "languages": ["ar", "en"]},
 ]
 
 # No privacy line: using the app is the consent. Amr's words, 14 December 2026:
