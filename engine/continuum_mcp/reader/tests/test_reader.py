@@ -520,6 +520,59 @@ def test_hiding_the_dimension_layer_takes_everything_it_drew(tmp_path):
     assert not [p for p in drawing.prims if p.get("layer") == ""]
 
 
+def _hatch_dxf(layer: str, x: float) -> str:
+    """One solid hatch with an inline square boundary, on `layer`.
+
+    The record is the shape LibreDWG writes: an AcDbEntity marker, the layer, AcDbHatch, the
+    elevation triple, the pattern, the boundary path and its seed point. A shorter record reads
+    as no fill at all, which would make this test pass for the wrong reason.
+    """
+    return (
+        f"0\nHATCH\n5\nA1\n330\n1F\n100\nAcDbEntity\n8\n{layer}\n100\nAcDbHatch\n"
+        f"10\n0.0\n20\n0.0\n30\n0.0\n210\n0.0\n220\n0.0\n230\n1.0\n"
+        "2\nSOLID\n70\n     1\n71\n     0\n91\n        1\n92\n        7\n"
+        "72\n     0\n73\n     1\n93\n        4\n"
+        f"10\n{x}\n20\n0.0\n10\n{x + 1000}\n20\n0.0\n"
+        f"10\n{x + 1000}\n20\n1000.0\n10\n{x}\n20\n1000.0\n"
+        "97\n        0\n75\n     0\n76\n     1\n47\n0.001\n98\n        1\n"
+        f"10\n{x + 500}\n20\n500.0\n"
+    )
+
+
+def test_a_hatch_keeps_its_own_layer(tmp_path):
+    """A fill belongs to the layer the file writes on it, not to the block that places it.
+
+    The hatch took the walker's layer whenever the walker had one - `layer or own` - and a
+    walker inside a block always has one: the block reference's. So every fill inside a block
+    arrived on the layer of the reference, whatever layer the file wrote on the fill. In a
+    structural drawing the fill is the concrete, the soil and the insulation: hiding a layer
+    left its fill on the sheet and took another layer's fill with it.
+    """
+    plan = tmp_path / "hatches.dxf"
+    plan.write_text(
+        "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n"
+        "0\nSECTION\n2\nTABLES\n0\nENDSEC\n"
+        "0\nSECTION\n2\nBLOCKS\n"
+        "0\nBLOCK\n2\nFILLS\n8\n0\n70\n0\n10\n0\n20\n0\n"
+        + _hatch_dxf("aa-al-bem-100", 0.0)
+        + _hatch_dxf("_sol_251-u5", 2000.0)
+        + "0\nENDBLK\n8\n0\n"
+        "0\nENDSEC\n"
+        "0\nSECTION\n2\nENTITIES\n"
+        # The block reference sits on a third layer: the one the fills must not inherit.
+        "0\nINSERT\n8\na_bu_concrete_xxx-u1\n2\nFILLS\n10\n0\n20\n0\n41\n1\n42\n1\n50\n0\n"
+        "0\nENDSEC\n0\nEOF\n", encoding="utf-8")
+    drawing = open_drawing(str(plan))
+    fills = [p for p in drawing.prims if p.get("type") in ("hatch_line", "poly")]
+    assert fills, "no fill was read at all"
+    by_layer = {}
+    for p in fills:
+        by_layer[p["layer"]] = by_layer.get(p["layer"], 0) + 1
+    assert set(by_layer) == {"aa-al-bem-100", "_sol_251-u5"}, by_layer
+    assert "a_bu_concrete_xxx-u1" not in by_layer, "a fill took the layer of the block reference"
+    assert not [p for p in drawing.prims if not p.get("layer")]
+
+
 def test_a_stray_fragment_does_not_cost_the_drawing(tmp_path):
     """LibreDWG writes GEODATA xdata as JSON on some city maps, so its DXF carries a fragment
     where a group code belongs. Before, the reader aborted the whole drawing on it; now the
