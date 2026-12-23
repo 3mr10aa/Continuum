@@ -25,6 +25,9 @@ pub const C_MARK: [f32; 3] = [0.55, 0.80, 1.0];
 pub const C_BEAM: [f32; 3] = [0.72, 0.76, 0.86];
 pub const C_STAIR: [f32; 3] = [0.94, 0.80, 0.26];
 pub const C_FOUND: [f32; 3] = [0.62, 0.66, 0.76];
+/// The envelope is glazing and mullions, not masonry: it is drawn as glass so a building whose
+/// skin is a curtain wall reads as one instead of as a wall of the same red as the partitions.
+pub const C_GLASS: [f32; 3] = [0.42, 0.66, 0.92];
 
 // ---------------------------------------------------------------- the model
 
@@ -43,6 +46,30 @@ pub struct Wall {
     pub end: [f32; 2],
     pub thickness: f32,
     pub height: f32,
+}
+
+/// The building's skin. A curtain wall is not a wall body: it is a stack of parallel lines -
+/// glazing, mullion, steel, insulation, facing - and the reader pairs it into one surface per
+/// stack. It is drawn as its own surface, in glass, because calling it a wall is what left the
+/// envelope off the building entirely.
+#[derive(Debug, Clone, Default)]
+pub struct Facade {
+    pub id: String,
+    pub level: String,
+    pub start: [f32; 2],
+    pub end: [f32; 2],
+    pub thickness: f32,
+    pub height: f32,
+    pub layer: String,
+}
+
+/// A wall the drawing states as an arc: the atrium on 26-3 is two rings 400 mm apart, and a
+/// plan that reads only straight faces has no atrium at all.
+#[derive(Debug, Clone, Default)]
+pub struct CurvedWall {
+    pub center: [f32; 2],
+    pub radius: f32,
+    pub layer: String,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -160,6 +187,8 @@ pub struct Model {
     pub units: String,
     pub levels: Vec<Level>,
     pub walls: Vec<Wall>,
+    pub facades: Vec<Facade>,
+    pub curved_walls: Vec<CurvedWall>,
     pub openings: Vec<Opening>,
     pub columns: Vec<Column>,
     pub beams: Vec<Beam>,
@@ -1179,6 +1208,54 @@ pub fn build_scene(model: &Model) -> Scene {
         }
     }
 
+    // The envelope. The drawing's outside is a curtain wall on 26-3, and a reader that only
+    // pairs wall faces leaves the building with no skin: four corner blocks standing inside a
+    // floor the size of the whole plan. Each facade surface runs from its level to the next
+    // level the drawing states - a storey, not a guessed height - and is drawn as glass.
+    let storey_top = |base: f32| -> f32 {
+        let mut above: Option<f32> = None;
+        for (_, elev, _) in &derived {
+            if *elev > base + 1.0 && above.map(|a| *elev < a).unwrap_or(true) {
+                above = Some(*elev);
+            }
+        }
+        above.unwrap_or(base + 3000.0)
+    };
+    for fa in &model.facades {
+        let base = model.elevation(&fa.level);
+        let top = storey_top(base);
+        let ht = fa.thickness.max(1.0) * 0.5;
+        let (dx, dy) = (fa.end[0] - fa.start[0], fa.end[1] - fa.start[1]);
+        if (dx * dx + dy * dy).sqrt() < 1e-6 {
+            continue;
+        }
+        let bx = oriented_box(fa.start, fa.end, ht, base, top);
+        for f in BOX_FACES {
+            s.push_quad_of(bx[f[0]], bx[f[1]], bx[f[2]], bx[f[3]], C_GLASS, 0.0, 0.55, &fa.id);
+        }
+    }
+
+    // The walls the drawing states as arcs. A ring is the same wall all the way round: it is
+    // run out in segments fine enough that the circle reads as a circle at the size it is
+    // drawn, and the count is the circle's, not a cap.
+    for cw in &model.curved_walls {
+        let r = cw.radius.max(1.0);
+        let steps = ((r * 6.283 / 250.0).ceil() as u32).clamp(24, 720);
+        let base = 0.0f32;
+        let top = storey_top(base);
+        let half = 60.0f32;
+        for i in 0..steps {
+            let a0 = (i as f32) * 6.2831855 / (steps as f32);
+            let a1 = ((i + 1) as f32) * 6.2831855 / (steps as f32);
+            let p0 = [cw.center[0] + r * a0.cos(), cw.center[1] + r * a0.sin()];
+            let p1 = [cw.center[0] + r * a1.cos(), cw.center[1] + r * a1.sin()];
+            let bx = oriented_box(p0, p1, half, base, top);
+            for f in BOX_FACES {
+                s.push_quad_of(bx[f[0]], bx[f[1]], bx[f[2]], bx[f[3]], C_WALL, 0.0, 1.0, "curved");
+            }
+        }
+    }
+
     for w in &joined {
         let (dx, dy) = (w.end[0] - w.start[0], w.end[1] - w.start[1]);
         let len = (dx * dx + dy * dy).sqrt();
@@ -1188,7 +1265,15 @@ pub fn build_scene(model: &Model) -> Scene {
         let (ux, uy) = (dx / len, dy / len);
         let base = model.elevation(&w.level);
         let ht = w.thickness * 0.5;
-        for (t0, t1, z0, z1, color, kind) in wall_pieces(w, base, &model.openings) {
+        // A wall on a level runs to the next level the drawing states. 3 m is a guess the
+        // model carries when the file says nothing; when it says ±0.00 and +16.50, the wall
+        // between them is 16.5 m and a 3 m wall under a 16.5 m storey is a stub in a glass box.
+        let mut storey_wall = w.clone();
+        let storey = storey_top(base) - base;
+        if storey > 1.0 {
+            storey_wall.height = storey;
+        }
+        for (t0, t1, z0, z1, color, kind) in wall_pieces(&storey_wall, base, &model.openings) {
             if t1 - t0 < 1e-6 || z1 - z0 < 1e-6 {
                 continue;
             }
@@ -1731,6 +1816,62 @@ mod tests {
         // the floors (eight each). Both belong to the level, not to an element.
         let loose = s.quad_ids.iter().filter(|id| id.is_empty()).count();
         assert_eq!(loose, 22, "the level boxes and the floors the sample states");
+    }
+
+    #[test]
+    fn the_envelope_is_drawn_as_glass_and_a_curve_as_a_ring() {
+        // A building whose skin is a curtain wall had no skin in the solid: the reader paired
+        // wall faces only, so the envelope was not an element and the 3D showed four corner
+        // blocks inside a floor the size of the plan. The facade is its own surface and it is
+        // drawn in glass; a wall the drawing states as an arc is drawn as the ring it is.
+        let mut m = sample();
+        m.facades.push(Facade {
+            id: "FA001".into(),
+            level: "L1".into(),
+            start: [0.0, 0.0],
+            end: [12000.0, 0.0],
+            thickness: 200.0,
+            height: 3000.0,
+            layer: "a_bu_glass_s".into(),
+        });
+        m.curved_walls.push(CurvedWall {
+            center: [6000.0, 4000.0],
+            radius: 3000.0,
+            layer: "a_bu_concrete_s".into(),
+        });
+        let s = build_scene(&m);
+        assert!(s.quad_ids.iter().any(|id| id == "FA001"), "the facade is in the scene");
+        let glass = s.vertices.iter().filter(|v| v.color == C_GLASS).count();
+        assert!(glass > 0, "the facade is drawn in glass, not in the wall colour");
+        let ring = s.quad_ids.iter().filter(|id| *id == "curved").count();
+        assert!(ring > 24, "the ring is run out in segments, got {ring} quads");
+        // A facade is a storey tall, not a wall's own height: it runs to the next level the
+        // drawing states, and this sample states one level, so it falls back to its height.
+        let top = s.vertices.iter().filter(|v| v.color == C_GLASS)
+            .map(|v| v.pos[2]).fold(f32::MIN, f32::max);
+        assert!(top >= 2999.0 && top <= 3001.0, "facade top at {top}");
+    }
+
+    #[test]
+    fn a_wall_runs_to_the_next_level_the_drawing_states() {
+        // A drawing that states two levels says how tall the storey is. A 3 m wall under a
+        // 16.5 m storey is a stub inside a glass box, and the number 3000 is the model's guess
+        // for a file that says nothing, not a reading of this one.
+        let mut m = sample();
+        m.storeys = vec![0.0, 16500.0];
+        let s = build_scene(&m);
+        // A wall's own quads, by the element they name: the level's wire box is drawn in the
+        // same colour and would otherwise be the tallest thing in the scene.
+        let mut top = f32::MIN;
+        for (i, id) in s.quad_ids.iter().enumerate() {
+            if id != "W1" {
+                continue;
+            }
+            for v in &s.vertices[i * 4..i * 4 + 4] {
+                top = top.max(v.pos[2]);
+            }
+        }
+        assert!(top >= 16499.0 && top <= 16501.0, "wall top at {top}");
     }
 
     #[test]

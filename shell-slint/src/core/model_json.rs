@@ -1,7 +1,7 @@
 //! canonical-bim/1 JSON -> geom::Model. The only file that knows the wire
 //! format, so a schema change touches one place.
 
-use super::geom::{Beam, Column, ElementRec, Foundation, Level, Model, Opening, Room, Stair, Wall};
+use super::geom::{Beam, Column, CurvedWall, ElementRec, Facade, Foundation, Level, Model, Opening, Room, Stair, Wall};
 use serde_json::Value;
 
 fn f(v: &Value, key: &str, default: f32) -> f32 {
@@ -78,6 +78,35 @@ pub fn parse(v: &Value) -> Result<Model, String> {
                 end: pair(w, "end"),
                 thickness: f(w, "thickness", 200.0),
                 height: f(w, "height", 3000.0),
+            });
+        }
+    }
+    // The envelope. A curtain wall is not a wall body: it is a stack of parallel lines read as
+    // one surface, and it is what a building with a glass skin has instead of exterior walls.
+    let facade_list = v.get("facades").and_then(|x| x.as_array()).cloned()
+        .or_else(|| v.get("model").and_then(|m| m.get("facades")).and_then(|x| x.as_array()).cloned());
+    if let Some(list) = facade_list {
+        for fa in &list {
+            m.facades.push(Facade {
+                id: s(fa, "id"),
+                level: s(fa, "level"),
+                start: pair(fa, "start"),
+                end: pair(fa, "end"),
+                thickness: f(fa, "thickness", 200.0),
+                height: f(fa, "height", 3000.0),
+                layer: s(fa, "layer"),
+            });
+        }
+    }
+    // A wall the drawing states as an arc, kept as the circle it is drawn as.
+    let curved_list = v.get("curved_walls").and_then(|x| x.as_array()).cloned()
+        .or_else(|| v.get("model").and_then(|m| m.get("curved_walls")).and_then(|x| x.as_array()).cloned());
+    if let Some(list) = curved_list {
+        for c in &list {
+            m.curved_walls.push(CurvedWall {
+                center: pair(c, "center"),
+                radius: f(c, "radius", 0.0),
+                layer: s(c, "layer"),
             });
         }
     }
@@ -198,4 +227,36 @@ pub fn parse(v: &Value) -> Result<Model, String> {
         }
     }
     Ok(m)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_engine_envelope_and_arcs_reach_the_model() {
+        // The engine has carried `curved_walls` since the atrium was read, and this file never
+        // asked for it, so the round atrium on 26-3 was in the model and absent from every
+        // frame. The envelope is new on the same wire: a facade surface and the arcs beside it.
+        let v: serde_json::Value = serde_json::from_str(
+            r#"{
+              "schema": "continuum/model-1",
+              "units": "mm",
+              "levels": [{"id": "L1", "name": "Level 1", "elevation": 0.0}],
+              "facades": [{"id": "FA001", "level": "L1", "start": [-47600.0, -46720.0],
+                           "end": [-47600.0, 46720.0], "thickness": 1030.0,
+                           "height": 3000.0, "layer": "A_BU_ALU_S"}],
+              "curved_walls": [{"center": [0.0, 0.0], "radius": 12900.0, "arcs": 4,
+                                "layer": "a_bu_concrete_s"}]
+            }"#,
+        )
+        .unwrap();
+        let m = parse(&v).expect("the engine's own model parses");
+        assert_eq!(m.facades.len(), 1);
+        assert_eq!(m.facades[0].id, "FA001");
+        assert_eq!(m.facades[0].thickness, 1030.0);
+        assert_eq!(m.facades[0].end, [-47600.0, 46720.0]);
+        assert_eq!(m.curved_walls.len(), 1);
+        assert_eq!(m.curved_walls[0].radius, 12900.0);
+    }
 }

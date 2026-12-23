@@ -524,6 +524,13 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                "start": p["start"],
                "end": p["end"], "thickness": p["thickness"], "length": p["length"],
                "layer": p["layer"]} for p in plan.get("plates") or []]
+    facades = [{"id": f["id"], "level": "L1", "start": f["start"], "end": f["end"],
+                "thickness": f["thickness"], "height": wall_height,
+                "length": f.get("length"), "layer": f["layer"], "form": f.get("form"),
+                "layers": f.get("layers") or [], "prims": f.get("prims") or [],
+                "certainty": "observed",
+                "source": {"layer": f["layer"], "form": f.get("form")}}
+               for f in plan.get("facades") or []]
     legend_items = [{"id": f"G{index:03d}", "kind": "legend", "center": o["center"],
                      "width": o["width"], "layer": o["layer"], "symbol": o.get("symbol"),
                      "source": {"layer": o["layer"], "symbol": o.get("symbol")}}
@@ -569,6 +576,7 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                       "closed": bool(prim.get("closed"))})
     counts = dict(plan["counts"])
     counts["plates"] = len(plates)
+    counts["facades"] = len(facades)
     counts["legend_items"] = len(legend_items)
     counts["lines"] = len(lines)
     counts["texts"] = len(texts)
@@ -605,6 +613,11 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         "storeys_on_paper": plan.get("storeys_on_paper") or [],
         "walls": walls,
         "plates": plates,
+        # The envelope. A curtain wall is not a wall body: it is a stack of parallel lines -
+        # glazing, mullion, steel, insulation, facing - and the reader pairs it into one surface
+        # per stack. Kept apart from `walls` because it is not a wall, and carried with the
+        # primitives it was measured from so the count can be checked against the file.
+        "facades": facades,
         # Walls read as one line each, with no thickness in the drawing, and the form this
         # drawing's walls take: two faces, one axis, or none at all.
         "axis_walls": plan.get("axis_walls") or [],

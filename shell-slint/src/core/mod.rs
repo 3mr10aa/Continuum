@@ -289,12 +289,28 @@ impl Core {
         self.name = if name.is_empty() { "نموذج".to_string() } else { name.to_string() };
         self.path = path.to_string();
         self.demo = demo;
-        // The lowest level by elevation is the one the plan opens on.
-        self.plan_level = model
-            .levels
+        // The levels the page shows are the drawing's own, not the one level the model layer
+        // recognised. 26-3 writes ±0.00, +16.50 and +18.00 (each twice, structural and
+        // finished); `derived_levels` collapses each pair and keeps the finished level, so the
+        // page shows three levels where the model's own list has one. A page that says
+        // "Level 1" over a three-storey building is stating a number the drawing does not.
+        let derived = geom::derived_levels(&model);
+        self.levels = derived
             .iter()
-            .min_by(|a, b| a.elevation.partial_cmp(&b.elevation).unwrap_or(std::cmp::Ordering::Equal))
-            .map(|l| l.id.clone())
+            .map(|(id, elev, label)| (id.clone(), label.clone(), *elev))
+            .collect();
+        if self.levels.is_empty() {
+            self.levels = model
+                .levels
+                .iter()
+                .map(|l| (l.id.clone(), l.name.clone(), l.elevation))
+                .collect();
+        }
+        // The lowest level by elevation is the one the plan opens on.
+        self.plan_level = self.levels
+            .iter()
+            .min_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal))
+            .map(|l| l.0.clone())
             .unwrap_or_default();
         self.plan = geom::build_plan(&model, &self.plan_level);
         self.plan_center = [scene.center()[0], scene.center()[1]];
@@ -303,11 +319,6 @@ impl Core {
             (scene.bbox_max[0] - scene.bbox_min[0]).max(1.0),
             (scene.bbox_max[1] - scene.bbox_min[1]).max(1.0),
         ];
-        self.levels = model
-            .levels
-            .iter()
-            .map(|l| (l.id.clone(), l.name.clone(), l.elevation))
-            .collect();
         self.hidden = vec![false; self.levels.len()];
         self.cam = Camera::for_scene(&scene);
         // The camera is rebuilt from the scene here; the box the page is fitted to is the

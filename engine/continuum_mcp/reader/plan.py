@@ -37,6 +37,15 @@ T_MAX = 610.0        # mm: the thickest
 MIN_OVERLAP = 300.0  # mm: how much of the two faces must run together
 MIN_WALL = 450.0     # mm: shortest wall body
 MERGE_GAP = 20.0     # mm: collinear bodies this close are one wall
+
+# A curtain wall is drawn as a stack, not as two faces: glazing, mullion, steel, insulation and
+# facing run parallel a few tens of millimetres apart. These are the bands that turn a stack into
+# one surface. Pairing the lines the way a masonry wall is paired gives ten panes per stack, and a
+# building wearing ten overlapping skins is not a reading of the drawing.
+FACADE_ROLES = ("steel", "glass", "aluminium", "curtain")
+FACADE_STACK = 1500.0    # mm: parallel lines within this of each other are one assembly
+FACADE_MIN_DEPTH = 40.0  # mm: a single line is not an assembly
+FACADE_MIN_RUN = 1000.0  # mm: shortest facade surface
 CLUSTER = 120.0      # mm: primitives closer than this belong to one symbol
 
 _COLUMN_BLOCK = re.compile(r"col|st[üu]tze|عمود|pillar", re.I)
@@ -700,6 +709,129 @@ def _curved(drawing, wall_layers):
 
 
 # ------------------------------------------------------------------ rooms, grid, labels
+def _facade_lines(segs, gap=200.0):
+    """The facade's own lines, each offset joined into the runs it is drawn in.
+
+    A curtain wall is drawn as a chain of abutting segments per line - 217 pieces along one
+    offset on 26-3 - so a single piece says nothing about how long the surface is. The pieces
+    are joined first, and the stack is read from the joined lines.
+    """
+    runs = []
+    grouped = defaultdict(list)
+    for s in segs:
+        grouped[(s["o"], round(s["off"], 1))].append(s)
+    for (o, off), group in grouped.items():
+        group.sort(key=lambda s: s["a"])
+        current = None
+        for s in group:
+            if current is not None and s["a"] - current["b"] <= gap:
+                current["b"] = max(current["b"], s["b"])
+                if s["prim"].get("id"):
+                    current["prims"].add(s["prim"]["id"])
+                current["layers"].add(s["layer"])
+            else:
+                if current is not None:
+                    runs.append(current)
+                current = {"o": o, "off": off, "a": s["a"], "b": s["b"],
+                           "prims": {s["prim"]["id"]} if s["prim"].get("id") else set(),
+                           "layers": {s["layer"]}}
+        if current is not None:
+            runs.append(current)
+    return runs
+
+
+def _facades(drawing, curtain_layers):
+    """One surface per stack of parallel facade lines.
+
+    A curtain wall is not a wall body: it is drawn as a stack - glazing, mullion, steel,
+    insulation, facing - five parallel lines a few tens of millimetres apart, each of them a
+    chain of abutting pieces. Pairing faces the way a masonry wall is paired turns one stack
+    into ten overlapping panes: 3,724 curtain primitives on 26-3 became 1,028 panels and
+    1,250 m of facade, where the building has one skin. The stack is the surface: the line
+    furthest out is its face, the depth of the stack is its thickness, and the run the stack's
+    own lines share is its length. Nothing is capped - every stack that yields a run is a
+    surface, and every surface names the primitives it was measured from.
+    """
+    if not curtain_layers:
+        return []
+    segs = _segments(drawing, curtain_layers)
+    if not segs:
+        return []
+    runs = _facade_lines(segs)
+    if not runs:
+        return []
+    # The building's own centre line, so "furthest out" means the outside of the building
+    # rather than the higher of two numbers.
+    centre = {}
+    for o in ("H", "V"):
+        offs = sorted(r["off"] for r in runs if r["o"] == o)
+        centre[o] = offs[len(offs) // 2] if offs else 0.0
+    panels = []
+    for o in ("H", "V"):
+        side = sorted((r for r in runs if r["o"] == o), key=lambda r: r["off"])
+        stacks = []
+        for r in side:
+            if stacks and r["off"] - stacks[-1]["lo"] <= FACADE_STACK \
+                    and r["a"] <= stacks[-1]["hi_run"] and r["b"] >= stacks[-1]["lo_run"]:
+                stack = stacks[-1]
+                stack["runs"].append(r)
+                stack["hi"] = max(stack["hi"], r["off"])
+                stack["lo_run"] = min(stack["lo_run"], r["a"])
+                stack["hi_run"] = max(stack["hi_run"], r["b"])
+            else:
+                stacks.append({"lo": r["off"], "hi": r["off"], "lo_run": r["a"],
+                               "hi_run": r["b"], "runs": [r]})
+        for stack in stacks:
+            longest_per_offset = {}
+            for r in stack["runs"]:
+                best = longest_per_offset.get(r["off"])
+                if best is None or (r["b"] - r["a"]) > (best["b"] - best["a"]):
+                    longest_per_offset[r["off"]] = r
+            lines = list(longest_per_offset.values())
+            offs = sorted(longest_per_offset)
+            if len(offs) < 2 or offs[-1] - offs[0] < FACADE_MIN_DEPTH:
+                continue
+            longest = max(r["b"] - r["a"] for r in lines)
+            main = [r for r in lines if (r["b"] - r["a"]) >= 0.5 * longest]
+            run_a = max(r["a"] for r in main)
+            run_b = min(r["b"] for r in main)
+            if run_b - run_a < FACADE_MIN_RUN:
+                continue
+            covering = [r for r in lines if r["a"] <= run_a + 1e-6 and r["b"] >= run_b - 1e-6]
+            face_offsets = sorted({r["off"] for r in covering})
+            # A surface is a stack: one line over a run is a line, not an assembly.
+            if len(face_offsets) < 2 or face_offsets[-1] - face_offsets[0] < FACADE_MIN_DEPTH:
+                continue
+            # The outside face: furthest from the building's centre line, and where two
+            # lines are equally far - one stack on its own page - the higher number, so the
+            # same drawing always gives the same face.
+            face = max(face_offsets, key=lambda v: (abs(v - centre[o]), v))
+            panels.append({"o": o, "face": face,
+                           "depth": face_offsets[-1] - face_offsets[0],
+                           "a": run_a, "b": run_b,
+                           "prims": sorted({p for r in covering for p in r["prims"]}),
+                           "layers": sorted({l for r in covering for l in r["layers"]})})
+    out = []
+    for index, p in enumerate(panels, start=1):
+        if p["o"] == "H":
+            start, end = (p["a"], p["face"]), (p["b"], p["face"])
+        else:
+            start, end = (p["face"], p["a"]), (p["face"], p["b"])
+        out.append({
+            "id": f"FA{index:03d}",
+            "start": [round(start[0], 1), round(start[1], 1)],
+            "end": [round(end[0], 1), round(end[1], 1)],
+            "thickness": round(p["depth"], 1),
+            "length": round(p["b"] - p["a"], 1),
+            "layer": p["layers"][0] if p["layers"] else "",
+            "layers": p["layers"],
+            "prims": p["prims"],
+            "form": "curtain_wall",
+            "certainty": "observed",
+        })
+    return out
+
+
 def _rooms(segs, min_area=1.0e6, bodies=()):
     """Closed regions bounded by wall faces, with their area in mm².
 
@@ -2246,6 +2378,12 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
             leaf["opening_distance_mm"] = round(best_d, 1)
             openings[best - 1]["leaves"].append(leaf.get("center"))
     curved = _curved(building, cut_wall_layers)
+    # The envelope. A curtain wall is not a wall body, so a building whose outside is one has no
+    # walls where its outside is: 26-3 read 200 walls, every one of them inside the four corner
+    # room blocks, and the frame showed a floor the size of the plan with a quarter of a building
+    # standing on it. The facade is read as its own element, one surface per stack of lines.
+    curtain_layers = {n for n, r in roles.items() if r in FACADE_ROLES}
+    facades = _facades(building, curtain_layers)
     _rooms.error = None
     rooms = _rooms(segs, bodies=bodies)
     floor_rooms = _floor_rooms(building, {n for n, r in roles.items() if r == "floor"})
@@ -2337,6 +2475,14 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         "columns": len(columns),
         "stairs": len(stairs),
         "curved_walls": len(curved),
+        # The envelope: one surface per stack of parallel facade lines, and how many of the
+        # file's curtain primitives those surfaces were measured from. Two numbers, two
+        # meanings - a primitive the panels did not use is a mullion tick or a symbol, not a
+        # surface, and the difference is printed rather than assumed to be zero.
+        "facades": len(facades),
+        "facade_prims": len({p for f in facades for p in f["prims"]}),
+        "curtain_prims": sum(1 for prim in building.prims
+                             if prim["layer"] in curtain_layers),
         "rooms": sum(1 for room in rooms if room.get("certainty") == "measured"),
         # A room closed out of the walls around it is derived, not measured: the drawing never
         # states the space, the reader infers it. Counted apart so a number that stands on the
@@ -2398,6 +2544,7 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         "columns": columns,
         "stairs": stairs,
         "curved_walls": curved,
+        "facades": facades,
         "rooms": rooms,
         "grid": grid,
         "level_annotations": level_annotations,
