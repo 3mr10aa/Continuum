@@ -270,27 +270,38 @@ def read_drawing(path: str, wall_height: float = 3000.0, svg_path: str | None = 
 _CACHE_DIR = Path(tempfile.gettempdir()) / "continuum-geometry-cache"
 
 
-def _reader_stamp() -> str:
-    """The reader's own last change, so an answer drawn by older code is never served.
+_READER_STAMP: str | None = None
 
-    A cache keyed on the file alone hands back the drawing as the previous version of the
-    reader drew it - which is how a fix looks like it did nothing. The reader's files are the
-    other half of the key.
+
+def _reader_stamp() -> str:
+    """A hash of the reader's own source, so an answer drawn by older code is never served.
+
+    The first version of this keyed on the files' mtimes. mtime is the wrong key: a build that
+    unpacks its files with the same timestamps in two different releases gives two different
+    readers the same stamp, the key collides, and the older reader answers for the newer one.
+    The code comment below records that incident once already (13,270 primitives from the cache
+    against 13,286 from the code). The content is what changed, so the content is hashed, and a
+    reader that changes by one line can never be served from a cache written before it.
     """
+    global _READER_STAMP
+    if _READER_STAMP:
+        return _READER_STAMP
+    import hashlib
+
     here = Path(__file__).resolve()
     folder = here.parent / "reader"
-    # The DXF/DWG decode lives beside the reader, not in it: a cache keyed on the reader
-    # alone served answers decoded by the older decoder, which is how a fix looks like it
-    # did nothing (26-3 read 13,270 primitives from the cache and 13,286 from the code).
+    # The DXF/DWG decode lives beside the reader, not in it: a cache keyed on the reader alone
+    # served answers decoded by the older decoder.
     decoder = folder.parent / "programs" / "unified" / "dxf_reader.py"
-    stamps = []
-    # This file draws the answer together with the reader, so its own change counts too.
+    digest = hashlib.sha256()
     for file in [here, decoder] + sorted(folder.glob("*.py")):
         try:
-            stamps.append(int(file.stat().st_mtime))
+            digest.update(file.name.encode("utf-8"))
+            digest.update(file.read_bytes())
         except OSError:
             continue
-    return str(max(stamps) if stamps else 0)
+    _READER_STAMP = digest.hexdigest()
+    return _READER_STAMP
 
 
 def _cache_key(path: str, wall_height: float, include_svg: bool) -> str:

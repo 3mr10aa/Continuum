@@ -42,6 +42,17 @@ NOISE_DEG = 0.05     # degrees
 WALL_ASPECT = 2.0
 T_MIN = 80.0         # mm: the thinnest partition the reader will call a wall
 T_MAX = 610.0        # mm: the thickest
+# The pair above is the fallback, not the rule. A fixed 80-610 mm is a guess about a drawing this
+# reader has not seen: a 60 mm partition, a 700 mm shear wall, and a drawing whose every second
+# line is a face all sit outside it, and the first two lose walls that are there while the third
+# gains walls that are not. The band is measured from the layer's own faces instead
+# (`_thickness_band`), and this pair is used only where a layer offers no repeated gap at all -
+# there, accepting every pair would invent walls, and refusing is the honest answer.
+BAND_FLOOR = 20.0        # mm: nothing thinner than this is a wall body
+BAND_CEILING = 3000.0    # mm: nothing thicker than this is a wall body
+BAND_TOL = 0.06          # a thickness repeats within 6% of itself
+BAND_SUPPORT = 0.02      # a gap is a thickness the drawing uses at 2% of the layer's gaps
+BAND_MAX_RATIO = 8.0     # a band wider than this says the layer has no thickness at all
 MIN_OVERLAP = 300.0  # mm: how much of the two faces must run together
 MIN_WALL = 450.0     # mm: shortest wall body
 MERGE_GAP = 20.0     # mm: collinear bodies this close are one wall
@@ -91,21 +102,95 @@ def _segments(drawing, layers):
     return segs
 
 
-def _bodies(segs):
+def _thickness_band(segs):
+    """The thicknesses this layer's own faces repeat, or None when they repeat none.
+
+    A wall body is the gap between two parallel faces, and which gaps are walls is the question
+    the fixed band answers with a guess. Here the layer answers it: every gap between two faces
+    of the same layer and the same direction is collected, a gap that repeats at least
+    `BAND_SUPPORT` of the layer's gaps (and at least three times) is a thickness the drawing
+    uses, and the band is the range those repeated thicknesses span.
+
+    None is a real answer and it is the guard: a layer whose gaps are all different has no
+    thickness, and a band invented for it would call every pair of parallel lines a wall. The
+    caller keeps the conservative fixed band there, which refuses.
+
+    The unit and the sheet's scale are already applied before this runs - the reader converts
+    the file to millimetres and the plot scale to real size - so the band is in real
+    millimetres and a drawing in metres and the same drawing in millimetres agree.
+    """
+    offsets = defaultdict(list)
+    for seg in segs:
+        offsets[seg["o"]].append(seg)
+    gaps = []
+    for values in offsets.values():
+        values.sort(key=lambda seg: seg["off"])
+        for index, first in enumerate(values):
+            # A face's partner is the nearest parallel face it runs alongside. Every pair in the
+            # layer is not a candidate: in a building, the distance from one wall to the next is
+            # 2.5 m and there are hundreds of them, and a band built from those would swallow
+            # every parallel line on the floor. The nearest overlapping neighbour is the only
+            # gap that can be a body, so it is the only one the band is measured from.
+            for second in values[index + 1:]:
+                gap = second["off"] - first["off"]
+                if gap > BAND_CEILING:
+                    break
+                if gap < BAND_FLOOR:
+                    continue
+                if min(first["b"], second["b"]) - max(first["a"], second["a"]) < MIN_OVERLAP:
+                    continue
+                gaps.append(gap)
+                break
+    if len(gaps) < 3:
+        return None
+    gaps.sort()
+    clusters = []
+    for gap in gaps:
+        # Compared with the cluster's first gap, never with its last: a chain that grows 6% at a
+        # time would swallow a 100 mm partition and a 2 m distance into one "thickness".
+        if clusters and gap <= clusters[-1][0] * (1.0 + BAND_TOL):
+            clusters[-1].append(gap)
+        else:
+            clusters.append([gap])
+    need = max(3, int(round(len(gaps) * BAND_SUPPORT)))
+    supported = [cluster for cluster in clusters if len(cluster) >= need]
+    if not supported:
+        return None
+    lo = min(cluster[0] for cluster in supported) * (1.0 - BAND_TOL)
+    hi = max(cluster[-1] for cluster in supported) * (1.0 + BAND_TOL)
+    if lo <= 0 or hi / lo > BAND_MAX_RATIO:
+        return None
+    return {"lo": round(lo, 1), "hi": round(hi, 1), "thicknesses": len(supported),
+            "supported": sum(len(cluster) for cluster in supported), "gaps": len(gaps),
+            "source": "measured from this layer's own face pairs"}
+
+
+def _bands_for(segs):
+    """One band per layer, where the layer's own faces support one."""
+    bands = {}
+    for layer in sorted({seg["layer"] for seg in segs}):
+        band = _thickness_band([seg for seg in segs if seg["layer"] == layer])
+        if band:
+            bands[layer] = band
+    return bands
+
+
+def _bodies(segs, bands=None):
     groups = defaultdict(list)
     for index, seg in enumerate(segs):
         groups[(seg["layer"], seg["o"])].append(index)
     out = []
     for key, index_list in groups.items():
+        band = (bands or {}).get(key[0]) or {"lo": T_MIN, "hi": T_MAX}
         index_list.sort(key=lambda i: segs[i]["off"])
         for pos, i in enumerate(index_list):
             first = segs[i]
             for j in index_list[pos + 1:]:
                 second = segs[j]
                 thickness = second["off"] - first["off"]
-                if thickness > T_MAX:
+                if thickness > band["hi"]:
                     break
-                if thickness < T_MIN:
+                if thickness < band["lo"]:
                     continue
                 a, b = max(first["a"], second["a"]), min(first["b"], second["b"])
                 if b - a < MIN_OVERLAP:
@@ -282,8 +367,10 @@ def _is_slab_edge(bodies, segs, body):
     return True
 
 
-def _walls(segs):
-    bodies = _merge(_bodies(segs))
+def _walls(segs, bands=None):
+    if bands is None:
+        bands = _bands_for(segs)
+    bodies = _merge(_bodies(segs, bands))
     walls, plates = [], []
     for body in bodies:
         if body["o"] == "H":
