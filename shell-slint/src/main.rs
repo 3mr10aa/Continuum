@@ -8928,7 +8928,8 @@ fn core_open_set(
                     rank: rank_of(role),
                     label: String::new(),
                     height: 0.0,
-                    layer: item.get("lay").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                    layer: item.get("lay").or_else(|| item.get("layer"))
+                        .and_then(|x| x.as_str()).unwrap_or("0").to_string(),
                 });
             }
         }
@@ -8950,7 +8951,10 @@ fn core_open_set(
                     rank: 8,
                     label: said.to_string(),
                     height: item.get("height").and_then(|x| x.as_f64()).unwrap_or(200.0) as f32,
-                    layer: item.get("lay").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                    // The reader writes `layer` on a text and `lay` on a line; a key assumed by
+                    // name is how every text arrived with no layer and could never be hidden.
+                    layer: item.get("layer").or_else(|| item.get("lay"))
+                        .and_then(|x| x.as_str()).unwrap_or("0").to_string(),
                 });
             }
         }
@@ -9022,7 +9026,7 @@ fn core_open_set(
             rank: 3,
             label: String::new(),
             height: 0.0,
-            layer: String::new(),
+            layer: "0".to_string(),
         });
     }
     // Six indices are one quad, which is the unit the solids are written in.
@@ -9394,7 +9398,8 @@ fn core_show_answer(
                                     label,
                                     height: third,
                                     layer: item.get("l").or_else(|| item.get("lay"))
-                                        .and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                                        .or_else(|| item.get("layer"))
+                                        .and_then(|x| x.as_str()).unwrap_or("0").to_string(),
                                 });
                             }
                         }
@@ -9529,7 +9534,8 @@ fn core_show_answer(
                                     label: item.get("s").and_then(|x| x.as_str()).unwrap_or("").to_string(),
                                     height: third,
                                     layer: item.get("l").or_else(|| item.get("lay"))
-                                        .and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                                        .or_else(|| item.get("layer"))
+                                        .and_then(|x| x.as_str()).unwrap_or("0").to_string(),
                                 });
                             }
                             // The frame is the sheet's paper, not the windows drawn on it: the
