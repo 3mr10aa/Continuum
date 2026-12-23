@@ -2,14 +2,8 @@
  "package": "continuum",
  "form": "repository tree",
  "generated_at": "2026-12-23T00:13Z",
- "file_count": 1488,
+ "file_count": 1487,
  "files": [
-  {
-   "path": ".git",
-   "bytes": 63,
-   "sha256": "467264dc92b6215aa13cc4fa2d025804fcdd6db0e4f0ba8a8dee2c836f5fdb1e",
-   "state": "unclassified"
-  },
   {
    "path": ".github/scripts/about_shot.py",
    "bytes": 23998,
@@ -8961,7 +8955,6 @@
   }
  ],
  "unclassified": [
-  ".git",
   ".github/scripts/about_shot.py",
   ".github/scripts/app_prompt_spec.py",
   ".github/scripts/arena_frame_shot.py",
