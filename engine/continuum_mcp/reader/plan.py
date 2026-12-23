@@ -315,6 +315,10 @@ def _walls(segs):
             # The primitives this wall was measured from, by id: a wall you cannot trace back
             # to the lines it came from is a number without a source.
             "prims": [face.get("id") for face in body.get("faces") or [] if face.get("id")],
+            # The file's own handles for the two faces, as written in the DXF. A wall numbered
+            # W001 by this reader is this reader's name for it; the handle is the drawing's, and
+            # it is the only thing two readers of the same file can compare by name.
+            "handles": [face.get("handle") for face in body.get("faces") or [] if face.get("handle")],
         }
         if _is_slab_edge(bodies, segs, body):
             entry["kind"] = "slab_edge"
