@@ -3658,6 +3658,9 @@ slint::slint! {
             // The layer list sits inside the panel's own column, over the rows, and scrolls by
             // the same drag: same corner, same ink, no system control.
             if root.core-has-model && !root.core-profile && !root.core-clock && root.core-layer-picker : Rectangle {
+                // A press that lands on this panel and on no control stops here: it must not fall through
+                // to the drawing underneath, where it would press something the panel is covering.
+                TouchArea { }
                 x: root.col-x - root.pal-w; y: 100px;
                 width: root.pal-w - 12px; height: root.height - 200px;
                 border-radius: 12px;
@@ -3849,6 +3852,9 @@ slint::slint! {
             // The dimensions table: what the model actually measures, for the level the
             // plan is drawn at. It is part of the details layer, so it appears with it.
             if root.core-has-model && root.core-details && !root.core-3d && !root.core-profile && !root.core-clock : Rectangle {
+                // A press that lands on this panel and on no control stops here: it must not fall through
+                // to the drawing underneath, where it would press something the panel is covering.
+                TouchArea { }
                 x: root.col-x; y: parent.height - 176px; width: 392px; height: 152px;
                 border-radius: 12px; background: #101520f2; border-width: 1px; border-color: #ffffff24;
                 Text {
@@ -3879,6 +3885,9 @@ slint::slint! {
 
             // The record: every element by level, its number, its kind and its type.
             if root.core-has-model && root.core-profile : Rectangle {
+                // A press that lands on this panel and on no control stops here: it must not fall through
+                // to the drawing underneath, where it would press something the panel is covering.
+                TouchArea { }
                 x: root.col-x; y: 100px; width: root.col-w; height: parent.height - 124px;
                 border-radius: 14px; background: rail; border-width: 1px; border-color: #ffffff1f;
                 ScrollView {
@@ -3915,6 +3924,9 @@ slint::slint! {
             // The one thing a person must be able to do with what the reader could not
             // name: say what it is, once, and have it apply from then on.
             if root.core-profile && root.core-def-key != "" : Rectangle {
+                // A press that lands on this panel and on no control stops here: it must not fall through
+                // to the drawing underneath, where it would press something the panel is covering.
+                TouchArea { }
                 x: root.col-x; y: parent.height - 132px; width: root.col-w; height: 112px;
                 border-radius: 12px; background: #101520f2; border-width: 1px; border-color: #ffffff24;
                 Text {
@@ -3952,6 +3964,9 @@ slint::slint! {
 
             // The clock: what has happened to this model, newest first.
             if root.core-has-model && root.core-clock : Rectangle {
+                // A press that lands on this panel and on no control stops here: it must not fall through
+                // to the drawing underneath, where it would press something the panel is covering.
+                TouchArea { }
                 x: root.col-x; y: 100px; width: root.col-w; height: parent.height - 124px;
                 border-radius: 14px; background: rail; border-width: 1px; border-color: #ffffff1f;
                 ScrollView {
@@ -3981,6 +3996,9 @@ slint::slint! {
 
             // The element a press landed on: its own fields, in the file's own order.
             if root.core-detail-open && !root.core-profile : Rectangle {
+                // A press that lands on this panel and on no control stops here: it must not fall through
+                // to the drawing underneath, where it would press something the panel is covering.
+                TouchArea { }
                 x: !root.is-rtl ? root.col-x : root.col-x + root.col-w - 320px;
                 y: parent.height - 190px; width: 320px; height: 166px;
                 border-radius: 12px; background: #101520f2; border-width: 1px; border-color: #ffffff1f;
@@ -4769,6 +4787,9 @@ slint::slint! {
             }
             // The list itself, under the pill, and only while it is open.
             if root.arena-menu : Rectangle {
+                // A press that lands on this panel and on no control stops here: it must not fall through
+                // to the drawing underneath, where it would press something the panel is covering.
+                TouchArea { }
                 x: root.col-x + root.col-w - 218px; y: 53px; width: 72px;
                 height: 7 * 30px + 8px;
                 border-radius: 10px; background: #151a22;
@@ -5161,6 +5182,9 @@ slint::slint! {
         // middle of his work. Nothing installs now unless this card is pressed, and «بعدين»
         // keeps it out of the way for the rest of the session - the next start asks again.
         if root.update-open : Rectangle {
+            // A press that lands on this panel and on no control stops here: it must not fall through
+            // to the drawing underneath, where it would press something the panel is covering.
+            TouchArea { }
             x: 0; y: 0; width: parent.width; height: parent.height;
             // The app's own dimmed sheet, the one the enlarged picture already uses. The card
             // stays `panel` like every other surface in the tree; what was wrong is that the
