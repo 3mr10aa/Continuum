@@ -8961,7 +8961,9 @@ fn core_open_set(
     };
     let ink = [0.86f32, 0.90, 0.95];
     let mut drawn = 0usize;
-    let mut points: Vec<[f32; 2]> = Vec::new();
+    // A mark carries the layer it came from, like every line and every word: a point element
+    // given a constant layer was hidden by the wrong eye and could not be hidden by its own.
+    let mut points: Vec<([f32; 2], String)> = Vec::new();
     if let Ok(list) = serde_json::from_str::<serde_json::Value>(&lines) {
         if let Some(items) = list.as_array() {
             for item in items {
@@ -8980,7 +8982,9 @@ fn core_open_set(
                     // It is kept and drawn as a mark, so the count on the header and the
                     // number of marks on the page are the same number.
                     if let Some(p) = pts.first() {
-                        points.push(*p);
+                        let layer = item.get("lay").or_else(|| item.get("layer"))
+                            .and_then(|x| x.as_str()).unwrap_or("0").to_string();
+                        points.push((*p, layer));
                     }
                     continue;
                 }
@@ -9077,7 +9081,7 @@ fn core_open_set(
     // A mark for every point element, at the size the frame gives two pixels, so nothing the
     // file lists is silently missing from the page.
     let unit = (c.plan_span / 700.0).max(0.0001);
-    for p in &points {
+    for (p, layer) in &points {
         c.sheet.push(core::geom::SheetShape {
             pts: vec![
                 [p[0] - unit, p[1] - unit],
@@ -9091,7 +9095,7 @@ fn core_open_set(
             rank: 3,
             label: String::new(),
             height: 0.0,
-            layer: "0".to_string(),
+            layer: layer.clone(),
         });
     }
     // Six indices are one quad, which is the unit the solids are written in.
