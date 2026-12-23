@@ -45,7 +45,12 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt -r requirements-dev.txt -c requirements.lock.txt
-          python -c "import mcp, importlib.metadata as m; print('mcp', m.version('mcp'))"
+          # web_search's backend is the `web` extra, pinned for the Windows lock and not in the
+          # Linux set: without it two tests skipped, and the tool shipped registered and unable
+          # to work - the defect the skip was hiding. A library one command installs is not a
+          # reason to skip.
+          pip install ddgs==9.16.1
+          python -c "import mcp, importlib.metadata as m; print('mcp', m.version('mcp')); import ddgs; print('ddgs', m.version('ddgs'))"
       # The reader's own tests live outside `testpaths` (pyproject points at tests/), so a
       # bare `pytest -q` reads green while a whole directory sits outside the gate. Both
       # paths are named here, and the count is published where anyone can read it without
@@ -94,6 +99,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt -r requirements-dev.txt
+          pip install ddgs==9.16.1
           pip install "mcp>=2,<3"
           python -c "import importlib.metadata as m; print('canary mcp', m.version('mcp'))"
       - name: The suite, allowed to fail

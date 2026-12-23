@@ -13,13 +13,25 @@ import unittest
 
 class WebSearchBackendTests(unittest.TestCase):
     def test_the_only_backend_imports(self):
-        # `ddgs` is the `web` extra (pyproject: web = ["ddgs>=9,<10", ...]). A tree without the
-        # extra cannot test the backend, and a red suite that means "not installed" teaches
-        # nobody anything: the skip names the extra that has to be installed to run this.
+        """The name the backend imports lazily has to exist, or the first search is the failure.
+
+        The import sits inside search(), so a ddgs release that renames DDGS leaves the module
+        loading, the registry green and the person's first search broken. This asks the same
+        question the call asks: does `from ddgs import DDGS` resolve, and is it callable.
+        """
         import pytest
 
         pytest.importorskip("ddgs", reason="the 'web' extra (ddgs) is not installed in this "
                                           "environment: pip install -e .[web]")
+        from ddgs import DDGS
+
+        from continuum_mcp.web.duckduckgo import DuckDuckGoSearch
+
+        self.assertIn("from ddgs import DDGS", inspect.getsource(DuckDuckGoSearch.search),
+                      "the backend no longer imports DDGS from ddgs - say what it imports")
+        self.assertTrue(callable(DDGS),
+                        "ddgs exports no callable DDGS, so the lazy import inside search() "
+                        "would fail on a person's first search")
 
     def test_the_registered_tool_goes_through_that_backend(self):
         from continuum_mcp import server

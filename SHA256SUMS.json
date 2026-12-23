@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-23T08:04Z",
+ "generated_at": "2026-12-23T08:13Z",
  "root": "continuum",
  "excludes": [
   "MANIFEST.json",
@@ -12,7 +12,7 @@
   "native/revit-appbundle/Contents/*.dll"
  ],
  "file_count": 1473,
- "total_bytes": 30588130,
+ "total_bytes": 30591034,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -292,8 +292,8 @@
   },
   {
    "path": ".github/workflows/engine-tests.yml",
-   "bytes": 4129,
-   "sha256": "c262d86dd234b741afbb962f8737b70fd6342f09af134750a7f33a74a3117b08"
+   "bytes": 4560,
+   "sha256": "798fc66d7197e3605922dc07a0fc115af0dc6c4d73ebda0fd678c17b68a66050"
   },
   {
    "path": ".github/workflows/holdout-drawings.yml",
@@ -2732,8 +2732,8 @@
   },
   {
    "path": "engine/tests/test_web_search_backend.py",
-   "bytes": 2839,
-   "sha256": "a71c6d3de60ca885e44a991ffd12ef782702225d32d588aaa0f6b10a0e171522"
+   "bytes": 3428,
+   "sha256": "85c651c54cc75c90056c1ba2f48da0507c26fdbeeb76bd7ef581b19f2749ef34"
   },
   {
    "path": "engine/tests/test_write_ticket.py",
@@ -6672,8 +6672,8 @@
   },
   {
    "path": "shell-slint/src/main.rs",
-   "bytes": 1024234,
-   "sha256": "3a2951b797e5b135dd6d03ff1a389a744a5afd72a4158c552020fbf59a3ad562"
+   "bytes": 1026118,
+   "sha256": "2232e8b34ba487709a5b05e7d70983ce1711dbe7c88f3fdbf56bedd332f74afa"
   },
   {
    "path": "shell-slint/src/md.rs",
