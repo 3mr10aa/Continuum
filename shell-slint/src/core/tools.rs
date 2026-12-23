@@ -622,13 +622,10 @@ impl Keys {
                 if c.layers.is_empty() {
                     return "مفيش طبقات في الرسمة".into();
                 }
-                let i = c.layers.iter().position(|l| *l == c.cur_layer);
-                let next = match i {
-                    Some(i) => (i + 1) % c.layers.len(),
-                    None => 0,
-                };
-                c.cur_layer = c.layers[next].clone();
-                format!("الطبقة الحالية: {}", c.cur_layer)
+                // AutoCAD's CLAYER opens a list; it does not walk fifty-two layers one press at a
+                // time. The list is the panel's own overlay, so nothing on the page changes shape.
+                c.picker = true;
+                format!("اختار طبقة من {} طبقة", c.layers.len())
             }
             Act::LayerShow | Act::LayerHide => {
                 // A layer, not a level. `LA` is AutoCAD's LAYER: the eye here removes that

@@ -79,6 +79,9 @@ pub struct Core {
     pub layers: Vec<String>,
     pub cur_layer: String,
     pub hidden_layers: Vec<String>,
+    /// Whether the layer list is open over the panel. The list is the only way to choose one of
+    /// fifty-two layers: walking them one press at a time is not a choice, it is a count.
+    pub picker: bool,
     pub mode_3d: bool,
     pub solid: bool,
     pub details: bool,
@@ -188,6 +191,7 @@ impl Default for Core {
             layers: Vec::new(),
             cur_layer: String::new(),
             hidden_layers: Vec::new(),
+            picker: false,
             mode_3d: true,
             solid: true,
             details: false,

@@ -1583,6 +1583,14 @@ slint::slint! {
         // The panel's one scroll coordinate: the wheel writes it, the drag writes it through
         // the Flickable's own two-way binding, and the layout only reads it.
         in-out property <length> core-pal-scroll: 0px;
+        // The layer list: the drawing's own layers, opened by الحالية. A layer is what the file
+        // put an element on, and choosing one of fifty-two by pressing a button fifty-two times
+        // is a count, not a choice.
+        in property <bool> core-layer-picker: false;
+        in property <[string]> core-layers: [];
+        in property <string> core-cur-layer: "";
+        callback core_layer_pick(int);
+        callback core_layer_close();
         // The panel's own rectangle, in the same expression that draws it, so the wheel knows
         // where the panel is in both reading directions: a hard-coded x put the wheel 176 px to
         // the right of the panel in Arabic, which is the default, and the wheel did nothing.
@@ -3630,6 +3638,55 @@ slint::slint! {
                 }
                 TouchArea { x: root.lang == "en" ? 3px : 49px; y: 3px; width: 44px; height: 26px; clicked => { if !root.core-solid { root.core_flag("solid"); } } }
                 TouchArea { x: root.lang == "en" ? 49px : 3px; y: 3px; width: 44px; height: 26px; clicked => { if root.core-solid { root.core_flag("solid"); } } }
+            }
+
+            // The layer list sits inside the panel's own column, over the rows, and scrolls by
+            // the same drag: same corner, same ink, no system control.
+            if root.core-has-model && !root.core-profile && !root.core-clock && root.core-layer-picker : Rectangle {
+                x: root.col-x - root.pal-w; y: 100px;
+                width: root.pal-w - 12px; height: root.height - 200px;
+                border-radius: 12px;
+                background: #0d1624f7;
+                border-width: 1px; border-color: #ffffff26;
+                Rectangle {
+                    x: 8px; y: 8px; width: parent.width - 16px; height: 30px;
+                    border-radius: 9px; background: #ffffff10;
+                    Text {
+                        x: 10px; y: 0; width: parent.width - 60px; height: parent.height;
+                        vertical-alignment: center;
+                        horizontal-alignment: root.is-rtl ? right : left;
+                        text: root.lang == "en" ? "Layers" : "الطبقات";
+                        color: #ffffffdd; font-size: 12px; font-weight: 600;
+                    }
+                    Text {
+                        x: parent.width - 52px; y: 0; width: 44px; height: parent.height;
+                        vertical-alignment: center; horizontal-alignment: center;
+                        text: root.core-layers.length; color: #7fd4e8; font-size: 11px;
+                    }
+                    TouchArea { clicked => { root.core_layer_close(); } }
+                }
+                Flickable {
+                    x: 6px; y: 44px; width: parent.width - 12px; height: parent.height - 50px;
+                    viewport-width: self.width;
+                    viewport-height: Math.max(self.height, root.core-layers.length * 28px + 8px);
+                    VerticalLayout {
+                        spacing: 0px;
+                        for lay[i] in root.core-layers : Rectangle {
+                            height: 28px;
+                            background: lay == root.core-cur-layer ? #ffffff1e : transparent;
+                            border-radius: 6px;
+                            Text {
+                                x: 8px; y: 0; width: parent.width - 16px; height: parent.height;
+                                vertical-alignment: center;
+                                horizontal-alignment: root.is-rtl ? right : left;
+                                text: lay;
+                                color: lay == root.core-cur-layer ? #ffffffef : #ffffffb4;
+                                font-size: 11px;
+                            }
+                            TouchArea { clicked => { root.core_layer_pick(i); } }
+                        }
+                    }
+                }
             }
 
             // The sheets the file states, in one line: the page draws one at a time, and a
@@ -8000,6 +8057,10 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
     ui.set_core_solid(c.solid);
     ui.set_core_details(c.details);
     ui.set_core_by_layer(c.by_layer);
+    ui.set_core_layer_picker(c.picker);
+    ui.set_core_cur_layer(c.cur_layer.clone().into());
+    ui.set_core_layers(slint::ModelRc::new(slint::VecModel::from(
+        c.layers.iter().map(|l| slint::SharedString::from(l.as_str())).collect::<Vec<_>>())));
     {
         let rows = core_tool_rows(c);
         // 30 px a section head, 20 a group caption, 26 a tool: the flickable's viewport is the
@@ -10128,7 +10189,31 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
         {
             let st = state.clone();
             let ui_weak = ui.as_weak();
-            ui.on_core_tool_press(move |key: slint::SharedString| {
+            ui.on_core_layer_pick(move |index: i32| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let mut c = lock_core(&st);
+            let Some(name) = c.layers.get(index as usize).cloned() else { return };
+            c.cur_layer = name.clone();
+            c.picker = false;
+            c.note = format!("الطبقة الحالية: {}", name);
+            c.note_detail.clear();
+            core_apply(&ui, &mut c);
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let st = state.clone();
+        ui.on_core_layer_close(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let mut c = lock_core(&st);
+            c.picker = false;
+            core_apply(&ui, &mut c);
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let st = state.clone();
+        ui.on_core_tool_press(move |key: slint::SharedString| {
                 let Some(ui) = ui_weak.upgrade() else { return };
                 let mut c = lock_core(&st);
                 // The press names the tool, not its place in the list. A position means the tool
