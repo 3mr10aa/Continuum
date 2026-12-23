@@ -77,6 +77,12 @@ pub struct Core {
     /// The drawing's layers, and the ones the person has switched off. A layer is not a level:
     /// the levels are the storeys, and their eyes are the solid view's. This is the sheet's.
     pub layers: Vec<String>,
+    /// Layers the engine's classification rules do not name, busiest first. Their ink is
+    /// drawn - nothing is removed - but they are not building elements, and a person looking
+    /// at the sheet cannot tell which parts of it became walls and which are only ink. The
+    /// list is shown, with its count, so that difference is visible instead of implied.
+    pub unclass_layers: Vec<String>,
+    pub unclass_prims: usize,
     pub cur_layer: String,
     pub hidden_layers: Vec<String>,
     /// Layers the person locked: their ink is drawn faint and they are not picked. A locked
@@ -192,6 +198,8 @@ impl Default for Core {
             levels: Vec::new(),
             hidden: Vec::new(),
             layers: Vec::new(),
+            unclass_layers: Vec::new(),
+            unclass_prims: 0,
             cur_layer: String::new(),
             hidden_layers: Vec::new(),
             locked_layers: Vec::new(),

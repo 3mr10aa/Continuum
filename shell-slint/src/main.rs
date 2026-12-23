@@ -1588,6 +1588,10 @@ slint::slint! {
         // is a count, not a choice.
         in property <bool> core-layer-picker: false;
         in property <[string]> core-layers: [];
+        // One flag per layer in `core-layers`: true when no classification rule names it.
+        // The row is drawn with a mark, because a layer that is only ink is a layer a person
+        // has to be able to see and hide.
+        in property <[bool]> core-layer-unclass: [];
         in property <string> core-cur-layer: "";
         callback core_layer_pick(int);
         callback core_layer_close();
@@ -3697,8 +3701,13 @@ slint::slint! {
                                 x: 8px; y: 0; width: parent.width - 16px; height: parent.height;
                                 vertical-alignment: center;
                                 horizontal-alignment: root.is-rtl ? right : left;
-                                text: lay;
-                                color: lay == root.core-cur-layer ? #ffffffef : #ffffffd8;
+                                // The mark says: this layer's ink is on the sheet, but no rule
+                                // turned it into an element. Without it the only layers a person
+                                // cannot see are the ones nothing explained.
+                                text: i < root.core-layer-unclass.length && root.core-layer-unclass[i]
+                                      ? (root.is-rtl ? "· " + lay : lay + " ·") : lay;
+                                color: i < root.core-layer-unclass.length && root.core-layer-unclass[i]
+                                       ? #e8c07f : (lay == root.core-cur-layer ? #ffffffef : #ffffffd8);
                                 font-size: 12px;
                             }
                             TouchArea { clicked => { root.core_layer_pick(i); } }
@@ -8100,6 +8109,8 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
     ui.set_core_cur_layer(c.cur_layer.clone().into());
     ui.set_core_layers(slint::ModelRc::new(slint::VecModel::from(
         c.layers.iter().map(|l| slint::SharedString::from(l.as_str())).collect::<Vec<_>>())));
+    ui.set_core_layer_unclass(slint::ModelRc::new(slint::VecModel::from(
+        c.layers.iter().map(|l| c.unclass_layers.iter().any(|u| u == l)).collect::<Vec<_>>())));
     {
         let rows = core_tool_rows(c);
         // 30 px a section head, 20 a group caption, 26 a tool: the flickable's viewport is the
@@ -9713,11 +9724,38 @@ fn core_show_answer(
                                 }
                             }
                             let primitives = v.get("draw_count").and_then(|x| x.as_i64()).unwrap_or(0);
+                            // What the rules do not name, said out loud on the same line as the
+                            // counts. The primitives are drawn - nothing is removed - but they are
+                            // not elements, and the sheet alone cannot show that difference.
+                            let (unclass_n, unclass_m) = v
+                                .get("unclassified")
+                                .map(|u| {
+                                    (u.get("prims").and_then(|x| x.as_i64()).unwrap_or(0),
+                                     u.get("layers").and_then(|x| x.as_array()).map(|a| a.len()).unwrap_or(0))
+                                })
+                                .unwrap_or((0, 0));
+                            let unclass_note = if unclass_n > 0 {
+                                format!(" · {unclass_n} عنصر على {unclass_m} طبقة مش في قواعد التصنيف")
+                            } else {
+                                String::new()
+                            };
+                            c.unclass_prims = unclass_n as usize;
+                            c.unclass_layers = v
+                                .get("unclassified")
+                                .and_then(|u| u.get("layers"))
+                                .and_then(|x| x.as_array())
+                                .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+                                .unwrap_or_default();
+                            let unclass_note_en = if unclass_n > 0 {
+                                format!(" · {unclass_n} items on {unclass_m} layers not in the classification rules")
+                            } else {
+                                String::new()
+                            };
                             let drawn = c.sheet.len() as i64;
                             if records > 0 {
                                 c.status = trf(
-                                    format!("الملف {records} سجل · بعد فك البلوكات {expanded} · بدائيات {primitives} · مرسوم {drawn}"),
-                                    format!("file {records} records · expanded {expanded} · primitives {primitives} · drawn {drawn}"),
+                                    format!("الملف {records} سجل · بعد فك البلوكات {expanded} · بدائيات {primitives} · مرسوم {drawn}{unclass_note}"),
+                                    format!("file {records} records · expanded {expanded} · primitives {primitives} · drawn {drawn}{unclass_note_en}"),
                                 )
                                 .to_string();
                             }
