@@ -27,13 +27,11 @@ MAX_BYTES = 200 * 1024 * 1024
 #: memory. A cap in the code refused a real city map, and a refusal is not a reading.
 MAX_ENTITIES = int(os.environ.get("READER_MAX_ENTITIES") or 600_000)
 MAX_DEPTH = 8
-#: How many hatch lines one drawing may carry. Past it a hatch keeps its boundary and the
-#: truncation is counted: a pattern scaled to a hairline must not turn a sheet into millions of
-#: lines, and a reader that quietly stops is worse than one that says where it stopped.
-HATCH_LINE_BUDGET = 5000
-#: And how many one hatch may carry: a boundary a few millimetres across with a pattern scaled
-#: to it would otherwise ask for tens of thousands on its own.
-HATCH_LINES_PER_HATCH = 1500
+#: No ceiling on hatch lines. There was one - 5,000 for the drawing and 1,500 for a hatch - and
+#: it stopped generation at a round number in silence: a section of concrete came out with 5,000
+#: of its fill lines and nothing said so. His rule is that nothing in this code caps a count, so
+#: the ceiling is gone and the count is reported instead. What a pattern asks for is what the
+#: file says; if that ever costs too much, the cost is measured and answered, not truncated.
 #: A DXF record type: the value that follows group code 0 (LINE, LWPOLYLINE, INSERT ...).
 _RECORD_TYPE = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
 IDENTITY = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)  # x' = a*x + c*y + e ; y' = b*x + d*y + f
@@ -723,18 +721,14 @@ class _Expander:
                 "pattern_scale": info["scale"], "pattern_angle": info["angle_deg"]}
         self.read_by_kind["HATCH"] = self.read_by_kind.get("HATCH", 0) + 1
         self.hatch_counts["boundaries"] += len(loops)
-        if not info["solid"] and loops and self.hatch_counts["lines_generated"] < HATCH_LINE_BUDGET:
+        if not info["solid"] and loops:
             lines = hatch_module.generate(loops, info["pattern_lines"], info["scale"],
-                                          info["angle_deg"], info["double"],
-                                          limit=min(HATCH_LINES_PER_HATCH,
-                                                    HATCH_LINE_BUDGET - self.hatch_counts["lines_generated"]))
+                                          info["angle_deg"], info["double"])
             for index, segment in enumerate(lines):
                 self.emit({**base, "type": "hatch_line", "closed": False,
                            "pts": [tuple(segment[0]), tuple(segment[1])],
                            "handle": f"{base['handle']}/h{index}"})
             self.hatch_counts["lines_generated"] += len(lines)
-            if len(lines) >= HATCH_LINES_PER_HATCH:
-                self.hatch_counts["capped"] += 1
             if lines:
                 return
         for index, loop in enumerate(loops):

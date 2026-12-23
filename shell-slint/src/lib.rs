@@ -9081,6 +9081,19 @@ fn draw_cache_path(path: &str) -> Option<std::path::PathBuf> {
 
 fn draw_cache_read(path: &str) -> Option<serde_json::Value> {
     let file = draw_cache_path(path)?;
+    // A cache written by an older build is not a cache of this build. The key is the file's
+    // path, size and modification time, so nothing about the code that wrote the answer is in
+    // it: a reader that learned to send the hatch's 13,230 fill items kept being answered from
+    // an entry made before it knew how, and the page drew 152 of them. An entry older than the
+    // running binary is a miss.
+    if let (Ok(entry), Ok(me)) = (
+        std::fs::metadata(&file).and_then(|m| m.modified()),
+        std::env::current_exe().and_then(|p| std::fs::metadata(p)).and_then(|m| m.modified()),
+    ) {
+        if entry < me {
+            return None;
+        }
+    }
     let text = std::fs::read_to_string(file).ok()?;
     serde_json::from_str(&text).ok()
 }
@@ -16004,9 +16017,21 @@ fn http_with_timeout(method: &str, path: &str, body: Option<&serde_json::Value>,
         Some(b) => req.set("Content-Type", "application/json").send_string(&b.to_string()),
         None => req.call(),
     };
+    // Read to a String ourselves: `into_string` stops at ten megabytes, and a drawing whose
+    // hatch is 13,230 fill items is past that - the answer arrived and was thrown away as
+    // unreadable, which the page reported as the engine not answering. A body is read whole
+    // here, whatever its size.
+    let read_all = |r: ureq::Response| -> String {
+        let mut buf = String::new();
+        let mut reader = std::io::Read::take(r.into_reader(), 512 * 1024 * 1024);
+        match std::io::Read::read_to_string(&mut reader, &mut buf) {
+            Ok(_) => buf,
+            Err(_) => String::new(),
+        }
+    };
     let (code, raw) = match resp {
-        Ok(r) => (r.status(), r.into_string().unwrap_or_default()),
-        Err(ureq::Error::Status(code, r)) => (code, r.into_string().unwrap_or_default()),
+        Ok(r) => (r.status(), read_all(r)),
+        Err(ureq::Error::Status(code, r)) => (code, read_all(r)),
         Err(e) => { eprintln!("{e}"); return Err(tr("مش قادر أوصل للمحرّك.", "Cannot reach the engine.").to_string()); }
     };
     Ok((code, serde_json::from_str(&raw).ok()))
