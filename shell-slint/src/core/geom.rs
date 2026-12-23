@@ -1157,8 +1157,12 @@ pub fn build_scene(model: &Model) -> Scene {
                 .fold(0.0f32, f32::max);
             let ht = if ht > 1.0 { ht } else { 3000.0 };
             let b = box_axis(cx, cy, *elev, *elev + ht, sx, sy);
+            // The level's own box is an outline, not a lid. Drawn with a face, the boxes of the
+            // levels above sit over the whole plan and the building reads as a pale haze with
+            // the rooms somewhere behind it - the defect this line exists to remove, one layer
+            // up from the floor plate.
             for f in BOX_FACES {
-                s.push_quad(b[f[0]], b[f[1]], b[f[2]], b[f[3]], C_WALL, 0.0, 1.0);
+                s.push_quad(b[f[0]], b[f[1]], b[f[2]], b[f[3]], C_WALL, 0.0, 0.0);
             }
         }
     }
@@ -1175,14 +1179,19 @@ pub fn build_scene(model: &Model) -> Scene {
         let before = s.regions.len();
         let vertices_before = s.vertices.len();
         build_floor(&mut s, &joined, &wall_level, *elev, slab_on);
-        // A plate above the lowest level is the ceiling of the rooms below it. Filled, it is a
-        // lid over the whole interior and the building reads as a red box with nothing in it;
-        // as an outline it states the plate and lets a person see the rooms.
-        if *elev > lowest + 1.0 {
-            for v in &mut s.vertices[vertices_before..] {
-                v.alpha = 0.0;
+        let mut hide_above = |s: &mut Scene, from: usize| {
+            // A plate above the lowest level is the ceiling of the rooms below it. Filled, it is
+            // a lid over the whole interior and the building reads as a box with nothing in it;
+            // as an outline it states the plate and lets a person see the rooms. This runs after
+            // every plate of the level is built - the closed regions and the envelope both - or
+            // the envelope plate alone puts the lid back.
+            if *elev > lowest + 1.0 {
+                for v in &mut s.vertices[from..] {
+                    v.alpha = 0.0;
+                }
             }
-        }
+        };
+        hide_above(&mut s, vertices_before);
         // A footprint plate needs a plan that has a footprint: three lines on a page are not
         // a building, and inventing a floor under them is a claim the drawing never made.
         // Twelve walls is the smallest count that can enclose anything with an inside.
@@ -1190,6 +1199,7 @@ pub fn build_scene(model: &Model) -> Scene {
             // The envelope states the outline: the plate follows it, with no fan and no box.
             build_envelope_slab(&mut s, &model.facades, level_id, *elev);
         }
+        hide_above(&mut s, vertices_before);
         if slab_on && s.regions.len() == before {
             // Neither a closed region nor an envelope: the plate is refused by name. The convex
             // hull of the wall ends used to stand in here, and it is the artefact that was
@@ -1291,7 +1301,10 @@ pub fn build_scene(model: &Model) -> Scene {
         // not the storey: a two-metre stack drawn sixteen metres tall is a glass fin.
         let top = if fa.form == "facade_detail" { base + 2100.0 } else { storey_top(base) };
         let base = if fa.form == "facade_detail" { base + 900.0 } else { base };
-        let ht = fa.thickness.max(1.0) * 0.5;
+        // The measured depth of the assembly (1,030 mm on 26-3) is data; drawing it as a metre
+        // of solid wraps the building in a wall of glass. The surface is drawn thin and its
+        // depth stays in the model.
+        let ht = fa.thickness.clamp(1.0, 120.0) * 0.5;
         let (dx, dy) = (fa.end[0] - fa.start[0], fa.end[1] - fa.start[1]);
         if (dx * dx + dy * dy).sqrt() < 1e-6 {
             continue;
