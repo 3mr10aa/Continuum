@@ -212,6 +212,13 @@ def read_drawing(path: str, wall_height: float = 3000.0, svg_path: str | None = 
         "dropped": dropped,
         "layers": sorted(built.get("layers") or {}),
         "layer_roles": {name: state.get("role") for name, state in (built.get("layers") or {}).items()},
+        # What the drawing holds on layers no rule names, said out loud. A layer is "not in the
+        # rules" when no pattern in the classifier matches its name: in a drawing that names
+        # layers by material (a_bu_masonry_s is brickwork, and brickwork is a wall) that is most
+        # of it, and a person reading the sheet cannot tell which parts of it became walls and
+        # which are only ink. These primitives are drawn - nothing is removed - but they are not
+        # elements, and the count is the difference between the drawing and the model.
+        "unclassified": _unclassified(drawing, built),
         "ledger": built.get("ledger"),
         "notes": notes,
         # The Core page draws from the model, so the sheet SVG is opt-in: it is ~1 MB for a
@@ -457,6 +464,24 @@ def _with_empty_attribs(rows, drawing) -> list[dict]:
     for row in rows:
         row["empty_attribs"] = counts.get(row.get("name") if row.get("name") != "(no sheet)" else "", 0)
     return rows
+
+
+def _unclassified(drawing, built) -> dict:
+    """Layers no classification rule names, with how much of the drawing sits on them.
+
+    Named, not counted alone: "41 layers not in the rules" is a number nobody can act on, and
+    "a_bu_masonry_s, 62 primitives" is a layer a person can look at and say what it should be.
+    """
+    roles = {name: state.get("role") for name, state in (built.get("layers") or {}).items()}
+    per_layer: dict[str, int] = {}
+    for prim in getattr(drawing, "prims", ()):
+        name = prim.get("layer") or ""
+        if roles.get(name) in (None, "", "other"):
+            per_layer[name] = per_layer.get(name, 0) + 1
+    ordered = sorted(per_layer.items(), key=lambda kv: (-kv[1], kv[0]))
+    return {"layers": [name for name, _ in ordered],
+            "prims": sum(per_layer.values()),
+            "per_layer": {name: n for name, n in ordered}}
 
 
 def _sheet_index(model, items, drawing=None) -> list[dict]:
