@@ -1583,6 +1583,13 @@ slint::slint! {
         // The panel's one scroll coordinate: the wheel writes it, the drag writes it through
         // the Flickable's own two-way binding, and the layout only reads it.
         in-out property <length> core-pal-scroll: 0px;
+        // The panel's own rectangle, in the same expression that draws it, so the wheel knows
+        // where the panel is in both reading directions: a hard-coded x put the wheel 176 px to
+        // the right of the panel in Arabic, which is the default, and the wheel did nothing.
+        out property <length> core-pal-left: root.col-x - root.pal-w;
+        out property <length> core-pal-right: root.col-x - 12px;
+        out property <length> core-pal-top: 100px;
+        out property <length> core-pal-bottom: root.height - 100px;
         property <length> pal-w: (root.screen == 2 && root.core-has-model
             && !root.core-profile && !root.core-clock) ? max(176px, min(248px, root.width * 0.135)) : 0px;
         property <length> col-x: (root.is-rtl ? 24px + root.hist-span : 200px) + root.pal-w;
@@ -10344,13 +10351,16 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
             // behaviour it has always had. One coordinate, clamped on every turn: the content
             // height moves when a section opens, so a clamp taken once is a clamp taken wrong.
             {
-                let size = ui.window().size();
-                let (w, h) = (size.width as f32, size.height as f32);
-                let pal_w = (w * 0.135).clamp(176.0, 248.0);
-                if c.loaded && !c.profile && !c.clock && x >= 200.0 && x <= 200.0 + pal_w
-                    && y >= 100.0 && y <= h - 100.0
+                // The panel's rectangle comes from the same bindings that draw it, so the wheel
+                // is over the panel in Arabic and in English, in the plan and in the solid view.
+                let left = ui.get_core_pal_left() as f32;
+                let right = ui.get_core_pal_right() as f32;
+                let top = ui.get_core_pal_top() as f32;
+                let bottom = ui.get_core_pal_bottom() as f32;
+                if c.loaded && !c.profile && !c.clock && right > left
+                    && x >= left && x <= right && y >= top && y <= bottom
                 {
-                    let most = (c.tools_h - (h - 200.0)).max(0.0);
+                    let most = (c.tools_h - (bottom - top)).max(0.0);
                     let now = ui.get_core_pal_scroll() as f32;
                     ui.set_core_pal_scroll((now + dy * 40.0).clamp(0.0, most).into());
                     return;
