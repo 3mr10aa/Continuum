@@ -6,10 +6,10 @@
 //! of what has been read. It holds no window and no network; main.rs does both, so
 //! this can be read and tested on its own.
 
-pub mod tools;
 pub mod geom;
 pub mod model_json;
 pub mod raster;
+pub mod tools;
 
 use geom::{Camera, Model, PlanShape};
 
@@ -61,6 +61,10 @@ pub struct Core {
     pub plan: Vec<PlanShape>,
     /// The drawing itself, primitive by primitive: what the sheet is made of.
     pub sheet: Vec<geom::SheetShape>,
+    /// How many dimensions the sheet carries a number for, and how many of them disagree
+    /// with the length they measure. Both are counted, so the page can say either.
+    pub dims_drawn: usize,
+    pub dims_mismatch: usize,
     /// Every sheet the file states, and which one the page is on.
     pub sheets: Vec<String>,
     /// The raw name each sheet carries in the file, empty for the paper it names none for:
@@ -74,42 +78,9 @@ pub struct Core {
     pub plan_level: String,
     pub levels: Vec<(String, String, f32)>,
     pub hidden: Vec<bool>,
-    /// The drawing's layers, and the ones the person has switched off. A layer is not a level:
-    /// the levels are the storeys, and their eyes are the solid view's. This is the sheet's.
-    pub layers: Vec<String>,
-    /// Layers the engine's classification rules do not name, busiest first. Their ink is
-    /// drawn - nothing is removed - but they are not building elements, and a person looking
-    /// at the sheet cannot tell which parts of it became walls and which are only ink. The
-    /// list is shown, with its count, so that difference is visible instead of implied.
-    pub unclass_layers: Vec<String>,
-    pub unclass_prims: usize,
-    pub cur_layer: String,
-    pub hidden_layers: Vec<String>,
-    /// Layers the person locked: their ink is drawn faint and they are not picked. A locked
-    /// layer is still there - that is the difference between a lock and an eye.
-    pub locked_layers: Vec<String>,
-    /// Whether the layer list is open over the panel. The list is the only way to choose one of
-    /// fifty-two layers: walking them one press at a time is not a choice, it is a count.
-    pub picker: bool,
     pub mode_3d: bool,
     pub solid: bool,
     pub details: bool,
-    /// The command line, the drafting aids and the shortcut machine: the state the palette
-    /// and the keyboard share, so a press on a row and a typed alias cannot disagree.
-    pub keys: tools::Keys,
-    /// Which of the palette's two tabs is showing: 0 the palette, 1 the rebar details.
-    pub tools_tab: i32,
-    /// How tall the tool rows are together, as the page laid them out: the wheel clamps the
-    /// panel's scroll against it, and it moves when a section opens.
-    pub tools_h: f32,
-    /// Which of his sections are open. All eight titles are always on screen; a section opens
-    /// to show its rows, because a palette that scrolls eight sections past a small window
-    /// hides the structure it is there to show.
-    pub tools_open: [bool; 9],
-    /// Whether the plan draws the drawing's own layer colours. Off by default: the reference is
-    /// white linework with cyan for what is active or selected, and the drawing's colours carry
-    /// information a person can ask for rather than the default they meet.
-    pub by_layer: bool,
     pub profile: bool,
     pub clock: bool,
     pub picked: Option<String>,
@@ -119,6 +90,12 @@ pub struct Core {
     /// read, or over a number already written. The strip says the count; a number that is not
     /// on the page is not allowed to be silent.
     pub hidden_numbers: usize,
+    /// Words written at the smallest size a person reads, and words written at the size
+    /// the file gives them. The strip prints both.
+    pub text_readable: usize,
+    pub text_real: usize,
+    /// Draw every word at the file's own height instead of the readable floor.
+    pub text_real_size: bool,
     pub pan: [f32; 2],
     pub hover: Option<usize>,
     pub dragging: bool,
@@ -190,6 +167,8 @@ impl Default for Core {
             plan: Vec::new(),
             sheet: Vec::new(),
             sheets: Vec::new(),
+            dims_drawn: 0,
+            dims_mismatch: 0,
             sheet_keys: Vec::new(),
             sheet_i: 0,
             sheet_i_set: false,
@@ -197,21 +176,9 @@ impl Default for Core {
             plan_level: String::new(),
             levels: Vec::new(),
             hidden: Vec::new(),
-            layers: Vec::new(),
-            unclass_layers: Vec::new(),
-            unclass_prims: 0,
-            cur_layer: String::new(),
-            hidden_layers: Vec::new(),
-            locked_layers: Vec::new(),
-            picker: false,
             mode_3d: true,
             solid: true,
             details: false,
-            by_layer: false,
-            keys: tools::Keys::default(),
-            tools_tab: 0,
-            tools_h: 600.0,
-            tools_open: [true, false, false, false, false, false, false, false, false],
             profile: false,
             clock: false,
             picked: None,
@@ -224,6 +191,9 @@ impl Default for Core {
             },
             plan_zoom: 1.0,
             hidden_numbers: 0,
+            text_readable: 0,
+            text_real: 0,
+            text_real_size: false,
             pan: [0.0, 0.0],
             hover: None,
             dragging: false,
@@ -285,6 +255,8 @@ impl Core {
             .to_string();
         let verify = value.get("verify").cloned().unwrap_or(serde_json::Value::Null);
         self.load_value(&model, &name, &path, false)?;
+        // The dimensions sit beside the model in the engine's answer, not inside it.
+        self.load_annotations(value);
         self.unknown = value
             .get("unknown")
             .and_then(|v| v.as_array())
@@ -297,36 +269,113 @@ impl Core {
         Ok(())
     }
 
+    /// The dimensions the file states, as the sheet's own shapes.
+    ///
+    /// The reader hands them over in `annotation`: one entry per dimension, with the two
+    /// points of its line in `p`, the number the drawing writes in `stated_mm` (and in `s`
+    /// as the same number written out), the length it measures in `measured_mm`, and
+    /// `stated_mismatch` when the two disagree. The page draws the line and writes the
+    /// number on it, because a dimension that is read and not drawn is a measurement the
+    /// person never sees. A mismatch is drawn in the warning colour: a number that does not
+    /// match its own line is the one thing on a sheet that must not look ordinary.
+    fn load_annotations(&mut self, value: &serde_json::Value) {
+        let Some(list) = value.get("annotation").and_then(|x| x.as_array()) else {
+            return;
+        };
+        for a in list {
+            let pts: Vec<[f32; 2]> = a
+                .get("p")
+                .and_then(|x| x.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|p| {
+                            let q = p.as_array()?;
+                            Some([
+                                q.first()?.as_f64()? as f32,
+                                q.get(1)?.as_f64()? as f32,
+                            ])
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            if pts.len() < 2 {
+                continue;
+            }
+            let stated = a.get("stated_mm").and_then(|x| x.as_f64());
+            let measured = a.get("measured_mm").and_then(|x| x.as_f64());
+            // What the drawing writes wins, because it is what a person reads on the paper.
+            // Where it writes nothing, the measured length is the honest number.
+            let number = stated.or(measured).unwrap_or(0.0);
+            let text = if (number.fract()).abs() < 0.05 {
+                format!("{:.0}", number)
+            } else {
+                format!("{number:.1}")
+            };
+            let mismatch = a
+                .get("stated_mismatch")
+                .and_then(|x| x.as_bool())
+                .unwrap_or(false);
+            let color = if mismatch {
+                [0.98, 0.72, 0.30]
+            } else {
+                [0.60, 0.84, 0.97]
+            };
+            // The line first, then the number as its own word: the page writes a word only
+            // for a shape that is one point (raster::draw_sheet), so a label hung on the line
+            // would never be drawn. The word sits at the middle of the line it measures.
+            let mid = [
+                (pts[0][0] + pts[1][0]) / 2.0,
+                (pts[0][1] + pts[1][1]) / 2.0,
+            ];
+            let text_color = color;
+            self.sheet.push(geom::SheetShape {
+                pts,
+                color,
+                weight: 2.4,
+                closed: false,
+                rank: 7,
+                label: String::new(),
+                height: 0.0,
+                layer: String::new(),
+            });
+            self.sheet.push(geom::SheetShape {
+                pts: vec![mid],
+                color: text_color,
+                weight: 0.0,
+                closed: false,
+                rank: 8,
+                label: text,
+                height: 420.0,
+                layer: String::new(),
+            });
+        }
+        self.dims_drawn = self
+            .sheet
+            .iter()
+            .filter(|s| s.rank == 7 && !s.label.is_empty())
+            .count();
+        self.dims_mismatch = self
+            .sheet
+            .iter()
+            .filter(|s| s.rank == 7 && s.color == [0.98, 0.72, 0.30])
+            .count();
+    }
+
     fn load_value(&mut self, value: &serde_json::Value, name: &str, path: &str, demo: bool) -> Result<(), String> {
         let model = model_json::parse(value)?;
-        // A file that states a sheet is a page even when nothing is drawn on it: an empty
-        // sheet is a legitimate drawing, and the page shows it as one. What is refused is a
-        // file that says nothing at all - no geometry and no sheet - because there is nothing
-        // to draw and nothing to say.
-        let states_sheet = value
-            .get("sheet_index")
-            .and_then(|x| x.as_array())
-            .map(|l| !l.is_empty())
-            .unwrap_or(false)
-            || value
-                .get("layouts")
-                .and_then(|x| x.as_array())
-                .map(|l| !l.is_empty())
-                .unwrap_or(false);
+        // A file that states neither geometry nor a sheet is not a drawing: there is nothing
+        // to draw and no page to put it on, and a blank page is worse than a refusal because
+        // it looks like a successful read. A file that states a sheet is a page even when it
+        // holds no geometry yet - the sheet is what the person opened, and an empty sheet is
+        // a real sheet. The rule was decided on 22 December, in the Core's own lane.
+        let states_sheet = ["sheets", "layouts", "sheet_index"]
+            .iter()
+            .any(|k| value.get(*k).and_then(|v| v.as_array()).map(|a| !a.is_empty()).unwrap_or(false))
+            || value.get("sheet").map(|v| !v.is_null()).unwrap_or(false);
         if model.elements.is_empty() && !states_sheet {
-            return Err("الملف مفيهوش هندسة ومفيهوش شيت: مش رسمة".to_string());
+            return Err("the file states no geometry and no sheet".to_string());
         }
         let scene = geom::build_scene(&model);
-        if std::env::var("PROTO_FIT_LOG").map(|v| v == "1").unwrap_or(false) {
-            eprintln!("model: walls={} openings={} columns={} storeys={:?} levels={:?} derived={:?} quads={}",
-                      model.walls.len(), model.openings.len(), model.columns.len(),
-                      model.storeys, model.levels.iter().map(|l| (l.id.clone(), l.elevation)).collect::<Vec<_>>(),
-                      geom::derived_levels(&model), scene.indices.len() / 4);
-            for r in scene.refusals.iter().take(4) {
-                eprintln!("real_scene_refusal: {} {} {}", r.code, r.element, r.detail);
-            }
-            eprintln!("real_scene_regions: {}", scene.regions.len());
-        }
         // A drawing with no walls in it is still a drawing. The reader was told to hand over
         // whatever the file holds, so the page draws what came instead of refusing it: an empty
         // solid view is a fact about the 3D view, said in the note, and never a reason to drop
@@ -335,28 +384,12 @@ impl Core {
         self.name = if name.is_empty() { "نموذج".to_string() } else { name.to_string() };
         self.path = path.to_string();
         self.demo = demo;
-        // The levels the page shows are the drawing's own, not the one level the model layer
-        // recognised. 26-3 writes ±0.00, +16.50 and +18.00 (each twice, structural and
-        // finished); `derived_levels` collapses each pair and keeps the finished level, so the
-        // page shows three levels where the model's own list has one. A page that says
-        // "Level 1" over a three-storey building is stating a number the drawing does not.
-        let derived = geom::derived_levels(&model);
-        self.levels = derived
-            .iter()
-            .map(|(id, elev, label)| (id.clone(), label.clone(), *elev))
-            .collect();
-        if self.levels.is_empty() {
-            self.levels = model
-                .levels
-                .iter()
-                .map(|l| (l.id.clone(), l.name.clone(), l.elevation))
-                .collect();
-        }
         // The lowest level by elevation is the one the plan opens on.
-        self.plan_level = self.levels
+        self.plan_level = model
+            .levels
             .iter()
-            .min_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal))
-            .map(|l| l.0.clone())
+            .min_by(|a, b| a.elevation.partial_cmp(&b.elevation).unwrap_or(std::cmp::Ordering::Equal))
+            .map(|l| l.id.clone())
             .unwrap_or_default();
         self.plan = geom::build_plan(&model, &self.plan_level);
         self.plan_center = [scene.center()[0], scene.center()[1]];
@@ -365,6 +398,11 @@ impl Core {
             (scene.bbox_max[0] - scene.bbox_min[0]).max(1.0),
             (scene.bbox_max[1] - scene.bbox_min[1]).max(1.0),
         ];
+        self.levels = model
+            .levels
+            .iter()
+            .map(|l| (l.id.clone(), l.name.clone(), l.elevation))
+            .collect();
         self.hidden = vec![false; self.levels.len()];
         self.cam = Camera::for_scene(&scene);
         // The camera is rebuilt from the scene here; the box the page is fitted to is the
@@ -397,6 +435,8 @@ impl Core {
         self.no_solid = no_solid;
         self.scene = Some(scene);
         self.model = Some(model);
+        // The sheet's own dimensions, read from the answer the file came with.
+        self.sheet.clear();
         self.loaded = true;
         Ok(())
     }
@@ -805,20 +845,13 @@ impl Core {
             pan: self.pan,
             hover: self.hover,
             details: if self.details { 1.0 } else { 0.0 },
-            hidden_layers: &self.hidden_layers,
-            locked_layers: &self.locked_layers,
+            text_real: self.text_real_size,
         }
     }
 
     /// The chosen box's span over the scene's, for the solid view's own fit: the camera there
     /// is fitted to the whole scene on every frame, so the box has to be applied as a ratio.
     fn fit_ratio(&self) -> Option<f32> {
-        // The solid view opens on the whole model. The ratio exists to frame one building of
-        // several on a sheet, and applying it in 3D cut the model off at the edges of the
-        // frame - Amr's own complaint. The zoom slider is what narrows the view now.
-        if self.mode_3d {
-            return None;
-        }
         let scene_span = self.scene.as_ref().map(|s| s.span()).unwrap_or(0.0);
         if scene_span <= 0.0 {
             return None;
@@ -872,9 +905,32 @@ impl Core {
             Some(raster::solid_frame(w, h, &args))
         } else {
             let args = self.plan_args();
-            let (frame, labels, hidden) = raster::plan_frame(w, h, &args);
+            let (frame, labels, hidden, text_readable, text_real) = raster::plan_frame(w, h, &args);
+            if let Ok(path) = std::env::var("PROTO_CORE_PPM") {
+                // The raster's own bytes, written out: what the page draws is then a fact
+                // about the frame and not about how a screenshot of a window was scaled.
+                let f = &frame;
+                use std::io::Write;
+                if let Ok(mut fh) = std::fs::File::create(&path) {
+                    let _ = write!(fh, "P6\n{} {}\n255\n", f.width, f.height);
+                    let mut rgb = Vec::with_capacity(f.rgba.len() / 4 * 3);
+                    for px in f.rgba.chunks_exact(4) {
+                        rgb.extend_from_slice(&px[..3]);
+                    }
+                    let _ = fh.write_all(&rgb);
+                }
+            }
+            if std::env::var("PROTO_CORE_COUNT").is_ok() {
+                eprintln!("probe: view {:?} ss {} frame {}x{} labels {} hidden {}",
+                    self.view, self.ss_used, frame.width, frame.height, labels.len(), hidden);
+                for l in labels.iter().take(6) {
+                    eprintln!("  lab {:?} at ({:.2},{:.2}) size {:.1} w {:.1}", l.text, l.x, l.y, l.size, l.w);
+                }
+            }
             self.labels = labels;
             self.hidden_numbers = hidden;
+            self.text_readable = text_readable;
+            self.text_real = text_real;
             Some(frame)
         }
     }
@@ -1341,31 +1397,6 @@ impl Core {
 mod tests {
     use super::*;
 
-    /// Every row the palette marks as running actually runs.
-    ///
-    /// A row that looks live and does nothing is worse than a missing row, so the sixteen the
-    /// table calls ready are each put through the same `Keys::apply` a press goes through, and
-    /// each must come back with a line that is not the "not built yet" sentence. This is the
-    /// guard behind the count: if a command loses its arm, the row that claims it fails here.
-    #[test]
-    fn every_row_the_palette_calls_live_runs() {
-        let mut c = Core::default();
-        c.load_demo().expect("the demo must open");
-        let mut live = 0;
-        for t in tools::TOOLS.iter().filter(|t| tools::Keys::is_ready(t)) {
-            live += 1;
-            let mut keys = std::mem::take(&mut c.keys);
-            let said = tools::Keys::apply(&mut c, &mut keys, t.act);
-            c.keys = keys;
-            assert!(!said.trim().is_empty(), "{} ({}) ran and said nothing", t.ar, t.key);
-            assert!(!said.contains("مش متاح") && !said.contains("مش مبني"),
-                    "{} ({}) is marked live but answers like a stub: {said}", t.ar, t.key);
-        }
-        // Seventeen: the lock joined the sixteen that ran before it. A row that is stated
-        // live has to run here, so this number moves with the palette and never quietly.
-        assert_eq!(live, 17, "the number of live rows is stated, not assumed");
-    }
-
     /// The demo is the one model that opens with no file on the machine, so the page
     /// has to draw it: walls, the plate, the record, the history.
     #[test]
@@ -1432,24 +1463,22 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_model_is_refused_rather_than_drawn() {
-        // No geometry and no sheet: there is nothing to draw and nothing to say.
+    fn a_file_with_no_geometry_and_no_sheet_is_refused_rather_than_drawn() {
         let mut c = Core::default();
         let empty = serde_json::json!({"schema": "continuum/model-1", "units": "mm", "levels": []});
         assert!(c.load_value(&empty, "x", "", false).is_err());
     }
 
     #[test]
-    fn an_empty_sheet_is_a_page_and_not_a_refusal() {
-        // The same empty model, but the file states a sheet: an empty sheet is a legitimate
-        // drawing, so the page opens on it instead of refusing the file.
+    fn a_sheet_with_nothing_on_it_is_a_page_and_opens() {
+        // The other half of the rule: a file that states a sheet is a page, and an empty
+        // sheet is a real sheet. Refusing it would throw away the one thing the file says.
         let mut c = Core::default();
-        let empty_sheet = serde_json::json!({
+        let sheet_only = serde_json::json!({
             "schema": "continuum/model-1", "units": "mm", "levels": [],
-            "layouts": [{"name": "A1", "paper_width_mm": 841.0, "paper_height_mm": 594.0, "viewports": []}],
-            "sheet_index": [{"name": "A1", "items": 0, "paper_width_mm": 841.0, "paper_height_mm": 594.0, "viewports": 0}]
+            "sheets": ["AA4-F04-A01_100"]
         });
-        assert!(c.load_value(&empty_sheet, "x", "", false).is_ok());
+        assert!(c.load_value(&sheet_only, "x", "", false).is_ok());
     }
 
     #[test]

@@ -204,6 +204,8 @@ pub enum Act {
     Element,
     /// A note row (text, room tag, category tag, detail line, level mark).
     Note,
+    /// The text size the page draws words at: the readable floor, or the file's own.
+    TextReal,
     /// A rebar row. Until the drawing editor exists every one of them is a definition in
     /// the table that runs the general draw command, which is where a bar will be drawn.
     Rebar,
@@ -233,9 +235,7 @@ const NY_MEAS: &str = "القياس محتاج التقاط نقطتين — م�
 const NY_DIM: &str = "الأبعاد محتاجة كتابة على الرسمة — مش متاحة بعد";
 const NY_AIDS: &str = "محتاجة تعديل في الرسمة نفسها — مش متاحة بعد";
 const NY_SNAP: &str = "الالتقاط جوه أوامر الرسم — مش متاح بعد";
-// A sentence that names one row, not two: the lock runs today, so a line that says the lock
-// waits too is a line that lies about the code beside it.
-const NY_LAY2: &str = "التجميد مستني تجديد الرسم: مفيش تجديد دلوقتي، والإخفاء هو اللي بيشيل الطبقة من الورقة";
+const NY_LAY2: &str = "التجميد والقفل محتاجين القارئ — مش متاحين بعد";
 const NY_UNIT: &str = "الوحدة في الشريط السفلي من الملف";
 const NY_ELEM: &str = "عناصر المبنى محتاجة محرر — مش متاحة بعد";
 const NY_NOTE: &str = "الكتابة على الرسمة محتاجة محرر — مش متاحة بعد";
@@ -271,7 +271,7 @@ pub const TOOLS: &[Tool] = &[
     Tool { sec: Sec::Layers, act: Act::LayerShow, ar: "إظهار", en: "Show", key: "LAYON", ready: Ready::Yes },
     Tool { sec: Sec::Layers, act: Act::LayerHide, ar: "إخفاء", en: "Hide", key: "LAYOFF", ready: Ready::Yes },
     Tool { sec: Sec::Layers, act: Act::LayerFreeze, ar: "تجميد", en: "Freeze", key: "LAYFRZ", ready: Ready::NotYet(NY_LAY2) },
-    Tool { sec: Sec::Layers, act: Act::LayerLock, ar: "قفل", en: "Lock", key: "LAYLCK", ready: Ready::Yes },
+    Tool { sec: Sec::Layers, act: Act::LayerLock, ar: "قفل", en: "Lock", key: "LAYLCK", ready: Ready::NotYet(NY_LAY2) },
     Tool { sec: Sec::View, act: Act::ZoomIn, ar: "زوم داخل", en: "Zoom in", key: "Z+", ready: Ready::Yes },
     Tool { sec: Sec::View, act: Act::ZoomOut, ar: "زوم خارج", en: "Zoom out", key: "Z-", ready: Ready::Yes },
     Tool { sec: Sec::View, act: Act::ZoomAll, ar: "زوم كل", en: "Zoom all", key: "ZA", ready: Ready::Yes },
@@ -296,6 +296,7 @@ pub const TOOLS: &[Tool] = &[
     Tool { sec: Sec::Text, act: Act::Note, ar: "وسم أوضة", en: "Room tag", key: "RT", ready: Ready::NotYet(NY_NOTE) },
     Tool { sec: Sec::Text, act: Act::Note, ar: "وسم بالفئة", en: "Category tag", key: "TG", ready: Ready::NotYet(NY_NOTE) },
     Tool { sec: Sec::Text, act: Act::Note, ar: "خط تفصيل", en: "Detail line", key: "DL", ready: Ready::NotYet(NY_NOTE) },
+    Tool { sec: Sec::Text, act: Act::TextReal, ar: "المقاس الحقيقي", en: "Real text size", key: "TXS", ready: Ready::Yes },
     Tool { sec: Sec::Back, act: Act::Undo, ar: "باكوورد", en: "Undo", key: "Ctrl+Z", ready: Ready::Yes },
     Tool { sec: Sec::Back, act: Act::Redo, ar: "فوروارد", en: "Redo", key: "Ctrl+Y", ready: Ready::Yes },
     Tool { sec: Sec::Aids, act: Act::Grid, ar: "شبكة", en: "Grid", key: "F7", ready: Ready::NotYet(NY_AIDS) },
@@ -617,53 +618,27 @@ impl Keys {
                 "مجسم".into()
             }
             Act::LayerCurrent => {
-                // A row that sets the current level to the level that is already current does
-                // nothing, and a row that does nothing is a row that lies. It walks to the next
-                // level instead, the way the sheet tabs walk, and the command line names the one
-                // it landed on: no new control, and the drawing follows the level it moved to.
-                if c.layers.is_empty() {
-                    return "مفيش طبقات في الرسمة".into();
-                }
-                // AutoCAD's CLAYER opens a list; it does not walk fifty-two layers one press at a
-                // time. The list is the panel's own overlay, so nothing on the page changes shape.
-                c.picker = true;
-                format!("اختار طبقة من {} طبقة", c.layers.len())
-            }
-            Act::LayerLock => {
-                // A lock is visible without an editor: the layer's ink stays on the page and goes
-                // faint, so a person can see which layer they cannot touch. Picking is not wired
-                // yet - the model's own shapes do not carry a layer, only the sheet's do - and
-                // that is said rather than pretended.
-                if c.cur_layer.is_empty() {
-                    return "مفيش طبقة حالية".into();
-                }
-                let name = c.cur_layer.clone();
-                if let Some(i) = c.locked_layers.iter().position(|l| *l == name) {
-                    c.locked_layers.remove(i);
-                    format!("فتح قفل: {}", name)
-                } else {
-                    c.locked_layers.push(name.clone());
-                    format!("قفل: {} (اتقفلت، والاختيار عليها لسه مش موصول)", name)
+                let i = c.levels.iter().position(|(n, _, _)| *n == c.plan_level);
+                match i {
+                    Some(i) => {
+                        c.set_level(i);
+                        format!("الطبقة الحالية: {}", c.plan_level)
+                    }
+                    None => "مفيش طبقة حالية".into(),
                 }
             }
-            // One sentence for the row and for the press: two texts drift, and the one on the
-            // screen is the one a person reads.
-            Act::LayerFreeze => NY_LAY2.to_string(),
             Act::LayerShow | Act::LayerHide => {
-                // A layer, not a level. `LA` is AutoCAD's LAYER: the eye here removes that
-                // layer's ink from the sheet, and the levels' eyes belong to the solid view.
                 let on = act == Act::LayerShow;
-                if c.cur_layer.is_empty() {
-                    return "مفيش طبقة حالية".into();
+                let i = c.levels.iter().position(|(n, _, _)| *n == c.plan_level);
+                match i {
+                    Some(i) => {
+                        if c.hidden.get(i).copied().unwrap_or(false) != !on {
+                            c.toggle_eye(i);
+                        }
+                        format!("{}: {}", if on { "إظهار" } else { "إخفاء" }, c.plan_level)
+                    }
+                    None => "مفيش طبقة حالية".into(),
                 }
-                let name = c.cur_layer.clone();
-                let hidden = c.hidden_layers.iter().any(|h| *h == name);
-                if on && hidden {
-                    c.hidden_layers.retain(|h| *h != name);
-                } else if !on && !hidden {
-                    c.hidden_layers.push(name.clone());
-                }
-                format!("{}: {}", if on { "إظهار" } else { "إخفاء" }, name)
             }
             Act::Undo => {
                 if k.view_previous(c) {
@@ -677,6 +652,14 @@ impl Keys {
                     "إعادة: الرؤية اللي بعدها".into()
                 } else {
                     "مفيش حاجة تتكرر".into()
+                }
+            }
+            Act::TextReal => {
+                c.text_real_size = !c.text_real_size;
+                if c.text_real_size {
+                    "النص: بمقاس الملف الحقيقي".into()
+                } else {
+                    "النص: بأصغر حجم يُقرأ".into()
                 }
             }
             other => {
