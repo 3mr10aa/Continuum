@@ -153,7 +153,6 @@ def test_the_fallback_does_not_invent_walls_out_of_block_content():
     assert "not a building" in rejected["reason"] or "thickness" in rejected["reason"]
 
 
-@pytest.mark.needs_drawing("museum")
 def test_a_room_with_no_openings_keeps_its_walls():
     """Four walls and not one door: a structural drawing, or a plan whose openings were missed.
 
