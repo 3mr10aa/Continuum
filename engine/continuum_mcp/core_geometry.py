@@ -650,13 +650,19 @@ def draw_items(drawing, model=None) -> list[dict]:
         kind = _DRAW_KIND.get(role or "", "other")
         if prim.get("type") == "text":
             kind = "text"
+        elif prim.get("type") == "hatch_line":
+            # A fill's pattern line. It was read - 5,001 of them on one drawing - and then never
+            # turned into an item, so a section of concrete came out as an empty outline: the
+            # material was in the file and not on the page. A hatch is not the wall it fills:
+            # it is drawn under it, which is what the rank is for.
+            kind = "hatch"
         elif prim.get("fill") and kind == "other":
             kind = "hatch"
         colour = aci_to_rgb(state.get("color", 7))
         weight = state.get("lineweight", -3)
         weight = float(weight) / 100.0 if isinstance(weight, int) and weight > 0 else 0.0
         pts = prim.get("pts") or []
-        if prim.get("type") in ("line", "poly") and len(pts) >= 2:
+        if prim.get("type") in ("line", "poly", "hatch_line") and len(pts) >= 2:
             items.append({"k": kind, "sp": prim.get("space") or "model",
                           "eid": element_of.get(prim.get("id")),
                           # The primitive this item was drawn from. Without it a sheet's item count
