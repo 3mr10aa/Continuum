@@ -2292,6 +2292,26 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
                 "note": (f"layer {name} is named for walls and carries none; the drawing's "
                          f"wall-like face pairs are on {', '.join(layer for layer, _ in ranked) or 'no layer'}"),
             })
+    # A layer with a lot of linework and no segment at all is the shape of a silent zero: the
+    # reader asked the drawing for walls, the drawing answered nothing, and nothing said why.
+    # Every primitive on a layer either enters the wall analysis or is counted here by name.
+    for name in sorted({prim["layer"] for prim in building.prims}):
+        if roles.get(name) != "wall":
+            continue
+        if _linework(name) < 20:
+            continue
+        if any(seg["layer"] == name for seg in segs):
+            continue
+        if any(warning["layer"] == name for warning in wall_layer_warnings):
+            continue
+        wall_layer_warnings.append({
+            "layer": name,
+            "primitives": _linework(name),
+            "walls": 0,
+            "segments": 0,
+            "note": (f"layer {name}: {_linework(name)} primitives, zero segments entered the "
+                     f"wall analysis"),
+        })
     used = {}
     # A dimension record is read: it is the measurement, and its block is the drawing of it.
     # Without this the ledger called 560 dimensions unread while the model carried all 560.
