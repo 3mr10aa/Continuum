@@ -45,12 +45,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt -r requirements-dev.txt -c requirements.lock.txt
-          # web_search's backend is the `web` extra, pinned for the Windows lock and not in the
-          # Linux set: without it two tests skipped, and the tool shipped registered and unable
-          # to work - the defect the skip was hiding. A library one command installs is not a
-          # reason to skip.
-          pip install ddgs==9.16.1
-          python -c "import mcp, importlib.metadata as m; print('mcp', m.version('mcp')); import ddgs; print('ddgs', m.version('ddgs'))"
+          python -c "import mcp, importlib.metadata as m; print('mcp', m.version('mcp'))"
       # The reader's own tests live outside `testpaths` (pyproject points at tests/), so a
       # bare `pytest -q` reads green while a whole directory sits outside the gate. Both
       # paths are named here, and the count is published where anyone can read it without
@@ -60,6 +55,19 @@ jobs:
         run: |
           set -o pipefail
           python -m pytest -q -rs tests continuum_mcp/reader/tests 2>&1 | tee pytest.log
+      # web_search's backend is the `web` extra: pinned in requirements-lock-win.txt, absent from
+      # the Linux set. Two tests skipped on that absence, which is how the tool shipped registered
+      # and unable to work. Installing it inside the main suite is not free: a keyless chat then
+      # reaches for the network and two shell-contract tests wait until the socket times out
+      # (run 51284061392). So the backend gets its own step - the extra, and the three tests that
+      # exercise it, with nothing else in the run.
+      - name: The web backend, on the extra it ships with
+        working-directory: engine
+        run: |
+          pip install ddgs==9.16.1
+          python -c "import importlib.metadata as m; print('ddgs', m.version('ddgs'))"
+          python -m pytest -q tests/test_web_search_backend.py
+
       - name: Publish the count
         working-directory: engine
         if: always()
@@ -99,7 +107,6 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt -r requirements-dev.txt
-          pip install ddgs==9.16.1
           pip install "mcp>=2,<3"
           python -c "import importlib.metadata as m; print('canary mcp', m.version('mcp'))"
       - name: The suite, allowed to fail
