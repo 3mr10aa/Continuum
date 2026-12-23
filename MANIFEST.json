@@ -2,7 +2,7 @@
  "package": "continuum",
  "form": "repository tree",
  "generated_at": "2026-12-23T00:13Z",
- "file_count": 1467,
+ "file_count": 1478,
  "files": [
   {
    "path": ".github/scripts/about_shot.py",
@@ -263,6 +263,12 @@
    "state": "unclassified"
   },
   {
+   "path": ".gitignore",
+   "bytes": 1429,
+   "sha256": "8d76e72c19c2f5227eb90b8d0f33aae72fdb40672aed946d9ad334461c5f0533",
+   "state": "unclassified"
+  },
+  {
    "path": "BUILD.md",
    "bytes": 2862,
    "sha256": "5d8fe961be5d1a0c316f041f543e06e221d8872d6ba8991cca74880ced2d6912",
@@ -324,6 +330,12 @@
    "state": "unclassified"
   },
   {
+   "path": "MANIFEST.json",
+   "bytes": 350621,
+   "sha256": "1dcd9559d71b3f3eda620092263dc0554694920767863ebd89a17fc1fee0506c",
+   "state": "unclassified"
+  },
+  {
    "path": "NOTICE",
    "bytes": 2559,
    "sha256": "0aea21ae3ced079f2726a8e9ab25f25693b4ab56eb372d9aea595339895ca939",
@@ -353,6 +365,18 @@
    "path": "REUSE.toml",
    "bytes": 1393,
    "sha256": "b23724e2169b2fa9c628d7ced9bde4f5dfc0885b7e134282a02994c6852a2b24",
+   "state": "unclassified"
+  },
+  {
+   "path": "SHA256SUMS.json",
+   "bytes": 216717,
+   "sha256": "390786bcb6ecf1c33d922fd9a51c8fa5d97186e2e90342473eff4fca9c6b22e1",
+   "state": "unclassified"
+  },
+  {
+   "path": "SHA256SUMS.txt",
+   "bytes": 140617,
+   "sha256": "b3cff88757630691a3d0d86d7173ebbcb83c237692b7ae4416e8c6e78e301228",
    "state": "unclassified"
   },
   {
@@ -449,6 +473,18 @@
    "path": "civil3d-reader/README.md",
    "bytes": 4482,
    "sha256": "a360a0ad8726db54effddcbbd1cd3ad0168f68d6c80390330f75f3a8efe520fd",
+   "state": "unclassified"
+  },
+  {
+   "path": "civil3d-reader/SHA256SUMS.json",
+   "bytes": 2422,
+   "sha256": "224428279537d25f9d4eb99d57b39892c17f4a248867f57bb3ddbe11b9bd95f9",
+   "state": "unclassified"
+  },
+  {
+   "path": "civil3d-reader/SHA256SUMS.txt",
+   "bytes": 1446,
+   "sha256": "f5f3c61c20b0bc21ddbd3952baa8ed2bc5a0a70be754605d30d7d059443d9449",
    "state": "unclassified"
   },
   {
@@ -652,6 +688,12 @@
    "path": "engine/.github/workflows/ci.yml",
    "bytes": 1094,
    "sha256": "ff98dd0346e7e40f14d7038e52d8cea2c14fbfa7efed1ee049c852fbaceb00b0",
+   "state": "unclassified"
+  },
+  {
+   "path": "engine/.gitignore",
+   "bytes": 143,
+   "sha256": "24921f918a57bdaeae59cd43a424f06df534e480966264e99bbb442d61ad27e4",
    "state": "unclassified"
   },
   {
@@ -3160,6 +3202,18 @@
    "path": "maya-reader/README.md",
    "bytes": 3717,
    "sha256": "37dd19f29c4ea9b3cc5fddba0bd4e12b21bb5b6f6a1a20eda4ea12f50358791e",
+   "state": "unclassified"
+  },
+  {
+   "path": "maya-reader/SHA256SUMS.json",
+   "bytes": 8246,
+   "sha256": "e8bdee444b8045344d97c974ff08d0fb846cd5909ff5b26bdc20491e07bf72df",
+   "state": "unclassified"
+  },
+  {
+   "path": "maya-reader/SHA256SUMS.txt",
+   "bytes": 4928,
+   "sha256": "0f29dec5765e2543e25133510aec665f5cfb6c5036efd63d29333c1f3711ec85",
    "state": "unclassified"
   },
   {
@@ -7877,6 +7931,12 @@
    "state": "unclassified"
   },
   {
+   "path": "shell/.gitignore",
+   "bytes": 15,
+   "sha256": "f79006011f9a2cfa099daf0210d60c009da2635fb0ce1c6648911629872f6d88",
+   "state": "unclassified"
+  },
+  {
    "path": "shell/BUILD-ID.txt",
    "bytes": 24,
    "sha256": "d91975339de50ff027d51d73ad5ee36f40cb1f3362ce8cc86d21f022154e3412",
@@ -8018,6 +8078,12 @@
    "path": "shell/assets/mark.svg",
    "bytes": 4370,
    "sha256": "531da1c2ea6eae685dec77f3323a4ac303c4f2c45653367ef8067e00b0106baa",
+   "state": "unclassified"
+  },
+  {
+   "path": "shell/assets/تجريبي.json",
+   "bytes": 15567,
+   "sha256": "6268add9023afe1dab9642979fb839bcf784d4d5b7f3c0cff42ab7e89f237288",
    "state": "unclassified"
   },
   {
@@ -8878,6 +8944,7 @@
   ".github/workflows/voice-timings.yml",
   ".github/workflows/windows-audit.yml",
   ".github/workflows/windows-autodesk.yml",
+  ".gitignore",
   "BUILD.md",
   "CREDITS.md",
   "LICENSE-EXCEPTION.md",
@@ -8887,9 +8954,12 @@
   "LICENSES/LicenseRef-Continuum-Autodesk-Bridge-Exception.txt",
   "LICENSES/MIT.txt",
   "LICENSES/MPL-2.0.txt",
+  "MANIFEST.json",
   "NOTICE",
   "REPO-RULES.md",
   "REUSE.toml",
+  "SHA256SUMS.json",
+  "SHA256SUMS.txt",
   "SOURCE-MANIFEST.md",
   "autodesk-api-languages-table.md",
   "bridge/README.md",
@@ -8906,6 +8976,8 @@
   "ci/dwg_roundtrip.py",
   "ci/last-exe-probe.txt",
   "civil3d-reader/README.md",
+  "civil3d-reader/SHA256SUMS.json",
+  "civil3d-reader/SHA256SUMS.txt",
   "civil3d-reader/evidence/GSG_features_corridors-b0fd192a.summary.txt",
   "civil3d-reader/evidence/GSG_features_pipe_networks-f20ab1e5.summary.txt",
   "civil3d-reader/evidence/GSG_features_profiles-9982655d.summary.txt",
@@ -8934,6 +9006,7 @@
   "engine/-V",
   "engine/.env.example",
   "engine/.github/workflows/ci.yml",
+  "engine/.gitignore",
   "engine/CHANGELOG.md",
   "engine/README.md",
   "engine/autodesk_mcp/__init__.py",
@@ -9352,6 +9425,8 @@
   "installer/plugin.iss",
   "installer/sign-manifest.py",
   "maya-reader/README.md",
+  "maya-reader/SHA256SUMS.json",
+  "maya-reader/SHA256SUMS.txt",
   "maya-reader/evidence/InstancerDrawTest.json",
   "maya-reader/evidence/InstancerDrawTest.summary.txt",
   "maya-reader/evidence/Table.json",
@@ -10119,6 +10194,7 @@
   "shell-slint/src/main.rs",
   "shell-slint/src/md.rs",
   "shell/.gitattributes",
+  "shell/.gitignore",
   "shell/BUILD-ID.txt",
   "shell/BUILD-NOTE.md",
   "shell/Cargo.lock",
@@ -10143,6 +10219,7 @@
   "shell/assets/bg-window.png",
   "shell/assets/mark.png",
   "shell/assets/mark.svg",
+  "shell/assets/تجريبي.json",
   "shell/build.rs",
   "shell/data/lexicon/README.md",
   "shell/data/lexicon/arabised-map.tsv",
