@@ -20,7 +20,15 @@ DRAWING = Path("/downloads/26-3-fb5024a9.dxf")
 # moved the numbers on 26-3 from 119 openings (87 doors + 32 windows, every symbol counted as an
 # opening) to 96 openings - 12 doors, 0 windows, and gaps the drawing left without a symbol -
 # with 103 symbols reported as leaves. The walls did not move.
-GROUND_TRUTH = {"walls": 200, "doors": 12, "windows": 0, "columns": 99, "stairs": 4, "plates": 20}
+# What this reader answers on 26-3 under its own written definitions - a wall is the space
+# between two faces, 80 to 610 mm apart, overlapping 300 mm or more, at least 450 mm long. It is
+# this reader's baseline, not the drawing's truth: Amr read the same file and counted 187 walls
+# and 119 openings, and the two have not been reconciled. Calling the baseline ground truth was
+# the mistake that let a project measure itself against a number nobody else had. Both numbers
+# are written here; when they agree, this stops being two.
+INTERNAL_BASELINE = {"walls": 200, "doors": 12, "windows": 0, "columns": 99, "stairs": 4, "plates": 20}
+# Amr's own reading of 26-3, from /downloads/openings-877f75fc.csv and his reference render.
+AMR_READING = {"walls": 187, "openings": 119, "columns": 99, "stairs": 4}
 
 
 
@@ -28,7 +36,7 @@ GROUND_TRUTH = {"walls": 200, "doors": 12, "windows": 0, "columns": 99, "stairs"
 def test_the_numbers_come_from_one_reading():
     model = build_model(str(DRAWING))
     counts = model["counts"]
-    for key, expected in GROUND_TRUTH.items():
+    for key, expected in INTERNAL_BASELINE.items():
         assert counts[key] == expected, f"{key}: {counts[key]} != {expected}"
     assert counts["openings"] == (counts["doors"] + counts["windows"]
                                   + counts.get("openings_unclassified", 0))
