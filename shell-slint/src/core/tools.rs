@@ -233,7 +233,9 @@ const NY_MEAS: &str = "القياس محتاج التقاط نقطتين — م�
 const NY_DIM: &str = "الأبعاد محتاجة كتابة على الرسمة — مش متاحة بعد";
 const NY_AIDS: &str = "محتاجة تعديل في الرسمة نفسها — مش متاحة بعد";
 const NY_SNAP: &str = "الالتقاط جوه أوامر الرسم — مش متاح بعد";
-const NY_LAY2: &str = "التجميد والقفل محتاجين القارئ — مش متاحين بعد";
+// A sentence that names one row, not two: the lock runs today, so a line that says the lock
+// waits too is a line that lies about the code beside it.
+const NY_LAY2: &str = "التجميد مستني تجديد الرسم: مفيش تجديد دلوقتي، والإخفاء هو اللي بيشيل الطبقة من الورقة";
 const NY_UNIT: &str = "الوحدة في الشريط السفلي من الملف";
 const NY_ELEM: &str = "عناصر المبنى محتاجة محرر — مش متاحة بعد";
 const NY_NOTE: &str = "الكتابة على الرسمة محتاجة محرر — مش متاحة بعد";
@@ -644,9 +646,9 @@ impl Keys {
                     format!("قفل: {} (اتقفلت، والاختيار عليها لسه مش موصول)", name)
                 }
             }
-            Act::LayerFreeze => {
-                "التجميد مستني تجديد الرسم: مفيش تجديد دلوقتي، والإخفاء هو اللي بيشيل الطبقة من الورقة".into()
-            }
+            // One sentence for the row and for the press: two texts drift, and the one on the
+            // screen is the one a person reads.
+            Act::LayerFreeze => NY_LAY2.to_string(),
             Act::LayerShow | Act::LayerHide => {
                 // A layer, not a level. `LA` is AutoCAD's LAYER: the eye here removes that
                 // layer's ink from the sheet, and the levels' eyes belong to the solid view.
