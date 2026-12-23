@@ -271,6 +271,16 @@ impl Core {
             return Err("الملف مفيهوش هندسة ومفيهوش شيت: مش رسمة".to_string());
         }
         let scene = geom::build_scene(&model);
+        if std::env::var("PROTO_FIT_LOG").map(|v| v == "1").unwrap_or(false) {
+            eprintln!("model: walls={} openings={} columns={} storeys={:?} levels={:?} derived={:?} quads={}",
+                      model.walls.len(), model.openings.len(), model.columns.len(),
+                      model.storeys, model.levels.iter().map(|l| (l.id.clone(), l.elevation)).collect::<Vec<_>>(),
+                      geom::derived_levels(&model), scene.indices.len() / 4);
+            for r in scene.refusals.iter().take(4) {
+                eprintln!("real_scene_refusal: {} {} {}", r.code, r.element, r.detail);
+            }
+            eprintln!("real_scene_regions: {}", scene.regions.len());
+        }
         // A drawing with no walls in it is still a drawing. The reader was told to hand over
         // whatever the file holds, so the page draws what came instead of refusing it: an empty
         // solid view is a fact about the 3D view, said in the note, and never a reason to drop
@@ -744,6 +754,12 @@ impl Core {
     /// The chosen box's span over the scene's, for the solid view's own fit: the camera there
     /// is fitted to the whole scene on every frame, so the box has to be applied as a ratio.
     fn fit_ratio(&self) -> Option<f32> {
+        // The solid view opens on the whole model. The ratio exists to frame one building of
+        // several on a sheet, and applying it in 3D cut the model off at the edges of the
+        // frame - Amr's own complaint. The zoom slider is what narrows the view now.
+        if self.mode_3d {
+            return None;
+        }
         let scene_span = self.scene.as_ref().map(|s| s.span()).unwrap_or(0.0);
         if scene_span <= 0.0 {
             return None;

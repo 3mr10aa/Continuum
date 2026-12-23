@@ -8220,6 +8220,22 @@ fn fit_plan_to_plan(c: &mut core::Core) {
             .max(1.0) * 1.12;
         (span, [(sc.bbox_min[0] + sc.bbox_max[0]) / 2.0, (sc.bbox_min[1] + sc.bbox_max[1]) / 2.0])
     });
+    // The numbers the page will say, printed when asked: a sentence about metres that nobody
+    // can check is the same as a guess. PROTO_FIT_LOG=1 writes the boxes the fit was built from.
+    if std::env::var("PROTO_FIT_LOG").map(|v| v == "1").unwrap_or(false) {
+        if let Some(sc) = c.scene.as_ref() {
+            for r in sc.refusals.iter().take(6) {
+                eprintln!("scene_refusal: {} {} {}", r.code, r.element, r.detail);
+            }
+            for w in sc.warnings.iter().take(6) {
+                eprintln!("scene_warning: {w}");
+            }
+            eprintln!("scene_quads: {} vertices: {}", sc.indices.len() / 4, sc.vertices.len());
+        }
+        eprintln!("fit: scene_box={:?} file_span={:?} buildings={:?} plan_shapes={}",
+                  c.scene.as_ref().map(|sc| (sc.bbox_min, sc.bbox_max)),
+                  file_fit.map(|(s, c)| (s, c)), buildings, c.plan.len());
+    }
     c.fit_file = file_fit;
     c.fit_buildings = buildings.clone();
     c.fit_file_extents = c.plan_extents;

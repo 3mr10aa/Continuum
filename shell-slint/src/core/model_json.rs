@@ -55,6 +55,20 @@ pub fn parse(v: &Value) -> Result<Model, String> {
             });
         }
     }
+    // The elevations the drawing writes, which are not the model's level list: each floor is
+    // written twice (structural and finished), so the count here is not a storey count.
+    let storey_list = v.get("storeys").and_then(|x| x.as_array()).cloned()
+        .or_else(|| v.get("model").and_then(|m| m.get("storeys")).and_then(|x| x.as_array()).cloned());
+    if let Some(list) = storey_list {
+        for h in list {
+            if let Some(n) = h.as_f64() {
+                // The engine states elevations in metres (18.0 for +18.00); the model's own
+                // levels are millimetres. One unit per field, converted once here, or every
+                // threshold that compares them is off by a thousand.
+                m.storeys.push((n as f32) * 1000.0);
+            }
+        }
+    }
     if let Some(walls) = v.get("walls").and_then(|x| x.as_array()) {
         for w in walls {
             m.walls.push(Wall {

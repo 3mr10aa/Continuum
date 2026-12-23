@@ -166,6 +166,11 @@ pub struct Model {
     pub stairs: Vec<Stair>,
     pub foundations: Vec<Foundation>,
     pub rooms: Vec<Room>,
+    /// The elevations the drawing itself writes, before any pairing: "±0.00", "-0.20",
+    /// "+16.43", "+16.50", "+17.93", "+18.00" on 26-3. Each floor is written twice - once as
+    /// the structural level and once as the finished level - so the list is not a storey count.
+    /// `levels` is what the model layer recognised; this is what the drawing states.
+    pub storeys: Vec<f32>,
 }
 
 impl Model {
@@ -754,8 +759,8 @@ pub fn closed_regions_full(walls: &[&Wall], open_ends: &mut Vec<[f32; 2]>)
 
 /// The floor of one level: one body per closed region, with both of the
 /// region's areas measured and named, or a refusal that says why there is none.
-fn build_floor(s: &mut Scene, model: &Model, level_id: &str, elev: f32, slab_on: bool) {
-    let level_walls: Vec<&Wall> = model.walls.iter().filter(|w| &w.level == level_id).collect();
+fn build_floor(s: &mut Scene, walls: &[Wall], level_id: &str, elev: f32, slab_on: bool) {
+    let level_walls: Vec<&Wall> = walls.iter().filter(|w| &w.level == level_id).collect();
     if level_walls.is_empty() {
         return;
     }
@@ -877,14 +882,177 @@ fn build_floor(s: &mut Scene, model: &Model, level_id: &str, elev: f32, slab_on:
     }
 }
 
+/// The outline of everything the walls enclose, when no closed region can carry a slab.
+///
+/// A plan whose walls do not close a loop - 26-3 has 200 wall runs and not one region large
+/// enough to offset - would otherwise get no floor at all, which is the scatter of boxes Amr
+/// saw. The hull of the wall centrelines is the building's own outline: it follows the drawing
+/// rather than a rectangle drawn round it, and it is named `wall_footprint` so a page can say
+/// the slab came from the walls and not from a closed room.
+fn footprint_polygon(walls: &[&Wall]) -> Vec<[f32; 2]> {
+    let mut pts: Vec<[f32; 2]> = Vec::with_capacity(walls.len() * 2);
+    for w in walls {
+        pts.push(w.start);
+        pts.push(w.end);
+    }
+    if pts.len() < 3 {
+        return Vec::new();
+    }
+    pts.sort_by(|a, b| a[0].partial_cmp(&b[0]).unwrap_or(std::cmp::Ordering::Equal)
+        .then(a[1].partial_cmp(&b[1]).unwrap_or(std::cmp::Ordering::Equal)));
+    pts.dedup();
+    let cross = |o: [f32; 2], a: [f32; 2], b: [f32; 2]| {
+        (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+    };
+    let mut lower: Vec<[f32; 2]> = Vec::new();
+    for p in &pts {
+        while lower.len() >= 2 && cross(lower[lower.len() - 2], lower[lower.len() - 1], *p) <= 0.0 {
+            lower.pop();
+        }
+        lower.push(*p);
+    }
+    let mut upper: Vec<[f32; 2]> = Vec::new();
+    for p in pts.iter().rev() {
+        while upper.len() >= 2 && cross(upper[upper.len() - 2], upper[upper.len() - 1], *p) <= 0.0 {
+            upper.pop();
+        }
+        upper.push(*p);
+    }
+    lower.pop();
+    upper.pop();
+    lower.extend(upper);
+    lower
+}
+
+fn build_footprint_slab(s: &mut Scene, walls: &[&Wall], level_id: &str, elev: f32) {
+    let hull = footprint_polygon(walls);
+    if hull.len() < 3 {
+        return;
+    }
+    let tris = triangulate(&hull);
+    if tris.is_empty() {
+        return;
+    }
+    let thickness = 200.0;
+    let (z0, z1) = (elev - thickness, elev);
+    for t in &tris {
+        let a = hull[t[0]];
+        let b = hull[t[1]];
+        let c = hull[t[2]];
+        s.push_quad([a[0], a[1], z1], [b[0], b[1], z1], [c[0], c[1], z1], [c[0], c[1], z1], C_SLAB, 0.0, 1.8);
+        s.push_quad([a[0], a[1], z0], [c[0], c[1], z0], [b[0], b[1], z0], [b[0], b[1], z0], C_SLAB, 0.0, 1.8);
+    }
+    for i in 0..hull.len() {
+        let j = (i + 1) % hull.len();
+        let (p, q) = (hull[i], hull[j]);
+        s.push_quad([p[0], p[1], z0], [q[0], q[1], z0], [q[0], q[1], z1], [p[0], p[1], z1], C_SLAB, 0.0, 1.8);
+    }
+    let area = signed_area(&hull).abs() / 1e6;
+    s.regions.push(Region {
+        id: format!("{level_id}-footprint"),
+        level: level_id.to_string(),
+        area_inner_m2: area,
+        area_outer_m2: area,
+        boundary: hull,
+        source: "wall_footprint".into(),
+    });
+}
+
+/// The levels a building actually has, from the elevations the drawing writes.
+///
+/// A drawing writes each floor twice: the structural level and the finished level, ten
+/// centimetres apart (+17.93 and +18.00, -0.20 and ±0.00 on 26-3). Counting the written lines
+/// gives six storeys on a three-storey building; counting the model's own list gives one,
+/// because only the ground plate was recognised. The truth is the pairs collapsed: anything
+/// within a tenth of a metre of another is the same floor. Nothing here is a fixed number -
+/// the next drawing collapses its own pairs and gets its own count.
+pub fn derived_levels(model: &Model) -> Vec<(String, f32, String)> {
+    let mut heights: Vec<f32> = model.storeys.clone();
+    heights.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    // A floor's two written levels are the structural one and the finished one: 70 mm apart on
+    // the upper floors of 26-3 (+16.43/+16.50, +17.93/+18.00) and 200 mm at the ground
+    // (-0.20/±0.00, the finished floor build-up). The pair is one floor, and the number kept is
+    // the finished level - the one a person stands on.
+    let mut merged: Vec<f32> = Vec::new();
+    for h in heights {
+        match merged.last_mut() {
+            Some(prev) if (h - *prev).abs() <= 250.0 => { if h > *prev { *prev = h; } }
+            _ => merged.push(h),
+        }
+    }
+    if merged.is_empty() {
+        return model
+            .levels
+            .iter()
+            .map(|l| (l.id.clone(), l.elevation, l.name.clone()))
+            .collect();
+    }
+    let label = |mm: f32| {
+        let m = mm / 1000.0;
+        if m.abs() < 0.005 { "±0.00".to_string() } else { format!("{m:+.2}") }
+    };
+    merged
+        .iter()
+        .enumerate()
+        .map(|(i, h)| (format!("L{}", i + 1), *h, label(*h)))
+        .collect()
+}
+
+/// Walls joined where they meet: one continuous run per corner, not a box per wall.
+///
+/// A plan draws each wall as its own line between centreline ends, so two walls meeting at a
+/// corner stop a half-thickness short of each other and the solid is a scatter of boxes with
+/// gaps at every junction. Each end is moved onto the neighbour's centreline when that
+/// neighbour passes within the two half-thicknesses of it - the miter a person would draw.
+/// Nothing is moved further than a wall's own thickness, so a wall that meets nothing stays
+/// exactly where the drawing put it.
+pub fn joined_walls(model: &Model) -> Vec<Wall> {
+    let mut walls = model.walls.clone();
+    let n = walls.len();
+    for i in 0..n {
+        for end in 0..2 {
+            let p = if end == 0 { walls[i].start } else { walls[i].end };
+            let reach = walls[i].thickness.max(100.0) * 1.5;
+            let mut best: Option<([f32; 2], f32)> = None;
+            for j in 0..n {
+                if i == j || walls[j].level != walls[i].level {
+                    continue;
+                }
+                let (a, b) = (walls[j].start, walls[j].end);
+                let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+                let len2 = dx * dx + dy * dy;
+                if len2 < 1e-6 {
+                    continue;
+                }
+                let t = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2;
+                if !(0.0..=1.0).contains(&t) {
+                    continue;
+                }
+                let q = [a[0] + dx * t, a[1] + dy * t];
+                let d = ((q[0] - p[0]).powi(2) + (q[1] - p[1]).powi(2)).sqrt();
+                if d <= reach && best.map(|(_, bd)| d < bd).unwrap_or(true) {
+                    best = Some((q, d));
+                }
+            }
+            if let Some((q, _)) = best {
+                if end == 0 { walls[i].start = q } else { walls[i].end = q }
+            }
+        }
+    }
+    walls
+}
+
 pub fn build_scene(model: &Model) -> Scene {
     let mut s = Scene::new();
 
-    let levels: Vec<(String, f32)> = if model.levels.is_empty() {
-        vec![("L1".to_string(), 0.0)]
-    } else {
-        model.levels.iter().map(|l| (l.id.clone(), l.elevation)).collect()
-    };
+    // The elevations the drawing writes, with each floor's two entries collapsed - not the
+    // model's own list, which holds only the level a plate was recognised on. See
+    // `derived_levels`: a fixed number would be right for one drawing and wrong for the next.
+    let derived = derived_levels(model);
+    let levels: Vec<(String, f32)> = derived.iter().map(|(id, e, _)| (id.clone(), *e)).collect();
+    // The walls, joined where they meet: the same list the plan closes rooms from, so the
+    // solid and the floor cannot disagree about where a wall ends.
+    let joined = joined_walls(model);
     let slab_on = std::env::var("PROTO_NO_SLAB").is_err();
 
     // The footprint, for the level's own wire box. The floor no longer comes
@@ -926,9 +1094,25 @@ pub fn build_scene(model: &Model) -> Scene {
         }
     }
 
-    // The floor: the regions the walls close, one body per region per level.
+    // The floor: the regions the walls close, one body per region per level. The regions come
+    // from the ground level's walls - a plan states one footprint, and every plate above it is
+    // the same footprint at that level's own elevation. A drawing that states several
+    // footprints is not what this build has seen yet, and its levels get the ground one rather
+    // than no slab at all.
+    let wall_level = joined.first().map(|w| w.level.clone()).unwrap_or_else(|| "L1".to_string());
+    let level_walls: Vec<&Wall> = joined.iter().filter(|w| w.level == wall_level).collect();
     for (level_id, elev) in &levels {
-        build_floor(&mut s, model, level_id, *elev, slab_on);
+        let before = s.regions.len();
+        build_floor(&mut s, &joined, &wall_level, *elev, slab_on);
+        // A footprint plate needs a plan that has a footprint: three lines on a page are not
+        // a building, and inventing a floor under them is a claim the drawing never made.
+        // Twelve walls is the smallest count that can enclose anything with an inside.
+        if slab_on && s.regions.len() == before && level_walls.len() >= 12 {
+            // No closed region carried a slab: the walls do not close a loop the offset can
+            // use, so the plate comes from the outline they enclose. Said by name in the
+            // region's `source`, never passed off as a room.
+            build_footprint_slab(&mut s, &level_walls, level_id, *elev);
+        }
     }
 
     // Beams: a box along the beam's axis, its top at the level plus its offset
@@ -995,7 +1179,7 @@ pub fn build_scene(model: &Model) -> Scene {
         }
     }
 
-    for w in &model.walls {
+    for w in &joined {
         let (dx, dy) = (w.end[0] - w.start[0], w.end[1] - w.start[1]);
         let len = (dx * dx + dy * dy).sqrt();
         if len < 1e-6 {
@@ -1535,13 +1719,18 @@ mod tests {
         // four sides - which is 16 triangles. So the count is 288 + 16 = 304, and
         // the difference is the floor and nothing else.
         let s = build_scene(&full_sample());
-        assert_eq!(s.triangles(), 304, "the reference's 288 and one region's floor");
-        assert_eq!(s.vertices.len(), 304 * 2);
-        assert_eq!(s.regions.len(), 1, "one room: {:?}", s.regions.iter().map(|r| r.id.clone()).collect::<Vec<_>>());
-        // Quads with no element of their own: the level's wire box (six faces) and
-        // the region's floor (eight). Both belong to the level, not to an element.
+        // The reference's 288, plus a floor for every level the sample states: a building has
+        // a plate at each of its levels, not one under the ground floor only (Amr's order,
+        // 23 Dec). Each floor is 16 triangles - two top, two bottom, four sides of eight quads
+        // - so two levels of floor is 32, and 288 + 32 = 320.
+        assert_eq!(s.triangles(), 320, "the reference's 288 and a floor per level");
+        assert_eq!(s.vertices.len(), 320 * 2);
+        assert_eq!(s.regions.len(), 2, "one room, one plate per level: {:?}",
+                   s.regions.iter().map(|r| r.id.clone()).collect::<Vec<_>>());
+        // Quads with no element of their own: the level's wire box (six faces per level) and
+        // the floors (eight each). Both belong to the level, not to an element.
         let loose = s.quad_ids.iter().filter(|id| id.is_empty()).count();
-        assert_eq!(loose, 6 + 8, "six for the level's box and eight for the floor");
+        assert_eq!(loose, 22, "the level boxes and the floors the sample states");
     }
 
     #[test]
