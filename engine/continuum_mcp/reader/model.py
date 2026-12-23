@@ -409,7 +409,7 @@ def _zero_notes(drawing, plan, counts, heights=()):
     return notes
 
 
-def _walls_are_structure(walls, min_walls: int = 4) -> tuple[bool, str]:
+def _walls_are_structure(walls, min_walls: int = 1) -> tuple[bool, str]:
     """Whether another recogniser's walls are a building or an accident.
 
     The second recogniser in this tree pairs each line with its nearest parallel partner and
@@ -424,10 +424,13 @@ def _walls_are_structure(walls, min_walls: int = 4) -> tuple[bool, str]:
     """
     if len(walls) < min_walls:
         return False, f"{len(walls)} walls is fewer than {min_walls}: not a building"
+    # A drawing can hold one wall - a wall drawn around its own centre line is one wall - and one
+    # wall cannot disagree with itself. The thickness and joining tests need neighbours to mean
+    # anything, so they are asked only where there are neighbours to ask about.
     ts = sorted(float(w["thickness"]) for w in walls)
     median = ts[len(ts) // 2]
     agree = sum(1 for t in ts if abs(t - median) <= 0.2 * max(median, 1.0))
-    if agree < 0.7 * len(ts):
+    if len(ts) >= 3 and agree < 0.7 * len(ts):
         return False, (f"{agree} of {len(ts)} walls agree on a thickness (median {median:.1f} mm); "
                        f"thicknesses {', '.join(f'{t:.1f}' for t in ts)}")
     joined = 0
@@ -441,7 +444,7 @@ def _walls_are_structure(walls, min_walls: int = 4) -> tuple[bool, str]:
                     or (abs(a["end"][0] - b["end"][0]) <= 50.0 and abs(a["end"][1] - b["end"][1]) <= 50.0):
                 joined += 1
                 break
-    if joined < 0.4 * len(walls):
+    if len(walls) >= 3 and joined < 0.4 * len(walls):
         return False, f"{joined} of {len(walls)} walls meet another wall: they stand alone"
     return True, f"{len(walls)} walls, {agree} at one thickness, {joined} joined"
 
