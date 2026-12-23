@@ -392,6 +392,8 @@ slint::slint! {
         icon: int,
         live: bool,
         why: string,
+        sec: int,
+        open: bool,
     }
 
     // A tool's glyph, drawn as a vector path inside the page: no icon font, no file beside
@@ -572,6 +574,9 @@ slint::slint! {
         in property <length> core-tools-h: 600px;
         callback core_tool_press(int);
         callback core_tool_tab(int);
+        callback core_tool_section(int);
+        callback core_undo();
+        callback core_redo();
         in property <bool> core-profile;
         in property <bool> core-clock;
         in property <bool> core-detail-open;
@@ -1572,8 +1577,13 @@ slint::slint! {
         property <length> hist-x: root.is-rtl
             ? 8px
             : root.width - 8px - root.hist-w;
-        property <length> col-x: root.is-rtl ? 24px + root.hist-span : 200px;
-        property <length> col-w: root.width - 224px - root.hist-span;
+        // The palette's own column. In the plan view of Core the drawing area starts after
+        // the panel instead of under it: a panel floating over the plan is a panel added to a
+        // window, not a window designed with one.
+        property <length> pal-w: (root.screen == 2 && root.core-has-model && !root.core-3d
+            && !root.core-profile && !root.core-clock) ? 328px : 0px;
+        property <length> col-x: (root.is-rtl ? 24px + root.hist-span : 200px) + root.pal-w;
+        property <length> col-w: root.width - 224px - root.hist-span - root.pal-w;
         // The wall the chat's own controls live on: inside the chat's area, at its left
         // edge, so nothing sits above the chat and nothing is tucked into a bottom corner.
         property <length> wall-w: 136px;
@@ -3376,6 +3386,46 @@ slint::slint! {
                 }
                 TouchArea { clicked => { root.core_open_pick(); } }
             }
+            // Undo and redo, beside the drawing controls: the reference carries them in the
+            // head, and they run the same commands Ctrl+Z and Ctrl+Y run.
+            if root.core-has-model && !root.core-profile && !root.core-clock : Rectangle {
+                x: root.col-x + (root.col-w - 92px) / 2 - 396px; y: 58px; width: 36px; height: 32px;
+                border-radius: 10px; background: #ffffff0f; border-width: 1px; border-color: #ffffff14;
+                Text {
+                    x: 0; y: 0; width: 36px; height: 32px; vertical-alignment: center;
+                    text: "↶"; color: #ffffffd0; font-size: 14px; horizontal-alignment: center;
+                }
+                TouchArea { clicked => { root.core_undo(); } }
+            }
+            if root.core-has-model && !root.core-profile && !root.core-clock : Rectangle {
+                x: root.col-x + (root.col-w - 92px) / 2 - 356px; y: 58px; width: 36px; height: 32px;
+                border-radius: 10px; background: #ffffff0f; border-width: 1px; border-color: #ffffff14;
+                Text {
+                    x: 0; y: 0; width: 36px; height: 32px; vertical-alignment: center;
+                    text: "↷"; color: #ffffffd0; font-size: 14px; horizontal-alignment: center;
+                }
+                TouchArea { clicked => { root.core_redo(); } }
+            }
+            if root.core-has-model && !root.core-profile && !root.core-clock : Rectangle {
+                x: root.col-x + (root.col-w - 92px) / 2 - 300px; y: 58px; width: 92px; height: 32px;
+                border-radius: 10px; background: #ffffff0f; border-width: 1px; border-color: #ffffff14;
+                Text {
+                    x: 0; y: 0; width: 92px; height: 32px; vertical-alignment: center;
+                    text: root.lang == "en" ? "save" : "حفظ";
+                    color: #ffffff8a; font-size: 11px; horizontal-alignment: center;
+                }
+                TouchArea { clicked => { root.core_flag("save"); } }
+            }
+            if root.core-has-model && !root.core-profile && !root.core-clock : Rectangle {
+                x: root.col-x + (root.col-w - 92px) / 2 + 300px; y: 58px; width: 92px; height: 32px;
+                border-radius: 10px; background: #ffffff0f; border-width: 1px; border-color: #ffffff14;
+                Text {
+                    x: 0; y: 0; width: 92px; height: 32px; vertical-alignment: center;
+                    text: root.lang == "en" ? "export" : "تصدير";
+                    color: #ffffff8a; font-size: 11px; horizontal-alignment: center;
+                }
+                TouchArea { clicked => { root.core_flag("export"); } }
+            }
             if root.core-has-model && !root.core-profile && !root.core-clock : Rectangle {
                 x: root.col-x + (root.col-w - 92px) / 2 - 100px; y: 58px; width: 92px; height: 32px;
                 border-radius: 10px; background: #ffffff0f; border-width: 1px; border-color: #ffffff14;
@@ -3419,8 +3469,8 @@ slint::slint! {
             // says it is not built yet. The rows come from `core::tools::TOOLS`, the same table
             // the keyboard reads, so a press here and a typed alias run the same command.
             if root.core-has-model && !root.core-profile && !root.core-clock && !root.core-3d : Rectangle {
-                x: root.col-x; y: 100px;
-                width: 320px; height: root.height - 200px;
+                x: root.col-x - root.pal-w; y: 100px;
+                width: root.pal-w - 12px; height: root.height - 200px;
                 border-radius: 12px;
                 background: #101a2ae0;
                 border-width: 1px; border-color: #ffffff16;
@@ -3460,16 +3510,17 @@ slint::slint! {
                     VerticalLayout {
                         spacing: 0px;
                         for row[i] in root.core-tools : Rectangle {
-                            height: row.kind == 0 ? 30px : (row.kind == 1 ? 20px : 26px);
+                            height: row.kind == 0 ? 34px : (row.kind == 1 ? 20px : 30px);
                             background: row.kind == 0 ? #ffffff08 : transparent;
                             border-radius: 6px;
                             if row.kind == 0 : Text {
-                                x: root.is-rtl ? 8px : 8px; y: 0; width: parent.width - 60px; height: parent.height;
+                                x: root.is-rtl ? 8px : 8px; y: 0; width: parent.width - 76px; height: parent.height;
                                 vertical-alignment: center;
                                 horizontal-alignment: root.is-rtl ? right : left;
-                                text: row.label;
+                                text: (row.open ? "-  " : "+  ") + row.label;
                                 color: #ffffffd2; font-size: 12px; font-weight: 600;
                             }
+                            if row.kind == 0 : TouchArea { clicked => { root.core_tool_section(row.sec); } }
                             if row.kind == 0 : Text {
                                 x: parent.width - 56px; y: 0; width: 48px; height: parent.height;
                                 vertical-alignment: center; horizontal-alignment: right;
@@ -7870,15 +7921,17 @@ fn core_tool_rows(c: &core::Core) -> Vec<ToolRow> {
     if c.tools_tab == 1 {
         out.push(ToolRow {
             kind: 0, label: "تفاصيل التسليح".into(), key: "".into(), source: "Revit".into(),
-            icon: 0, live: false, why: "".into(),
+            icon: 0, live: false, why: "".into(), sec: 8, open: c.tools_open[8],
         });
-        for t in TOOLS.iter().filter(|t| t.sec == Sec::Rebar) {
-            let why = match t.ready { Ready::NotYet(w) => w, Ready::Yes => "" };
-            out.push(ToolRow {
-                kind: 2, label: t.ar.into(), key: t.key.into(), source: "".into(),
-                icon: core::tools::icon(t.act, t.key),
-                live: core::tools::Keys::is_ready(t), why: why.into(),
-            });
+        if c.tools_open[8] {
+            for t in TOOLS.iter().filter(|t| t.sec == Sec::Rebar) {
+                let why = match t.ready { Ready::NotYet(w) => w, Ready::Yes => "" };
+                out.push(ToolRow {
+                    kind: 2, label: t.ar.into(), key: t.key.into(), source: "".into(),
+                    icon: core::tools::icon(t.act, t.key),
+                    live: core::tools::Keys::is_ready(t), why: why.into(), sec: 8, open: true,
+                });
+            }
         }
         return out;
     }
@@ -7890,24 +7943,28 @@ fn core_tool_rows(c: &core::Core) -> Vec<ToolRow> {
         if mine.is_empty() {
             continue;
         }
+        let open = c.tools_open[index];
         out.push(ToolRow {
             kind: 0, label: (*name).into(), key: "".into(), source: (*source).into(),
-            icon: 0, live: false, why: "".into(),
+            icon: 0, live: false, why: "".into(), sec: index as i32, open,
         });
+        if !open {
+            continue;
+        }
         let mut group = "";
         for t in mine {
             if t.sec.ar() != group {
                 group = t.sec.ar();
                 out.push(ToolRow {
                     kind: 1, label: group.into(), key: "".into(), source: "".into(),
-                    icon: 0, live: false, why: "".into(),
+                    icon: 0, live: false, why: "".into(), sec: index as i32, open: true,
                 });
             }
             let why = match t.ready { Ready::NotYet(w) => w, Ready::Yes => "" };
             out.push(ToolRow {
                 kind: 2, label: t.ar.into(), key: t.key.into(), source: "".into(),
                 icon: core::tools::icon(t.act, t.key),
-                live: core::tools::Keys::is_ready(t), why: why.into(),
+                live: core::tools::Keys::is_ready(t), why: why.into(), sec: index as i32, open: true,
             });
         }
     }
@@ -7933,7 +7990,7 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
         // sum, computed here because this page has no layout ids to ask.
         let mut h = 0.0f32;
         for r in &rows {
-            h += match r.kind { 0 => 30.0, 1 => 20.0, _ => 26.0 };
+            h += match r.kind { 0 => 34.0, 1 => 20.0, _ => 30.0 };
         }
         ui.set_core_tools(slint::ModelRc::new(slint::VecModel::from(rows)));
         ui.set_core_tools_h((h + 8.0).into());
@@ -10040,10 +10097,48 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
         {
             let st = state.clone();
             let ui_weak = ui.as_weak();
+            ui.on_core_tool_section(move |sec: i32| {
+                let Some(ui) = ui_weak.upgrade() else { return };
+                let mut c = lock_core(&st);
+                if let Some(slot) = c.tools_open.get_mut(sec.max(0) as usize) {
+                    *slot = !*slot;
+                }
+                core_apply(&ui, &mut c);
+            });
+        }
+        {
+            let st = state.clone();
+            let ui_weak = ui.as_weak();
             ui.on_core_tool_tab(move |tab: i32| {
                 let Some(ui) = ui_weak.upgrade() else { return };
                 let mut c = lock_core(&st);
                 c.tools_tab = tab;
+                core_apply(&ui, &mut c);
+            });
+        }
+        {
+            let st = state.clone();
+            let ui_weak = ui.as_weak();
+            ui.on_core_undo(move || {
+                let Some(ui) = ui_weak.upgrade() else { return };
+                let mut c = lock_core(&st);
+                let mut keys = std::mem::take(&mut c.keys);
+                let said = core::tools::Keys::apply(&mut c, &mut keys, core::tools::Act::Undo);
+                c.keys = keys;
+                c.note = said;
+                core_apply(&ui, &mut c);
+            });
+        }
+        {
+            let st = state.clone();
+            let ui_weak = ui.as_weak();
+            ui.on_core_redo(move || {
+                let Some(ui) = ui_weak.upgrade() else { return };
+                let mut c = lock_core(&st);
+                let mut keys = std::mem::take(&mut c.keys);
+                let said = core::tools::Keys::apply(&mut c, &mut keys, core::tools::Act::Redo);
+                c.keys = keys;
+                c.note = said;
                 core_apply(&ui, &mut c);
             });
         }
@@ -10054,6 +10149,10 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
                 "solid" => c.solid = !c.solid,
                 "details" => c.details = !c.details,
                 "by_layer" => c.by_layer = !c.by_layer,
+                // Saving and exporting are not built: the page reads a drawing, it does not
+                // write one back yet. The button says so instead of looking live.
+                "save" => c.note = "الحفظ مش مبني لسه: الصفحة بتقرا الرسمة، مش بتكتبها. اطلب من الفريق.".into(),
+                "export" => c.note = "التصدير مش مبني لسه: مفيش ملف بيتكتب من الصفحة. اطلب من الفريق.".into(),
                 "profile" => {
                     c.profile = !c.profile;
                     if c.profile {

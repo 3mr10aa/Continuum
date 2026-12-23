@@ -82,6 +82,10 @@ pub struct Core {
     pub keys: tools::Keys,
     /// Which of the palette's two tabs is showing: 0 the palette, 1 the rebar details.
     pub tools_tab: i32,
+    /// Which of his sections are open. All eight titles are always on screen; a section opens
+    /// to show its rows, because a palette that scrolls eight sections past a small window
+    /// hides the structure it is there to show.
+    pub tools_open: [bool; 9],
     /// Whether the plan draws the drawing's own layer colours. Off by default: the reference is
     /// white linework with cyan for what is active or selected, and the drawing's colours carry
     /// information a person can ask for rather than the default they meet.
@@ -179,6 +183,7 @@ impl Default for Core {
             by_layer: false,
             keys: tools::Keys::default(),
             tools_tab: 0,
+            tools_open: [false; 9],
             profile: false,
             clock: false,
             picked: None,
