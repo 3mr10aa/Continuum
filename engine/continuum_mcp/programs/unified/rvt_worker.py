@@ -212,7 +212,7 @@ def _box_geometry(row: dict):
 
 
 # ------------------------------------------------------------------ the read
-def read(path: Path, phase=None) -> dict:
+def read(path: Path, phase=None, stage: str = "all") -> dict:
     started = time.time()
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
     try:
@@ -257,6 +257,13 @@ def read(path: Path, phase=None) -> dict:
         scheduled = time.time()
         schedule = list(csv.DictReader(io.StringIO(handle.schedule_csv(kind="elements", phase=phase))))
         timings["schedule"] = round(time.time() - scheduled, 2)
+        if stage == "metadata":
+            record.update({"exit_code": EXIT_READ, "version": manifest.get("version"),
+                           "build": manifest.get("build"), "elements": [], "schedule": schedule,
+                           "manifest": manifest, "levels": []})
+            timings["total"] = round(time.time() - started, 2)
+            manifest["timings"] = timings
+            return record
         exported = time.time()
         ifc_text = handle.write_ifc(phase=phase)
         timings["ifc_export"] = round(time.time() - exported, 2)
@@ -274,9 +281,10 @@ def read(path: Path, phase=None) -> dict:
         ifc_path.write_text(ifc_text, encoding="utf-8")
         del ifc_text
         reader = step.Reader(keep=GEOMETRY_ENTITIES, path=ifc_path)
+        ifc_bytes = ifc_path.stat().st_size
         timings["ifc_geometry_parse"] = round(time.time() - parsed, 2)
     storeys, contained = _storeys(reader)
-    manifest["ifc"] = {"bytes": ifc_path.stat().st_size if ifc_path.exists() else None,
+    manifest["ifc"] = {"bytes": ifc_bytes,
                        "entities": len(reader.entities),
                        "length_unit": reader.units, "mm_per_unit": reader.to_mm,
                        "storeys": [{"name": n, "elevation": e} for n, e in storeys.values()]}
@@ -301,6 +309,15 @@ def read(path: Path, phase=None) -> dict:
     for name, elevation in storeys.values():
         if name:
             levels[name] = elevation
+    if stage == "geometry":
+        timings["total"] = round(time.time() - started, 2)
+        return {"exit_code": EXIT_READ, "file": path.name, "sha256": digest, "shapes": shapes,
+                "ifc_names": ifc_names, "levels": [{"name": n, "elevation": e} for n, e in levels.items()],
+                "geometry_failures": geometry_failures,
+                "ifc": {"bytes": ifc_bytes,
+                        "entities": len(reader.entities), "length_unit": reader.units,
+                        "mm_per_unit": reader.to_mm},
+                "timings": timings}
 
     elements, by_category, with_real, with_box, without, solids = [], {}, 0, 0, 0, 0
     spaces, spaces_with_body = 0, 0
@@ -431,15 +448,102 @@ def read(path: Path, phase=None) -> dict:
     return record
 
 
+def merge(meta: dict, geom: dict) -> dict:
+    """A metadata record + a geometry record -> one record, the same shape `read` gives.
+
+    Used only when one process could not hold both: a 31 MB MEP project's export is
+    150 MB of text and the reader's own decode is most of a process's memory.
+    """
+    record = dict(meta)
+    shapes = geom.get("shapes") or {}
+    names = geom.get("ifc_names") or {}
+    levels = {level["name"]: level["elevation"] for level in (geom.get("levels") or [])}
+    elements = record.get("elements") or []
+    for element in elements:
+        if element["id"] in shapes:
+            element["geometry"] = shapes[element["id"]]
+        if not element.get("level") and names.get(element["id"], {}).get("storey"):
+            element["level"] = names[element["id"]]["storey"]
+            element["level_elevation"] = names[element["id"]].get("storey_elevation")
+    known = {element["id"] for element in elements}
+    for key, shape in shapes.items():
+        if key in known:
+            continue
+        info = names.get(key, {})
+        family, type_name = _family_and_type(info.get("name"))
+        elements.append({"id": key, "ifc_type": info.get("ifc_type", ""),
+                         "category": CATEGORY.get(info.get("ifc_type", ""), "other"),
+                         "class_name": "", "name": info.get("name", ""), "family": family,
+                         "type_name": type_name, "level": info.get("storey") or "",
+                         "level_elevation": info.get("storey_elevation"), "material": None,
+                         "host": None, "geometry": shape})
+    record["elements"] = elements
+
+    by_category, with_real, with_box, without, solids = {}, 0, 0, 0, 0
+    spaces = spaces_with_body = 0
+    for element in elements:
+        category = element.get("category") or "other"
+        by_category[category] = by_category.get(category, 0) + 1
+        source = (element.get("geometry") or {}).get("source")
+        if category == "space":
+            spaces += 1
+            spaces_with_body += 1 if source in REAL_GEOMETRY else 0
+            continue
+        solids += 1
+        if source in REAL_GEOMETRY:
+            with_real += 1
+        elif source:
+            with_box += 1
+        else:
+            without += 1
+
+    manifest = dict(record.get("manifest") or {})
+    coverage = dict(manifest.get("coverage") or {})
+    ifc_elements = coverage.get("elements_in_ifc") or 0
+    ifc_spaces = int((coverage.get("by_ifc_type") or {}).get("IFCSPACE") or 0)
+    read_elements = coverage.get("elements_read") or 0
+    failures = dict(coverage.get("geometry_failures") or {})
+    for why, count in (geom.get("geometry_failures") or {}).items():
+        failures[why] = failures.get(why, 0) + count
+    coverage.update({
+        "elements_with_real_geometry": with_real,
+        "elements_with_bounding_box_only": with_box,
+        "elements_without_geometry": without,
+        "elements_solid": solids, "spaces": spaces, "spaces_with_body": spaces_with_body,
+        "by_category": dict(sorted(by_category.items())),
+        "geometry_failures": dict(sorted(failures.items(), key=lambda kv: -kv[1])),
+        "ifc_solids": ifc_elements - ifc_spaces,
+        "geometry_share_of_ifc": round(with_real / (ifc_elements - ifc_spaces), 6)
+        if ifc_elements - ifc_spaces > 0 else None,
+        "geometry_share_of_read": round(with_real / read_elements, 6) if read_elements else None,
+        "geometry_fraction": round(with_real / solids, 6) if solids else 0.0,
+    })
+    manifest["coverage"] = coverage
+    manifest["ifc"] = geom.get("ifc")
+    if levels:
+        manifest["levels"] = {"count": len(levels), "names": sorted(levels, key=lambda n: levels[n]),
+                              "source": "the IFC storeys the export wrote"}
+        record["levels"] = [{"name": n, "elevation": e} for n, e in sorted(levels.items(), key=lambda kv: kv[1])]
+    timings = dict(manifest.get("timings") or {})
+    timings["total"] = round((timings.get("total") or 0) + ((geom.get("timings") or {}).get("total") or 0), 2)
+    timings["stages"] = "two processes: the single-process read was killed"
+    manifest["timings"] = timings
+    record.update({"manifest": manifest, "exit_code": EXIT_READ if with_real else EXIT_PARTIAL,
+                   "version": manifest.get("version"), "build": manifest.get("build")})
+    record.pop("schedule", None)
+    return record
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Read one .rvt/.rfa with rvt-rs into one JSON record.")
     parser.add_argument("--file", required=True)
     parser.add_argument("--out", required=True)
     parser.add_argument("--phase", default=None)
+    parser.add_argument("--stage", default="all", choices=("all", "metadata", "geometry"))
     args = parser.parse_args(argv)
     path = Path(args.file)
     try:
-        record = read(path, phase=args.phase)
+        record = read(path, phase=args.phase, stage=args.stage)
     except Exception:
         record = {"exit_code": EXIT_FAILED, "file": path.name,
                   "reason": "the .rvt reader failed: " + traceback.format_exc(limit=3).strip().splitlines()[-1]}

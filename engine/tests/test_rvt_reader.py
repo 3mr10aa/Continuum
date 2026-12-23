@@ -208,3 +208,33 @@ class RouteTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MergeTests(unittest.TestCase):
+    """The two-process fallback, checked without needing a file big enough to trigger it."""
+
+    def test_a_metadata_record_and_a_geometry_record_become_one(self):
+        from continuum_mcp.programs.unified.rvt_worker import merge
+        meta = {"exit_code": 0, "file": "big.rvt", "elements": [
+            {"id": "1", "category": "wall", "level": "", "ifc_type": "IFCWALL", "name": "W:200:1",
+             "geometry": {"source": "box", "bbox": [0, 0, 0, 1, 1, 1], "footprint": [], "plan_box": {}}}],
+            "manifest": {"coverage": {"elements_read": 10, "elements_in_ifc": 2,
+                                      "by_ifc_type": {"IFCWALL": 2},
+                                      "geometry_failures": {}}}}
+        geom = {"shapes": {"1": {"source": "mesh", "bbox": [0, 0, 0, 2, 2, 2], "footprint": []},
+                           "9": {"source": "mesh", "bbox": [0, 0, 0, 3, 3, 3], "footprint": []}},
+                "ifc_names": {"1": {"ifc_type": "IFCWALL", "name": "W:200:1", "storey": "Level 1",
+                                    "storey_elevation": 0.0},
+                              "9": {"ifc_type": "IFCWALL", "name": "W:200:9", "storey": "Level 1",
+                                    "storey_elevation": 0.0}},
+                "levels": [{"name": "Level 1", "elevation": 0.0}],
+                "geometry_failures": {"the export wrote no body for this element": 1},
+                "ifc": {"bytes": 1}, "timings": {"total": 5.0}}
+        out = merge(meta, geom)
+        self.assertEqual(len(out["elements"]), 2)          # the IFC-only element is added
+        self.assertEqual(out["elements"][0]["geometry"]["source"], "mesh")  # box replaced
+        self.assertEqual(out["elements"][0]["level"], "Level 1")            # level filled in
+        coverage = out["manifest"]["coverage"]
+        self.assertEqual(coverage["elements_with_real_geometry"], 2)
+        self.assertEqual(coverage["geometry_share_of_ifc"], 1.0)            # 2 of 1 solid (space excluded)
+        self.assertIn("two processes", out["manifest"]["timings"]["stages"])

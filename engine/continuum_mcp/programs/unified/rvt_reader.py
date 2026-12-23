@@ -30,8 +30,8 @@ class RvtReadError(ValueError):
     exit_code = EXIT_REFUSED
 
 
-def read_rvt(path, phase=None, timeout: int = DEFAULT_TIMEOUT) -> dict:
-    path = Path(path)
+def _run(path: Path, phase, timeout: int, stage: str) -> dict:
+    """One worker process, one stage, one record. Raises RvtReadError with the reason."""
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "record.json"
         worker = Path(__file__).resolve().with_name("rvt_worker.py")
@@ -39,7 +39,7 @@ def read_rvt(path, phase=None, timeout: int = DEFAULT_TIMEOUT) -> dict:
                "PYTHONPATH": str(Path(__file__).resolve().parents[3]) + os.pathsep + os.environ.get("PYTHONPATH", "")}
         try:
             done = subprocess.run([sys.executable, "-m", "continuum_mcp.programs.unified.rvt_worker",
-                                   "--file", str(path), "--out", str(out)]
+                                   "--file", str(path), "--out", str(out), "--stage", stage]
                                   + (["--phase", str(phase)] if phase is not None else []),
                                   capture_output=True, text=True, timeout=timeout, env=env)
         except subprocess.TimeoutExpired as exc:
@@ -54,6 +54,31 @@ def read_rvt(path, phase=None, timeout: int = DEFAULT_TIMEOUT) -> dict:
             raise RvtReadError(f"the .rvt reader exited {done.returncode} and wrote no record: "
                                f"{(done.stderr or '').strip()[:300]}")
         record = json.loads(out.read_text(encoding="utf-8"))
+    return record
+
+
+def read_rvt(path, phase=None, timeout: int = DEFAULT_TIMEOUT) -> dict:
+    """One .rvt -> one record.
+
+    A single process is tried first, because it is one open of the file. When the
+    operating system kills it - a real MEP project's export is more text than one
+    process can hold beside the reader's own decode - the read is retried as two
+    processes and merged, so the file is still read instead of refused for being big.
+    """
+    path = Path(path)
+    try:
+        record = _run(path, phase, timeout, "all")
+    except RvtReadError as first:
+        if "killed by the operating system" not in str(first):
+            raise
+        metadata = _run(path, phase, timeout, "metadata")
+        geometry = _run(path, phase, timeout, "geometry")
+        from .rvt_worker import merge
+        record = merge(metadata, geometry)
+        record.setdefault("manifest", {})["stages"] = ("two processes: the single-process read "
+                                                       "was killed (memory), so metadata and "
+                                                       "geometry were read separately")
+        return record
     code = record.get("exit_code")
     if code in (EXIT_READ, EXIT_PARTIAL):
         return record

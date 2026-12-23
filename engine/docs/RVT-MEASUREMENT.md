@@ -49,9 +49,13 @@ both are printed.
 operating system (signal 9) before it wrote a record: `rvt` alone peaks near 630 MB on that
 file and the IFC export is 150 MB of text, which is more than this machine's process limit.
 The engine survives - the reader runs in its own process - and the read is refused with that
-sentence. A 31 MB MEP project is a normal project, so this is a defect to fix, not a limit to
-document: the fix is to split the read into a metadata process and a geometry process so no
-single process holds both.
+sentence. A 31 MB MEP project is a normal project, so this is a defect, not a limit.
+
+The read now retries itself as two processes (metadata, then geometry, merged) when the single
+process is killed, and that fallback is unit-tested. On this container it is still not enough:
+the geometry process alone holds the reader's 630 MB decode plus a 150 MB export, so it is
+killed too and the file is refused. What is still missing is a memory-bounded geometry path -
+parsing the export as a stream with the product index kept on disk - or a larger process limit.
 
 ## The files, and where they came from
 
