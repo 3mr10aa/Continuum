@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-23T06:09Z",
+ "generated_at": "2026-12-23T06:17Z",
  "file_count": 1472,
  "files": [
   {
@@ -7884,8 +7884,8 @@
   },
   {
    "path": "shell-slint/src/main.rs",
-   "bytes": 1014593,
-   "sha256": "763544e2d349c50692024057283734a864a19898bb8b1288a7a12317163c2691",
+   "bytes": 1015875,
+   "sha256": "857f2b3dc30a94014cce596072221e7bd2ea650f47ac337beaaf758ef54b6f5f",
    "state": "unclassified"
   },
   {
