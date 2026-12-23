@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-23T05:56Z",
+ "generated_at": "2026-12-23T06:05Z",
  "file_count": 1472,
  "files": [
   {
@@ -1946,8 +1946,8 @@
   },
   {
    "path": "engine/continuum_mcp/reader/model.py",
-   "bytes": 46860,
-   "sha256": "7419ff0a52c5864c76734b7069e25db34db5254720cc04a61a9704b071b9658a",
+   "bytes": 47171,
+   "sha256": "ae555a29a50fb906e4fdb09c23ade994e6de6ff9b589eccc6866e7ce3b108807",
    "state": "unclassified"
   },
   {
