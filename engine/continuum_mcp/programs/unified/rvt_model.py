@@ -274,6 +274,10 @@ def assess(manifest: dict) -> dict:
         return {"state": "element-data-only", "geometry_fraction": 0.0, "threshold": GEOMETRY_THRESHOLD,
                 "elements": 0, "with_geometry": 0, "boxes": boxes, "without_geometry": without,
                 "headline": (f"{label}: no building element could be read, so there is nothing to draw.")}
+    counted = (manifest or {}).get("counted") or {}
+    suffix = (" Counted: building elements only - element types, views, sheets, levels, grids, "
+              "dimensions, annotations, tags and materials are not in this number."
+              if counted.get("what") else "")
     if fraction < GEOMETRY_THRESHOLD:
         return {"state": "element-data-only", "geometry_fraction": round(fraction, 4),
                 "threshold": GEOMETRY_THRESHOLD, "elements": solid, "with_geometry": real,
@@ -282,9 +286,9 @@ def assess(manifest: dict) -> dict:
                              f"that can be drawn ({fraction:.0%}, below the {GEOMETRY_THRESHOLD:.0%} this "
                              f"build draws at); {boxes} are bounding boxes and {without} have no shape at "
                              f"all. The elements are here; the drawing is not, because a building drawn "
-                             f"from boxes looks right and is not.")}
+                             f"from boxes looks right and is not.") + suffix}
     return {"state": "drawn", "geometry_fraction": round(fraction, 4), "threshold": GEOMETRY_THRESHOLD,
             "elements": solid, "with_geometry": real, "boxes": boxes, "without_geometry": without,
             "headline": (f"{label}: {solid} elements, {real} with their own geometry ({fraction:.0%}); "
                          f"{boxes} drawn from their bounding box"
-                         + (f", {without} with no shape" if without else "") + ".")}
+                         + (f", {without} with no shape" if without else "") + "." + suffix)}

@@ -393,6 +393,18 @@ def read(path: Path, phase=None, stage: str = "all") -> dict:
     reached = set(class_counts) | {info["ifc_type"] for info in ifc_names.values()}
     ifc_elements = exported.get("building_elements") or 0
     read_elements = decoded.get("production_walker_elements") or 0
+    manifest["counted"] = {
+        "what": ("building elements: one record per Revit ElementId that appears as an IFC product "
+                 "in the export"),
+        "includes": sorted(CATEGORY.values()),
+        "excludes": ["element types", "views", "sheets", "levels", "grids", "dimensions",
+                     "annotations and tags", "materials", "sketches", "model lines",
+                     "reference planes", "fill patterns"],
+        "why": ("a Revit API add-in counts every non-type element in the document "
+                "(FilteredElementCollector.WhereElementIsNotElementType), which includes the "
+                "excluded list; the two numbers answer different questions and are not "
+                "measurements of the same thing"),
+    }
     manifest["coverage"] = {
         "elements_read": read_elements,
         "elements_in_ifc": ifc_elements,
