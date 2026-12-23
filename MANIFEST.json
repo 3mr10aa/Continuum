@@ -1,8 +1,8 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-23T05:35Z",
- "file_count": 1470,
+ "generated_at": "2026-12-23T05:44Z",
+ "file_count": 1471,
  "files": [
   {
    "path": ".github/scripts/about_shot.py",
@@ -1946,8 +1946,8 @@
   },
   {
    "path": "engine/continuum_mcp/reader/model.py",
-   "bytes": 47131,
-   "sha256": "09af212cb36a536967436863a785fcfed6f49e17af84fa716a30ae4f50f87584",
+   "bytes": 49655,
+   "sha256": "542e78f8a88d8320b98d321f9be958a3ee5fec4d4438d37297481101907fca04",
    "state": "unclassified"
   },
   {
@@ -1981,6 +1981,12 @@
    "state": "unclassified"
   },
   {
+   "path": "engine/continuum_mcp/reader/tests/data/glued-cells.dxf",
+   "bytes": 57342,
+   "sha256": "56f1ddd80e40bcac8ae3af46d1e39276b124114fa300f5ef51d6f0ff2db0ae41",
+   "state": "unclassified"
+  },
+  {
    "path": "engine/continuum_mcp/reader/tests/data/museum-walls-sample.dxf",
    "bytes": 169322,
    "sha256": "5ab285980cced4c5ad791f04899d3d474590bc157e1769e7c0bf288709dc82d4",
@@ -2000,8 +2006,8 @@
   },
   {
    "path": "engine/continuum_mcp/reader/tests/test_reader.py",
-   "bytes": 23799,
-   "sha256": "2423b62cfb3acc8f25092bffe053ed328a11d9ae5ee037bef39c94bf067a2a71",
+   "bytes": 24656,
+   "sha256": "df069273239f65962477d0d347a3ac6214d6352fc4224c27e94ce12cd18fca0e",
    "state": "unclassified"
   },
   {
@@ -9173,6 +9179,7 @@
   "engine/continuum_mcp/reader/solid.py",
   "engine/continuum_mcp/reader/tests/__init__.py",
   "engine/continuum_mcp/reader/tests/conftest.py",
+  "engine/continuum_mcp/reader/tests/data/glued-cells.dxf",
   "engine/continuum_mcp/reader/tests/data/museum-walls-sample.dxf",
   "engine/continuum_mcp/reader/tests/test_converter_lookup.py",
   "engine/continuum_mcp/reader/tests/test_holdout.py",
