@@ -180,7 +180,51 @@ def ignored_paths(root, paths):
 
 
 
+def tracked_paths(root):
+    """Every file git has in the tree, or None outside a checkout.
+
+    The generator used to walk the filesystem, and `check-ignore` was the only question it asked
+    git. That leaves untracked files that are not ignored - build output nobody gitignored, a
+    scratch file - recorded in the manifest and then absent from every checkout of the same
+    commit: CI reported `in the manifest but not in the tree: .git` and, later, 23 `.o` files and
+    a `conversations/current` under shell-slint/. A record of the tree has to be a record of the
+    tree, so the question is asked of git, which is the thing that decides what the tree is.
+    """
+    try:
+        completed = subprocess.run(["git", "-C", root, "ls-files", "-z"],
+                                   capture_output=True, text=True)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if completed.returncode != 0:
+        return None
+    return sorted(path for path in completed.stdout.split("\0") if path)
+
+
+def excluded(path):
+    """The same filters the walk applied, in terms of a repository-relative path."""
+    name = path.rsplit("/", 1)[-1]
+    if name in SKIP_FILES or name.endswith(".pyc"):
+        return True
+    parts = path.split("/")
+    if any(part in SKIP_DIRECTORIES for part in parts[:-1]):
+        return True
+    if path.startswith("native/revit-appbundle/Contents/") and name.endswith(".dll"):
+        return True
+    return path in ("native/revit-appbundle/Contents.sha256", "native/revit-appbundle/SHA256SUMS.txt")
+
+
 def collect(root):
+    tracked = tracked_paths(root)
+    if tracked is not None:
+        entries = []
+        for path in tracked:
+            if excluded(path):
+                continue
+            with open(os.path.join(root, path), "rb") as handle:
+                data = handle.read()
+            entries.append({"path": path, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()})
+        entries.sort(key=lambda item: item["path"])
+        return entries
     entries = []
     for directory, dirs, files in os.walk(root):
         dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRECTORIES)
