@@ -572,7 +572,7 @@ slint::slint! {
         in property <[ToolRow]> core-tools;
         in property <int> core-tools-tab;
         in property <length> core-tools-h: 600px;
-        callback core_tool_press(int);
+        callback core_tool_press(string);
         callback core_tool_tab(int);
         callback core_tool_section(int);
         callback core_undo();
@@ -3569,7 +3569,7 @@ slint::slint! {
                                     color: row.live ? #7fd4e8 : #ffffff3a;
                                     font-size: 10px;
                                 }
-                                TouchArea { clicked => { root.core_tool_press(i); } }
+                                TouchArea { clicked => { root.core_tool_press(row.key); } }
                             }
                         }
                     }
@@ -8003,9 +8003,28 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
         for r in &rows {
             h += match r.kind { 0 => 34.0, 1 => 20.0, _ => 30.0 };
         }
+        // Replacing the model re-clamps the flickable's viewport and writes the clamped value
+        // back through the two-way binding, so the panel jumped on every press. The position is
+        // read before the swap and written back after it.
+        let kept_scroll = ui.get_core_pal_scroll();
         ui.set_core_tools(slint::ModelRc::new(slint::VecModel::from(rows)));
+        if ui.get_core_pal_scroll() != kept_scroll {
+            ui.set_core_pal_scroll(kept_scroll);
+        }
         c.tools_h = h + 8.0;
         ui.set_core_tools_h((h + 8.0).into());
+        // The panel's scroll is a position, not a distance travelled: a drag leaves it where the
+        // finger let go, and Slint's elastic viewport keeps the overscroll, so the rows stayed
+        // 400 px above the top and a second press landed on a different row than the first. It
+        // is pinned to the content every time the content or the window changes.
+        {
+            let height = ui.window().size().height as f32;
+            let most = ((h + 8.0) - (height - 250.0)).max(0.0);
+            let now = ui.get_core_pal_scroll() as f32;
+            if now < 0.0 || now > most {
+                ui.set_core_pal_scroll(now.clamp(0.0, most).into());
+            }
+        }
         ui.set_core_tools_tab(c.tools_tab);
     }
     ui.set_core_profile(c.profile);
@@ -10079,17 +10098,16 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
         {
             let st = state.clone();
             let ui_weak = ui.as_weak();
-            ui.on_core_tool_press(move |index: i32| {
+            ui.on_core_tool_press(move |key: slint::SharedString| {
                 let Some(ui) = ui_weak.upgrade() else { return };
                 let mut c = lock_core(&st);
-                let rows = core_tool_rows(&c);
-                let Some(row) = rows.get(index as usize) else { return };
-                if row.kind != 2 {
-                    return;
-                }
+                // The press names the tool, not its place in the list. A position means the tool
+                // only while the list on screen is byte for byte the list the row was built
+                // from; any change in between - a section opened, a level switched, the panel
+                // rebuilt - would run whatever moved into that place, silently.
                 let tool = core::tools::TOOLS
                     .iter()
-                    .find(|t| t.ar == row.label.as_str() && t.key == row.key.as_str());
+                    .find(|t| t.key.eq_ignore_ascii_case(key.as_str()));
                 let line = match tool {
                     Some(t) if core::tools::Keys::is_ready(t) => {
                         let mut keys = std::mem::take(&mut c.keys);
