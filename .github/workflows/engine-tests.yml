@@ -61,6 +61,18 @@ jobs:
         run: |
           line=$(grep -Eo '[0-9]+ passed[^=]*' pytest.log | tail -1 || true)
           echo "### Engine suite: ${line:-no result line}" >> "$GITHUB_STEP_SUMMARY"
+          printf '%s\n' "${line:-no result line}" > suite-count.txt
+      # The step summary is not readable through the API and the job log needs admin, so the
+      # number is also written to a file attached to the run: anyone with read access can fetch
+      # it, and a number nobody can check is the same as no number.
+      - name: Keep the count with the run
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: engine-suite-count
+          path: |
+            engine/suite-count.txt
+            engine/pytest.log
 
   canary-mcp-v2:
     runs-on: ubuntu-latest

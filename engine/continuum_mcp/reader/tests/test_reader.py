@@ -132,6 +132,27 @@ def test_a_sheet_kept_in_the_entities_section_finds_its_content():
     assert {item.get("sp") for item in hatches} == {"paper"}
 
 
+def test_the_fallback_does_not_invent_walls_out_of_block_content():
+    """A real slice of the ASCII museum, kept in the repo so this runs in CI.
+
+    The page's own reader finds no wall form in it. The second recogniser, asked to look,
+    pairs the block content on the wall-named layer and calls three of those pairs walls -
+    six copies of one symbol give six identical pairs that trivially agree on a thickness.
+    Adopting them puts walls on a sheet of door symbols, and the count in the same object
+    says five while its own form says none. The fallback is refused now, and the refusal
+    carries the reason where a person can read it.
+    """
+    sample = Path(__file__).parent / "data" / "museum-walls-sample.dxf"
+    assert sample.exists(), f"the museum sample is missing from the repo: {sample}"
+    model = build_model(str(sample))
+    assert model["counts"]["walls"] == 0
+    assert model["wall_form"] == "none"
+    rejected = model["recogniser_rejected"]
+    assert rejected is not None, "the fallback was not refused and no reason was recorded"
+    assert rejected["recogniser"] == "programs/autodesk/tools/model.py"
+    assert "not a building" in rejected["reason"] or "thickness" in rejected["reason"]
+
+
 def test_a_symbol_with_no_wall_to_cut_is_not_an_opening():
     """The ASCII museum: 36 door symbols over a plan with no wall face pair.
 
