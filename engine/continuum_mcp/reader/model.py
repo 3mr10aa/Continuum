@@ -409,6 +409,47 @@ def _zero_notes(drawing, plan, counts, heights=()):
     return notes
 
 
+def _bands_run_through_each_other(walls, min_walls: int = 3) -> bool:
+    """Whether a set of walls is a table of cells rather than a plan.
+
+    Six 900x300 rectangles glued in a 2x3 grid pair their edges into five 1,800 mm "walls" that
+    run through each other: 0-300, 0-600, 300-600, 300-900, 600-900 on one axis. Walls in a
+    building share a face; they do not pass through the middle of the wall beside them. A legend
+    or a window schedule drawn as touching boxes does exactly that.
+    """
+    groups = {}
+    for w in walls:
+        dx = w["end"][0] - w["start"][0]
+        dy = w["end"][1] - w["start"][1]
+        angle = round(math.degrees(math.atan2(dy, dx)) % 180.0)
+        groups.setdefault(angle, []).append(w)
+    for _angle, group in groups.items():
+        if len(group) < min_walls:
+            continue
+        spans = []
+        for w in group:
+            t = float(w["thickness"])
+            # The perpendicular coordinate: a wall's own place across the drawing, not the
+            # middle of its length.
+            c = (w["start"][1] if abs(w["end"][0] - w["start"][0])
+                 >= abs(w["end"][1] - w["start"][1]) else w["start"][0])
+            spans.append((c - t / 2.0, c + t / 2.0))
+        # A wall that runs through the middle of another is the signature: the band's own
+        # centre lies inside a neighbour's span. Walls that merely touch share a face and are
+        # left alone, which is what every real plan does.
+        through = 0
+        for i, (lo, hi) in enumerate(spans):
+            centre = (lo + hi) / 2.0
+            for j, (olo, ohi) in enumerate(spans):
+                if i != j and olo + 1.0 < centre < ohi - 1.0:
+                    through += 1
+                    break
+        # Half of them is enough: a table of cells overlaps in pairs, not in one long chain.
+        if through * 2 >= len(spans) and through >= 2:
+            return True
+    return False
+
+
 def _walls_are_structure(walls, min_walls: int = 4) -> tuple[bool, str]:
     """Whether another recogniser's walls are a building or an accident.
 
@@ -525,16 +566,26 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                      "symbol": o.get("symbol")}
                     for o in (other.get("openings") or [])]
                 plan["recogniser"] = "programs/autodesk/tools/model.py"
-                # The counts were taken before the fallback ran, so they still say zero walls while
-                # the model carries twelve. A number on the page that disagrees with the model under
-                # it is worse than no number.
-                plan["counts"] = {**plan.get("counts", {}), "walls": len(plan["walls"]),
-                                  "openings": len(plan["openings"]),
-                                  "doors": sum(1 for o in plan["openings"] if o["kind"] == "door"),
-                                  "windows": sum(1 for o in plan["openings"] if o["kind"] == "window")}
                 drawing.notes.append(
                     f"{len(plan['walls'])} walls and {len(plan['openings'])} openings were read by "
                     f"programs/autodesk/tools/model.py: the page's own recogniser found none in this file")
+    # Only where the drawing carries no opening and no room of its own: a plan with doors in it
+    # is a plan, whatever its walls look like, and a legend has no doors at all.
+    _no_evidence = not (plan.get("openings") or plan.get("rooms"))
+    if _no_evidence and plan.get("walls") and _bands_run_through_each_other(plan["walls"]):
+        # A sheet of symbols read as a plan: the walls are there, they are just not walls.
+        plan["bands_rejected"] = {
+            "walls": len(plan["walls"]),
+            "reason": "every wall on the busiest axis runs through the wall beside it: this is a "
+                      "table of cells or a legend, not a plan"}
+        drawing.notes.append(
+            f"{len(plan['walls'])} wall bodies were not adopted: every wall on the busiest axis "
+            f"runs through the wall beside it, which is a table of cells or a legend")
+        plan["walls"] = []
+        plan["openings"] = []
+        plan["wall_form"] = "none"
+        plan["wall_form_reason"] = ("no wall that stands beside another: the bodies found run "
+                                    "through each other, which is a table of cells, not a plan")
     verdict = classify(drawing, plan)
 
     walls = [{"id": w["id"], "level": "L1", "start": w["start"], "end": w["end"],
@@ -632,11 +683,11 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                       "r": prim.get("r"), "name": prim.get("name"),
                       "closed": bool(prim.get("closed"))})
     counts = dict(plan["counts"])
-    # One writer for the wall and opening counts: the records that are actually returned.
-    # They used to be written in three places - recognise, the fallback patch below, and
-    # here - and they drifted apart: the same object said "no walls" in its form and shipped
-    # five in its count. A number on a page that disagrees with the model under it is worse
-    # than no number.
+    # One writer for the wall and opening counts: the records that are actually returned, once,
+    # after every path has finished. They used to be written in three places - recognise, the
+    # fallback above, and here - and they drifted apart: the same object said "no walls" in its
+    # form and shipped five in its count. A number on a page that disagrees with the model under
+    # it is worse than no number.
     counts["walls"] = len(walls)
     counts["openings"] = len(openings)
     counts["doors"] = sum(1 for o in openings if o["kind"] == "door")

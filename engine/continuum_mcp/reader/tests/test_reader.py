@@ -153,6 +153,22 @@ def test_the_fallback_does_not_invent_walls_out_of_block_content():
 
 
 @pytest.mark.needs_drawing("museum")
+def test_a_grid_of_cells_is_not_a_plan():
+    """Six 900x300 rectangles glued in a 2x3 grid, which is what a legend or a schedule is.
+
+    Their edges pair into five 1,800 mm "walls" that run through each other - 0-300, 0-600,
+    300-600, 300-900, 600-900 on one axis - and a wall in a building does not pass through the
+    middle of the wall beside it. No opening and no room is drawn here, so nothing else says
+    this is a plan; the bodies are refused and the reason is written where a person can read it.
+    """
+    sample = Path(__file__).parent / "data" / "glued-cells.dxf"
+    assert sample.exists(), f"the cell-grid sample is missing from the repo: {sample}"
+    model = build_model(str(sample))
+    assert model["counts"]["walls"] == 0
+    assert model["counts"]["openings"] == 0
+    assert "run through" in (model["wall_form_reason"] or "")
+
+
 def test_a_symbol_with_no_wall_to_cut_is_not_an_opening():
     """The ASCII museum: 36 door symbols over a plan with no wall face pair.
 
