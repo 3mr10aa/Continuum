@@ -1580,7 +1580,7 @@ slint::slint! {
         // The palette's own column. In the plan view of Core the drawing area starts after
         // the panel instead of under it: a panel floating over the plan is a panel added to a
         // window, not a window designed with one.
-        property <length> pal-w: (root.screen == 2 && root.core-has-model && !root.core-3d
+        property <length> pal-w: (root.screen == 2 && root.core-has-model
             && !root.core-profile && !root.core-clock) ? max(176px, min(248px, root.width * 0.135)) : 0px;
         property <length> col-x: (root.is-rtl ? 24px + root.hist-span : 200px) + root.pal-w;
         property <length> col-w: root.width - 224px - root.hist-span - root.pal-w;
@@ -3468,7 +3468,7 @@ slint::slint! {
             // whether it runs: a row that looks live and does nothing is worse than a row that
             // says it is not built yet. The rows come from `core::tools::TOOLS`, the same table
             // the keyboard reads, so a press here and a typed alias run the same command.
-            if root.core-has-model && !root.core-profile && !root.core-clock && !root.core-3d : Rectangle {
+            if root.core-has-model && !root.core-profile && !root.core-clock : Rectangle {
                 x: root.col-x - root.pal-w; y: 100px;
                 width: root.pal-w - 12px; height: root.height - 200px;
                 border-radius: 12px;
