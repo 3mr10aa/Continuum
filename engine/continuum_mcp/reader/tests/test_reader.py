@@ -168,9 +168,10 @@ def test_a_room_with_no_openings_keeps_its_walls():
     assert model["wall_form"] == "two_faces"
 
 
-@pytest.mark.xfail(reason="known gap: a glued grid of cells still reads as five walls; the rule "
-                          "that refused it also refused real drawings, so it was withdrawn until "
-                          "the repetition and the cell table can be told apart", strict=False)
+@pytest.mark.xfail(reason="known gap: a table of identical cells reads as walls, whatever the "
+                          "number of cells; the rule that refused it also refused real drawings, "
+                          "so it was withdrawn until a repeated wall and a cell table can be told "
+                          "apart by geometry alone", strict=False)
 def test_a_grid_of_cells_is_not_a_plan():
     """Six 900x300 rectangles glued in a 2x3 grid, which is what a legend or a schedule is.
 

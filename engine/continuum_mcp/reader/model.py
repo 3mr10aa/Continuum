@@ -800,6 +800,10 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         with open(svg3d_path, "w", encoding="utf-8") as handle:
             handle.write(view3d_svg(model, drawing))
         model["svg3d"] = str(svg3d_path)
+    # The plan handed back beside the model carries the same numbers as the model. It used to
+    # keep the ones recognise wrote before the fallback ran - a zero beside a model holding six
+    # walls - and anyone who checked the object instead of the page would read the zero.
+    plan["counts"] = counts
     # `keep` hands back the drawing and the recognition that produced the numbers, so a caller
     # that also wants the plan does not read and recognise the file a second time.
     return (model, drawing, plan) if keep else model
