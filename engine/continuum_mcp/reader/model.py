@@ -603,7 +603,14 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
             texts.append({"id": prim.get("id"), "text": prim.get("text") or "",
                           "at": [round(pts[0][0], 1), round(pts[0][1], 1)] if pts else None,
                           "height": prim.get("height"), "rotation": prim.get("rotation"),
-                          "layer": prim["layer"], "role": role})
+                          "layer": prim["layer"], "role": role,
+                          # Which space the word belongs to, and which sheet: the page draws a
+                          # sheet, and a word with no space on it is a word the page can only
+                          # place by guessing from its coordinates. The title of this drawing
+                          # is a text on Detail-Frame in paper space, and it reached the page
+                          # with nothing saying so.
+                          "space": prim.get("space") or "model",
+                          "layout": prim.get("layout") or ""})
             continue
         if prim.get("id") in modelled:
             continue
@@ -624,6 +631,8 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
             kind = f"{prim['type']}"
         lines.append({"id": prim.get("id"), "k": kind, "type": prim["type"],
                       "layer": prim["layer"], "role": role,
+                      "space": prim.get("space") or "model",
+                      "layout": prim.get("layout") or "",
                       "pts": [[round(x, 1), round(y, 1)] for x, y in pts],
                       "r": prim.get("r"), "name": prim.get("name"),
                       "closed": bool(prim.get("closed"))})
