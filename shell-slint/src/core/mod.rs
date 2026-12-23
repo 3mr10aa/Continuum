@@ -183,7 +183,7 @@ impl Default for Core {
             by_layer: false,
             keys: tools::Keys::default(),
             tools_tab: 0,
-            tools_open: [false; 9],
+            tools_open: [true, false, false, false, false, false, false, false, false],
             profile: false,
             clock: false,
             picked: None,
@@ -1310,6 +1310,29 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every row the palette marks as running actually runs.
+    ///
+    /// A row that looks live and does nothing is worse than a missing row, so the sixteen the
+    /// table calls ready are each put through the same `Keys::apply` a press goes through, and
+    /// each must come back with a line that is not the "not built yet" sentence. This is the
+    /// guard behind the count: if a command loses its arm, the row that claims it fails here.
+    #[test]
+    fn every_row_the_palette_calls_live_runs() {
+        let mut c = Core::default();
+        c.load_demo().expect("the demo must open");
+        let mut live = 0;
+        for t in tools::TOOLS.iter().filter(|t| tools::Keys::is_ready(t)) {
+            live += 1;
+            let mut keys = std::mem::take(&mut c.keys);
+            let said = tools::Keys::apply(&mut c, &mut keys, t.act);
+            c.keys = keys;
+            assert!(!said.trim().is_empty(), "{} ({}) ran and said nothing", t.ar, t.key);
+            assert!(!said.contains("مش متاح") && !said.contains("مش مبني"),
+                    "{} ({}) is marked live but answers like a stub: {said}", t.ar, t.key);
+        }
+        assert_eq!(live, 16, "the number of live rows is stated, not assumed");
+    }
 
     /// The demo is the one model that opens with no file on the machine, so the page
     /// has to draw it: walls, the plate, the record, the history.

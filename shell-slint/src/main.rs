@@ -1581,7 +1581,7 @@ slint::slint! {
         // the panel instead of under it: a panel floating over the plan is a panel added to a
         // window, not a window designed with one.
         property <length> pal-w: (root.screen == 2 && root.core-has-model && !root.core-3d
-            && !root.core-profile && !root.core-clock) ? 328px : 0px;
+            && !root.core-profile && !root.core-clock) ? max(176px, min(248px, root.width * 0.135)) : 0px;
         property <length> col-x: (root.is-rtl ? 24px + root.hist-span : 200px) + root.pal-w;
         property <length> col-w: root.width - 224px - root.hist-span - root.pal-w;
         // The wall the chat's own controls live on: inside the chat's area, at its left
@@ -8598,7 +8598,10 @@ fn apply_fit_index(c: &mut core::Core, index: i32) {
     // What the 2D view actually scales by.
     c.plan_extents = extents;
     c.fit_index = index;
-    c.plan_zoom = 1.0;
+    // On the file's own box the plan is one part of a sheet, and a sheet framed to its edges
+    // leaves the drawing small in the middle. The sheet stays visible; it stops being the
+    // subject. A building's own box is already the building, so it opens at 1.
+    c.plan_zoom = if index < 0 { 1.25 } else { 1.0 };
     c.pan = [0.0, 0.0];
     // The solid view reads its own camera: the same box goes there, or the page says one thing
     // in 2D and another in 3D.
