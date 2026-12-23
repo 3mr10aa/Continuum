@@ -125,11 +125,15 @@ def test_a_sheet_kept_in_the_entities_section_finds_its_content():
     sheets = {row["name"]: row["items"] for row in read["sheet_index"]}
     assert sheets["AA4-F04-D01_100"] > 400, sheets
     assert sheets.get("(no sheet)", 0) < 60, sheets
+    # The sheet's own hatches, not the legend drawn in model space. Since a filled poly became
+    # a hatch item (`2ee08b51f`), this layer also answers with the 16 filled polys of the legend
+    # as it sits in model space, and those belong to no sheet by design. A sheet's item is a
+    # paper-space item: the six that carry a layout are the six the sheet holds.
     hatches = [item for item in read["draw"]
-               if item.get("k") == "hatch" and item.get("l") == "Detail-Legend"]
-    assert len(hatches) == 6
+               if item.get("k") == "hatch" and item.get("l") == "Detail-Legend"
+               and item.get("sp") == "paper"]
+    assert len(hatches) == 6, len(hatches)
     assert {item.get("layout") for item in hatches} == {"AA4-F04-D01_100"}
-    assert {item.get("sp") for item in hatches} == {"paper"}
 
 
 def test_the_fallback_does_not_invent_walls_out_of_block_content():
@@ -571,6 +575,33 @@ def test_a_hatch_keeps_its_own_layer(tmp_path):
     assert set(by_layer) == {"aa-al-bem-100", "_sol_251-u5"}, by_layer
     assert "a_bu_concrete_xxx-u1" not in by_layer, "a fill took the layer of the block reference"
     assert not [p for p in drawing.prims if not p.get("layer")]
+
+
+def test_a_patterned_fill_draws_where_its_boundary_is():
+    """A patterned fill draws lines inside its boundary, wherever the pattern's base sits.
+
+    The sweep started at the pattern's own base and stopped after a capped number of steps, so
+    a fill far from that base - a block placed half a kilometre out, with a pattern scaled to
+    0.03 - spent its whole budget on empty space and came out with no lines at all. The five
+    patterned fills of the museum drawing were read, given their nine pattern lines each, and
+    drawn as nothing. The numbers here are that fill's: a 0.03-scaled pattern, nine lines each
+    stepping (-0.255, 0.36) under a vertical line, around a small square at x 530.
+    """
+    from continuum_mcp.reader import hatch as hatch_module
+
+    loops = [[(530.0, -27.0), (546.0, -27.0), (546.0, -25.0), (530.0, -25.0)]]
+    pattern = [{"angle_deg": 90.0, "base": (0.9, 0.0), "offset": (-0.255, 0.36)}]
+    lines = hatch_module.generate(loops, pattern, scale=0.03, angle_deg=0.0, limit=1500)
+    assert lines, "a patterned fill inside the boundary drew no line at all"
+    for (x1, _y1), (x2, _y2) in lines:
+        assert 529.0 <= min(x1, x2) and max(x1, x2) <= 547.0, (x1, x2)
+    # And a fill that needs more lines than the budget gets them spread across the whole
+    # boundary instead of piled into the first few millimetres of it.
+    wide = [[(0.0, 0.0), (100000.0, 0.0), (100000.0, 100000.0), (0.0, 100000.0)]]
+    dense = hatch_module.generate(wide, pattern, scale=0.03, angle_deg=0.0, limit=1500)
+    assert dense, "a large fill drew nothing"
+    assert max(abs(y) for pair in dense for _x, y in pair) > 50000.0, (
+        "every line of a large fill landed near its base")
 
 
 def test_a_stray_fragment_does_not_cost_the_drawing(tmp_path):
