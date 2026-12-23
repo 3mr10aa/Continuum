@@ -79,3 +79,32 @@ rather than a list, and it is bounded by the add-in's own counters.
 
 The add-in's record already carries `by_builtin_category`, `building_types` and `by_bucket`,
 which is everything this reconciliation needs. No file has to be opened in Revit twice.
+
+## نفس الجدول بالعربي
+
+التصنيف مكتوب زي ما ريفيت بيسميه بالظبط، والسبب بالعربي. العددين: عدد الإضافة وعدد قارئ Continuum.
+
+| التصنيف في ريفيت | عدد الإضافة | عدد القارئ | ليه مش منتج في الـIFC |
+| --- | ---: | ---: | --- |
+| `<Sketch>` | 676 | 0 | خطوط سكتش بتعرّف عنصر، مش عنصر في المبنى |
+| `Curtain Wall Grids` | 363 | 0 | شبكة تقسيم على الستارة، مش مجسم |
+| `<Stair/Ramp Sketch: Riser>` | 130 | 0 | خط سكتش بيرسم السلم |
+| `<Area Boundary>` | 127 | 0 | خط حدود بيعرّف مساحة |
+| `Legend Components` | 111 | 0 | رمز مرسوم في الليجند، مش عنصر |
+| `Sun Path` | 83 | 0 | مسار الشمس، رسم في منظر |
+| `<Stair/Ramp Sketch: Boundary>` | 36 | 0 | خط سكتش بيرسم السلم |
+| `Lines` | 35 | 0 | خط نموذج |
+| `Curtain Roof Grids` | 30 | 0 | شبكة تقسيم على سقف ستارة |
+| `Detail Items` | 22 | 0 | عنصر تفاصيل 2D |
+| `<Stair/Ramp Sketch: Landing Center>` | 11 | 0 | خط سكتش بيرسم السلم |
+| `<Stair/Ramp Sketch: Run>` | 10 | 0 | خط سكتش بيرسم السلم |
+| `Cameras` | 7 | 0 | كاميرا منظر |
+| `<Room Separation>` | 6 | 0 | خط بيفصل غرف، مش حيطة |
+| `Mass Floor` | 4 | 0 | بلاطة مشتقة من ماس، مش عنصر مبني |
+| `Primary Contours` | 2 | 0 | خط كنتور على سطح |
+| `Internal Origin` | 1 | 0 | نقطة مرجع داخلية |
+| `Property Lines` | 1 | 0 | خط حدود الموقع |
+| `Raster Images` | 1 | 0 | صورة محطوطة في الموديل |
+| `Roofing Detail.dwg` | 1 | 0 | رسمة مستوردة |
+| **الإجمالي** | **1,657** | **0** | |
+
