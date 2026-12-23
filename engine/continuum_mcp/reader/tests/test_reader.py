@@ -2,6 +2,7 @@
 """The reader's own contract: one reading, a complete ledger, and refusals that name why."""
 from __future__ import annotations
 
+import os
 import time
 from pathlib import Path
 
@@ -23,6 +24,18 @@ GROUND_TRUTH = {"walls": 200, "doors": 12, "windows": 0, "columns": 99, "stairs"
 needs_drawing = pytest.mark.skipif(not DRAWING.exists(), reason="the 26-3 drawing is not on this machine")
 
 
+def _skip(reason: str) -> None:
+    """A drawing a test needs is missing: skip on a runner, fail on a full local run.
+
+    A skip is a green tick over a test that never ran, which is how 38 kernel tests skipped
+    while the suite read clean. CI has no drawings on it, so the skip stays there; a full local
+    run sets CONTINUUM_DRAWINGS_REQUIRED=1 and the missing drawing is a failure that names it.
+    """
+    if os.environ.get("CONTINUUM_DRAWINGS_REQUIRED"):
+        pytest.fail("a drawing this test needs is not on this machine: " + reason)
+    pytest.skip(reason)
+
+
 @needs_drawing
 def test_the_numbers_come_from_one_reading():
     model = build_model(str(DRAWING))
@@ -42,7 +55,7 @@ def test_the_unit_that_is_computed_is_the_unit_that_is_applied():
     """
     floor = Path("/downloads/FLOOR-835be3c5.dxf")
     if not floor.exists():
-        pytest.skip("the FLOOR drawing is not on this machine")
+        _skip("the FLOOR drawing is not on this machine")
     drawing = open_drawing(str(floor))
     units = drawing.meta["units_detail"]
     assert drawing.meta["scale_mm"] == units["applied_mm"] == 1000.0
@@ -161,7 +174,7 @@ def test_a_symbol_with_no_wall_to_cut_is_not_an_opening():
     """
     museum = Path("/downloads/museum-1-ascii-81b8247a.dxf")
     if not museum.exists():
-        pytest.skip("the ASCII museum is not on this machine")
+        _skip("the ASCII museum is not on this machine")
     model = build_model(str(museum))
     counts = model["counts"]
     assert counts["walls"] == 0 and counts["openings"] == 0
@@ -263,7 +276,7 @@ def test_a_leaf_is_counted_inside_its_opening():
     """
     hall = Path("/downloads/multipurpose-hall-plan-1-100-24-x-15-m-with-stage-and-courts-3e02c603.dxf")
     if not hall.exists():
-        pytest.skip("the hall drawing is not on this machine")
+        _skip("the hall drawing is not on this machine")
     model = build_model(str(hall))
     counts = model["counts"]
     assert counts["openings"] == 1 and counts["opening_leaves"] == 2

@@ -54,14 +54,21 @@ jobs:
         working-directory: engine
         run: |
           set -o pipefail
-          python -m pytest -q tests continuum_mcp/reader/tests 2>&1 | tee pytest.log
+          python -m pytest -q -rs tests continuum_mcp/reader/tests 2>&1 | tee pytest.log
       - name: Publish the count
         working-directory: engine
         if: always()
         run: |
           line=$(grep -Eo '[0-9]+ passed[^=]*' pytest.log | tail -1 || true)
-          echo "### Engine suite: ${line:-no result line}" >> "$GITHUB_STEP_SUMMARY"
-          printf '%s\n' "${line:-no result line}" > suite-count.txt
+          # The names matter as much as the number: a run that skipped four drawings is not the
+          # same as a run that covered them, and only the names say which one you are reading.
+          {
+            echo "### Engine suite: ${line:-no result line}"
+            echo ""
+            echo "Skipped:"
+            grep -E '^SKIPPED' pytest.log || echo "  none"
+          } > suite-count.txt
+          cat suite-count.txt >> "$GITHUB_STEP_SUMMARY"
       # The step summary is not readable through the API and the job log needs admin, so the
       # number is also written to a file attached to the run: anyone with read access can fetch
       # it, and a number nobody can check is the same as no number.
