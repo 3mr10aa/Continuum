@@ -259,7 +259,10 @@ def check_manifest(root, entries):
     # the tree. File contents are SHA256SUMS' job, and that file is checked on its own.
     changed = [name for name in sorted(set(actual) & set(recorded))
                if actual[name]["sha256"] != recorded[name].get("sha256")]
-    if changed:
+    # Off by default, because a clean clone would print it on every run and a gate that
+    # talks about work it does not gate teaches people to skim its output. Ask for it with
+    # MANIFEST_REPORT_CHANGED=1 when you actually want the list.
+    if changed and os.environ.get("MANIFEST_REPORT_CHANGED"):
         print("contents changed since the manifest was written (%d file(s)); hashes are "
               "SHA256SUMS' job, not this check" % len(changed))
     for line in problems[:20]:

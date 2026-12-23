@@ -46,9 +46,21 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt -r requirements-dev.txt -c requirements.lock.txt
           python -c "import mcp, importlib.metadata as m; print('mcp', m.version('mcp'))"
+      # The reader's own tests live outside `testpaths` (pyproject points at tests/), so a
+      # bare `pytest -q` reads green while a whole directory sits outside the gate. Both
+      # paths are named here, and the count is published where anyone can read it without
+      # admin access to the job.
       - name: The suite
         working-directory: engine
-        run: python -m pytest -q
+        run: |
+          set -o pipefail
+          python -m pytest -q tests continuum_mcp/reader/tests 2>&1 | tee pytest.log
+      - name: Publish the count
+        working-directory: engine
+        if: always()
+        run: |
+          line=$(grep -Eo '[0-9]+ passed[^=]*' pytest.log | tail -1 || true)
+          echo "### Engine suite: ${line:-no result line}" >> "$GITHUB_STEP_SUMMARY"
 
   canary-mcp-v2:
     runs-on: ubuntu-latest
