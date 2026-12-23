@@ -28,6 +28,22 @@ def pytest_configure(config):
         "markers", "needs_drawing(name): the test needs a drawing that may not be on this machine")
 
 
+@pytest.fixture
+def drawing_path(request):
+    """The file for this test's own needs_drawing marker, so the marker and the file cannot drift.
+
+    A test that names one drawing in a marker and reads another skips under the wrong name: the
+    hall test carried a 26-3 marker and the skip said 26-3 was missing while the hall file was
+    the one it needed. Reading the path from the marker makes that mismatch impossible.
+    """
+    for mark in request.node.iter_markers(name="needs_drawing"):
+        name = mark.args[0] if mark.args else "?"
+        path = DRAWINGS.get(name)
+        if path is not None:
+            return path
+    raise LookupError("this test carries no needs_drawing marker, so there is no drawing to hand it")
+
+
 def pytest_runtest_setup(item):
     for mark in item.iter_markers(name="needs_drawing"):
         name = mark.args[0] if mark.args else "?"
