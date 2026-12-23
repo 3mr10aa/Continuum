@@ -29,6 +29,8 @@ import shutil
 import subprocess
 import tempfile
 
+from ..converters import repair_dwg2dxf_output
+
 __all__ = ["read_dwg", "classify", "DwgRouteError", "NoGeometryError", "CANONICAL_FIELDS"]
 
 # ---------------------------------------------------------------------------------------------
@@ -342,6 +344,9 @@ def libre_route(path: str, timeout: int) -> dict:
             tail = (p.stderr or b"").decode("utf-8", "replace")[-300:]
             return {"route": "libre", "ok": False, "elements": 0, "geometry_count": 0,
                     "reason": f"dwg2dxf exited {p.returncode}: {tail}".strip()}
+        # The converter writes a SORTENTSTABLE whose handles are 331 where DXF wants 5, and
+        # anything that validates the file refuses it. Dropped here, before anything reads it.
+        repair_dwg2dxf_output(tmp)
         g = dxf_geometry(tmp)
         if g["elements"] == 0 and g["block_elements"] > 0:
             # Everything in this drawing lives inside block definitions: model and paper space are

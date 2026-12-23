@@ -34,6 +34,49 @@ SETTING_FOR = {
 }
 
 
+# LibreDWG's dwg2dxf writes a SORTENTSTABLE object whose sort handles carry group code 331
+# where DXF wants 5. ezdxf refuses the file outright - "Invalid sort handle code 331, expected
+# 5" - and so does anything else that validates the structure, which means a drawing converted
+# here could not be opened by the Python routes or by the person's own CAD program. Swapping
+# 331 for 5 does not help: ezdxf then answers "Invalid handle code 5, expected 331", so the
+# object itself is malformed, not one code in the wrong place. SORTENTSTABLE is a display-sort
+# table and no reader needs it, so the repair is to drop it.
+#
+# This is a repair of the conversion, not tolerance in a reader. The reader in the shell stays
+# forgiving because it may be handed files we did not write; a file we hand on must be valid.
+SORT_TABLE_OBJECT = "SORTENTSTABLE"
+
+
+def repair_dwg2dxf_output(path: str | os.PathLike) -> int:
+    """Drop the SORTENTSTABLE objects LibreDWG writes with 331 handles. Returns how many went.
+
+    Reads and writes the file as pairs of lines (group code, value), which is what an ASCII DXF
+    is, so nothing else in the file moves: every other object is copied through untouched.
+    """
+    p = Path(path)
+    raw = p.read_bytes().decode("latin-1").split("\n")
+    pairs = [(raw[i].strip(), raw[i + 1].rstrip("\r")) for i in range(0, len(raw) - 1, 2)]
+    kept: list[tuple[str, str]] = []
+    dropped = 0
+    i = 0
+    while i < len(pairs):
+        code, value = pairs[i]
+        if code == "0" and value.strip() == SORT_TABLE_OBJECT:
+            dropped += 1
+            i += 1
+            while i < len(pairs) and pairs[i][0] != "0":
+                i += 1
+            continue
+        kept.append(pairs[i])
+        i += 1
+    if not dropped:
+        return 0
+    with open(p, "w", encoding="latin-1", newline="\n") as f:
+        for code, value in kept:
+            f.write(code + "\n" + value + "\n")
+    return dropped
+
+
 def _beside_the_engine(name: str) -> str:
     """The copy that ships inside the package: `<folder>/dwg/<name>[.exe]` at or above the engine.
 

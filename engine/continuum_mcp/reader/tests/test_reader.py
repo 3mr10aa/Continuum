@@ -395,7 +395,11 @@ def test_a_revit_model_is_refused_for_its_geometry_not_the_whole_file(tmp_path):
 
 
 def test_a_broken_sort_table_still_reads(tmp_path):
-    """LibreDWG writes a SORTENTSTABLE with 331 where DXF wants 5; the reader must not care."""
+    """LibreDWG writes a SORTENTSTABLE with 331 where DXF wants 5.
+
+    The conversion now drops that object (`converters.repair_dwg2dxf_output`), so a file we
+    converted ourselves no longer carries it. The reader stays forgiving anyway, because it is
+    handed files we did not write: a person's own DXF can arrive with the same table."""
     broken = tmp_path / "broken.dxf"
     broken.write_text(
         "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n"
@@ -410,6 +414,36 @@ def test_a_broken_sort_table_still_reads(tmp_path):
     plan = recognise(drawing)
     assert plan["counts"]["walls"] == 1
     assert plan["walls"][0]["thickness"] == pytest.approx(200.0, abs=1.0)
+
+
+def test_the_conversion_drops_the_broken_sort_table(tmp_path):
+    """What dwg2dxf writes, we repair before anything reads it.
+
+    ezdxf refuses the converted file outright - "Invalid sort handle code 331, expected 5" -
+    and swapping 331 for 5 does not help, so the table itself is malformed and the repair is
+    to remove it. Nothing else in the file may move: the lines are still there afterwards.
+    """
+    from continuum_mcp.converters import repair_dwg2dxf_output
+
+    converted = tmp_path / "converted.dxf"
+    converted.write_text(
+        "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n"
+        "0\nSECTION\n2\nTABLES\n0\nENDSEC\n"
+        "0\nSECTION\n2\nOBJECTS\n0\nSORTENTSTABLE\n5\n1F\n330\n1F\n100\nAcDbSortentsTable\n"
+        "330\n1F\n331\n2A\n331\n2B\n0\nENDSEC\n"
+        "0\nSECTION\n2\nENTITIES\n"
+        "0\nLINE\n8\nA-WALL\n10\n0\n20\n0\n11\n5000\n21\n0\n"
+        "0\nLINE\n8\nA-WALL\n10\n0\n20\n200\n11\n5000\n21\n200\n"
+        "0\nENDSEC\n0\nEOF\n", encoding="utf-8")
+
+    assert repair_dwg2dxf_output(converted) == 1
+    repaired = converted.read_text(encoding="latin-1")
+    assert "SORTENTSTABLE" not in repaired
+    assert repaired.count("\nLINE\n") == 2
+
+    ezdxf = pytest.importorskip("ezdxf")
+    doc = ezdxf.readfile(str(converted))  # raised before the repair; that is the whole point
+    assert len(doc.modelspace()) == 2
 
 
 def test_a_stray_fragment_does_not_cost_the_drawing(tmp_path):
