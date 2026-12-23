@@ -44,3 +44,16 @@ answers are equal or do not describe the drawing:
 
 Exit 0 means `tools.run` read each file and the two answers differ. It covers the tool path, not
 which tool a sentence chooses - that is `engine/tests/test_intent_layer_is_wired.py`.
+
+## Merging a branch: the names are the cheap half
+
+A merge can keep every function name and still replace the bodies with the older copy. That is
+exactly what happened to `engine/continuum_mcp/http_api.py` on 23 December: the mechanical check -
+every `def` in the branch present in the merged file, none duplicated - came out clean, and the
+suite was red in twenty-two places because `_record_model`, the permissions routes, `_body` and
+`SET_ASIDE_SAID` had all gone back to their older selves. Names are a necessary check, not a
+sufficient one.
+
+So: **run the whole suite before pushing a merge, and run the other branch's suite too** - a
+merge is not proven by the tests of the side that merged. The tests are what catch a body that
+went backwards; the name check only catches a body that vanished.
