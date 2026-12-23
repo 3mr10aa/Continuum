@@ -409,45 +409,46 @@ def _zero_notes(drawing, plan, counts, heights=()):
     return notes
 
 
-def _bands_run_through_each_other(walls, min_walls: int = 3) -> bool:
-    """Whether a set of walls is a table of cells rather than a plan.
+def _looks_like_a_schedule(walls, min_bodies: int = 4) -> tuple[bool, str]:
+    """Whether a set of wall bodies is a schedule, a legend, or a structural setting-out.
 
-    Six 900x300 rectangles glued in a 2x3 grid pair their edges into five 1,800 mm "walls" that
-    run through each other: 0-300, 0-600, 300-600, 300-900, 600-900 on one axis. Walls in a
-    building share a face; they do not pass through the middle of the wall beside them. A legend
-    or a window schedule drawn as touching boxes does exactly that.
+    The question is answered from the bodies themselves, never from what else the drawing does
+    or does not carry: a real plan with no openings in it (a structural drawing, a reader that
+    missed the openings) must keep its walls, and refusing it would be a false zero that nobody
+    notices. What a schedule looks like is different: the same rectangle repeated at a constant
+    step. Walls in a plan vary in length and stand at irregular distances, because a building is
+    not a table.
     """
-    groups = {}
-    for w in walls:
-        dx = w["end"][0] - w["start"][0]
-        dy = w["end"][1] - w["start"][1]
-        angle = round(math.degrees(math.atan2(dy, dx)) % 180.0)
-        groups.setdefault(angle, []).append(w)
-    for _angle, group in groups.items():
-        if len(group) < min_walls:
-            continue
-        spans = []
-        for w in group:
-            t = float(w["thickness"])
-            # The perpendicular coordinate: a wall's own place across the drawing, not the
-            # middle of its length.
-            c = (w["start"][1] if abs(w["end"][0] - w["start"][0])
-                 >= abs(w["end"][1] - w["start"][1]) else w["start"][0])
-            spans.append((c - t / 2.0, c + t / 2.0))
-        # A wall that runs through the middle of another is the signature: the band's own
-        # centre lies inside a neighbour's span. Walls that merely touch share a face and are
-        # left alone, which is what every real plan does.
-        through = 0
-        for i, (lo, hi) in enumerate(spans):
-            centre = (lo + hi) / 2.0
-            for j, (olo, ohi) in enumerate(spans):
-                if i != j and olo + 1.0 < centre < ohi - 1.0:
-                    through += 1
-                    break
-        # Half of them is enough: a table of cells overlaps in pairs, not in one long chain.
-        if through * 2 >= len(spans) and through >= 2:
-            return True
-    return False
+    if len(walls) < min_bodies:
+        return False, ""
+    lens = sorted(math.hypot(w["end"][0] - w["start"][0], w["end"][1] - w["start"][1])
+                  for w in walls)
+    median_len = lens[len(lens) // 2]
+    if median_len <= 0:
+        return False, ""
+    identical = [w for w in walls
+                 if abs(math.hypot(w["end"][0] - w["start"][0], w["end"][1] - w["start"][1])
+                        - median_len) <= 0.02 * median_len]
+    if len(identical) < 0.8 * len(walls):
+        return False, ""
+    # The perpendicular offsets: a constant step between neighbours is a table's row pitch.
+    offs = sorted(w["start"][1] if abs(w["end"][0] - w["start"][0]) >= abs(w["end"][1] - w["start"][1])
+                  else w["start"][0] for w in identical)
+    steps = [round(offs[i + 1] - offs[i], 3) for i in range(len(offs) - 1)]
+    if not steps:
+        return False, ""
+    first = steps[0]
+    if first <= 0 or any(abs(st - first) > 0.02 * first for st in steps):
+        return False, ""
+    # A table's rows touch each other; walls stand apart. The step of a schedule is a few times
+    # the body's own thickness, while walls drawn at a constant pitch are metres apart - without
+    # this, six parallel walls of a test drawing read as a table because they happen to be even.
+    ts = sorted(float(w["thickness"]) for w in identical)
+    median_t = ts[len(ts) // 2] or 1.0
+    if first > 10.0 * median_t:
+        return False, ""
+    return True, (f"{len(identical)} bodies of one length ({median_len:.0f} mm) at a constant "
+                  f"{first:.0f} mm step: a schedule or a legend, not a plan")
 
 
 def _walls_are_structure(walls, min_walls: int = 4) -> tuple[bool, str]:
@@ -569,23 +570,16 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                 drawing.notes.append(
                     f"{len(plan['walls'])} walls and {len(plan['openings'])} openings were read by "
                     f"programs/autodesk/tools/model.py: the page's own recogniser found none in this file")
-    # Only where the drawing carries no opening and no room of its own: a plan with doors in it
-    # is a plan, whatever its walls look like, and a legend has no doors at all.
-    _no_evidence = not (plan.get("openings") or plan.get("rooms"))
-    if _no_evidence and plan.get("walls") and _bands_run_through_each_other(plan["walls"]):
+    _schedule, _why = _looks_like_a_schedule(plan.get("walls") or [])
+    if _schedule:
         # A sheet of symbols read as a plan: the walls are there, they are just not walls.
-        plan["bands_rejected"] = {
-            "walls": len(plan["walls"]),
-            "reason": "every wall on the busiest axis runs through the wall beside it: this is a "
-                      "table of cells or a legend, not a plan"}
+        plan["bands_rejected"] = {"walls": len(plan["walls"]), "reason": _why}
         drawing.notes.append(
-            f"{len(plan['walls'])} wall bodies were not adopted: every wall on the busiest axis "
-            f"runs through the wall beside it, which is a table of cells or a legend")
+            f"{len(plan['walls'])} wall bodies were not adopted: {_why}")
         plan["walls"] = []
         plan["openings"] = []
         plan["wall_form"] = "none"
-        plan["wall_form_reason"] = ("no wall that stands beside another: the bodies found run "
-                                    "through each other, which is a table of cells, not a plan")
+        plan["wall_form_reason"] = ("no wall body was adopted: " + _why)
     verdict = classify(drawing, plan)
 
     walls = [{"id": w["id"], "level": "L1", "start": w["start"], "end": w["end"],

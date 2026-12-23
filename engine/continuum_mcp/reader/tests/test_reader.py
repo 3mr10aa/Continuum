@@ -153,6 +153,21 @@ def test_the_fallback_does_not_invent_walls_out_of_block_content():
 
 
 @pytest.mark.needs_drawing("museum")
+def test_a_room_with_no_openings_keeps_its_walls():
+    """Four walls and not one door: a structural drawing, or a plan whose openings were missed.
+
+    The schedule test asks what the bodies look like, never what else the drawing carries. A
+    plan with no openings is still a plan, and refusing it would be a false zero that nobody
+    notices - which is worse than the false wall it replaced.
+    """
+    sample = Path(__file__).parent / "data" / "room-no-openings.dxf"
+    assert sample.exists(), f"the room sample is missing from the repo: {sample}"
+    model = build_model(str(sample))
+    assert model["counts"]["walls"] == 4
+    assert model["counts"]["openings"] == 0
+    assert model["wall_form"] == "two_faces"
+
+
 def test_a_grid_of_cells_is_not_a_plan():
     """Six 900x300 rectangles glued in a 2x3 grid, which is what a legend or a schedule is.
 
@@ -166,7 +181,7 @@ def test_a_grid_of_cells_is_not_a_plan():
     model = build_model(str(sample))
     assert model["counts"]["walls"] == 0
     assert model["counts"]["openings"] == 0
-    assert "run through" in (model["wall_form_reason"] or "")
+    assert "constant" in (model["wall_form_reason"] or "")
 
 
 def test_a_symbol_with_no_wall_to_cut_is_not_an_opening():
