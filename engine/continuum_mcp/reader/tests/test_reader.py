@@ -26,7 +26,12 @@ DRAWING = Path("/downloads/26-3-fb5024a9.dxf")
 # and 119 openings, and the two have not been reconciled. Calling the baseline ground truth was
 # the mistake that let a project measure itself against a number nobody else had. Both numbers
 # are written here; when they agree, this stops being two.
-INTERNAL_BASELINE = {"walls": 200, "doors": 12, "windows": 0, "columns": 99, "stairs": 4, "plates": 20}
+# 185 walls, not 200: a body shorter than twice its own thickness is a pier, not a wall - 700 mm
+# long and 600 mm thick is a column in every structural drawing. The 15 that moved are named in
+# the plan's own `piers`, and Amr's own reading of the same file is 187 walls, so the two are two
+# apart rather than fourteen. The number changed because the definition changed, and the
+# definition is written next to it.
+INTERNAL_BASELINE = {"walls": 185, "doors": 12, "windows": 0, "columns": 99, "stairs": 4, "plates": 20}
 # Amr's own reading of 26-3, from /downloads/openings-877f75fc.csv and his reference render.
 AMR_READING = {"walls": 187, "openings": 119, "columns": 99, "stairs": 4}
 

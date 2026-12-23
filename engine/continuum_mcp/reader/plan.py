@@ -35,6 +35,11 @@ TOL = 1.0            # mm: two coordinates closer than this are the same line
 # A plan is turned against the world more often than it is drawn square: a survey, a rotated
 # site, a sheet laid out at an angle. Below this the tilt cannot move a face out of TOL.
 NOISE_DEG = 0.05     # degrees
+
+# A body shorter than this many times its own thickness is a pier, not a wall. A column and a
+# shear wall are told apart by proportion, not by an absolute size, and design practice puts the
+# line between 2 and 3; 2 catches the near-square element without taking a short shear wall.
+WALL_ASPECT = 2.0
 T_MIN = 80.0         # mm: the thinnest partition the reader will call a wall
 T_MAX = 610.0        # mm: the thickest
 MIN_OVERLAP = 300.0  # mm: how much of the two faces must run together
@@ -2545,10 +2550,21 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         # What the rest of the file is: a count with no names is as unhelpful as "unread".
         "unmodelled_by": dict(sorted(loose.items(), key=lambda kv: -kv[1])[:12]),
     }
+    # A body whose length is not twice its thickness is a pier, not a wall: 700 mm long and
+    # 600 mm thick is a column in every structural drawing, and counting it as a wall puts a
+    # concrete pier into a masonry take-off. The threshold is a named parameter with its
+    # reason, the accepted band in design is 2 to 3, and 2 is the one that catches the
+    # near-square element; what it takes out is listed by name rather than dropped.
+    piers = [wall for wall in walls
+             if wall.get("thickness") and wall["length"] / wall["thickness"] < WALL_ASPECT]
+    if piers:
+        taken = {id(wall) for wall in piers}
+        walls = [wall for wall in walls if id(wall) not in taken]
     counts = {
         "suspects": len(suspects),
         "slabs": len(slabs),
         "walls": len(walls),
+        "piers": len(piers),
         "walls_axis_only": len(axis_walls),
         "plates": len(plates),
         "openings": len(openings),
@@ -2660,6 +2676,7 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         "walls_by_geometry": by_geometry,
         "walls_by_geometry_rule": geometry_rules,
         "wall_layer_warnings": wall_layer_warnings,
+        "piers": piers,
         "excluded_wall_layers": excluded_wall_layers,
         "layers_used": {"wall": sorted(cut_wall_layers),
                         "wall_from_name": sorted(wall_layers - set(by_geometry)),
