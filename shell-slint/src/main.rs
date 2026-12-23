@@ -10339,6 +10339,14 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
                     c.press = None;
                     c.dragging = false;
                     c.panning = false;
+                    // A pan ends when the finger lifts, the way it does in every CAD: leaving the
+                    // mode armed after the drag makes the row look like it is still waiting for
+                    // something that already happened.
+                    if c.moved && c.keys.mode == Some(core::tools::Act::Pan) {
+                        c.keys.mode = None;
+                        c.note = "تحريك: اتحركت".into();
+                        c.note_detail.clear();
+                    }
                     if was_click {
                         c.pick(x, y);
                     }
