@@ -6,6 +6,7 @@
 //! of what has been read. It holds no window and no network; main.rs does both, so
 //! this can be read and tested on its own.
 
+pub mod tools;
 pub mod geom;
 pub mod model_json;
 pub mod raster;
@@ -76,6 +77,11 @@ pub struct Core {
     pub mode_3d: bool,
     pub solid: bool,
     pub details: bool,
+    /// The command line, the drafting aids and the shortcut machine: the state the palette
+    /// and the keyboard share, so a press on a row and a typed alias cannot disagree.
+    pub keys: tools::Keys,
+    /// Which of the palette's two tabs is showing: 0 the palette, 1 the rebar details.
+    pub tools_tab: i32,
     /// Whether the plan draws the drawing's own layer colours. Off by default: the reference is
     /// white linework with cyan for what is active or selected, and the drawing's colours carry
     /// information a person can ask for rather than the default they meet.
@@ -171,6 +177,8 @@ impl Default for Core {
             solid: true,
             details: false,
             by_layer: false,
+            keys: tools::Keys::default(),
+            tools_tab: 0,
             profile: false,
             clock: false,
             picked: None,

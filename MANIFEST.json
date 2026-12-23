@@ -2,7 +2,7 @@
  "package": "continuum",
  "form": "repository tree",
  "generated_at": "2026-12-23T00:13Z",
- "file_count": 1466,
+ "file_count": 1467,
  "files": [
   {
    "path": ".github/scripts/about_shot.py",
@@ -7847,6 +7847,12 @@
    "state": "unclassified"
   },
   {
+   "path": "shell-slint/src/core/tools.rs",
+   "bytes": 39208,
+   "sha256": "2055ece51357ed64c2a3bedc13c5dfaaea986fc2eeeb63993c387bb7fa942181",
+   "state": "unclassified"
+  },
+  {
    "path": "shell-slint/src/files.rs",
    "bytes": 5520,
    "sha256": "8039ff7aedac4024f7277ade65c8a884606ca47fbef1e1814132694a64ff20be",
@@ -10108,6 +10114,7 @@
   "shell-slint/src/core/mod.rs",
   "shell-slint/src/core/model_json.rs",
   "shell-slint/src/core/raster.rs",
+  "shell-slint/src/core/tools.rs",
   "shell-slint/src/files.rs",
   "shell-slint/src/main.rs",
   "shell-slint/src/md.rs",

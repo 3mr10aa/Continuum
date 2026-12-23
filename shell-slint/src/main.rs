@@ -383,6 +383,49 @@ slint::slint! {
     }
 
     // ---- النواة: the model page ----
+    // One row of the Core palette: his section head, our group caption, or a tool.
+    export struct ToolRow {
+        kind: int,
+        label: string,
+        key: string,
+        source: string,
+        icon: int,
+        live: bool,
+        why: string,
+    }
+
+    // A tool's glyph, drawn as a vector path inside the page: no icon font, no file beside
+    // the exe, no unicode character that may arrive as an empty box. It takes the page's ink,
+    // so it is the same shape in either look, and a path has no size of its own: it stays
+    // sharp when the page scales. kind 0 draws nothing and keeps the row's spacing.
+    component ToolGlyph {
+        in property <int> kind: 0;
+        in property <brush> ink: transparent;
+        width: 14px;
+        height: 14px;
+        if kind == 1 : Path { commands: "M 2 12 L 12 2"; stroke: ink; stroke-width: 1.3px; fill: transparent; }
+        if kind == 2 : Path { commands: "M 2 11 L 5 4 L 9 10 L 13 3"; stroke: ink; stroke-width: 1.3px; fill: transparent; }
+        if kind == 3 : Path { commands: "M 2 7 A 5 5 0 1 0 12 7 A 5 5 0 1 0 2 7"; stroke: ink; stroke-width: 1.3px; fill: transparent; }
+        if kind == 4 : Path { commands: "M 2 2 L 9 2 L 9 9 L 2 9 Z M 6 6 L 13 6 L 13 13 L 6 13 Z"; stroke: ink; stroke-width: 1.1px; fill: transparent; }
+        if kind == 5 : Path { commands: "M 2 13 L 13 2 M 9 2 L 13 2 L 13 6 M 2 9 L 2 13 L 6 13"; stroke: ink; stroke-width: 1.2px; fill: transparent; }
+        if kind == 6 : Path { commands: "M 2 7 L 6 7 M 9 7 L 13 7 M 7 2 L 7 5 M 7 9 L 7 12"; stroke: ink; stroke-width: 1.3px; fill: transparent; }
+        if kind == 7 : Path { commands: "M 7 2 L 7 13 M 5 4 L 2 7 L 5 11 Z M 9 4 L 12 7 L 9 11 Z"; stroke: ink; stroke-width: 1.1px; fill: transparent; }
+        if kind == 8 : Path { commands: "M 3 3 L 12 12 M 12 3 L 3 12"; stroke: ink; stroke-width: 1.3px; fill: transparent; }
+        if kind == 9 : Path { commands: "M 5 4 L 10 4 L 10 11 L 5 11 Z"; fill: ink; stroke: transparent; }
+        if kind == 10 : Path { commands: "M 2 4 L 13 4 L 13 11 L 2 11 Z M 7 4 L 7 11"; stroke: ink; stroke-width: 1.1px; fill: transparent; }
+        if kind == 11 : Path { commands: "M 2 11 L 13 11 M 7 3 L 7 11 M 5 7 L 7 3 L 9 7"; stroke: ink; stroke-width: 1.2px; fill: transparent; }
+        if kind == 12 : Path { commands: "M 3 3 L 12 3 L 12 12 L 3 12 Z M 6 6 L 9 6 L 9 9 L 6 9 Z"; stroke: ink; stroke-width: 1.1px; fill: transparent; }
+        if kind == 13 : Path { commands: "M 2 6 A 4 4 0 1 0 10 6 A 4 4 0 1 0 2 6 M 9 9 L 13 13"; stroke: ink; stroke-width: 1.2px; fill: transparent; }
+        if kind == 14 : Path { commands: "M 2 10 L 12 4 M 2 6 L 2 10 M 12 4 L 12 8"; stroke: ink; stroke-width: 1.3px; fill: transparent; }
+        if kind == 15 : Path { commands: "M 3 3 L 11 3 L 11 11 L 3 11 Z M 5 7 L 9 7"; stroke: ink; stroke-width: 1.1px; fill: transparent; }
+        if kind == 16 : Path { commands: "M 3 3 L 3 10 L 11 10"; stroke: ink; stroke-width: 1.3px; fill: transparent; }
+        if kind == 17 : Path { commands: "M 4 3 L 11 3 L 11 11 L 4 11 Z"; stroke: ink; stroke-width: 1.2px; fill: transparent; }
+        if kind == 18 : Path { commands: "M 2 11 L 13 11 M 4 4 L 11 4"; stroke: ink; stroke-width: 1.2px; fill: transparent; }
+        if kind == 19 : Path { commands: "M 3 3 L 3 11 M 11 3 L 11 11 M 3 7 L 11 7"; stroke: ink; stroke-width: 1.2px; fill: transparent; }
+        if kind == 20 : Path { commands: "M 2 3 L 13 3 M 2 7 L 13 7 M 2 11 L 13 11 M 6 3 L 6 11"; stroke: ink; stroke-width: 1.1px; fill: transparent; }
+        if kind == 21 : Path { commands: "M 2 7 A 5 5 0 1 0 12 7 A 5 5 0 1 0 2 7 M 2 11 L 12 3"; stroke: ink; stroke-width: 1.2px; fill: transparent; }
+    }
+
     export struct CoreLevel {
         name: string,
         elev: string,
@@ -523,6 +566,12 @@ slint::slint! {
         in property <bool> core-solid: true;
         in property <bool> core-details;
         in property <bool> core-by-layer;
+        // The Core palette: his sections, our groups underneath, and the truth about each row.
+        in property <[ToolRow]> core-tools;
+        in property <int> core-tools-tab;
+        in property <length> core-tools-h: 600px;
+        callback core_tool_press(int);
+        callback core_tool_tab(int);
         in property <bool> core-profile;
         in property <bool> core-clock;
         in property <bool> core-detail-open;
@@ -3364,6 +3413,107 @@ slint::slint! {
                     }
                 }
             }
+            // ---- the palette: a live command panel on the left of Core ----
+            // His section names and order, our groups underneath them, and every row stating
+            // whether it runs: a row that looks live and does nothing is worse than a row that
+            // says it is not built yet. The rows come from `core::tools::TOOLS`, the same table
+            // the keyboard reads, so a press here and a typed alias run the same command.
+            if root.core-has-model && !root.core-profile && !root.core-clock && !root.core-3d : Rectangle {
+                x: root.col-x; y: 100px;
+                width: 320px; height: root.height - 200px;
+                border-radius: 12px;
+                background: #101a2ae0;
+                border-width: 1px; border-color: #ffffff16;
+                // The two tabs above it: the palette's own details, and the rebar details.
+                Rectangle {
+                    x: 8px; y: 8px; width: parent.width - 16px; height: 30px;
+                    border-radius: 9px; background: #ffffff0b;
+                    Rectangle {
+                        x: root.is-rtl ? parent.width - 140px : 2px; y: 2px; width: 138px; height: 26px;
+                        border-radius: 8px;
+                        background: root.core-tools-tab == 0 ? #ffffff1c : transparent;
+                        Text {
+                            width: parent.width; height: parent.height;
+                            vertical-alignment: center; horizontal-alignment: center;
+                            text: root.lang == "en" ? "Palette" : "تفاصيل الباليت";
+                            color: root.core-tools-tab == 0 ? #ffffffff : #ffffff8a; font-size: 11px;
+                        }
+                        TouchArea { clicked => { root.core_tool_tab(0); } }
+                    }
+                    Rectangle {
+                        x: root.is-rtl ? 2px : parent.width - 140px; y: 2px; width: 138px; height: 26px;
+                        border-radius: 8px;
+                        background: root.core-tools-tab == 1 ? #ffffff1c : transparent;
+                        Text {
+                            width: parent.width; height: parent.height;
+                            vertical-alignment: center; horizontal-alignment: center;
+                            text: root.lang == "en" ? "Rebar details" : "تفاصيل التسليح";
+                            color: root.core-tools-tab == 1 ? #ffffffff : #ffffff8a; font-size: 11px;
+                        }
+                        TouchArea { clicked => { root.core_tool_tab(1); } }
+                    }
+                }
+                Flickable {
+                    x: 6px; y: 44px; width: parent.width - 12px; height: parent.height - 50px;
+                    viewport-width: self.width;
+                    viewport-height: root.core-tools-h;
+                    VerticalLayout {
+                        spacing: 0px;
+                        for row[i] in root.core-tools : Rectangle {
+                            height: row.kind == 0 ? 30px : (row.kind == 1 ? 20px : 26px);
+                            background: row.kind == 0 ? #ffffff08 : transparent;
+                            border-radius: 6px;
+                            if row.kind == 0 : Text {
+                                x: root.is-rtl ? 8px : 8px; y: 0; width: parent.width - 60px; height: parent.height;
+                                vertical-alignment: center;
+                                horizontal-alignment: root.is-rtl ? right : left;
+                                text: row.label;
+                                color: #ffffffd2; font-size: 12px; font-weight: 600;
+                            }
+                            if row.kind == 0 : Text {
+                                x: parent.width - 56px; y: 0; width: 48px; height: parent.height;
+                                vertical-alignment: center; horizontal-alignment: right;
+                                text: row.source; color: #ffffff55; font-size: 9px;
+                            }
+                            if row.kind == 1 : Text {
+                                x: 10px; y: 0; width: parent.width - 20px; height: parent.height;
+                                vertical-alignment: center;
+                                horizontal-alignment: root.is-rtl ? right : left;
+                                text: row.label; color: #ffffff5e; font-size: 10px;
+                            }
+                            if row.kind == 2 : Rectangle {
+                                x: 0; y: 0; width: parent.width; height: parent.height;
+                                background: transparent;
+                                border-radius: 6px;
+                                ToolGlyph {
+                                    x: root.is-rtl ? parent.width - 26px : 10px; y: 6px;
+                                    kind: row.icon;
+                                    ink: row.live ? #ffffffcc : #ffffff44;
+                                }
+                                Text {
+                                    x: root.is-rtl ? 66px : 30px; y: 0;
+                                    width: parent.width - 104px; height: parent.height;
+                                    vertical-alignment: center;
+                                    horizontal-alignment: root.is-rtl ? right : left;
+                                    text: row.label;
+                                    color: row.live ? #ffffffd8 : #ffffff5c;
+                                    font-size: 11px;
+                                }
+                                Text {
+                                    x: root.is-rtl ? 10px : parent.width - 62px; y: 0; width: 52px; height: parent.height;
+                                    horizontal-alignment: root.is-rtl ? left : right;
+                                    vertical-alignment: center;
+                                    text: row.key;
+                                    color: row.live ? #7fd4e8 : #ffffff3a;
+                                    font-size: 10px;
+                                }
+                                TouchArea { clicked => { root.core_tool_press(i); } }
+                            }
+                        }
+                    }
+                }
+            }
+
             if !root.core-3d : Rectangle {
                 x: root.col-x + (root.col-w - 92px) / 2 + 196px; y: 58px; width: 96px; height: 32px;
                 border-radius: 10px; background: root.core-by-layer ? #ffffff1f : transparent;
@@ -7679,6 +7829,91 @@ fn core_perf_log(c: &core::Core, frames: u64, nanos: u64) {
     }
 }
 
+/// Which of his eight sections a palette row belongs to.
+///
+/// His names and his order win; our groups sit underneath them. Every row lands in exactly one
+/// section, so no command is listed twice and no section is a decoration: the levels and the
+/// openings are pulled out of the building-element group because he names them as sections of
+/// their own.
+fn his_section(t: &core::tools::Tool) -> usize {
+    use core::tools::Sec;
+    match t.sec {
+        Sec::Draw | Sec::Edit | Sec::View => 0,
+        Sec::Layers | Sec::Scale => 1,
+        Sec::Back | Sec::Snap => 3,
+        Sec::Aids => 4,
+        Sec::Text | Sec::Measure => 7,
+        Sec::Building => match t.key {
+            "LL" | "EL" => 5,
+            "DR" | "WN" => 6,
+            _ => 2,
+        },
+        Sec::Rebar => 8,
+    }
+}
+
+/// The palette's rows: his section heads, our group captions, and the tools, each one stating
+/// whether it runs today or says on itself that it does not.
+fn core_tool_rows(c: &core::Core) -> Vec<ToolRow> {
+    use core::tools::{Ready, Sec, TOOLS};
+    const HIS: [(&str, &str); 8] = [
+        ("نوافذ AutoCAD", "AutoCAD"),
+        ("الطبقات", "LA"),
+        ("العناصر", "Revit"),
+        ("الاستخدام", "F3"),
+        ("الخريطة", "GR"),
+        ("المستويات", "LL"),
+        ("الفتحات", "DR"),
+        ("الأبعاد", "Revit"),
+    ];
+    let mut out: Vec<ToolRow> = Vec::new();
+    if c.tools_tab == 1 {
+        out.push(ToolRow {
+            kind: 0, label: "تفاصيل التسليح".into(), key: "".into(), source: "Revit".into(),
+            icon: 0, live: false, why: "".into(),
+        });
+        for t in TOOLS.iter().filter(|t| t.sec == Sec::Rebar) {
+            let why = match t.ready { Ready::NotYet(w) => w, Ready::Yes => "" };
+            out.push(ToolRow {
+                kind: 2, label: t.ar.into(), key: t.key.into(), source: "".into(),
+                icon: core::tools::icon(t.act, t.key),
+                live: core::tools::Keys::is_ready(t), why: why.into(),
+            });
+        }
+        return out;
+    }
+    for (index, (name, source)) in HIS.iter().enumerate() {
+        let mine: Vec<&core::tools::Tool> = TOOLS
+            .iter()
+            .filter(|t| t.sec != Sec::Rebar && his_section(t) == index)
+            .collect();
+        if mine.is_empty() {
+            continue;
+        }
+        out.push(ToolRow {
+            kind: 0, label: (*name).into(), key: "".into(), source: (*source).into(),
+            icon: 0, live: false, why: "".into(),
+        });
+        let mut group = "";
+        for t in mine {
+            if t.sec.ar() != group {
+                group = t.sec.ar();
+                out.push(ToolRow {
+                    kind: 1, label: group.into(), key: "".into(), source: "".into(),
+                    icon: 0, live: false, why: "".into(),
+                });
+            }
+            let why = match t.ready { Ready::NotYet(w) => w, Ready::Yes => "" };
+            out.push(ToolRow {
+                kind: 2, label: t.ar.into(), key: t.key.into(), source: "".into(),
+                icon: core::tools::icon(t.act, t.key),
+                live: core::tools::Keys::is_ready(t), why: why.into(),
+            });
+        }
+    }
+    out
+}
+
 /// Everything the page shows, set from the one state it has.
 fn core_apply(ui: &AppWindow, c: &mut core::Core) {
     ui.set_core_has_model(c.loaded);
@@ -7692,6 +7927,18 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
     ui.set_core_solid(c.solid);
     ui.set_core_details(c.details);
     ui.set_core_by_layer(c.by_layer);
+    {
+        let rows = core_tool_rows(c);
+        // 30 px a section head, 20 a group caption, 26 a tool: the flickable's viewport is the
+        // sum, computed here because this page has no layout ids to ask.
+        let mut h = 0.0f32;
+        for r in &rows {
+            h += match r.kind { 0 => 30.0, 1 => 20.0, _ => 26.0 };
+        }
+        ui.set_core_tools(slint::ModelRc::new(slint::VecModel::from(rows)));
+        ui.set_core_tools_h((h + 8.0).into());
+        ui.set_core_tools_tab(c.tools_tab);
+    }
     ui.set_core_profile(c.profile);
     ui.set_core_clock(c.clock);
     let levels: Vec<CoreLevel> = c
@@ -9754,6 +10001,52 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
     {
         let ui_weak = ui.as_weak();
         let st = state.clone();
+        // A press on a palette row runs the same command a typed alias runs: the row and the
+        // keyboard go through `tools::Keys::apply`, so the two cannot disagree. A row that is
+        // not built yet says so on the command line in its own words instead of doing nothing.
+        {
+            let st = state.clone();
+            let ui_weak = ui.as_weak();
+            ui.on_core_tool_press(move |index: i32| {
+                let Some(ui) = ui_weak.upgrade() else { return };
+                let mut c = lock_core(&st);
+                let rows = core_tool_rows(&c);
+                let Some(row) = rows.get(index as usize) else { return };
+                if row.kind != 2 {
+                    return;
+                }
+                let tool = core::tools::TOOLS
+                    .iter()
+                    .find(|t| t.ar == row.label.as_str() && t.key == row.key.as_str());
+                let line = match tool {
+                    Some(t) if core::tools::Keys::is_ready(t) => {
+                        let mut keys = std::mem::take(&mut c.keys);
+                        let said = core::tools::Keys::apply(&mut c, &mut keys, t.act);
+                        c.keys = keys;
+                        said
+                    }
+                    Some(t) => match t.ready {
+                        core::tools::Ready::NotYet(why) => why.to_string(),
+                        core::tools::Ready::Yes => String::new(),
+                    },
+                    None => String::new(),
+                };
+                if !line.is_empty() {
+                    c.note = line;
+                }
+                core_apply(&ui, &mut c);
+            });
+        }
+        {
+            let st = state.clone();
+            let ui_weak = ui.as_weak();
+            ui.on_core_tool_tab(move |tab: i32| {
+                let Some(ui) = ui_weak.upgrade() else { return };
+                let mut c = lock_core(&st);
+                c.tools_tab = tab;
+                core_apply(&ui, &mut c);
+            });
+        }
         ui.on_core_flag(move |flag: slint::SharedString| {
             let Some(ui) = ui_weak.upgrade() else { return };
             let mut c = lock_core(&st);
