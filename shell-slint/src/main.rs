@@ -3668,7 +3668,11 @@ slint::slint! {
                 x: root.col-x - root.pal-w; y: 100px;
                 width: root.pal-w - 12px; height: root.height - 200px;
                 border-radius: 12px;
-                background: #0d1624f7;
+                // The house card, not an ad-hoc near-opaque colour: `pop-card` is what every
+                // other popover in this tree uses, and it is opaque. At #0d1624f7 the sheet
+                // behind it showed through under every layer name, and a list whose job is to be
+                // read at a glance made the eye stop twice on every row.
+                background: pop-card;
                 border-width: 1px; border-color: #ffffff26;
                 Rectangle {
                     x: 8px; y: 8px; width: parent.width - 16px; height: 30px;
