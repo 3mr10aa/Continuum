@@ -9,7 +9,7 @@
 //! elevation + height, and openings are subtracted from their host wall along
 //! its length.
 
-pub const C_WALL: [f32; 3] = [0.88, 0.90, 0.94];
+pub const C_WALL: [f32; 3] = [0.94, 0.96, 0.99];
 // The frame's orange is an author's colour (#FF6A28 for Claude), not a column's:
 // a column takes the neutral element colour, and an author colour only appears
 // when the drawing is telling who did what.
@@ -953,6 +953,47 @@ fn footprint_polygon(walls: &[&Wall]) -> Vec<[f32; 2]> {
     lower
 }
 
+/// The plate the envelope encloses, drawn as the rectangle its own four sides make.
+///
+/// The fallback plate used to be a convex hull of every wall end, ear-clipped: on 26-3 that is a
+/// 93 m square built from 200 points, and ear clipping a convex hull gives long thin triangles
+/// whose edges draw as a diagonal streak across the floor. The envelope already states the
+/// building's outline, so the plate is its four corners - two triangles, no seam, nothing thin.
+fn build_envelope_slab(s: &mut Scene, facades: &[Facade], level_id: &str, elev: f32) {
+    let (mut x0, mut y0, mut x1, mut y1) =
+        (f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
+    for f in facades {
+        for p in [f.start, f.end] {
+            x0 = x0.min(p[0]);
+            y0 = y0.min(p[1]);
+            x1 = x1.max(p[0]);
+            y1 = y1.max(p[1]);
+        }
+    }
+    if !x0.is_finite() || x1 - x0 < 1.0 || y1 - y0 < 1.0 {
+        return;
+    }
+    let thickness = 200.0;
+    let (z0, z1) = (elev - thickness, elev);
+    s.push_quad([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], C_SLAB, 0.0, 1.8);
+    s.push_quad([x0, y1, z0], [x1, y1, z0], [x1, y0, z0], [x0, y0, z0], C_SLAB, 0.0, 1.8);
+    let corners = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+    for i in 0..4 {
+        let (p, q) = (corners[i], corners[(i + 1) % 4]);
+        s.push_quad([p[0], p[1], z0], [q[0], q[1], z0], [q[0], q[1], z1], [p[0], p[1], z1],
+                    C_SLAB, 0.0, 1.8);
+    }
+    let area = ((x1 - x0) * (y1 - y0)) / 1e6;
+    s.regions.push(Region {
+        id: format!("{level_id}-envelope"),
+        level: level_id.to_string(),
+        area_inner_m2: area,
+        area_outer_m2: area,
+        boundary: corners.to_vec(),
+        source: "facade_envelope".into(),
+    });
+}
+
 fn build_footprint_slab(s: &mut Scene, walls: &[&Wall], level_id: &str, elev: f32) {
     let hull = footprint_polygon(walls);
     if hull.len() < 3 {
@@ -1146,6 +1187,10 @@ pub fn build_scene(model: &Model) -> Scene {
         // A footprint plate needs a plan that has a footprint: three lines on a page are not
         // a building, and inventing a floor under them is a claim the drawing never made.
         // Twelve walls is the smallest count that can enclose anything with an inside.
+        if slab_on && s.regions.len() == before && !model.facades.is_empty() {
+            // The envelope states the outline: the plate is its rectangle, with no fan.
+            build_envelope_slab(&mut s, &model.facades, level_id, *elev);
+        }
         if slab_on && s.regions.len() == before && level_walls.len() >= 12 {
             // No closed region carried a slab: the walls do not close a loop the offset can
             // use, so the plate comes from the outline they enclose. Said by name in the
@@ -1290,8 +1335,12 @@ pub fn build_scene(model: &Model) -> Scene {
             let a = [w.start[0] + ux * t0, w.start[1] + uy * t0];
             let b = [w.start[0] + ux * t1, w.start[1] + uy * t1];
             let c = oriented_box(a, b, ht, z0, z1);
+            // The walls are what a person reads the building from: they carry more face than
+            // anything else in the scene, so the rooms stand out of the glass instead of
+            // dissolving into it.
+            let face = if kind > 0.5 { 1.0 } else { 2.8 };
             for f in BOX_FACES {
-                s.push_quad_of(c[f[0]], c[f[1]], c[f[2]], c[f[3]], color, kind, 1.0, &w.id);
+                s.push_quad_of(c[f[0]], c[f[1]], c[f[2]], c[f[3]], color, kind, face, &w.id);
             }
         }
     }
