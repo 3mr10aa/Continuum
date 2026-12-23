@@ -82,6 +82,9 @@ pub struct Core {
     pub keys: tools::Keys,
     /// Which of the palette's two tabs is showing: 0 the palette, 1 the rebar details.
     pub tools_tab: i32,
+    /// How tall the tool rows are together, as the page laid them out: the wheel clamps the
+    /// panel's scroll against it, and it moves when a section opens.
+    pub tools_h: f32,
     /// Which of his sections are open. All eight titles are always on screen; a section opens
     /// to show its rows, because a palette that scrolls eight sections past a small window
     /// hides the structure it is there to show.
@@ -183,6 +186,7 @@ impl Default for Core {
             by_layer: false,
             keys: tools::Keys::default(),
             tools_tab: 0,
+            tools_h: 600.0,
             tools_open: [true, false, false, false, false, false, false, false, false],
             profile: false,
             clock: false,
