@@ -46,3 +46,11 @@ OpenSSL 3 (libcrypto-3.dll and libssl-3.dll, shipped inside the Python runtime)
   Apache License 2.0. A copy of the licence is the one Apache-2.0 section 4(a) asks to be
   given to every recipient, and it is carried in CREDITS.md's record; the runtime it comes
   from is the python.org Windows embeddable build of 3.12.10.
+
+------------------------------------------------------------------------------
+rvt-rs — open reader for Autodesk Revit files
+Copyright 2026 Griffin Long
+
+Licensed under the Apache License, Version 2.0. The full text is in the wheel's own
+dist-info and in CREDITS.md; upstream's NOTICE also carries a trademark and
+attribution section that travels with it.

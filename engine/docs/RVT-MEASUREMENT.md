@@ -1,0 +1,88 @@
+# What the .rvt reader measured
+
+This file exists so a number about the Revit reader can be checked instead of believed.
+Every figure below came from the command shown, on the files named by their SHA-256. No
+number here was typed in from another report.
+
+## The command
+
+    cd engine
+    python3 tools/measure-rvt.py /path/to/a/folder/of/revit/files
+
+`tools/measure-rvt.py` runs the reader the engine runs
+(`continuum_mcp/programs/unified/rvt_reader.py`) on every `.rvt`/`.rfa`/`.rte` under the
+path it is given, and prints one row per file. `--out DIR` also writes each file's JSON
+record and its coverage manifest, so a percentage can be traced to the counts it came
+from. Nothing in the script or the reader is specific to any file.
+
+## The columns, and why none of them is quoted alone
+
+| column | meaning |
+| --- | --- |
+| `read` | elements the reader decoded from the file's element table |
+| `in ifc` | elements that reached the IFC export (some decoded elements never get there) |
+| `geom` | solid elements carrying their own geometry, not a bounding box |
+| `of ifc` | `geom` over the solid elements that reached the IFC |
+| `of read` | `geom` over everything the reader decoded, materials and rooms included |
+| `boxes` | elements drawn from their bounding box rather than their own shape |
+| `none` | elements with no shape at all |
+| `ifc s` | seconds inside the IFC export alone |
+| `total s` | seconds for the whole read, geometry parsing included |
+
+A file can be 99% "with geometry" of the IFC and still have most of its bodies be boxes;
+`boxes` is the column that says so. `of ifc` and `of read` answer different questions and
+both are printed.
+
+## The run of 2026-12-23, on this machine
+
+    file                 sha256        revit    read  in ifc    geom   of ifc  of read   boxes   none   ifc s  total s  gate
+    ------------------------------------------------------------------------------------------------------------------------
+    rac2014.rvt          09f357825aea   2014     635     477     434    91.0%    68.3%      26      3    0.29    1.76  drawn
+    rac2026.rvt          bc547fe94274   2026     645     470     428    91.1%    66.4%      16     12     1.4   13.19  drawn
+    rac_forge.rvt        a1d3d0775ae0   2017     628     470     418    88.9%    66.6%      26     12    0.29    2.28  drawn
+    racadvanced2026.rvt  f5fb37129bd1   2026    5869    5683    5520    99.2%    94.1%       0     47    2.95   23.55  drawn
+    rst2026.rvt          e7cf23a9627d   2026     910     817     404    49.5%    44.4%       0    412    0.58    4.43  element-data-only
+    rstadvanced2026.rvt  3033e3938636   2026    1144     931     875    94.0%    76.5%       0     56     1.3   15.46  drawn
+
+`rmebasic2026.rvt` (SHA-256 `37127cf55f7488f16124c6149c0d46e974faf64fe1a87d541149c8715f3ead94`,
+31 MB, Revit 2026) is **not** in the table because the reader process was killed by the
+operating system (signal 9) before it wrote a record: `rvt` alone peaks near 630 MB on that
+file and the IFC export is 150 MB of text, which is more than this machine's process limit.
+The engine survives - the reader runs in its own process - and the read is refused with that
+sentence. A 31 MB MEP project is a normal project, so this is a defect to fix, not a limit to
+document: the fix is to split the read into a metadata process and a geometry process so no
+single process holds both.
+
+## The files, and where they came from
+
+All seven are Autodesk's own public sample projects, not the owner's files.
+
+| file | SHA-256 | Revit | source |
+| --- | --- | --- | --- |
+| rac2014.rvt | 09f357825aea8b80df768a7bb3bc9261a575bc743c1d3408a63a0bda26ce7b97 | 2014 | `resources.oreilly.com/examples/110000206`, Working Files/Chapter 2 |
+| rac2026.rvt | bc547fe94274a17abbea89330fcf8800b85652e0b8e25562b153c102af3d99dc | 2026 | `damassets.autodesk.net/.../revit-downloads/2026/racbasicsampleproject.rvt` |
+| rac_forge.rvt | a1d3d0775ae0937e3f4c8fb97015b6e0884acefae52435d9cacd27d008f5fefb | 2017 | `github.com/Autodesk-Forge/viewer-navigation.sample`, samples/rac_basic_sample_project.rvt |
+| racadvanced2026.rvt | f5fb37129bd1ab56e636469f55f71443630104d713a5d134b27b86f422083ace | 2026 | `.../2026/racadvancedsampleproject.rvt` |
+| rmebasic2026.rvt | 37127cf55f7488f16124c6149c0d46e974faf64fe1a87d541149c8715f3ead94 | 2026 | `.../2026/rmebasicsampleproject.rvt` (killed, see above) |
+| rst2026.rvt | e7cf23a9627d3ee97ecb9fdf1ce0e34fd582c1d7ed0080fdc00f9e6563375418 | 2026 | `.../2026/rstbasicsampleproject.rvt` |
+| rstadvanced2026.rvt | 3033e3938636e44c2515e105b1b4d6a83973263258dc974dc186638c8e546f68 | 2026 | `.../2026/rstadvancedsampleproject.rvt` |
+
+## What this run does not establish
+
+* **It is not a comparison against Revit's own export.** Nobody has opened these files in
+  Revit and counted what Revit says it contains. Until someone does, "5,520 elements with
+  geometry" means "5,520 elements this reader could decode and draw", not "the model has
+  5,520 elements".
+* **It is one machine, one day.** The seconds are this machine's; a weak laptop will be
+  slower, and the memory ceiling above is this container's.
+* **It is not the owner's drawings.** These are Autodesk sample projects. His own files are
+  the ones that matter and they have not been read by this code yet.
+* `of read` is depressed by classes that are not building elements at all (a Revit file's
+  Materials are decoded as elements by the reader); that is why `of ifc` exists beside it.
+
+## The gate those numbers feed
+
+`rvt_model.assess()` refuses to draw a read whose solid elements carry real geometry for
+less than 90% of them. `rst2026.rvt` is refused: 404 of 816 solids, the other 412 having no
+shape because the export could not resolve their levels. The Core panel shows the refusal's
+own sentence instead of a building drawn from boxes.

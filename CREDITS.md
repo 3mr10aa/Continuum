@@ -17,6 +17,17 @@ used here to check our work and is never required on his machine. **not used** m
 |---|-----------|-----------|--------------------|---------|----------------|--------------------------------|
 | S1 | whisper.cpp runner | `voice\whisper-cli.exe` with `whisper.dll`, `ggml.dll`, `ggml-base.dll` and the `ggml-cpu-*.dll` family: the program the engine calls to turn a WAV into text | ggml-org/whisper.cpp release b5907, x64 Windows build | MIT | Copyright (c) 2023-2026 The ggml authors | `LICENSE` at the root of ggml-org/whisper.cpp: "MIT License", first line of the copyright block |
 | S2 | Whisper large-v3-turbo, q5_0 quantised | `models\ggml-large-v3-turbo-q5_0-394221709cd5.bin`, 574,041,195 bytes, sha256 394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2: the speech model itself | OpenAI Whisper large-v3-turbo weights, converted to ggml and quantised by the ggml authors; file `ggml-large-v3-turbo-q5_0.bin` in ggerganov/whisper.cpp, shipped here under a name that carries the first 12 hex of its sha256 | MIT | The model card at openai/whisper-large-v3-turbo states `license: mit`; the conversion is distributed in ggerganov/whisper.cpp, whose card states `license: mit`, and the conversion code itself carries "Copyright (c) 2023-2026 The ggml authors" | Hugging Face model card metadata for both repositories, read 15 Dec 2026 |
+| S3 | rvt (rvt-rs Python bindings) | The `rvt` extension module the engine calls to read a `.rvt`/`.rfa`: the wheel's `rvt/_rvt.abi3.so` / `rvt\_rvt.pyd` | rvt 0.30.0, `cp38-abi3-win_amd64` (PyPI), abi3 so one wheel covers Python 3.8 to 3.12 | Apache-2.0 | Copyright 2026 Griffin Long (NOTICE) | `LICENSE` at the root of DrunkOnJava/rvt-rs: "Apache License / Version 2.0, January 2004"; the copyright line is in its `NOTICE` |
+
+S3 is the direct Revit reader. It is not a viewer: it decodes the file's element table and
+writes an IFC4 export of it, and the engine reads geometry out of that export. It ships
+because relying on an installed Revit to read a Revit file is what kept failing: a file that
+asks for an upgrade and then fails to open cannot be read by Revit at all, while this reader
+opens it without Revit, without a network, and in seconds.
+
+Apache-2.0 section 4(d) travels with it: the upstream `NOTICE` names the copyright holder and
+carries its own trademark and attribution section, and that text must ship beside the wheel
+wherever the wheel goes. `NOTICE` at the root of this repository carries the attribution line.
 
 Both are MIT, which enters a GPL-3.0 work without a condition beyond keeping the notice: the
 notices are in `NOTICE`, the whole file is installed beside the program and shown by the

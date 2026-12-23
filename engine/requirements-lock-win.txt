@@ -115,3 +115,5 @@ shapely==2.2.0
 isodate==0.7.2
 pyparsing==3.3.4
 numpy==2.2.1
+
+rvt==0.30.0                 # compiled: cp38-abi3 win_amd64 wheel (abi3 covers cp312); the .rvt reader

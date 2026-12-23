@@ -1,0 +1,210 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The .rvt reader: the gate, the model it produces, and the STEP geometry under it.
+
+These tests need no Revit file and no `rvt` wheel. The geometry tests use a small IFC4
+text written here, because the thing under test is the parser's reading of the schema,
+not a vendor's export. The end-to-end read is one test that runs only when a real file is
+named in `CONTINUUM_RVT_SAMPLE`, so the suite passes on a machine that has none.
+"""
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from continuum_mcp.core_geometry import GeometryRefused, read_drawing
+from continuum_mcp.programs.unified import rvt_model, step_geometry
+
+IFC = """ISO-10303-21;
+HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('','','','','','','');FILE_SCHEMA(('IFC4'));ENDSEC;
+DATA;
+#1=IFCPROJECT('p',$,'project',$,$,$,$,(#3),(#2));
+#2=IFCUNITASSIGNMENT((#4));
+#3=IFCAXIS2PLACEMENT3D(#51,$,$);
+#51=IFCCARTESIANPOINT((0.,0.,3.5));
+#4=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#5=IFCCARTESIANPOINT((0.,0.,0.));
+#10=IFCBUILDINGSTOREY('s',$,'Level 1',$,$,#11,$,'Level 1',.ELEMENT.,3.5);
+#11=IFCLOCALPLACEMENT($,#3);
+#20=IFCWALL('w1',$,'Basic Wall:200mm:101',$,$,#21,#24,'101',.STANDARD.);
+#21=IFCLOCALPLACEMENT(#11,#22);
+#22=IFCAXIS2PLACEMENT3D(#23,$,$);
+#23=IFCCARTESIANPOINT((10.,0.,0.));
+#24=IFCPRODUCTDEFINITIONSHAPE($,$,(#25));
+#25=IFCSHAPEREPRESENTATION(#1,'Body','Tessellation',(#30));
+#30=IFCTRIANGULATEDFACESET(#31,$,$,((1,2,3),(1,3,4)),$);
+#31=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(2.,0.,0.),(2.,0.2,3.),(0.,0.2,3.)));
+#40=IFCDOOR('d1',$,'Door:900:102',$,$,#41,#43,'102',.DOOR.);
+#41=IFCLOCALPLACEMENT(#21,#42);
+#42=IFCAXIS2PLACEMENT3D(#23,$,$);
+#43=IFCPRODUCTDEFINITIONSHAPE($,$,(#44));
+#44=IFCSHAPEREPRESENTATION(#1,'Body','SweptSolid',(#45));
+#45=IFCEXTRUDEDAREASOLID(#46,#47,#48,2.1);
+#46=IFCRECTANGLEPROFILEDEF(.AREA.,$,#49,0.9,0.2);
+#47=IFCAXIS2PLACEMENT3D(#5,$,$);
+#48=IFCDIRECTION((0.,0.,1.));
+#49=IFCAXIS2PLACEMENT2D(#50,$);
+#50=IFCCARTESIANPOINT((0.45,0.1));
+#60=IFCRELCONTAINEDINSPATIALSTRUCTURE('r',$,$,$,(#20,#40),#10);
+ENDSEC;
+END-ISO-10303-21;
+"""
+
+
+class StepTests(unittest.TestCase):
+    def setUp(self):
+        self.reader = step_geometry.Reader(IFC)
+
+    def test_units_come_from_the_project(self):
+        self.assertEqual(self.reader.units, "m")
+        self.assertEqual(self.reader.to_mm, 1000.0)
+
+    def test_a_triangulated_face_set_lands_in_world_millimetres(self):
+        wall = self.reader.args(("ref", 20))
+        geometry, why = self.reader._element_geometry(wall) if hasattr(self.reader, "_element_geometry") else (None, "n/a")
+        mesh, why = self.reader.item(("ref", 30))
+        self.assertIsNotNone(mesh, why)
+        placed = [step_geometry.apply(self.reader.placement(wall[5]), v) for v in mesh["vertices"]]
+        low, high = step_geometry.mesh_bounds(placed)
+        # the wall's own placement sits at x=10 m under a storey at z=3.5 m
+        self.assertAlmostEqual(low[0], 10.0, places=6)
+        self.assertAlmostEqual(low[2], 3.5, places=6)
+        self.assertAlmostEqual(high[2], 6.5, places=6)
+
+    def test_an_extruded_profile_becomes_a_closed_solid(self):
+        mesh, why = self.reader.item(("ref", 45))
+        self.assertIsNotNone(mesh, why)
+        low, high = step_geometry.mesh_bounds(mesh["vertices"])
+        self.assertAlmostEqual(high[2] - low[2], 2.1, places=6)  # the depth it was extruded by
+        self.assertEqual(mesh["kind"], "extrusion")
+
+    def test_a_profile_the_parser_cannot_read_is_named_not_guessed(self):
+        text = IFC.replace("IFCRECTANGLEPROFILEDEF(.AREA.,$,#49,0.9,0.2)",
+                           "IFCRECTANGLEPROFILEDEF(.AREA.,$,$,$,$)")
+        mesh, why = step_geometry.Reader(text).item(("ref", 45))
+        self.assertIsNone(mesh)
+        self.assertIn("rectangle profile", why)
+
+    def test_the_plan_box_measures_a_rotated_wall_along_its_own_axis(self):
+        # a wall 4000 long at 45 degrees, 200 thick
+        points = [(0, 0), (2828, 2828), (2969.6, 2686.4), (141.4, -141.4)]
+        centre, axis, length, _v, thickness = step_geometry.oriented_plan_box(points)
+        self.assertAlmostEqual(length, 4000, delta=5)
+        self.assertAlmostEqual(thickness, 200, delta=5)
+        self.assertAlmostEqual(abs(axis[0]), abs(axis[1]), places=3)
+
+
+def reading(**coverage):
+    base = {"file": "sample.rvt", "version": 2024, "elements": [
+        {"id": "1", "category": "wall", "level": "L", "level_elevation": 0.0, "ifc_type": "IFCWALL",
+         "family": "Basic Wall", "type_name": "200mm", "material": "Concrete", "host": None,
+         "geometry": {"source": "mesh", "method": "saved mesh", "triangles": 12,
+                      "bbox": [0.0, 0.0, 0.0, 4000.0, 200.0, 3000.0],
+                      "footprint": [[0, 0], [4000, 0], [4000, 200], [0, 200]],
+                      "plan_box": {"center": [2000.0, 100.0], "axis": [1.0, 0.0],
+                                   "length": 4000.0, "thickness": 200.0}}},
+        {"id": "2", "category": "door", "level": "L", "level_elevation": 0.0, "ifc_type": "IFCDOOR",
+         "family": "Door", "type_name": "900", "material": None, "host": "1",
+         "geometry": {"source": "extrusion", "method": "extruded profile", "triangles": 8,
+                      "bbox": [1000.0, 0.0, 0.0, 1900.0, 200.0, 2100.0],
+                      "footprint": [[1000, 0], [1900, 0], [1900, 200], [1000, 200]],
+                      "plan_box": {"center": [1450.0, 100.0], "axis": [1.0, 0.0],
+                                   "length": 900.0, "thickness": 200.0}}},
+    ]}
+    base["levels"] = [{"name": "L", "elevation": 0.0}]
+    base["manifest"] = {"file": "sample.rvt", "version": 2024,
+                        "coverage": {"elements_solid": 10, "elements_with_real_geometry": 9,
+                                     "elements_with_bounding_box_only": 1, "elements_without_geometry": 0,
+                                     **coverage}}
+    return base
+
+
+class ModelTests(unittest.TestCase):
+    def test_a_wall_and_its_door_become_the_typed_lists_core_reads(self):
+        model = rvt_model.model_from_reading(reading())
+        self.assertEqual(model["schema"], "canonical-bim/1")
+        self.assertEqual(len(model["walls"]), 1)
+        wall = model["walls"][0]
+        self.assertEqual(wall["start"], [0.0, 100.0])
+        self.assertEqual(wall["end"], [4000.0, 100.0])
+        self.assertEqual(wall["thickness"], 200.0)
+        self.assertEqual(wall["height"], 3000.0)
+        self.assertEqual(len(model["openings"]), 1)
+        self.assertEqual(model["openings"][0]["host"], "1")
+        self.assertAlmostEqual(model["openings"][0]["offset"], 1450.0, places=1)
+        self.assertEqual(rvt_model.verify(model)["errors"], 0)
+
+    def test_an_opening_with_no_host_is_reported_not_invented(self):
+        data = reading()
+        data["elements"][1]["host"] = None
+        model = rvt_model.model_from_reading(data)
+        self.assertEqual(model["openings"], [])
+        self.assertEqual(len(model["unhosted_openings"]), 1)
+        self.assertIn("names no host wall", model["unhosted_openings"][0]["why"])
+
+    def test_a_level_an_element_names_but_the_file_lacks_falls_back_to_elevation(self):
+        data = reading()
+        data["elements"][0]["level"] = ""
+        data["elements"][1]["level"] = ""
+        model = rvt_model.model_from_reading(data)
+        self.assertEqual(model["levels"][0]["name"], "L")
+        self.assertEqual(model["walls"][0]["level"], "L")
+
+
+class GateTests(unittest.TestCase):
+    def test_nine_in_ten_draws(self):
+        gate = rvt_model.assess(reading()["manifest"])
+        self.assertEqual(gate["state"], "drawn")
+        self.assertIn("9 with their own geometry", gate["headline"])
+
+    def test_half_the_solids_is_a_refusal_with_the_numbers_in_the_sentence(self):
+        manifest = reading()["manifest"]
+        manifest["coverage"].update({"elements_solid": 10, "elements_with_real_geometry": 5,
+                                     "elements_with_bounding_box_only": 0, "elements_without_geometry": 5})
+        gate = rvt_model.assess(manifest)
+        self.assertEqual(gate["state"], "element-data-only")
+        self.assertIn("5 of them carry geometry", gate["headline"])
+        self.assertIn("below the 90%", gate["headline"])
+
+    def test_no_elements_at_all_is_a_refusal(self):
+        manifest = reading()["manifest"]
+        manifest["coverage"].update({"elements_solid": 0, "elements_with_real_geometry": 0})
+        self.assertEqual(rvt_model.assess(manifest)["state"], "element-data-only")
+
+
+class RouteTests(unittest.TestCase):
+    def test_a_missing_rvt_file_is_named(self):
+        with self.assertRaises(GeometryRefused) as caught:
+            read_drawing("/no/such/model.rvt")
+        self.assertEqual(caught.exception.code, "not_found")
+
+    def test_a_file_that_is_not_a_revit_file_is_refused_by_the_reader(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "fake.rvt"
+            path.write_bytes(b"not a compound file")
+            with self.assertRaises(GeometryRefused) as caught:
+                read_drawing(str(path))
+            self.assertIn(caught.exception.code, ("rvt_read_failed", "rvt_reader_missing"))
+
+    @unittest.skipUnless(os.environ.get("CONTINUUM_RVT_SAMPLE"),
+                         "set CONTINUUM_RVT_SAMPLE to a real .rvt to run the end-to-end read")
+    def test_a_real_file_becomes_a_model_or_a_named_refusal(self):
+        path = os.environ["CONTINUUM_RVT_SAMPLE"]
+        try:
+            out = read_drawing(path)
+        except GeometryRefused as refused:
+            self.assertEqual(refused.code, "rvt_no_drawable_geometry")
+            self.assertIn("elements", refused.message)
+            return
+        self.assertTrue(out["ok"])
+        self.assertEqual(out["schema"], "canonical-bim/1")
+        self.assertIn("manifest", out)
+        self.assertIn("coverage", out)
+        self.assertGreater(out["counts"]["elements"], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

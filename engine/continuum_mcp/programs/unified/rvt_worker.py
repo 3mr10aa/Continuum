@@ -1,0 +1,451 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The .rvt reader in its own process: rvt-rs is called, never trusted in-process.
+
+    python -m unified_bim.rvt_worker --file model.rvt --out record.json [--phase NAME]
+
+Why a separate process: `rvt` is a native extension parsing a binary container
+written by another program. A panic in it is a dead process, not a dead engine,
+and the caller gets the contract's own number instead of a traceback in the app.
+
+What it writes is one JSON record:
+
+    exit_code   the contract's six: 0 read, 2 refused or unreadable, 3 read but
+                partial, 4 the reader is not installed, 5 the reader failed
+    reason      one sentence, for a person, when exit_code is not 0
+    elements    one record per building element: identity, category, family and
+                type name, level, material, and geometry where the file carries it
+    manifest    the coverage manifest: what was read, what was not, and the
+                fraction that came with real geometry rather than a box
+
+The manifest is the product. A percentage that cannot be traced to the counts it
+came from is a claim, so every number here is derived from the reader's own
+reported counts and written down beside them.
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import hashlib
+import io
+import json
+import sys
+import time
+import traceback
+import warnings
+from pathlib import Path
+
+from . import step_geometry as step
+
+EXIT_READ, EXIT_REFUSED, EXIT_PARTIAL, EXIT_MISSING, EXIT_FAILED, EXIT_TIMEOUT = 0, 2, 3, 4, 5, 6
+
+#: IFC type -> the package's category. The contract's own vocabulary is in
+#: `contract.CATEGORY_CODES`; a category that is not in it lands on "other" and
+#: stays visible in the element record under `ifc_type`.
+CATEGORY = {
+    "IFCWALL": "wall", "IFCWALLSTANDARDCASE": "wall", "IFCWALLELEMENTEDCASE": "wall",
+    "IFCCURTAINWALL": "wall",
+    "IFCDOOR": "door", "IFCWINDOW": "window",
+    "IFCCOLUMN": "column",
+    "IFCBEAM": "beam", "IFCMEMBER": "beam",
+    "IFCSLAB": "slab", "IFCPLATE": "slab", "IFCCOVERING": "slab", "IFCROOF": "slab",
+    "IFCFOOTING": "foundation",
+    "IFCSTAIR": "stair", "IFCSTAIRFLIGHT": "stair", "IFCRAMP": "stair", "IFCRAMPFLIGHT": "stair",
+    "IFCRAILING": "railing",
+    "IFCSPACE": "space",
+    "IFCREINFORCINGBAR": "rebar",
+    "IFCFURNITURE": "furniture", "IFCFURNISHINGELEMENT": "furniture",
+    "IFCSYSTEMFURNITUREELEMENT": "furniture",
+    "IFCLIGHTFIXTURE": "light", "IFCFLOWTERMINAL": "terminal",
+    "IFCPIPESEGMENT": "pipe", "IFCDUCTSEGMENT": "duct", "IFCCABLECARRIERSEGMENT": "tray",
+    "IFCELECTRICAPPLIANCE": "equipment", "IFCSANITARYTERMINAL": "terminal",
+    "IFCGEOGRAPHICELEMENT": "site", "IFCSITE": "site", "IFCBUILDINGELEMENTPROXY": "other",
+    "IFCELEMENTASSEMBLY": "other", "IFCPROXY": "other",
+}
+
+#: Element records the export writes per building element. Anything else in the
+#: IFC (storeys, property sets, styles) is not an element and is not counted.
+PRODUCTS = tuple(CATEGORY)
+
+#: The entity types geometry needs. Everything else in an export - property sets,
+#: styles, quantities, relations - is dropped as it is read: on a real MEP project
+#: those are the bulk of a 150 MB file and none of them is geometry.
+GEOMETRY_ENTITIES = set(PRODUCTS) | {
+    "IFCCARTESIANPOINT", "IFCDIRECTION", "IFCCARTESIANPOINTLIST2D", "IFCCARTESIANPOINTLIST3D",
+    "IFCAXIS2PLACEMENT2D", "IFCAXIS2PLACEMENT3D", "IFCLOCALPLACEMENT", "IFCPRODUCTDEFINITIONSHAPE",
+    "IFCSHAPEREPRESENTATION", "IFCREPRESENTATIONMAP", "IFCMAPPEDITEM",
+    "IFCCARTESIANTRANSFORMATIONOPERATOR3D", "IFCCARTESIANTRANSFORMATIONOPERATOR3DNONUNIFORM",
+    "IFCTRIANGULATEDFACESET", "IFCPOLYGONALFACESET", "IFCFACETEDBREP", "IFCCLOSEDSHELL",
+    "IFCOPENSHELL", "IFCORIENTEDCLOSEDSHELL", "IFCFACE", "IFCFACEOUTERBOUND", "IFCFACEBOUND",
+    "IFCPOLYLOOP", "IFCPOLYLINE", "IFCINDEXEDPOLYCURVE", "IFCCOMPOSITECURVE", "IFCCIRCLE",
+    "IFCELLIPSE", "IFCTRIMMEDCURVE", "IFCEXTRUDEDAREASOLID", "IFCBOOLEANRESULT",
+    "IFCBOOLEANCLIPPINGRESULT", "IFCBOUNDINGBOX", "IFCRECTANGLEPROFILEDEF", "IFCCIRCLEPROFILEDEF",
+    "IFCARBITRARYCLOSEDPROFILEDEF", "IFCARBITRARYPROFILEDEFWITHVOIDS", "IFCELLIPSEPROFILEDEF",
+    "IFCPROJECT", "IFCSIUNIT", "IFCUNITASSIGNMENT", "IFCBUILDINGSTOREY",
+    "IFCRELCONTAINEDINSPATIALSTRUCTURE",
+}
+
+#: An export larger than this is read for elements and boxes but its geometry is not
+#: parsed: the text alone would be most of the process's memory, and a killed process
+#: tells nobody anything.
+MAX_IFC_BYTES = 220 * 1024 * 1024
+
+REAL_GEOMETRY = ("mesh", "brep", "extrusion")
+
+
+def _mm(value, factor=1000.0):
+    return None if value is None else round(float(value) * factor, 1)
+
+
+def _float(value):
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _family_and_type(name: str):
+    """'Basic Wall:SIP 202mm Wall - conc clad:198694' -> ('Basic Wall', 'SIP 202mm ...')."""
+    parts = [p for p in str(name or "").split(":") if p]
+    if len(parts) >= 3 and parts[-1].isdigit():
+        parts = parts[:-1]
+    if len(parts) >= 2:
+        return parts[0], ":".join(parts[1:])
+    return (parts[0] if parts else "", "")
+
+
+# ------------------------------------------------------------------ geometry
+def _storeys(reader: step.Reader):
+    """IfcBuildingStorey ref -> (name, elevation in mm), and product ref -> storey ref."""
+    storeys, contained = {}, {}
+    for _id, (kind, args) in reader.entities.items():
+        if kind == "IFCBUILDINGSTOREY":
+            name = args[2] if len(args) > 2 and isinstance(args[2], str) else ""
+            elevation = args[9] if len(args) > 9 and isinstance(args[9], (int, float)) else 0.0
+            storeys[("ref", _id)] = (name, round(float(elevation) * reader.to_mm, 1))
+        elif kind == "IFCRELCONTAINEDINSPATIALSTRUCTURE":
+            target = args[5] if len(args) > 5 else None
+            for product in (args[4] if len(args) > 4 and isinstance(args[4], list) else []):
+                if reader.is_ref(product) and reader.is_ref(target):
+                    contained[product[1]] = target
+    return storeys, contained
+
+
+def _body_items(reader: step.Reader, product_args):
+    """The product's Body representation items, in order."""
+    if len(product_args) < 7 or not reader.is_ref(product_args[6]):
+        return []
+    shape = reader.args(product_args[6])
+    representations = shape[2] if len(shape) > 2 and isinstance(shape[2], list) else []
+    items = []
+    for representation in representations:
+        if not reader.is_ref(representation):
+            continue
+        args = reader.args(representation)
+        identifier = str(args[1]).strip("'") if len(args) > 1 else ""
+        if identifier not in ("Body", "Facetation"):
+            continue
+        for item in (args[3] if len(args) > 3 and isinstance(args[3], list) else []):
+            items.append(item)
+    return items
+
+
+def _element_geometry(reader: step.Reader, product_args):
+    """-> (geometry dict | None, why it is None)."""
+    meshes, failures = [], []
+    for item in _body_items(reader, product_args):
+        mesh, why = reader.item(item)
+        if mesh:
+            meshes.append(mesh)
+        else:
+            failures.append(why or "unreadable item")
+    if not meshes:
+        return None, (failures[0] if failures else "the export wrote no body for this element")
+    placement = reader.placement(product_args[5]) if len(product_args) > 5 else step.IDENTITY
+    vertices, triangles, kinds = [], 0, []
+    for mesh in meshes:
+        base = len(vertices)
+        vertices.extend(step.apply(placement, v) for v in mesh["vertices"])
+        triangles += len(mesh["triangles"])
+        kinds.append(mesh["kind"])
+    if not vertices:
+        return None, "a body with no points"
+    lo, hi = step.mesh_bounds(vertices)
+    plan = [(v[0] * reader.to_mm, v[1] * reader.to_mm) for v in vertices]
+    hull = step.convex_hull(plan)
+    center, u, length, v, thickness = step.oriented_plan_box(plan)
+    source = "mesh" if "mesh" in kinds else ("brep" if "brep" in kinds else "extrusion")
+    return {
+        "source": source,
+        "method": meshes[0]["method"] if len(meshes) == 1 else f"{len(meshes)} bodies",
+        "triangles": triangles,
+        "bbox": [round(lo[0] * reader.to_mm, 1), round(lo[1] * reader.to_mm, 1), round(lo[2] * reader.to_mm, 1),
+                 round(hi[0] * reader.to_mm, 1), round(hi[1] * reader.to_mm, 1), round(hi[2] * reader.to_mm, 1)],
+        "footprint": [[round(p[0], 1), round(p[1], 1)] for p in hull],
+        "plan_box": {"center": [round(center[0], 1), round(center[1], 1)],
+                     "axis": [round(u[0], 6), round(u[1], 6)],
+                     "length": round(length, 1), "thickness": round(thickness, 1)},
+    }, None
+
+
+def _box_geometry(row: dict):
+    """The schedule's own box: centre in plan, bottom in z, and the three extents.
+
+    This is the fallback, and it is labelled as one. It is the element's bounding
+    box, not its shape: a plan that draws it is drawing a box where the building
+    has a wall.
+    """
+    x, y, z = _float(row.get("x_ft")), _float(row.get("y_ft")), _float(row.get("z_ft"))
+    w, d, h = _float(row.get("width_ft")), _float(row.get("depth_ft")), _float(row.get("height_ft"))
+    if None in (x, y, z) or w is None or d is None or h is None:
+        return None, "the element carries neither a body nor a box"
+    x, y, z, w, d, h = (v * 304.8 for v in (x, y, z, w, d, h))
+    x0, x1, y0, y1 = x - w / 2, x + w / 2, y - d / 2, y + d / 2
+    return {
+        "source": "box", "method": "the element's bounding box, not its shape", "triangles": 0,
+        "bbox": [round(x0, 1), round(y0, 1), round(z, 1), round(x1, 1), round(y1, 1), round(z + h, 1)],
+        "footprint": [[round(x0, 1), round(y0, 1)], [round(x1, 1), round(y0, 1)],
+                      [round(x1, 1), round(y1, 1)], [round(x0, 1), round(y1, 1)]],
+        "plan_box": {"center": [round(x, 1), round(y, 1)], "axis": [1.0, 0.0],
+                     "length": round(max(w, d), 1), "thickness": round(min(w, d), 1)},
+        "rotation_deg": _float(row.get("rotation_deg")) or 0.0,
+    }, None
+
+
+# ------------------------------------------------------------------ the read
+def read(path: Path, phase=None) -> dict:
+    started = time.time()
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    try:
+        import rvt
+    except Exception as exc:  # the wheel is not in this payload
+        return {"exit_code": EXIT_MISSING, "file": path.name, "sha256": digest,
+                "reason": f"the .rvt reader is not installed in this build: {type(exc).__name__}: {exc}"}
+
+    warnings.simplefilter("ignore")
+    record = {"exit_code": EXIT_READ, "file": path.name, "sha256": digest,
+              "reader": {"name": "rvt", "version": getattr(rvt, "__version__", ""),
+                         "licence": "Apache-2.0", "project": "https://github.com/DrunkOnJava/rvt-rs"}}
+    timings = {}
+    try:
+        opened = time.time()
+        handle = rvt.RevitFile(str(path))
+        timings["open"] = round(time.time() - opened, 2)
+    except Exception as exc:
+        return {**record, "exit_code": EXIT_REFUSED,
+                "reason": f"not a readable Revit file: {type(exc).__name__}: {exc}"}
+
+    manifest = {"reader": record["reader"], "file": path.name, "sha256": digest,
+                "bytes": path.stat().st_size}
+    try:
+        manifest["version"] = handle.version
+        manifest["build"] = handle.build
+        manifest["guid"] = handle.guid
+        manifest["original_path"] = handle.original_path
+        streams = handle.stream_names()
+        manifest["streams"] = {"count": len(streams), "names": streams,
+                               "unread": handle.unread_streams(),
+                               "missing_required": handle.missing_required_streams()}
+        header = handle.elem_table_header()
+        declared = handle.declared_element_ids()
+        manifest["element_table"] = {"declared_elements": header.get("element_count"),
+                                     "records": header.get("record_count"),
+                                     "declared_ids": len(declared)}
+        decoded_at = time.time()
+        diagnostics = handle.export_diagnostics(phase=phase)
+        manifest["diagnostics"] = diagnostics
+        timings["decode_and_diagnostics"] = round(time.time() - decoded_at, 2)
+        scheduled = time.time()
+        schedule = list(csv.DictReader(io.StringIO(handle.schedule_csv(kind="elements", phase=phase))))
+        timings["schedule"] = round(time.time() - scheduled, 2)
+        exported = time.time()
+        ifc_text = handle.write_ifc(phase=phase)
+        timings["ifc_export"] = round(time.time() - exported, 2)
+    except Exception as exc:
+        return {**record, "exit_code": EXIT_FAILED, "manifest": manifest,
+                "reason": f"the Revit file opened but could not be decoded: {type(exc).__name__}: {exc}"}
+
+    parsed = time.time()
+    # The export goes to disk and the string is dropped: parsing from the file keeps
+    # one copy of the text in memory instead of two, which is what a 150 MB export
+    # costs a process that is already holding the reader's own decode.
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        ifc_path = Path(tmp) / "export.ifc"
+        ifc_path.write_text(ifc_text, encoding="utf-8")
+        del ifc_text
+        reader = step.Reader(keep=GEOMETRY_ENTITIES, path=ifc_path)
+        timings["ifc_geometry_parse"] = round(time.time() - parsed, 2)
+    storeys, contained = _storeys(reader)
+    manifest["ifc"] = {"bytes": ifc_path.stat().st_size if ifc_path.exists() else None,
+                       "entities": len(reader.entities),
+                       "length_unit": reader.units, "mm_per_unit": reader.to_mm,
+                       "storeys": [{"name": n, "elevation": e} for n, e in storeys.values()]}
+
+    # One pass over the IFC: every product of a type we map, with its shape.
+    shapes, geometry_failures, ifc_names = {}, {}, {}
+    for ref_id, (kind, args) in reader.entities.items():
+        if kind not in PRODUCTS:
+            continue
+        tag = args[7] if len(args) > 7 and isinstance(args[7], str) else ""
+        key = tag if tag.isdigit() else f"ifc:{ref_id}"
+        ifc_names[key] = {"ifc_type": kind, "name": args[2] if len(args) > 2 and isinstance(args[2], str) else "",
+                          "storey": storeys.get(contained.get(ref_id), (None, None))[0],
+                          "storey_elevation": storeys.get(contained.get(ref_id), (None, None))[1]}
+        geometry, why = _element_geometry(reader, args)
+        if geometry:
+            shapes[key] = geometry
+        else:
+            geometry_failures[why] = geometry_failures.get(why, 0) + 1
+
+    levels = {}
+    for name, elevation in storeys.values():
+        if name:
+            levels[name] = elevation
+
+    elements, by_category, with_real, with_box, without, solids = [], {}, 0, 0, 0, 0
+    spaces, spaces_with_body = 0, 0
+    seen = set()
+    for row in schedule:
+        element_id = str(row.get("revit_element_id") or "").strip()
+        if not element_id:
+            continue
+        seen.add(element_id)
+        ifc = ifc_names.get(element_id, {})
+        ifc_type = (row.get("ifc_type") or ifc.get("ifc_type") or "").upper()
+        category = CATEGORY.get(ifc_type, "other")
+        if ifc_type == "IFCSLAB" and (row.get("predefined_type") or "").upper() == "BASESLAB":
+            category = "foundation"  # a Revit slab whose own type says it is the base slab
+        family, type_name = _family_and_type(row.get("name") or ifc.get("name") or "")
+        level = (row.get("level") or "").strip() or (ifc.get("storey") or "")
+        elevation = levels.get(level)
+        if elevation is None:
+            elevation = _float(row.get("level_elevation_ft"))
+            elevation = _mm(elevation, 304.8) if elevation is not None else None
+        geometry = shapes.get(element_id)
+        if geometry is None:
+            geometry, why = _box_geometry(row)
+            if geometry is None:
+                geometry_failures[why] = geometry_failures.get(why, 0) + 1
+        elements.append({
+            "id": element_id, "ifc_type": ifc_type, "category": category,
+            "class_name": (row.get("class_name") or ""), "name": row.get("name") or ifc.get("name") or "",
+            "family": family, "type_name": type_name, "level": level, "level_elevation": elevation,
+            "material": (row.get("material") or "").strip() or None,
+            "host": (row.get("host_revit_element_id") or "").strip() or None,
+            "geometry": geometry,
+        })
+        by_category[category] = by_category.get(category, 0) + 1
+        if category == "space":
+            spaces += 1
+            spaces_with_body += 1 if geometry and geometry["source"] in REAL_GEOMETRY else 0
+            continue
+        solids += 1
+        if geometry and geometry["source"] in REAL_GEOMETRY:
+            with_real += 1
+        elif geometry:
+            with_box += 1
+        else:
+            without += 1
+
+    # An element the IFC carries but the schedule does not is still an element.
+    for key, shape in shapes.items():
+        if key in seen:
+            continue
+        info = ifc_names.get(key, {})
+        family, type_name = _family_and_type(info.get("name"))
+        category = CATEGORY.get(info.get("ifc_type", ""), "other")
+        elements.append({"id": key, "ifc_type": info.get("ifc_type", ""), "category": category,
+                         "class_name": "", "name": info.get("name", ""), "family": family,
+                         "type_name": type_name, "level": info.get("storey") or "",
+                         "level_elevation": info.get("storey_elevation"), "material": None,
+                         "host": None, "geometry": shape})
+        by_category[category] = by_category.get(category, 0) + 1
+        if category == "space":
+            spaces += 1
+            spaces_with_body += 1
+            continue
+        solids += 1
+        with_real += 1
+
+    decoded = diagnostics.get("decoded", {}) if isinstance(diagnostics, dict) else {}
+    exported = diagnostics.get("exported", {}) if isinstance(diagnostics, dict) else {}
+    coverage = diagnostics.get("source_coverage", {}) if isinstance(diagnostics, dict) else {}
+    class_counts = decoded.get("production_class_counts") or {}
+    # Classes the file's element table names and the walker did not decode: what could
+    # not be reached, named rather than counted away.
+    reached = set(class_counts) | {info["ifc_type"] for info in ifc_names.values()}
+    ifc_elements = exported.get("building_elements") or 0
+    read_elements = decoded.get("production_walker_elements") or 0
+    manifest["coverage"] = {
+        "elements_read": read_elements,
+        "elements_in_ifc": ifc_elements,
+        "elements_decoded": read_elements,
+        "elements_in_table": manifest["element_table"].get("declared_elements"),
+        "decoded_fraction": coverage.get("decoded_element_fraction"),
+        "building_elements_exported": ifc_elements,
+        "elements_with_real_geometry": with_real,
+        "elements_with_bounding_box_only": with_box,
+        "elements_without_geometry": without,
+        "elements_solid": solids,
+        "spaces": spaces,
+        "spaces_with_body": spaces_with_body,
+        "ifc_solids": ifc_elements - int((exported.get("by_ifc_type") or {}).get("IFCSPACE") or 0),
+        "geometry_share_of_ifc": round(with_real / max(1, ifc_elements - int(
+            (exported.get("by_ifc_type") or {}).get("IFCSPACE") or 0)), 6) if ifc_elements else None,
+        "geometry_share_of_read": round(with_real / read_elements, 6) if read_elements else None,
+        "geometry_fraction": round(with_real / solids, 6) if solids else 0.0,
+        "geometry_fraction_reported": coverage.get("geometry_element_fraction"),
+        "by_category": dict(sorted(by_category.items())),
+        "by_ifc_type": exported.get("by_ifc_type") or {},
+        "decoded_class_counts": class_counts,
+        "geometry_failures": dict(sorted(geometry_failures.items(), key=lambda kv: -kv[1])),
+        "unsupported_features": diagnostics.get("unsupported_features") or [],
+        "skipped": diagnostics.get("skipped") or [],
+        "warnings": diagnostics.get("warnings") or [],
+        "confidence": diagnostics.get("confidence") or {},
+        "reached_classes": sorted(reached),
+        "note": ("geometry_share_of_ifc is elements with a decoded body over the elements that reached "
+                 "the IFC; geometry_share_of_read is the same count over the elements the reader "
+                 "decoded. They answer different questions and neither is quoted alone. "
+                 "geometry_fraction is elements with a decoded body divided by every solid element "
+                 "recorded (a room is a volume, not a solid, and is counted under spaces); "
+                 "a box is not counted as geometry. geometry_fraction_reported is "
+                 "the reader's own figure, kept beside ours so the two can be compared."),
+    }
+    manifest["levels"] = {
+        "count": len(levels),
+        "names": [name for name, _ in sorted(levels.items(), key=lambda kv: kv[1])],
+        "source": ("the IFC storeys the export wrote" if levels and storeys else
+                   ("the elements' own level elevations" if levels else
+                    "none read: one level at 0 is assumed, and the drawing says so")),
+    }
+    timings["total"] = round(time.time() - started, 2)
+    manifest["timings"] = timings
+    record.update({"exit_code": EXIT_READ if with_real else EXIT_PARTIAL,
+                   "version": manifest.get("version"), "build": manifest.get("build"),
+                   "elements": elements, "manifest": manifest,
+                   "levels": [{"name": n, "elevation": e} for n, e in sorted(levels.items(), key=lambda kv: kv[1])]})
+    if not with_real:
+        record["reason"] = ("the file's elements were decoded but no element carried geometry that "
+                            "could be drawn; every element is its bounding box")
+    return record
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description="Read one .rvt/.rfa with rvt-rs into one JSON record.")
+    parser.add_argument("--file", required=True)
+    parser.add_argument("--out", required=True)
+    parser.add_argument("--phase", default=None)
+    args = parser.parse_args(argv)
+    path = Path(args.file)
+    try:
+        record = read(path, phase=args.phase)
+    except Exception:
+        record = {"exit_code": EXIT_FAILED, "file": path.name,
+                  "reason": "the .rvt reader failed: " + traceback.format_exc(limit=3).strip().splitlines()[-1]}
+    Path(args.out).write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

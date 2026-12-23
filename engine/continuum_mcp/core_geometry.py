@@ -48,11 +48,6 @@ CLOUD_ONLY = {
         "An IFC is not read on this machine: this build has no IFC reader. "
         "IFC is read through Autodesk Model Derivative (an APS token and a network).",
     ),
-    ".rvt": (
-        "rvt_needs_product",
-        "A Revit model is not read on this machine: the native Revit reader has never run "
-        "inside Revit and is marked NOT VERIFIED. It needs Revit installed.",
-    ),
     ".dgn": (
         "no_reader",
         "A DGN is not read on this machine: this build has no reader for it.",
@@ -113,10 +108,62 @@ def unknown_elements(entities: list[dict]) -> list[dict]:
     return out
 
 
+REVIT_SUFFIXES = (".rvt", ".rfa", ".rte")
+
+
 def _counts(model: dict) -> dict:
     return {
         key: len(model.get(key) or [])
-        for key in ("levels", "walls", "openings", "columns", "beams", "stairs", "foundations", "rooms")
+        for key in ("levels", "walls", "openings", "columns", "beams", "stairs", "foundations", "rooms", "slabs")
+    }
+
+
+def read_revit(path: Path) -> dict:
+    """A .rvt/.rfa/.rte on this machine -> the same envelope a DXF read returns.
+
+    The reader is `programs/unified/rvt_reader.py`; the model and the gate are
+    `rvt_model`. A read below the geometry threshold is a refusal that carries the
+    manifest's own sentence, because the page must say "elements, no drawing" rather
+    than draw boxes that read as the building.
+    """
+    from .programs.unified.rvt_model import assess, model_from_reading, verify
+    from .programs.unified.rvt_reader import RvtReadError, read_rvt
+
+    try:
+        reading = read_rvt(str(path))
+    except RvtReadError as exc:
+        code = "rvt_reader_missing" if getattr(exc, "exit_code", 2) == 4 else "rvt_read_failed"
+        raise GeometryRefused(code, str(exc))
+    model = model_from_reading(reading)
+    manifest = reading.get("manifest") or {}
+    gate = assess(manifest)
+    if gate["state"] != "drawn":
+        raise GeometryRefused("rvt_no_drawable_geometry", gate["headline"])
+    check = verify(model)
+    counts = model["counts"]
+    if counts["walls"] == 0 and counts["columns"] == 0 and counts["beams"] == 0:
+        raise GeometryRefused(
+            "no_elements",
+            f"{path.name}: the file was read ({counts['elements']} elements) but no wall, column or beam "
+            "was among them, so there is nothing a plan can show.")
+    return {
+        "ok": True,
+        "path": str(path),
+        "name": path.stem,
+        "schema": model["schema"],
+        "units": model["units"],
+        "model": model,
+        "verify": check,
+        "counts": counts,
+        "unknown": model.get("unhosted_openings") or [],
+        "layers": sorted({str(e.get("category")) for e in model["elements"] if e.get("category")}),
+        "reader": reading.get("reader"),
+        "revit_version": reading.get("version"),
+        "revit_build": reading.get("build"),
+        "manifest": manifest,
+        "coverage": gate,
+        "headline": gate["headline"],
+        "read_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     }
 
 
@@ -132,13 +179,15 @@ def read_drawing(path: str, wall_height: float = 3000.0) -> dict:
         raise GeometryRefused("not_a_file", f"{named} is not a file")
 
     suffix = file.suffix.lower()
+    if suffix in REVIT_SUFFIXES:
+        return read_revit(file)
     if suffix in CLOUD_ONLY:
         code, message = CLOUD_ONLY[suffix]
         raise GeometryRefused(code, message)
     if suffix != ".dxf":
         raise GeometryRefused(
             "unsupported_format",
-            f"this reads .dxf; {suffix or 'the path has no suffix'} was given",
+            f"this reads .dxf and .rvt; {suffix or 'the path has no suffix'} was given",
         )
 
     # The program's own reader, imported here so the engine and the MCP tools

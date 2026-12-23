@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Measure the .rvt reader on a folder of Revit files, and print every number separately.
+
+    cd engine
+    python3 tools/measure-rvt.py /path/to/rvt/files
+
+Nothing here is specific to a file or a project: it walks the folder it is given and
+runs the reader the engine runs (`continuum_mcp.programs.unified.rvt_reader`). One row
+per file, then a JSON record per file if `--out` is given, so a number in a report can
+be traced back to the run that produced it.
+
+The columns are separate on purpose, and none of them is quoted alone:
+
+  read        elements the reader decoded from the file's element table
+  in ifc      elements that reached the IFC export (the walker decoded some that the
+              export then left out, and both counts are real)
+  geom        elements carrying geometry that is not a bounding box
+  of ifc      geom / in ifc      - the figure that flatters a file
+  of read     geom / read        - the figure a person would assume "of the model" means
+  boxes       elements drawn from their bounding box rather than their own shape
+  none        elements with no shape at all
+  ifc s       seconds in the IFC export alone
+  total s     seconds for the whole read, geometry parsing included
+
+A file can be 99% "with geometry" of the IFC and still be 91% boxes; `boxes` is the
+column that says so.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from continuum_mcp.programs.unified.rvt_model import assess, model_from_reading  # noqa: E402
+from continuum_mcp.programs.unified.rvt_reader import RvtReadError, read_rvt  # noqa: E402
+
+HEADER = ("file", "sha256", "revit", "read", "in ifc", "geom", "of ifc", "of read",
+          "boxes", "none", "ifc s", "total s", "gate")
+
+
+def measure(path: Path) -> dict:
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    try:
+        reading = read_rvt(str(path))
+    except RvtReadError as exc:
+        return {"file": path.name, "sha256": digest, "error": str(exc),
+                "exit_code": getattr(exc, "exit_code", None)}
+    coverage = (reading.get("manifest") or {}).get("coverage") or {}
+    timings = (reading.get("manifest") or {}).get("timings") or {}
+    model = model_from_reading(reading)
+    gate = assess(reading.get("manifest") or {})
+    row = {
+        "file": path.name,
+        "sha256": digest,
+        "revit_version": reading.get("version"),
+        "revit_build": reading.get("build"),
+        "elements_read": coverage.get("elements_read"),
+        "elements_in_ifc": coverage.get("elements_in_ifc"),
+        "elements_with_geometry": coverage.get("elements_with_real_geometry"),
+        "geometry_share_of_ifc": coverage.get("geometry_share_of_ifc"),
+        "geometry_share_of_read": coverage.get("geometry_share_of_read"),
+        "bounding_boxes": coverage.get("elements_with_bounding_box_only"),
+        "no_shape": coverage.get("elements_without_geometry"),
+        "ifc_seconds": timings.get("ifc_export"),
+        "total_seconds": timings.get("total"),
+        "counts": model["counts"],
+        "gate": gate["state"],
+        "headline": gate["headline"],
+        "manifest": reading.get("manifest"),
+    }
+    return row
+
+
+def _pct(value):
+    return "" if value is None else f"{value * 100:.1f}%"
+
+
+def print_table(rows: list[dict]) -> None:
+    widths = [max(len(str(r.get(k, ""))) for r in rows + [{k: h for k, h in zip(HEADER, HEADER)}])
+              for k in ("file", "sha256", "revit", "gate")]
+    head = (f"{'file':<{widths[0]}}  {'sha256':<12}  {'revit':>5}  {'read':>6}  {'in ifc':>6}  "
+            f"{'geom':>6}  {'of ifc':>7}  {'of read':>7}  {'boxes':>6}  {'none':>5}  {'ifc s':>6}  "
+            f"{'total s':>7}  gate")
+    print(head)
+    print("-" * len(head))
+    for row in rows:
+        if row.get("error"):
+            print(f"{row['file']:<{widths[0]}}  {row['sha256'][:12]}  {'':>5}  {'':>6}  {'':>6}  "
+                  f"{'':>6}  {'':>7}  {'':>7}  {'':>6}  {'':>5}  {'':>6}  {'':>7}  refused: {row['error'][:60]}")
+            continue
+        print(f"{row['file']:<{widths[0]}}  {row['sha256'][:12]}  {str(row['revit_version']):>5}  "
+              f"{row['elements_read']:>6}  {row['elements_in_ifc']:>6}  {row['elements_with_geometry']:>6}  "
+              f"{_pct(row['geometry_share_of_ifc']):>7}  {_pct(row['geometry_share_of_read']):>7}  "
+              f"{row['bounding_boxes']:>6}  {row['no_shape']:>5}  {row['ifc_seconds']:>6}  "
+              f"{row['total_seconds']:>7}  {row['gate']}")
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description="Measure the .rvt reader over a folder of Revit files.")
+    parser.add_argument("path", help="a folder of .rvt/.rfa/.rte files, or one file")
+    parser.add_argument("--out", default="", help="write one JSON record per file into this folder")
+    parser.add_argument("--json", action="store_true", help="print the rows as JSON instead of a table")
+    args = parser.parse_args(argv)
+
+    target = Path(args.path)
+    files = ([target] if target.is_file() else
+             sorted(p for p in target.rglob("*") if p.suffix.lower() in (".rvt", ".rfa", ".rte")))
+    if not files:
+        print(f"no .rvt/.rfa/.rte file under {target}", file=sys.stderr)
+        return 2
+
+    rows = []
+    for path in files:
+        row = measure(path)
+        rows.append(row)
+        if args.out:
+            out = Path(args.out)
+            out.mkdir(parents=True, exist_ok=True)
+            (out / f"{path.stem}.json").write_text(
+                json.dumps({k: v for k, v in row.items() if k != "manifest"}, indent=1, ensure_ascii=False)
+                + "\n", encoding="utf-8")
+            if row.get("manifest"):
+                (out / f"{path.stem}.manifest.json").write_text(
+                    json.dumps(row["manifest"], indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    if args.json:
+        print(json.dumps([{k: v for k, v in r.items() if k != "manifest"} for r in rows], indent=1,
+                         ensure_ascii=False))
+    else:
+        print_table(rows)
+        print()
+        for row in rows:
+            if not row.get("error"):
+                print(f"{row['file']}: {row['headline']}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
