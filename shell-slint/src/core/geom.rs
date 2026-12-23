@@ -9,25 +9,25 @@
 //! elevation + height, and openings are subtracted from their host wall along
 //! its length.
 
-pub const C_WALL: [f32; 3] = [0.86, 0.26, 0.26];
+pub const C_WALL: [f32; 3] = [0.88, 0.90, 0.94];
 // The frame's orange is an author's colour (#FF6A28 for Claude), not a column's:
 // a column takes the neutral element colour, and an author colour only appears
 // when the drawing is telling who did what.
-pub const C_COLUMN: [f32; 3] = [0.94, 0.80, 0.26];
-pub const C_DOOR: [f32; 3] = [0.30, 0.82, 0.46];
-pub const C_WINDOW: [f32; 3] = [0.30, 0.82, 0.46];
-pub const C_SLAB: [f32; 3] = [0.55, 0.58, 0.62];
+pub const C_COLUMN: [f32; 3] = [0.74, 0.82, 0.94];
+pub const C_DOOR: [f32; 3] = [0.36, 0.86, 0.96];
+pub const C_WINDOW: [f32; 3] = [0.36, 0.86, 0.96];
+pub const C_SLAB: [f32; 3] = [0.58, 0.66, 0.78];
 /// The selection marker's line colour: the frame's dashed rectangle.
 pub const C_MARK: [f32; 3] = [0.55, 0.80, 1.0];
 /// The three structural families the frame keeps in the same grey as the walls:
 /// a beam is structure under the slab, a stair is a run of treads, and a
 /// foundation is below the lowest level.
-pub const C_BEAM: [f32; 3] = [0.72, 0.76, 0.86];
-pub const C_STAIR: [f32; 3] = [0.94, 0.80, 0.26];
-pub const C_FOUND: [f32; 3] = [0.62, 0.66, 0.76];
+pub const C_BEAM: [f32; 3] = [0.78, 0.83, 0.92];
+pub const C_STAIR: [f32; 3] = [0.70, 0.78, 0.90];
+pub const C_FOUND: [f32; 3] = [0.66, 0.72, 0.84];
 /// The envelope is glazing and mullions, not masonry: it is drawn as glass so a building whose
 /// skin is a curtain wall reads as one instead of as a wall of the same red as the partitions.
-pub const C_GLASS: [f32; 3] = [0.42, 0.66, 0.92];
+pub const C_GLASS: [f32; 3] = [0.55, 0.76, 0.96];
 
 // ---------------------------------------------------------------- the model
 
@@ -1130,9 +1130,19 @@ pub fn build_scene(model: &Model) -> Scene {
     // than no slab at all.
     let wall_level = joined.first().map(|w| w.level.clone()).unwrap_or_else(|| "L1".to_string());
     let level_walls: Vec<&Wall> = joined.iter().filter(|w| w.level == wall_level).collect();
+    let lowest = levels.iter().map(|(_, e)| *e).fold(f32::INFINITY, f32::min);
     for (level_id, elev) in &levels {
         let before = s.regions.len();
+        let vertices_before = s.vertices.len();
         build_floor(&mut s, &joined, &wall_level, *elev, slab_on);
+        // A plate above the lowest level is the ceiling of the rooms below it. Filled, it is a
+        // lid over the whole interior and the building reads as a red box with nothing in it;
+        // as an outline it states the plate and lets a person see the rooms.
+        if *elev > lowest + 1.0 {
+            for v in &mut s.vertices[vertices_before..] {
+                v.alpha = 0.0;
+            }
+        }
         // A footprint plate needs a plan that has a footprint: three lines on a page are not
         // a building, and inventing a floor under them is a claim the drawing never made.
         // Twelve walls is the smallest count that can enclose anything with an inside.
@@ -1231,7 +1241,7 @@ pub fn build_scene(model: &Model) -> Scene {
         }
         let bx = oriented_box(fa.start, fa.end, ht, base, top);
         for f in BOX_FACES {
-            s.push_quad_of(bx[f[0]], bx[f[1]], bx[f[2]], bx[f[3]], C_GLASS, 0.0, 0.55, &fa.id);
+            s.push_quad_of(bx[f[0]], bx[f[1]], bx[f[2]], bx[f[3]], C_GLASS, 0.0, 0.22, &fa.id);
         }
     }
 
