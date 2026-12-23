@@ -361,7 +361,7 @@ in this repository. The 2026-12-07 run against that supplied vocabulary passed 1
    on a shared branch every lane's push then runs it. Fold the step into an existing
    dispatchable workflow behind an input instead.
 11. **One fact, one home.** A model's name, its size and its hash are known in exactly
-   one place - the registry the engine reads, `data/voice_models.json` - and anything else
+   one place - the registry the engine reads, `<data>/voice_models.json` - and anything else
    that needs them reads them there or derives them from the hash. A copy of that fact in a
    launcher, a check or a document goes stale without anything noticing: on 2026-12-15 a
    launcher and an interface each carried their own copy of a model's filename and went on
