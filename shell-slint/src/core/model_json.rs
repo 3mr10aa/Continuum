@@ -90,6 +90,7 @@ pub fn parse(v: &Value) -> Result<Model, String> {
             m.facades.push(Facade {
                 id: s(fa, "id"),
                 level: s(fa, "level"),
+                form: s(fa, "form"),
                 start: pair(fa, "start"),
                 end: pair(fa, "end"),
                 thickness: f(fa, "thickness", 200.0),
@@ -243,7 +244,7 @@ mod tests {
               "schema": "continuum/model-1",
               "units": "mm",
               "levels": [{"id": "L1", "name": "Level 1", "elevation": 0.0}],
-              "facades": [{"id": "FA001", "level": "L1", "start": [-47600.0, -46720.0],
+              "facades": [{"id": "FA001", "level": "L1", "form": "curtain_wall", "start": [-47600.0, -46720.0],
                            "end": [-47600.0, 46720.0], "thickness": 1030.0,
                            "height": 3000.0, "layer": "A_BU_ALU_S"}],
               "curved_walls": [{"center": [0.0, 0.0], "radius": 12900.0, "arcs": 4,
@@ -254,6 +255,7 @@ mod tests {
         let m = parse(&v).expect("the engine's own model parses");
         assert_eq!(m.facades.len(), 1);
         assert_eq!(m.facades[0].id, "FA001");
+        assert_eq!(m.facades[0].form, "curtain_wall");
         assert_eq!(m.facades[0].thickness, 1030.0);
         assert_eq!(m.facades[0].end, [-47600.0, 46720.0]);
         assert_eq!(m.curved_walls.len(), 1);

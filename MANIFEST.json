@@ -2,7 +2,7 @@
  "package": "continuum",
  "form": "repository tree",
  "generated_at": "2026-12-23T00:13Z",
- "file_count": 1487,
+ "file_count": 1488,
  "files": [
   {
    "path": ".git",
@@ -2716,6 +2716,12 @@
    "path": "engine/tests/test_facade_is_one_surface_per_stack.py",
    "bytes": 3545,
    "sha256": "09e46eaf2f8e3ff48ca8239df9c2af8dd6ba965c0d1e166ef48fd27083d9a08a",
+   "state": "unclassified"
+  },
+  {
+   "path": "engine/tests/test_facade_numbers_on_the_real_drawing.py",
+   "bytes": 2265,
+   "sha256": "55fc7f6dbdeb6608889af45426f0cb951fa7f4b92b4dbb34e3d4a880542c9ff2",
    "state": "unclassified"
   },
   {
@@ -9398,6 +9404,7 @@
   "engine/tests/test_drawing_geometry_reaches_the_model.py",
   "engine/tests/test_dwg_inspect_route.py",
   "engine/tests/test_facade_is_one_surface_per_stack.py",
+  "engine/tests/test_facade_numbers_on_the_real_drawing.py",
   "engine/tests/test_fix_landed.py",
   "engine/tests/test_geometry_route.py",
   "engine/tests/test_glossary_guard.py",

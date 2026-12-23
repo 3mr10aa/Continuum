@@ -56,6 +56,10 @@ pub struct Wall {
 pub struct Facade {
     pub id: String,
     pub level: String,
+    /// "curtain_wall" for a side of the building, "facade_detail" for a window assembly
+    /// standing in one. Two kinds, never mixed: a count that mixes them says "thirteen sides"
+    /// about a building with four.
+    pub form: String,
     pub start: [f32; 2],
     pub end: [f32; 2],
     pub thickness: f32,
@@ -788,6 +792,111 @@ pub fn closed_regions_full(walls: &[&Wall], open_ends: &mut Vec<[f32; 2]>)
 
 /// The floor of one level: one body per closed region, with both of the
 /// region's areas measured and named, or a refusal that says why there is none.
+/// The plate the envelope encloses, drawn as the boundary its own sides make.
+///
+/// The fallback plate used to be a convex hull of every wall end, ear-clipped: on 26-3 that is a
+/// 93 m square built from 200 points, and ear clipping a convex hull gives long thin triangles
+/// whose edges draw as a diagonal streak across the floor. The envelope states the outline, so
+/// the plate is that outline - the sides extended until each meets the next, which is where the
+/// corners of a building actually are. A bounding box round the endpoints would be right for a
+/// rectangle and a lie for anything else.
+fn envelope_boundary(facades: &[Facade]) -> Vec<[f32; 2]> {
+    let sides: Vec<&Facade> = facades.iter().filter(|f| f.form == "curtain_wall").collect();
+    if sides.len() < 3 {
+        return Vec::new();
+    }
+    let mut cx = 0.0;
+    let mut cy = 0.0;
+    for f in &sides {
+        cx += (f.start[0] + f.end[0]) * 0.5;
+        cy += (f.start[1] + f.end[1]) * 0.5;
+    }
+    cx /= sides.len() as f32;
+    cy /= sides.len() as f32;
+    // Round the ring in angular order, so "the next side" is the one that follows it.
+    let mut ring: Vec<(f32, &Facade)> = sides
+        .iter()
+        .map(|f| {
+            let mx = (f.start[0] + f.end[0]) * 0.5 - cx;
+            let my = (f.start[1] + f.end[1]) * 0.5 - cy;
+            (my.atan2(mx), *f)
+        })
+        .collect();
+    ring.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    let mut out: Vec<[f32; 2]> = Vec::new();
+    for i in 0..ring.len() {
+        let a = ring[i].1;
+        let b = ring[(i + 1) % ring.len()].1;
+        // Where these two centre lines cross. Parallel neighbours never cross, and then the
+        // end of the first side is the corner it can offer.
+        let (x1, y1, x2, y2) = (a.start[0], a.start[1], a.end[0], a.end[1]);
+        let (x3, y3, x4, y4) = (b.start[0], b.start[1], b.end[0], b.end[1]);
+        let d = (x1 - x2) * (y3 - y4) - (y1 - y2) * (x3 - x4);
+        if d.abs() < 1e-3 {
+            out.push(a.end);
+            continue;
+        }
+        let t = ((x1 - x3) * (y3 - y4) - (y1 - y3) * (x3 - x4)) / d;
+        out.push([x1 + t * (x2 - x1), y1 + t * (y2 - y1)]);
+    }
+    // A corner that leaves the building's own extent by more than a few metres is not a corner:
+    // the sides do not form a ring, and no plate is claimed from them.
+    let (mut x0, mut y0, mut x1, mut y1) =
+        (f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
+    for f in &sides {
+        for p in [f.start, f.end] {
+            x0 = x0.min(p[0]);
+            y0 = y0.min(p[1]);
+            x1 = x1.max(p[0]);
+            y1 = y1.max(p[1]);
+        }
+    }
+    let slack = 5000.0;
+    if out.iter().any(|p| p[0] < x0 - slack || p[0] > x1 + slack || p[1] < y0 - slack || p[1] > y1 + slack) {
+        return Vec::new();
+    }
+    out
+}
+
+fn build_envelope_slab(s: &mut Scene, facades: &[Facade], level_id: &str, elev: f32) {
+    let poly = envelope_boundary(facades);
+    if poly.len() < 3 {
+        return;
+    }
+    let thickness = 200.0;
+    let (z0, z1) = (elev - thickness, elev);
+    // Four corners are one quad: no diagonal across the face, because there is nothing to
+    // triangulate. Any other boundary is triangulated and every triangle states its own edges.
+    if poly.len() == 4 {
+        s.push_quad([poly[0][0], poly[0][1], z1], [poly[1][0], poly[1][1], z1],
+                    [poly[2][0], poly[2][1], z1], [poly[3][0], poly[3][1], z1], C_SLAB, 0.0, 1.8);
+        s.push_quad([poly[3][0], poly[3][1], z0], [poly[2][0], poly[2][1], z0],
+                    [poly[1][0], poly[1][1], z0], [poly[0][0], poly[0][1], z0], C_SLAB, 0.0, 1.8);
+    } else {
+        for t in triangulate(&poly) {
+            let (a, b, c) = (poly[t[0]], poly[t[1]], poly[t[2]]);
+            s.push_quad([a[0], a[1], z1], [b[0], b[1], z1], [c[0], c[1], z1], [c[0], c[1], z1],
+                        C_SLAB, 0.0, 1.8);
+            s.push_quad([a[0], a[1], z0], [c[0], c[1], z0], [b[0], b[1], z0], [b[0], b[1], z0],
+                        C_SLAB, 0.0, 1.8);
+        }
+    }
+    for i in 0..poly.len() {
+        let (p, q) = (poly[i], poly[(i + 1) % poly.len()]);
+        s.push_quad([p[0], p[1], z0], [q[0], q[1], z0], [q[0], q[1], z1], [p[0], p[1], z1],
+                    C_SLAB, 0.0, 1.8);
+    }
+    let area = signed_area(&poly).abs() / 1e6;
+    s.regions.push(Region {
+        id: format!("{level_id}-envelope"),
+        level: level_id.to_string(),
+        area_inner_m2: area,
+        area_outer_m2: area,
+        boundary: poly,
+        source: "facade_envelope".into(),
+    });
+}
+
 fn build_floor(s: &mut Scene, walls: &[Wall], level_id: &str, elev: f32, slab_on: bool) {
     let level_walls: Vec<&Wall> = walls.iter().filter(|w| &w.level == level_id).collect();
     if level_walls.is_empty() {
@@ -917,116 +1026,6 @@ fn build_floor(s: &mut Scene, walls: &[Wall], level_id: &str, elev: f32, slab_on
 /// enough to offset - would otherwise get no floor at all, which is the scatter of boxes Amr
 /// saw. The hull of the wall centrelines is the building's own outline: it follows the drawing
 /// rather than a rectangle drawn round it, and it is named `wall_footprint` so a page can say
-/// the slab came from the walls and not from a closed room.
-fn footprint_polygon(walls: &[&Wall]) -> Vec<[f32; 2]> {
-    let mut pts: Vec<[f32; 2]> = Vec::with_capacity(walls.len() * 2);
-    for w in walls {
-        pts.push(w.start);
-        pts.push(w.end);
-    }
-    if pts.len() < 3 {
-        return Vec::new();
-    }
-    pts.sort_by(|a, b| a[0].partial_cmp(&b[0]).unwrap_or(std::cmp::Ordering::Equal)
-        .then(a[1].partial_cmp(&b[1]).unwrap_or(std::cmp::Ordering::Equal)));
-    pts.dedup();
-    let cross = |o: [f32; 2], a: [f32; 2], b: [f32; 2]| {
-        (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
-    };
-    let mut lower: Vec<[f32; 2]> = Vec::new();
-    for p in &pts {
-        while lower.len() >= 2 && cross(lower[lower.len() - 2], lower[lower.len() - 1], *p) <= 0.0 {
-            lower.pop();
-        }
-        lower.push(*p);
-    }
-    let mut upper: Vec<[f32; 2]> = Vec::new();
-    for p in pts.iter().rev() {
-        while upper.len() >= 2 && cross(upper[upper.len() - 2], upper[upper.len() - 1], *p) <= 0.0 {
-            upper.pop();
-        }
-        upper.push(*p);
-    }
-    lower.pop();
-    upper.pop();
-    lower.extend(upper);
-    lower
-}
-
-/// The plate the envelope encloses, drawn as the rectangle its own four sides make.
-///
-/// The fallback plate used to be a convex hull of every wall end, ear-clipped: on 26-3 that is a
-/// 93 m square built from 200 points, and ear clipping a convex hull gives long thin triangles
-/// whose edges draw as a diagonal streak across the floor. The envelope already states the
-/// building's outline, so the plate is its four corners - two triangles, no seam, nothing thin.
-fn build_envelope_slab(s: &mut Scene, facades: &[Facade], level_id: &str, elev: f32) {
-    let (mut x0, mut y0, mut x1, mut y1) =
-        (f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
-    for f in facades {
-        for p in [f.start, f.end] {
-            x0 = x0.min(p[0]);
-            y0 = y0.min(p[1]);
-            x1 = x1.max(p[0]);
-            y1 = y1.max(p[1]);
-        }
-    }
-    if !x0.is_finite() || x1 - x0 < 1.0 || y1 - y0 < 1.0 {
-        return;
-    }
-    let thickness = 200.0;
-    let (z0, z1) = (elev - thickness, elev);
-    s.push_quad([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], C_SLAB, 0.0, 1.8);
-    s.push_quad([x0, y1, z0], [x1, y1, z0], [x1, y0, z0], [x0, y0, z0], C_SLAB, 0.0, 1.8);
-    let corners = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
-    for i in 0..4 {
-        let (p, q) = (corners[i], corners[(i + 1) % 4]);
-        s.push_quad([p[0], p[1], z0], [q[0], q[1], z0], [q[0], q[1], z1], [p[0], p[1], z1],
-                    C_SLAB, 0.0, 1.8);
-    }
-    let area = ((x1 - x0) * (y1 - y0)) / 1e6;
-    s.regions.push(Region {
-        id: format!("{level_id}-envelope"),
-        level: level_id.to_string(),
-        area_inner_m2: area,
-        area_outer_m2: area,
-        boundary: corners.to_vec(),
-        source: "facade_envelope".into(),
-    });
-}
-
-fn build_footprint_slab(s: &mut Scene, walls: &[&Wall], level_id: &str, elev: f32) {
-    let hull = footprint_polygon(walls);
-    if hull.len() < 3 {
-        return;
-    }
-    let tris = triangulate(&hull);
-    if tris.is_empty() {
-        return;
-    }
-    let thickness = 200.0;
-    let (z0, z1) = (elev - thickness, elev);
-    for t in &tris {
-        let a = hull[t[0]];
-        let b = hull[t[1]];
-        let c = hull[t[2]];
-        s.push_quad([a[0], a[1], z1], [b[0], b[1], z1], [c[0], c[1], z1], [c[0], c[1], z1], C_SLAB, 0.0, 1.8);
-        s.push_quad([a[0], a[1], z0], [c[0], c[1], z0], [b[0], b[1], z0], [b[0], b[1], z0], C_SLAB, 0.0, 1.8);
-    }
-    for i in 0..hull.len() {
-        let j = (i + 1) % hull.len();
-        let (p, q) = (hull[i], hull[j]);
-        s.push_quad([p[0], p[1], z0], [q[0], q[1], z0], [q[0], q[1], z1], [p[0], p[1], z1], C_SLAB, 0.0, 1.8);
-    }
-    let area = signed_area(&hull).abs() / 1e6;
-    s.regions.push(Region {
-        id: format!("{level_id}-footprint"),
-        level: level_id.to_string(),
-        area_inner_m2: area,
-        area_outer_m2: area,
-        boundary: hull,
-        source: "wall_footprint".into(),
-    });
-}
 
 /// The levels a building actually has, from the elevations the drawing writes.
 ///
@@ -1188,14 +1187,23 @@ pub fn build_scene(model: &Model) -> Scene {
         // a building, and inventing a floor under them is a claim the drawing never made.
         // Twelve walls is the smallest count that can enclose anything with an inside.
         if slab_on && s.regions.len() == before && !model.facades.is_empty() {
-            // The envelope states the outline: the plate is its rectangle, with no fan.
+            // The envelope states the outline: the plate follows it, with no fan and no box.
             build_envelope_slab(&mut s, &model.facades, level_id, *elev);
         }
-        if slab_on && s.regions.len() == before && level_walls.len() >= 12 {
-            // No closed region carried a slab: the walls do not close a loop the offset can
-            // use, so the plate comes from the outline they enclose. Said by name in the
-            // region's `source`, never passed off as a room.
-            build_footprint_slab(&mut s, &level_walls, level_id, *elev);
+        if slab_on && s.regions.len() == before {
+            // Neither a closed region nor an envelope: the plate is refused by name. The convex
+            // hull of the wall ends used to stand in here, and it is the artefact that was
+            // rejected - long thin triangles across the whole floor. A fallback that brings a
+            // rejected defect back is worse than no fallback.
+            s.refusals.push(Refusal {
+                code: "floor_boundary_unknown".into(),
+                element: level_id.to_string(),
+                detail: format!(
+                    "level {} has no closed region and no envelope; the plate is not invented from the hull of its {} walls",
+                    level_id,
+                    level_walls.len()
+                ),
+            });
         }
     }
 
@@ -1278,7 +1286,11 @@ pub fn build_scene(model: &Model) -> Scene {
     };
     for fa in &model.facades {
         let base = model.elevation(&fa.level);
-        let top = storey_top(base);
+        // A side of the building runs the storey. A window assembly standing in a wall runs the
+        // window band the model already uses for windows on this drawing (sill 900, 1200 high),
+        // not the storey: a two-metre stack drawn sixteen metres tall is a glass fin.
+        let top = if fa.form == "facade_detail" { base + 2100.0 } else { storey_top(base) };
+        let base = if fa.form == "facade_detail" { base + 900.0 } else { base };
         let ht = fa.thickness.max(1.0) * 0.5;
         let (dx, dy) = (fa.end[0] - fa.start[0], fa.end[1] - fa.start[1]);
         if (dx * dx + dy * dy).sqrt() < 1e-6 {
@@ -1887,6 +1899,7 @@ mod tests {
         m.facades.push(Facade {
             id: "FA001".into(),
             level: "L1".into(),
+            form: "curtain_wall".into(),
             start: [0.0, 0.0],
             end: [12000.0, 0.0],
             thickness: 200.0,
@@ -1931,6 +1944,62 @@ mod tests {
             }
         }
         assert!(top >= 16499.0 && top <= 16501.0, "wall top at {top}");
+    }
+
+    fn side(id: &str, a: [f32; 2], b: [f32; 2]) -> Facade {
+        Facade {
+            id: id.into(),
+            level: "L1".into(),
+            form: "curtain_wall".into(),
+            start: a,
+            end: b,
+            thickness: 200.0,
+            height: 3000.0,
+            layer: "a_bu_glass_s".into(),
+        }
+    }
+
+    #[test]
+    fn the_plate_follows_the_envelope_and_not_a_box_round_it() {
+        // Three sides of a right triangle: 12 m by 8 m, 48 m2. A bounding box round their
+        // endpoints is 96 m2 - right for a rectangle and a lie for anything else, which is what
+        // the plate used to be.
+        let mut m = Model::default();
+        m.levels.push(Level { id: "L1".into(), name: "G".into(), elevation: 0.0 });
+        m.facades.push(side("FA1", [0.0, 0.0], [12000.0, 0.0]));
+        m.facades.push(side("FA2", [12000.0, 0.0], [0.0, 8000.0]));
+        m.facades.push(side("FA3", [0.0, 8000.0], [0.0, 0.0]));
+        let s = build_scene(&m);
+        let plate = s.regions.iter().find(|r| r.source == "facade_envelope")
+            .expect("the plate the envelope encloses");
+        assert!((plate.area_inner_m2 - 48.0).abs() < 0.5,
+                "the plate is the triangle's own 48 m2, got {}", plate.area_inner_m2);
+        assert_eq!(plate.boundary.len(), 3, "three corners, not four");
+    }
+
+    #[test]
+    fn a_plate_is_not_invented_from_a_hull() {
+        // Twelve walls, no closed region, no envelope: the plate is refused by name. The convex
+        // hull of the wall ends used to stand in here and drew long thin triangles across the
+        // whole floor.
+        let mut m = Model::default();
+        m.levels.push(Level { id: "L1".into(), name: "G".into(), elevation: 0.0 });
+        for i in 0..12 {
+            let x = (i % 4) as f32 * 3000.0;
+            let y = (i / 4) as f32 * 3000.0;
+            m.walls.push(Wall {
+                id: format!("W{i}"),
+                level: "L1".into(),
+                start: [x, y],
+                end: [x + 2000.0, y],
+                thickness: 200.0,
+                height: 3000.0,
+            });
+        }
+        let s = build_scene(&m);
+        assert!(s.regions.is_empty(), "no region is claimed");
+        assert!(s.refusals.iter().any(|r| r.code == "floor_boundary_unknown"),
+                "the refusal names why: {:?}", s.refusals.iter().map(|r| r.code.clone()).collect::<Vec<_>>());
     }
 
     #[test]

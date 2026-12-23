@@ -740,35 +740,20 @@ def _facade_lines(segs, gap=200.0):
     return runs
 
 
-def _facades(drawing, curtain_layers):
-    """One surface per stack of parallel facade lines.
+def _stack_surfaces(runs, centre, form, min_length, max_length=None):
+    """One surface per stack of parallel runs, over the runs that qualify for this kind.
 
-    A curtain wall is not a wall body: it is drawn as a stack - glazing, mullion, steel,
-    insulation, facing - five parallel lines a few tens of millimetres apart, each of them a
-    chain of abutting pieces. Pairing faces the way a masonry wall is paired turns one stack
-    into ten overlapping panes: 3,724 curtain primitives on 26-3 became 1,028 panels and
-    1,250 m of facade, where the building has one skin. The stack is the surface: the line
-    furthest out is its face, the depth of the stack is its thickness, and the run the stack's
-    own lines share is its length. Nothing is capped - every stack that yields a run is a
-    surface, and every surface names the primitives it was measured from.
+    The stack is the surface: the line furthest out is its face, the depth of the stack is its
+    thickness, and the span its own long lines share is its length. Two kinds are read this way
+    and they are never mixed, because they are not the same thing: the envelope runs the length
+    of the building, and a window assembly is a stack two metres long standing in it.
     """
-    if not curtain_layers:
-        return []
-    segs = _segments(drawing, curtain_layers)
-    if not segs:
-        return []
-    runs = _facade_lines(segs)
-    if not runs:
-        return []
-    # The building's own centre line, so "furthest out" means the outside of the building
-    # rather than the higher of two numbers.
-    centre = {}
+    picked = [r for r in runs
+              if (r["b"] - r["a"]) >= min_length
+              and (max_length is None or (r["b"] - r["a"]) < max_length)]
+    out = []
     for o in ("H", "V"):
-        offs = sorted(r["off"] for r in runs if r["o"] == o)
-        centre[o] = offs[len(offs) // 2] if offs else 0.0
-    panels = []
-    for o in ("H", "V"):
-        side = sorted((r for r in runs if r["o"] == o), key=lambda r: r["off"])
+        side = sorted((r for r in picked if r["o"] == o), key=lambda r: r["off"])
         stacks = []
         for r in side:
             if stacks and r["off"] - stacks[-1]["lo"] <= FACADE_STACK \
@@ -791,26 +776,64 @@ def _facades(drawing, curtain_layers):
             offs = sorted(longest_per_offset)
             if len(offs) < 2 or offs[-1] - offs[0] < FACADE_MIN_DEPTH:
                 continue
-            longest = max(r["b"] - r["a"] for r in lines)
-            main = [r for r in lines if (r["b"] - r["a"]) >= 0.5 * longest]
+            span = max(r["b"] - r["a"] for r in lines)
+            main = [r for r in lines if (r["b"] - r["a"]) >= 0.5 * span]
             run_a = max(r["a"] for r in main)
             run_b = min(r["b"] for r in main)
             if run_b - run_a < FACADE_MIN_RUN:
                 continue
             covering = [r for r in lines if r["a"] <= run_a + 1e-6 and r["b"] >= run_b - 1e-6]
             face_offsets = sorted({r["off"] for r in covering})
-            # A surface is a stack: one line over a run is a line, not an assembly.
             if len(face_offsets) < 2 or face_offsets[-1] - face_offsets[0] < FACADE_MIN_DEPTH:
                 continue
-            # The outside face: furthest from the building's centre line, and where two
-            # lines are equally far - one stack on its own page - the higher number, so the
-            # same drawing always gives the same face.
+            # The outside face: furthest from the building's centre line, and where two lines
+            # are equally far - one stack on its own page - the higher number, so the same
+            # drawing always gives the same face.
             face = max(face_offsets, key=lambda v: (abs(v - centre[o]), v))
-            panels.append({"o": o, "face": face,
-                           "depth": face_offsets[-1] - face_offsets[0],
-                           "a": run_a, "b": run_b,
-                           "prims": sorted({p for r in covering for p in r["prims"]}),
-                           "layers": sorted({l for r in covering for l in r["layers"]})})
+            out.append({"o": o, "face": face, "form": form,
+                        "depth": face_offsets[-1] - face_offsets[0],
+                        "a": run_a, "b": run_b,
+                        "prims": sorted({p for r in covering for p in r["prims"]}),
+                        "layers": sorted({l for r in covering for l in r["layers"]})})
+    return out
+
+
+def _facades(drawing, curtain_layers):
+    """The building's skin, as surfaces: the envelope, and the assemblies standing in it.
+
+    A curtain wall is not a wall body: it is drawn as a stack - glazing, mullion, steel,
+    insulation, facing - five parallel lines a few tens of millimetres apart, each of them a
+    chain of abutting pieces. Pairing faces the way a masonry wall is paired turns one stack
+    into ten overlapping panes: 3,944 curtain primitives on 26-3 became 1,028 panels and
+    1,250 m of facade, where the building has one skin.
+
+    Two kinds are read, and the difference matters because a count that mixes them says
+    "thirteen sides" about a building with four:
+    * the envelope - stacks whose lines run the length of the building, which is what closes
+      the building and what the floor plate follows;
+    * the detail stacks - a window assembly two metres long standing in a wall, which is glass
+      and mullions and is not a side of anything.
+    Nothing is capped: every stack that yields a run is a surface, and every surface names the
+    primitives it was measured from.
+    """
+    if not curtain_layers:
+        return []
+    segs = _segments(drawing, curtain_layers)
+    if not segs:
+        return []
+    runs = _facade_lines(segs)
+    if not runs:
+        return []
+    longest = max(r["b"] - r["a"] for r in runs)
+    # The building's own centre line, so "furthest out" means the outside of the building
+    # rather than the higher of two numbers.
+    centre = {}
+    for o in ("H", "V"):
+        offs = sorted(r["off"] for r in runs if r["o"] == o)
+        centre[o] = offs[len(offs) // 2] if offs else 0.0
+    envelope_min = max(FACADE_MIN_RUN, 0.2 * longest)
+    panels = _stack_surfaces(runs, centre, "curtain_wall", envelope_min)
+    panels += _stack_surfaces(runs, centre, "facade_detail", FACADE_MIN_RUN, envelope_min)
     out = []
     for index, p in enumerate(panels, start=1):
         if p["o"] == "H":
@@ -826,7 +849,7 @@ def _facades(drawing, curtain_layers):
             "layer": p["layers"][0] if p["layers"] else "",
             "layers": p["layers"],
             "prims": p["prims"],
-            "form": "curtain_wall",
+            "form": p["form"],
             "certainty": "observed",
         })
     return out
@@ -2270,10 +2293,8 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
             used.setdefault(id(prim), "grid line")
         elif role == "fill":
             used.setdefault(id(prim), "floor covering")
-        elif role == "aluminium" or role == "glass":
-            used.setdefault(id(prim), "facade linework")
-        elif role == "steel":
-            used.setdefault(id(prim), "steel linework")
+        # A curtain primitive is marked used further down, once the surfaces have been read:
+        # the layer's role says where a line sits, not that anything was measured from it.
         elif role == "stone":
             used.setdefault(id(prim), "stone facing")
         elif role == "insulation":
@@ -2384,6 +2405,13 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
     # standing on it. The facade is read as its own element, one surface per stack of lines.
     curtain_layers = {n for n, r in roles.items() if r in FACADE_ROLES}
     facades = _facades(building, curtain_layers)
+    # A curtain primitive counts as used only when a surface was measured from it. Marking every
+    # primitive on a steel or glass layer as used made the ledger unable to tell a used line from
+    # an unused one, which is exactly what the leftover count is about.
+    facade_prim_ids = {prim_id for facade in facades for prim_id in facade.get("prims") or ()}
+    for prim in building.prims:
+        if prim.get("id") in facade_prim_ids:
+            used.setdefault(id(prim), "facade surface")
     _rooms.error = None
     rooms = _rooms(segs, bodies=bodies)
     floor_rooms = _floor_rooms(building, {n for n, r in roles.items() if r == "floor"})
@@ -2479,7 +2507,8 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         # file's curtain primitives those surfaces were measured from. Two numbers, two
         # meanings - a primitive the panels did not use is a mullion tick or a symbol, not a
         # surface, and the difference is printed rather than assumed to be zero.
-        "facades": len(facades),
+        "facades": sum(1 for f in facades if f.get("form") == "curtain_wall"),
+        "facade_details": sum(1 for f in facades if f.get("form") == "facade_detail"),
         "facade_prims": len({p for f in facades for p in f["prims"]}),
         "curtain_prims": sum(1 for prim in building.prims
                              if prim["layer"] in curtain_layers),
