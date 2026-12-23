@@ -2,7 +2,7 @@
  "package": "continuum",
  "form": "repository tree",
  "generated_at": "2026-12-23T00:13Z",
- "file_count": 1487,
+ "file_count": 1466,
  "files": [
   {
    "path": ".github/scripts/about_shot.py",
@@ -7823,126 +7823,6 @@
    "state": "unclassified"
   },
   {
-   "path": "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/1g9t42dv8zhe2jjs56dkv710s.o",
-   "bytes": 2835560,
-   "sha256": "04cd05be213d045f074e1a6b98efffe88b2a1a54220a3111012e9822cc80b98b",
-   "state": "unclassified"
-  },
-  {
-   "path": "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/2x5umqy47mg7n3uikjcr564wd.o",
-   "bytes": 1956424,
-   "sha256": "d16cf525c8f23d20486c77b88dccb6d816d087f25a936d47b39315c83615e206",
-   "state": "unclassified"
-  },
-  {
-   "path": "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/4cj089v5xa6jtoq68n4r05vzb.o",
-   "bytes": 1742152,
-   "sha256": "24fb967e623bbc05a5865b52112a92cbaf777961f38e1d3d967b054361edaf0e",
-   "state": "unclassified"
-  },
-  {
-   "path": "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/4gghf705a36w1t9e13c3vz2zy.o",
-   "bytes": 5861256,
-   "sha256": "516a9d33afc342b055a1f20c10d7bb069962de2cdd9e159b2472ad85021b3935",
-   "state": "unclassified"
-  },
-  {
-   "path": "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/4sqpl3osvxjamzj31c0ay7zu2.o",
-   "bytes": 18801128,
-   "sha256": "7893a4b6191e29e1cbaf5e25cbe4cadd6434aa44a229ea089ae9000d080e04bf",
-   "state": "unclassified"
-  },
-  {
-   "path": "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/54rnn352tj6fzaxzkg5h4t3lw.o",
-   "bytes": 2489960,
-   "sha256": "1ff48eaf8f406afcf3595be700c11d0da527772a8e54d41a49e991ed16b04809",
-   "state": "unclassified"
-  },
-  {
-   "path": "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/6613kcl4ej20efqpq29jwj3bj.o",
-   "bytes": 3070072,
-   "sha256": "a26cc87c39824be50fc7457dc0bfce37bfd6d3e0b57f964ab55ade8aa2b54de7",
-   "state": "unclassified"
-  },
-  {
-   "path": "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/6m2w6f9j84lxwsvu1b1r14iad.o",
-   "bytes": 3212376,
-   "sha256": "3ad0b76101b687b388df716cd8b404e57f34b4350b4674129f2ef61ec94bdcae",
-   "state": "unclassified"
-  },
-  {
-   "path": "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/8hn5qed9uagkckfbiaz078ux8.o",
-   "bytes": 4068464,
-   "sha256": "8a67b0db21dd6fe8b19f6a26d977c03c00076f06c83c38aa1cd13aec19934d41",
-   "state": "unclassified"
-  },
-  {
-   "path": "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/8s8d0ezoedab04awfldxst34g.o",
-   "bytes": 3449072,
-   "sha256": "73cdbb0fd069319e1fdacd7f7a47e023dc60ff96337e9c0f7076475fb220ef74",
-   "state": "unclassified"
-  },
-  {
-   "path": "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/8xmpq3vjqjv95hiveorxyyztq.o",
-   "bytes": 4050400,
-   "sha256": "532d313f0fb0e115467ca029809802bb29e6cd77ec8c6b3c53647a4a542eede5",
-   "state": "unclassified"
-  },
-  {
-   "path": "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/9bevtemdeygephud1992rfohw.o",
-   "bytes": 4673776,
-   "sha256": "433387c9d7b7650cc49d73515c645f509ee9b029ebdb3b8882cf49866ce4944d",
-   "state": "unclassified"
-  },
-  {
-   "path": "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/9re1hfv4tp4v1a4c7vxf8xbyv.o",
-   "bytes": 4549864,
-   "sha256": "676af56ae966b58b1afebb1e9ac7e79fe4dd35244c8286cf95c1a24304ffa228",
-   "state": "unclassified"
-  },
-  {
-   "path": "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/dcl24po078onzxlkqzqrlvrs6.o",
-   "bytes": 3673344,
-   "sha256": "9a0d9250b79919f839b63df51a7613b80854e5a40fd3a2700d28c4fb08504066",
-   "state": "unclassified"
-  },
-  {
-   "path": "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/dep-graph.bin",
-   "bytes": 166511031,
-   "sha256": "065b9dad8aec59711f74d2473059c0ffbff12afa45e897e670e4314080959983",
-   "state": "unclassified"
-  },
-  {
-   "path": "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/dgan8j11xyeuylzno0gzhteng.o",
-   "bytes": 2179600,
-   "sha256": "d4f0f0ad004b6f58e219f24cf5925dfeb1e0f7703a43661b70060a57500bdc3e",
-   "state": "unclassified"
-  },
-  {
-   "path": "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/edoppcp816w73g43tble9nmcp.o",
-   "bytes": 6023848,
-   "sha256": "fbe0513eb06dae3682c40d1065d693c29b977823a7ae9696b713a44b9c871671",
-   "state": "unclassified"
-  },
-  {
-   "path": "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/query-cache.bin",
-   "bytes": 111317101,
-   "sha256": "e1ccfd502e508b75be5716b409bc141d303c90ef8650d19d42170a2100e8ed13",
-   "state": "unclassified"
-  },
-  {
-   "path": "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/work-products.bin",
-   "bytes": 1267,
-   "sha256": "4a0906cf69c9073e74d7dcdc2236039d30a96226b5349e3509156f58d4620076",
-   "state": "unclassified"
-  },
-  {
-   "path": "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz.lock",
-   "bytes": 0,
-   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-   "state": "unclassified"
-  },
-  {
    "path": "shell-slint/src/core/geom.rs",
    "bytes": 73612,
    "sha256": "c57ccf9a66e81f9fe5b83a1230ce836220e47a0d2c3d2c1833daab2d83eda18f",
@@ -8132,12 +8012,6 @@
    "path": "shell/assets/mark.svg",
    "bytes": 4370,
    "sha256": "531da1c2ea6eae685dec77f3323a4ac303c4f2c45653367ef8067e00b0106baa",
-   "state": "unclassified"
-  },
-  {
-   "path": "shell/assets/تجريبي.json",
-   "bytes": 15567,
-   "sha256": "6268add9023afe1dab9642979fb839bcf784d4d5b7f3c0cff42ab7e89f237288",
    "state": "unclassified"
   },
   {
@@ -10230,26 +10104,6 @@
   "shell-slint/fixtures/arena-fixture.json",
   "shell-slint/icon-c.ico",
   "shell-slint/icon-c.png",
-  "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/1g9t42dv8zhe2jjs56dkv710s.o",
-  "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/2x5umqy47mg7n3uikjcr564wd.o",
-  "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/4cj089v5xa6jtoq68n4r05vzb.o",
-  "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/4gghf705a36w1t9e13c3vz2zy.o",
-  "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/4sqpl3osvxjamzj31c0ay7zu2.o",
-  "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/54rnn352tj6fzaxzkg5h4t3lw.o",
-  "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/6613kcl4ej20efqpq29jwj3bj.o",
-  "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/6m2w6f9j84lxwsvu1b1r14iad.o",
-  "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/8hn5qed9uagkckfbiaz078ux8.o",
-  "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/8s8d0ezoedab04awfldxst34g.o",
-  "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/8xmpq3vjqjv95hiveorxyyztq.o",
-  "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/9bevtemdeygephud1992rfohw.o",
-  "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/9re1hfv4tp4v1a4c7vxf8xbyv.o",
-  "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/dcl24po078onzxlkqzqrlvrs6.o",
-  "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/dep-graph.bin",
-  "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/dgan8j11xyeuylzno0gzhteng.o",
-  "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/edoppcp816w73g43tble9nmcp.o",
-  "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/query-cache.bin",
-  "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/work-products.bin",
-  "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz.lock",
   "shell-slint/src/core/geom.rs",
   "shell-slint/src/core/mod.rs",
   "shell-slint/src/core/model_json.rs",
@@ -10282,7 +10136,6 @@
   "shell/assets/bg-window.png",
   "shell/assets/mark.png",
   "shell/assets/mark.svg",
-  "shell/assets/تجريبي.json",
   "shell/build.rs",
   "shell/data/lexicon/README.md",
   "shell/data/lexicon/arabised-map.tsv",
