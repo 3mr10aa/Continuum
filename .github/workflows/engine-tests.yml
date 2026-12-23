@@ -45,7 +45,11 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt -r requirements-dev.txt -c requirements.lock.txt
-          python -c "import mcp, importlib.metadata as m; print('mcp', m.version('mcp'))"
+          # ezdxf is pinned for the Windows lock (it reads binary DXF in its own process) and was
+          # absent here, so the test that proves a repaired DXF opens in ezdxf skipped. The engine
+          # never imports it, so installing it changes no other test.
+          pip install ezdxf==1.4.5
+          python -c "import mcp, importlib.metadata as m; print('mcp', m.version('mcp')); print('ezdxf', m.version('ezdxf'))"
       # The reader's own tests live outside `testpaths` (pyproject points at tests/), so a
       # bare `pytest -q` reads green while a whole directory sits outside the gate. Both
       # paths are named here, and the count is published where anyone can read it without

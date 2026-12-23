@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-23T08:20Z",
+ "generated_at": "2026-12-23T08:26Z",
  "root": "continuum",
  "excludes": [
   "MANIFEST.json",
@@ -12,7 +12,7 @@
   "native/revit-appbundle/Contents/*.dll"
  ],
  "file_count": 1473,
- "total_bytes": 30598194,
+ "total_bytes": 30602212,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -292,8 +292,8 @@
   },
   {
    "path": ".github/workflows/engine-tests.yml",
-   "bytes": 4958,
-   "sha256": "ae1e6cdd4e04b442e9f6a5e316df8cba9ac94b2011add4367404adf24f0778f0"
+   "bytes": 5296,
+   "sha256": "10123cf8e5687af00266674773522e75e6ffc9cda9c9daac72f3e99c7f596d85"
   },
   {
    "path": ".github/workflows/holdout-drawings.yml",
@@ -1532,8 +1532,8 @@
   },
   {
    "path": "engine/continuum_mcp/programs/unified/dxf_reader.py",
-   "bytes": 74611,
-   "sha256": "4ee7cd201f933aeb0ae67e1a30d7b59fb4fa8787033ab9c60b2015290e7aa976"
+   "bytes": 75844,
+   "sha256": "33669e12a1539b5e1b2c1d8cc1c8310fab54c14a5c9169ede00a944cc9c908bb"
   },
   {
    "path": "engine/continuum_mcp/programs/unified/examples/__init__.py",
@@ -1792,8 +1792,8 @@
   },
   {
    "path": "engine/continuum_mcp/reader/tests/test_reader.py",
-   "bytes": 29508,
-   "sha256": "84297b7ea95a2314d93f425c30e09dc0a0a1f84a8a3452653e1d75ba70f874d3"
+   "bytes": 31955,
+   "sha256": "ca5a72abbaae5eb43f6564ca361300b9d93c09b9f190f361beefbc2b504ab889"
   },
   {
    "path": "engine/continuum_mcp/routing.py",
