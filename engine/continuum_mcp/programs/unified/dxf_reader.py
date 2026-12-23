@@ -59,6 +59,20 @@ def _compose(m, n):
             a * k + c * ell + e, b * k + d * ell + f)
 
 
+def _layer_of(r, parent: str = "") -> str:
+    """The layer a record belongs to: its own, unless it says 0 - which means "the layer of
+    whatever placed me".
+
+    One rule, asked in one place. A record that took the walker's layer instead of its own put
+    all 560 dimensions of a real drawing on a name the file never wrote, so the sheet carried a
+    layer nobody could hide and the layer list carried an empty name that does not exist.
+    """
+    own = (r.first(8, "0") or "").strip()
+    if own and own != "0":
+        return own
+    return parent or own or "0"
+
+
 def _apply(m, p):
     return (m[0] * p[0] + m[2] * p[1] + m[4], m[1] * p[0] + m[3] * p[1] + m[5])
 
@@ -575,7 +589,10 @@ class _Expander:
                     handle = r.first(5, "").strip() or f"d{len(self.out)}"
                     if parent:
                         handle = f"{parent}/{handle}"
-                    self.walk(records, transform, handle, layer, depth + 1)
+                    # The block draws the dimension, so it is walked on the dimension's own
+                    # layer: the record and the shapes it draws must agree, or hiding the
+                    # layer removes the record and leaves the drawing on the sheet.
+                    self.walk(records, transform, handle, _layer_of(r, layer), depth + 1)
                     # The block draws the dimension; the record holds what it measures. Group 42
                     # is the measurement itself, 13/14 the two points it runs between, 10/20 the
                     # point on the dimension line, 1 the text when it is overridden and 70 the
@@ -587,7 +604,12 @@ class _Expander:
                         first = (r.num(10), r.num(20))
                         second = (r.num(11), r.num(21))
                     self.out.append({
-                        "type": "dimension", "handle": handle, "layer": layer,
+                        "type": "dimension", "handle": handle, "layer": _layer_of(r, layer),
+                        # Not a shape: the block above draws this dimension, and this record
+                        # only holds what it measures. Counting it as an undrawn primitive made
+                        # the status line say "560 dimensions not drawn" about a sheet that had
+                        # every one of them on it.
+                        "represented_by_children": True,
                         "parent": parent, "space": "paper" if r.first(67, "0").strip() == "1" else "model",
                         "pts": [_apply(transform, first), _apply(transform, second)],
                         "measure": r.num(42, 0.0),
@@ -695,7 +717,7 @@ class _Expander:
             # 10/20 is the hatch's elevation point, not a vertex, and is skipped.
             loops = [[_apply(transform, point) for point in loop]
                      for loop in self._inline_loop(r) if len(loop) >= 3]
-        base = {"layer": layer or r.first(8, "0").strip(), "closed": True,
+        base = {"layer": _layer_of(r, layer), "closed": True,
                 "handle": r.first(5, "") or "", "parent": parent,
                 "pattern": info["name"], "solid": info["solid"],
                 "pattern_scale": info["scale"], "pattern_angle": info["angle_deg"]}
@@ -741,7 +763,7 @@ class _Expander:
                     # entity on the sheet, so it is counted; it draws nothing, and says so.
                     self.attribs += 1
                     placed = _apply(transform, (child.num(10), child.num(20)))
-                    self.emit({"type": "text", "layer": (child.first(8, "0") or "0").strip(),
+                    self.emit({"type": "text", "layer": _layer_of(child, layer),
                                "handle": f"{parent}/A{self.attribs}" if parent else f"A{self.attribs}",
                                "parent": parent, "pts": [placed], "text": value,
                                "height": child.num(40, 0.0) or None,

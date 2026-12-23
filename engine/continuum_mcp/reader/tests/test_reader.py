@@ -471,6 +471,55 @@ def test_the_conversion_drops_the_broken_sort_table(tmp_path):
     assert len(doc.modelspace()) == 2
 
 
+def _dimension_dxf(layer: str) -> str:
+    """One dimension on `layer`, drawn by the anonymous block it names, plus one plain line."""
+    return (
+        "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n"
+        "0\nSECTION\n2\nTABLES\n0\nENDSEC\n"
+        "0\nSECTION\n2\nBLOCKS\n"
+        "0\nBLOCK\n2\n*D1\n8\n0\n70\n0\n10\n0\n20\n0\n"
+        "0\nLINE\n8\n0\n10\n0\n20\n0\n11\n5000\n21\n0\n"
+        "0\nTEXT\n8\n0\n10\n2500\n20\n100\n40\n200\n1\n5000\n"
+        "0\nENDBLK\n8\n0\n"
+        "0\nENDSEC\n"
+        "0\nSECTION\n2\nENTITIES\n"
+        "0\nLINE\n8\nA-WALL\n10\n0\n20\n0\n11\n5000\n21\n0\n"
+        f"0\nDIMENSION\n8\n{layer}\n2\n*D1\n10\n0\n20\n-500\n"
+        "13\n0\n23\n0\n14\n5000\n24\n0\n42\n5000\n70\n0\n"
+        "0\nENDSEC\n0\nEOF\n")
+
+
+def test_a_dimension_keeps_its_own_layer(tmp_path):
+    """A dimension belongs to the layer the file writes on it, not to the walker's.
+
+    The record that holds what a dimension measures took the walker's layer instead of the
+    entity's own code 8, and the walker is handed an empty layer for model space - so all 560
+    dimensions of a real drawing landed on a layer name the file never wrote. The layer list
+    then carried an empty name, and hiding the dimension layer left every dimension on the
+    sheet.
+    """
+    plan = tmp_path / "dimension.dxf"
+    plan.write_text(_dimension_dxf("Dim 100"), encoding="utf-8")
+    drawing = open_drawing(str(plan))
+    dimensions = [p for p in drawing.prims if p.get("type") == "dimension"]
+    assert dimensions, "the dimension was not read at all"
+    assert {p["layer"] for p in dimensions} == {"Dim 100"}
+    assert all(p.get("layer") for p in drawing.prims), "a primitive arrived with no layer name"
+
+
+def test_hiding_the_dimension_layer_takes_everything_it_drew(tmp_path):
+    """The record and the block that draws it must agree on one layer, or hiding is a lie."""
+    plan = tmp_path / "dimension.dxf"
+    plan.write_text(_dimension_dxf("Dim 100"), encoding="utf-8")
+    drawing = open_drawing(str(plan))
+    on_dim = [p for p in drawing.prims if p.get("layer") == "Dim 100"]
+    kinds = {p["type"] for p in on_dim}
+    assert "dimension" in kinds
+    assert {"line", "text"} <= kinds, f"the block that draws the dimension is not on its layer: {kinds}"
+    # Nothing the dimension drew sits on any other name, so hiding `Dim 100` takes all of it.
+    assert not [p for p in drawing.prims if p.get("layer") == ""]
+
+
 def test_a_stray_fragment_does_not_cost_the_drawing(tmp_path):
     """LibreDWG writes GEODATA xdata as JSON on some city maps, so its DXF carries a fragment
     where a group code belongs. Before, the reader aborted the whole drawing on it; now the
