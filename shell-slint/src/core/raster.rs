@@ -1048,6 +1048,7 @@ mod fit_tests {
             pan: [0.0, 0.0],
             hover: None,
             details: 0.0,
+            hidden_layers: &[],
         };
         let (w, h) = (687.0f32, 876.0f32);
         let v = View2::new(&args, w, h);
