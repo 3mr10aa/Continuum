@@ -2,6 +2,7 @@
 """The reader's own contract: one reading, a complete ledger, and refusals that name why."""
 from __future__ import annotations
 
+import lzma
 import os
 import time
 from pathlib import Path
@@ -188,13 +189,21 @@ def test_a_grid_of_cells_is_not_a_plan():
     assert model["wall_form"] == "none"
 
 
-def test_a_symbol_with_no_wall_to_cut_is_not_an_opening():
+def test_a_symbol_with_no_wall_to_cut_is_not_an_opening(tmp_path):
     """The ASCII museum: 36 door symbols over a plan with no wall face pair.
 
     Read as openings they put 36 doors on a drawing that has no wall to cut them into. They
     are symbols, they are counted, and the frame says what they are standing in: nothing.
+
+    The drawing travels compressed in the repository: it is 11.2 MB open, and lzma is in the
+    standard library, so the test unpacks it into a temporary folder and reads that. Unpacking
+    and reading take about half a minute - slower than most of this suite, and expected: this
+    is a whole real drawing, not a fixture, and the point is that it is read, not skipped.
     """
-    museum = Path("/downloads/museum-1-ascii-81b8247a.dxf")
+    packed = Path(__file__).parent / "data" / "museum-1-ascii.xz"
+    assert packed.exists(), f"the compressed museum drawing is missing from the repo: {packed}"
+    museum = tmp_path / "museum-1-ascii.dxf"
+    museum.write_bytes(lzma.decompress(packed.read_bytes()))
     model = build_model(str(museum))
     counts = model["counts"]
     assert counts["walls"] == 0 and counts["openings"] == 0
