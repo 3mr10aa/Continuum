@@ -76,6 +76,10 @@ pub struct Core {
     pub mode_3d: bool,
     pub solid: bool,
     pub details: bool,
+    /// Whether the plan draws the drawing's own layer colours. Off by default: the reference is
+    /// white linework with cyan for what is active or selected, and the drawing's colours carry
+    /// information a person can ask for rather than the default they meet.
+    pub by_layer: bool,
     pub profile: bool,
     pub clock: bool,
     pub picked: Option<String>,
@@ -166,6 +170,7 @@ impl Default for Core {
             mode_3d: true,
             solid: true,
             details: false,
+            by_layer: false,
             profile: false,
             clock: false,
             picked: None,

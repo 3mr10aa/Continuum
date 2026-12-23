@@ -522,6 +522,7 @@ slint::slint! {
         in property <bool> core-3d: true;
         in property <bool> core-solid: true;
         in property <bool> core-details;
+        in property <bool> core-by-layer;
         in property <bool> core-profile;
         in property <bool> core-clock;
         in property <bool> core-detail-open;
@@ -3362,6 +3363,17 @@ slint::slint! {
                         root.core_zoom_set(root.core-zoom);
                     }
                 }
+            }
+            if !root.core-3d : Rectangle {
+                x: root.col-x + (root.col-w - 92px) / 2 + 196px; y: 58px; width: 96px; height: 32px;
+                border-radius: 10px; background: root.core-by-layer ? #ffffff1f : transparent;
+                border-width: 1px; border-color: #ffffff14;
+                Text {
+                    x: 0; y: 0; width: 96px; height: 32px; vertical-alignment: center;
+                    text: root.lang == "en" ? "Layer colours" : "ألوان الطبقات";
+                    color: root.core-by-layer ? #ffffffff : #ffffff9e; font-size: 11px; horizontal-alignment: center;
+                }
+                TouchArea { clicked => { root.core_flag("by_layer"); } }
             }
             if !root.core-3d : Rectangle {
                 x: root.col-x + (root.col-w - 92px) / 2 + 100px; y: 58px; width: 86px; height: 32px;
@@ -7679,6 +7691,7 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
     ui.set_core_3d(c.mode_3d);
     ui.set_core_solid(c.solid);
     ui.set_core_details(c.details);
+    ui.set_core_by_layer(c.by_layer);
     ui.set_core_profile(c.profile);
     ui.set_core_clock(c.clock);
     let levels: Vec<CoreLevel> = c
@@ -9043,6 +9056,9 @@ fn core_show_answer(
                             }
                             println!("gate paper: selected={:?} drawn={} per_layout={:?}", sheet_name, paper_drawn, per);
                         }
+                        // Which ink the plan draws in: the reference's own palette unless the
+                        // person asks for the drawing's layer colours.
+                        let by_layer = c.by_layer;
                         // The paper is down; the model goes into its window.
                         if let Some((paper_w, paper_h, (cx, cy, pw, ph, mx, my, scale_stated, paper_div))) = sheet_layout {
                             // The window's own scale is the file's number; what the page needs
@@ -9114,9 +9130,26 @@ fn core_show_answer(
                                     p[1] = p[1].clamp(y0, y1);
                                 }
                                 let color = item.get("c").and_then(|x| x.as_str()).unwrap_or("");
-                                let mut rgb = [0.86f32, 0.90, 0.95];
+                                // The reference is white linework on glass with cyan for what
+                                // is active or selected, so that is what the page opens with:
+                                // one ink per rank, and no layer's own colour in the default
+                                // view. The drawing's colours carry information and are one
+                                // press away, never the default.
+                                let mut rgb = if by_layer { [0.86f32, 0.90, 0.95] } else {
+                                    match kind {
+                                        "wall_face" => [0.95, 0.97, 1.0],
+                                        "opening_symbol" => [0.36, 0.86, 0.96],
+                                        "dimension" => [0.70, 0.76, 0.86],
+                                        "axis" => [0.52, 0.60, 0.74],
+                                        "facade" => [0.62, 0.80, 0.95],
+                                        "hatch" => [0.62, 0.66, 0.74],
+                                        "floor_covering" => [0.55, 0.58, 0.64],
+                                        "text" => [0.97, 0.98, 1.0],
+                                        _ => [0.86, 0.90, 0.95],
+                                    }
+                                };
                                 let hh = color.trim_start_matches('#');
-                                if hh.len() >= 6 {
+                                if by_layer && hh.len() >= 6 {
                                     let n = |i: usize| u8::from_str_radix(&hh[i..i + 2], 16).unwrap_or(200) as f32 / 255.0;
                                     let c = [n(0), n(2), n(4)];
                                     rgb = if c[0].max(c[1]).max(c[2]) < 0.62 { [0.86, 0.90, 0.95] } else { c };
@@ -9727,6 +9760,7 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
             match flag.as_str() {
                 "solid" => c.solid = !c.solid,
                 "details" => c.details = !c.details,
+                "by_layer" => c.by_layer = !c.by_layer,
                 "profile" => {
                     c.profile = !c.profile;
                     if c.profile {
