@@ -615,14 +615,20 @@ impl Keys {
                 "مجسم".into()
             }
             Act::LayerCurrent => {
-                let i = c.levels.iter().position(|(n, _, _)| *n == c.plan_level);
-                match i {
-                    Some(i) => {
-                        c.set_level(i);
-                        format!("الطبقة الحالية: {}", c.plan_level)
-                    }
-                    None => "مفيش طبقة حالية".into(),
+                // A row that sets the current level to the level that is already current does
+                // nothing, and a row that does nothing is a row that lies. It walks to the next
+                // level instead, the way the sheet tabs walk, and the command line names the one
+                // it landed on: no new control, and the drawing follows the level it moved to.
+                if c.levels.is_empty() {
+                    return "مفيش طبقة حالية".into();
                 }
+                let i = c.levels.iter().position(|(n, _, _)| *n == c.plan_level);
+                let next = match i {
+                    Some(i) => (i + 1) % c.levels.len(),
+                    None => 0,
+                };
+                c.set_level(next);
+                format!("الطبقة الحالية: {}", c.plan_level)
             }
             Act::LayerShow | Act::LayerHide => {
                 let on = act == Act::LayerShow;
