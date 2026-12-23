@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-23T07:52Z",
+ "generated_at": "2026-12-23T08:04Z",
  "root": "continuum",
  "excludes": [
   "MANIFEST.json",
@@ -11,8 +11,8 @@
   "native/*/obj/",
   "native/revit-appbundle/Contents/*.dll"
  ],
- "file_count": 1474,
- "total_bytes": 30587185,
+ "file_count": 1473,
+ "total_bytes": 30588130,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -120,11 +120,6 @@
  ],
  "reference_sets_rule": "mixed_mode is read from the CLR header of the file itself: ILONLY=False with NATIVE_ENTRYPOINT=True. A mixed-mode assembly cannot be loaded into a .NET process on Linux, for any purpose, so a type can only be resolved from its metadata. That is a permanent property of the assembly, not a gap in the tooling. Nothing in this column says anything about whether the product is installed.",
  "files": [
-  {
-   "path": ".git",
-   "bytes": 37,
-   "sha256": "b1a9ae15c9415255081035a3e81a2ba4183c53f885d557355036efbbc024c437"
-  },
   {
    "path": ".github/scripts/about_shot.py",
    "bytes": 23998,
@@ -1797,8 +1792,8 @@
   },
   {
    "path": "engine/continuum_mcp/reader/tests/test_reader.py",
-   "bytes": 26323,
-   "sha256": "20cf14698accef83a927989e51ebb52a464e74722c21be63b69b0ff858530976"
+   "bytes": 26286,
+   "sha256": "8659d278b64da052593922bababd64b5b1653afe81ad68949789277b746db035"
   },
   {
    "path": "engine/continuum_mcp/routing.py",
@@ -6677,8 +6672,8 @@
   },
   {
    "path": "shell-slint/src/main.rs",
-   "bytes": 1023215,
-   "sha256": "408ab14f3cae209a336f95b7e0666609b70560f77d5ee21a73c404706464aea5"
+   "bytes": 1024234,
+   "sha256": "3a2951b797e5b135dd6d03ff1a389a744a5afd72a4158c552020fbf59a3ad562"
   },
   {
    "path": "shell-slint/src/md.rs",

@@ -1,9 +1,15 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-23T08:04Z",
- "file_count": 1473,
+ "generated_at": "2026-12-23T08:05Z",
+ "file_count": 1496,
  "files": [
+  {
+   "path": ".git",
+   "bytes": 63,
+   "sha256": "467264dc92b6215aa13cc4fa2d025804fcdd6db0e4f0ba8a8dee2c836f5fdb1e",
+   "state": "unclassified"
+  },
   {
    "path": ".github/scripts/about_shot.py",
    "bytes": 23998,
@@ -278,8 +284,7 @@
    "path": "LICENSE",
    "bytes": 35149,
    "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
-   "state": "written",
-   "purpose": "All rights reserved; viewing and evaluation only, no reuse without written permission."
+   "state": "unclassified"
   },
   {
    "path": "LICENSE-EXCEPTION.md",
@@ -333,15 +338,13 @@
    "path": "README-ar.md",
    "bytes": 8029,
    "sha256": "efc0ad753d0e980681d1c33874dfa4270c64aca5aeb04fa68f60d9e4a6556ea7",
-   "state": "written",
-   "purpose": "One page in Egyptian Arabic for Amr: what the package is, what it covers, what it does not, and the three things needed from him."
+   "state": "unclassified"
   },
   {
    "path": "README.md",
    "bytes": 27572,
    "sha256": "2342c40dfb2039552e7deea9632cfaea23b8af6502bbc76cfc2b51aacdf590e6",
-   "state": "written",
-   "purpose": "The receiver's guide: what each item answers in the brief's 0.3, states, proven vs not, traps, build order, weakest part."
+   "state": "unclassified"
   },
   {
    "path": "REPO-RULES.md",
@@ -533,22 +536,19 @@
    "path": "client/RUN.md",
    "bytes": 7967,
    "sha256": "2ca5bfdef186df0b3a0e95c66d9350f867c5853987be2c01550b1c1c905e6c13",
-   "state": "written",
-   "purpose": "Exact commands, the one missing input (APS credentials), what each artefact is, the traps."
+   "state": "unclassified"
   },
   {
    "path": "client/adsk_da_client.py",
    "bytes": 29552,
    "sha256": "997835e99131a689b10601775c880fe1883990ead1d614a85fb787a4aa5375d5",
-   "state": "BUILT, MEASURED locally only",
-   "purpose": "Design Automation client: submit, poll, fetch report and artefacts, keep service_state and operation_verdict apart, job record before POST, no resubmit path."
+   "state": "unclassified"
   },
   {
    "path": "client/console_payload.py",
    "bytes": 4014,
    "sha256": "1fa03b8130bf387d7e41758c23eef7090280491b4d9b646564d68012cc775ab8",
-   "state": "BUILT",
-   "purpose": "Generates job.scr and job.lsp: setup plus one load, all logic in LISP inside *error*, markers, SAVEAS with FILEDIA 0, no MASSPROP, no CLOSE."
+   "state": "unclassified"
   },
   {
    "path": "client/da_harness.py",
@@ -560,15 +560,13 @@
    "path": "client/job-record.schema.json",
    "bytes": 6287,
    "sha256": "a15138c8440cc74961c878b80a28cc241695b5cf85ac035ffeb088fdfb2a5452",
-   "state": "BUILT",
-   "purpose": "JSON Schema for the job record, with the state machine and resubmit_permitted const false."
+   "state": "unclassified"
   },
   {
    "path": "client/tests_offline.py",
    "bytes": 21769,
    "sha256": "8617dec8fa8fac346f86981c26b8d5f585239572dafd19de73752bb34faa521f",
-   "state": "BUILT",
-   "purpose": "Host-free tests for the verdict rule, the state machine, the single submission path and report redaction. 9 cases, 9 pass."
+   "state": "unclassified"
   },
   {
    "path": "docs/dwg-roundtrip.md",
@@ -2018,8 +2016,8 @@
   },
   {
    "path": "engine/continuum_mcp/reader/tests/test_reader.py",
-   "bytes": 26323,
-   "sha256": "20cf14698accef83a927989e51ebb52a464e74722c21be63b69b0ff858530976",
+   "bytes": 26286,
+   "sha256": "8659d278b64da052593922bababd64b5b1653afe81ad68949789277b746db035",
    "state": "unclassified"
   },
   {
@@ -3754,15 +3752,13 @@
    "path": "reference/Check-AutodeskHeadless-afa2b991.ps1",
    "bytes": 6464,
    "sha256": "e274ba55174d2959303f3d92a3e5a5f0668cd93af6b515845f518372a8dc6a11",
-   "state": "reference, ours",
-   "purpose": "Read-only probe that lists which products and headless entry points exist on a machine."
+   "state": "unclassified"
   },
   {
    "path": "reference/autodesk-headless-routes-2026-12-07-aef5e3f2.md",
    "bytes": 19536,
    "sha256": "5444fae68346cff598229d734737ec004090cd65cd40f149ef0068f99a19d211",
-   "state": "reference, ours",
-   "purpose": "The seven routes that drive an installed licensed product with nobody clicking, with evidence and confidence."
+   "state": "unclassified"
   },
   {
    "path": "reference/versions-oneliner.ps1",
@@ -3774,99 +3770,85 @@
    "path": "resolution/corpus/README.md",
    "bytes": 1112,
    "sha256": "471e6c584c4aed454d3c220603d8edf83aacc90f8ddc85cd423d1b7518d91395",
-   "state": "written",
-   "purpose": "Says the vocabulary is supplied separately, that it is not part of this package, and that the resolver refuses with no_corpus without a path. Names no counts and no contents."
+   "state": "unclassified"
   },
   {
    "path": "resolution/resolve.py",
    "bytes": 11777,
    "sha256": "b7d5600b20ebc9e73f5132352711f4571c1639c8c6bc627f6ccf36ae3730db73",
-   "state": "BUILT",
-   "purpose": "Resolution layer over this account's corpus: per-product order, refusals, confidence and source on every answer."
+   "state": "unclassified"
   },
   {
    "path": "resolution/tests_resolve.py",
    "bytes": 11695,
    "sha256": "447824217f23ad34114592ccab58ecc267e44da95eca4b09dfffa0b6abadf129",
-   "state": "BUILT",
-   "purpose": "13 acceptance cases for the resolver, 13 pass."
+   "state": "unclassified"
   },
   {
    "path": "run-record/NOTE.md",
    "bytes": 3411,
    "sha256": "8c258253f4d16467935a09beb7e65900633079c5c67e04ad43066df68051e2f4",
-   "state": "measured",
-   "purpose": "The live run: WorkItem id, activity, engine, timings, artefact hashes, all five attempts, and the redaction defect with its window."
+   "state": "unclassified"
   },
   {
    "path": "run-record/aa_markers.log",
    "bytes": 113,
    "sha256": "e0812fcfe3ef359b8b9b0252481bf91da62514de4cd19ec5b7b92a4aaa862175",
-   "state": "measured",
-   "purpose": "The marker file the LISP wrote during the live run, downloaded from the service."
+   "state": "unclassified"
   },
   {
    "path": "run-record/dry-run/placeholder.dwg",
    "bytes": 14,
    "sha256": "62037733457ff698e3e3862812b3d403c4fa7eeac5fc7925a5e9b1a3e1457f0c",
-   "state": "fixture",
-   "purpose": "A 14-byte placeholder, not a drawing. Only the dry run used it, and only to hash and copy."
+   "state": "unclassified"
   },
   {
    "path": "run-record/dry-run/run-01/job.json",
    "bytes": 1887,
    "sha256": "6d91e3a3492f40eba79e385a45ee7d7d11dcaaa2153136f6f2569428c8f10dd9",
-   "state": "MEASURED locally",
-   "purpose": "A real job record written by the client in dry-run mode: state PREPARED, planned request, no credentials used."
+   "state": "unclassified"
   },
   {
    "path": "run-record/dry-run/run-01/job.lsp",
    "bytes": 2027,
    "sha256": "bb7948b2487e10fdc0f702ac8a62931b10425cf7b51de75777696226bcfcde13",
-   "state": "MEASURED locally",
-   "purpose": "The LISP the client generated."
+   "state": "unclassified"
   },
   {
    "path": "run-record/dry-run/run-01/job.scr",
    "bytes": 289,
    "sha256": "4f1fe244e3d81f2a1e49b822523475ebe480498a7f72a33e46b0f26acffa274f",
-   "state": "MEASURED locally",
-   "purpose": "The script the client generated."
+   "state": "unclassified"
   },
   {
    "path": "run-record/job.json",
    "bytes": 3909,
    "sha256": "a78149d6485e61f633ea0750e3ade4d835837ddff5868cbf5097153066518939",
-   "state": "measured",
-   "purpose": "The job record of the live run, including the note about the redaction correction."
+   "state": "unclassified"
   },
   {
    "path": "run-record/job.lsp",
    "bytes": 2027,
    "sha256": "e3053b1c06c3b07a67496fdf3605ed05500e9c4c2ffd5b747a78e35a53fd37b8",
-   "state": "measured",
-   "purpose": "The LISP exactly as submitted on the live run."
+   "state": "unclassified"
   },
   {
    "path": "run-record/job.scr",
    "bytes": 289,
    "sha256": "4f1fe244e3d81f2a1e49b822523475ebe480498a7f72a33e46b0f26acffa274f",
-   "state": "measured",
-   "purpose": "The script exactly as submitted on the live run."
+   "state": "unclassified"
   },
   {
    "path": "run-record/out.dwg",
    "bytes": 39356,
    "sha256": "233a965f477e7192b21a5d8d4ca780ae56dc4fabec2482dff78532258fcf9c8c",
-   "state": "measured",
-   "purpose": "The saved drawing the live run produced, downloaded from the service."
+   "state": "unclassified"
   },
   {
    "path": "run-record/workitem-report.txt",
    "bytes": 6916,
    "sha256": "1016df02edeca2d0aa168f0a7263fc1105bae62a7975a010f154b46d55f1f4e7",
-   "state": "measured",
-   "purpose": "The service's own report for the live run, stored through the redactor."
+   "state": "unclassified"
   },
   {
    "path": "shell-slint/Cargo.lock",
@@ -7835,6 +7817,18 @@
    "state": "unclassified"
   },
   {
+   "path": "shell-slint/conversations/chat.jsonl",
+   "bytes": 335,
+   "sha256": "c828f1839fec756a7bdb23e82e1dc167f5d0675d56db7fd744d5a0c63efdc826",
+   "state": "unclassified"
+  },
+  {
+   "path": "shell-slint/conversations/current",
+   "bytes": 4,
+   "sha256": "31e06f7d89feb99a0e6c0affe198748c3bb5bef5e3cc92d95cb9e996197d3fc3",
+   "state": "unclassified"
+  },
+  {
    "path": "shell-slint/fixtures/arena-fixture.json",
    "bytes": 40669,
    "sha256": "09d18981eda47821a345933e5145dc0fd0cd962c551f83335762dc4a14d9d698",
@@ -7850,6 +7844,126 @@
    "path": "shell-slint/icon-c.png",
    "bytes": 83107,
    "sha256": "98f2e9cdb80b5ed5a2fe2c35c938226ce8bf48f19da4da42ff42534aeca5205b",
+   "state": "unclassified"
+  },
+  {
+   "path": "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/1g9t42dv8zhe2jjs56dkv710s.o",
+   "bytes": 2835560,
+   "sha256": "04cd05be213d045f074e1a6b98efffe88b2a1a54220a3111012e9822cc80b98b",
+   "state": "unclassified"
+  },
+  {
+   "path": "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/2x5umqy47mg7n3uikjcr564wd.o",
+   "bytes": 1956424,
+   "sha256": "d16cf525c8f23d20486c77b88dccb6d816d087f25a936d47b39315c83615e206",
+   "state": "unclassified"
+  },
+  {
+   "path": "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/4cj089v5xa6jtoq68n4r05vzb.o",
+   "bytes": 1742152,
+   "sha256": "24fb967e623bbc05a5865b52112a92cbaf777961f38e1d3d967b054361edaf0e",
+   "state": "unclassified"
+  },
+  {
+   "path": "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/4gghf705a36w1t9e13c3vz2zy.o",
+   "bytes": 5861256,
+   "sha256": "516a9d33afc342b055a1f20c10d7bb069962de2cdd9e159b2472ad85021b3935",
+   "state": "unclassified"
+  },
+  {
+   "path": "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/4sqpl3osvxjamzj31c0ay7zu2.o",
+   "bytes": 18801128,
+   "sha256": "7893a4b6191e29e1cbaf5e25cbe4cadd6434aa44a229ea089ae9000d080e04bf",
+   "state": "unclassified"
+  },
+  {
+   "path": "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/54rnn352tj6fzaxzkg5h4t3lw.o",
+   "bytes": 2489960,
+   "sha256": "1ff48eaf8f406afcf3595be700c11d0da527772a8e54d41a49e991ed16b04809",
+   "state": "unclassified"
+  },
+  {
+   "path": "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/6613kcl4ej20efqpq29jwj3bj.o",
+   "bytes": 3070072,
+   "sha256": "a26cc87c39824be50fc7457dc0bfce37bfd6d3e0b57f964ab55ade8aa2b54de7",
+   "state": "unclassified"
+  },
+  {
+   "path": "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/6m2w6f9j84lxwsvu1b1r14iad.o",
+   "bytes": 3212376,
+   "sha256": "3ad0b76101b687b388df716cd8b404e57f34b4350b4674129f2ef61ec94bdcae",
+   "state": "unclassified"
+  },
+  {
+   "path": "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/8hn5qed9uagkckfbiaz078ux8.o",
+   "bytes": 4068464,
+   "sha256": "8a67b0db21dd6fe8b19f6a26d977c03c00076f06c83c38aa1cd13aec19934d41",
+   "state": "unclassified"
+  },
+  {
+   "path": "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/8s8d0ezoedab04awfldxst34g.o",
+   "bytes": 3449072,
+   "sha256": "73cdbb0fd069319e1fdacd7f7a47e023dc60ff96337e9c0f7076475fb220ef74",
+   "state": "unclassified"
+  },
+  {
+   "path": "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/8xmpq3vjqjv95hiveorxyyztq.o",
+   "bytes": 4050400,
+   "sha256": "532d313f0fb0e115467ca029809802bb29e6cd77ec8c6b3c53647a4a542eede5",
+   "state": "unclassified"
+  },
+  {
+   "path": "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/9bevtemdeygephud1992rfohw.o",
+   "bytes": 4673776,
+   "sha256": "433387c9d7b7650cc49d73515c645f509ee9b029ebdb3b8882cf49866ce4944d",
+   "state": "unclassified"
+  },
+  {
+   "path": "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/9re1hfv4tp4v1a4c7vxf8xbyv.o",
+   "bytes": 4549864,
+   "sha256": "676af56ae966b58b1afebb1e9ac7e79fe4dd35244c8286cf95c1a24304ffa228",
+   "state": "unclassified"
+  },
+  {
+   "path": "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/dcl24po078onzxlkqzqrlvrs6.o",
+   "bytes": 3673344,
+   "sha256": "9a0d9250b79919f839b63df51a7613b80854e5a40fd3a2700d28c4fb08504066",
+   "state": "unclassified"
+  },
+  {
+   "path": "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/dep-graph.bin",
+   "bytes": 166511031,
+   "sha256": "065b9dad8aec59711f74d2473059c0ffbff12afa45e897e670e4314080959983",
+   "state": "unclassified"
+  },
+  {
+   "path": "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/dgan8j11xyeuylzno0gzhteng.o",
+   "bytes": 2179600,
+   "sha256": "d4f0f0ad004b6f58e219f24cf5925dfeb1e0f7703a43661b70060a57500bdc3e",
+   "state": "unclassified"
+  },
+  {
+   "path": "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/edoppcp816w73g43tble9nmcp.o",
+   "bytes": 6023848,
+   "sha256": "fbe0513eb06dae3682c40d1065d693c29b977823a7ae9696b713a44b9c871671",
+   "state": "unclassified"
+  },
+  {
+   "path": "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/query-cache.bin",
+   "bytes": 111317101,
+   "sha256": "e1ccfd502e508b75be5716b409bc141d303c90ef8650d19d42170a2100e8ed13",
+   "state": "unclassified"
+  },
+  {
+   "path": "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/work-products.bin",
+   "bytes": 1267,
+   "sha256": "4a0906cf69c9073e74d7dcdc2236039d30a96226b5349e3509156f58d4620076",
+   "state": "unclassified"
+  },
+  {
+   "path": "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz.lock",
+   "bytes": 0,
+   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
    "state": "unclassified"
   },
   {
@@ -8540,15 +8654,13 @@
    "path": "tests/client-tests.json",
    "bytes": 3345,
    "sha256": "68926b46827fb77843a99d05655d096865582ed18a5cefe90f6a718bbf60f18b",
-   "state": "MEASURED locally",
-   "purpose": "8 of 8 offline cases with expected and actual answers."
+   "state": "unclassified"
   },
   {
    "path": "tests/credential-scan.txt",
    "bytes": 1016,
    "sha256": "2e3bbbc98cea082705d840bfb7dfe90780d00ecd5fa91d34f5e2a31a58035e7a",
-   "state": "MEASURED locally",
-   "purpose": "Scan of every file for a literal secret. No matches."
+   "state": "unclassified"
   },
   {
    "path": "tests/da-harness.json",
@@ -8560,8 +8672,7 @@
    "path": "tests/resolution-summary.md",
    "bytes": 1353,
    "sha256": "8c8125feb7e0af6f6959ba36c23991801bd198aeb4ffec3800df5ed050c8b4cf",
-   "state": "written",
-   "purpose": "Travelling form only: says the resolution suite passes 13 of 13 against the separately supplied vocabulary and that the case-by-case artefact, which quotes the vocabulary, is in the full form."
+   "state": "unclassified"
   },
   {
    "path": "tools/alpha-probe/Cargo.toml",
@@ -8871,6 +8982,7 @@
   }
  ],
  "unclassified": [
+  ".git",
   ".github/scripts/about_shot.py",
   ".github/scripts/app_prompt_spec.py",
   ".github/scripts/arena_frame_shot.py",
@@ -8916,6 +9028,7 @@
   ".github/workflows/windows-autodesk.yml",
   "BUILD.md",
   "CREDITS.md",
+  "LICENSE",
   "LICENSE-EXCEPTION.md",
   "LICENSES/Apache-2.0.txt",
   "LICENSES/BSD-3-Clause.txt",
@@ -8924,6 +9037,8 @@
   "LICENSES/MIT.txt",
   "LICENSES/MPL-2.0.txt",
   "NOTICE",
+  "README-ar.md",
+  "README.md",
   "REPO-RULES.md",
   "REUSE.toml",
   "SOURCE-MANIFEST.md",
@@ -8955,7 +9070,12 @@
   "civil3d-reader/samples/civil3d/GSG_features_profiles-9982655d.xml",
   "civil3d-reader/samples/civil3d/READER-LEDGER-10dd02da.csv",
   "civil3d-reader/tests/test_civil3d_landxml.py",
+  "client/RUN.md",
+  "client/adsk_da_client.py",
+  "client/console_payload.py",
   "client/da_harness.py",
+  "client/job-record.schema.json",
+  "client/tests_offline.py",
   "docs/dwg-roundtrip.md",
   "docs/images/core-2d-plan.jpg",
   "docs/images/core-3d-levels.jpg",
@@ -9486,7 +9606,23 @@
   "package/dwg/SOURCE-OFFER.txt",
   "package/launcher.ps1",
   "package/update.ps1",
+  "reference/Check-AutodeskHeadless-afa2b991.ps1",
+  "reference/autodesk-headless-routes-2026-12-07-aef5e3f2.md",
   "reference/versions-oneliner.ps1",
+  "resolution/corpus/README.md",
+  "resolution/resolve.py",
+  "resolution/tests_resolve.py",
+  "run-record/NOTE.md",
+  "run-record/aa_markers.log",
+  "run-record/dry-run/placeholder.dwg",
+  "run-record/dry-run/run-01/job.json",
+  "run-record/dry-run/run-01/job.lsp",
+  "run-record/dry-run/run-01/job.scr",
+  "run-record/job.json",
+  "run-record/job.lsp",
+  "run-record/job.scr",
+  "run-record/out.dwg",
+  "run-record/workitem-report.txt",
   "shell-slint/Cargo.lock",
   "shell-slint/Cargo.toml",
   "shell-slint/README.md",
@@ -10148,9 +10284,31 @@
   "shell-slint/assets/providers/zerogpu.png",
   "shell-slint/assets/providers/zro.png",
   "shell-slint/build.rs",
+  "shell-slint/conversations/chat.jsonl",
+  "shell-slint/conversations/current",
   "shell-slint/fixtures/arena-fixture.json",
   "shell-slint/icon-c.ico",
   "shell-slint/icon-c.png",
+  "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/1g9t42dv8zhe2jjs56dkv710s.o",
+  "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/2x5umqy47mg7n3uikjcr564wd.o",
+  "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/4cj089v5xa6jtoq68n4r05vzb.o",
+  "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/4gghf705a36w1t9e13c3vz2zy.o",
+  "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/4sqpl3osvxjamzj31c0ay7zu2.o",
+  "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/54rnn352tj6fzaxzkg5h4t3lw.o",
+  "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/6613kcl4ej20efqpq29jwj3bj.o",
+  "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/6m2w6f9j84lxwsvu1b1r14iad.o",
+  "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/8hn5qed9uagkckfbiaz078ux8.o",
+  "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/8s8d0ezoedab04awfldxst34g.o",
+  "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/8xmpq3vjqjv95hiveorxyyztq.o",
+  "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/9bevtemdeygephud1992rfohw.o",
+  "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/9re1hfv4tp4v1a4c7vxf8xbyv.o",
+  "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/dcl24po078onzxlkqzqrlvrs6.o",
+  "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/dep-graph.bin",
+  "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/dgan8j11xyeuylzno0gzhteng.o",
+  "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/edoppcp816w73g43tble9nmcp.o",
+  "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/query-cache.bin",
+  "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz-4xmxvus53cw6hul5ka95j9scd/work-products.bin",
+  "shell-slint/off/continuum_ui-0pngb9nkboycl/s-hpbkcfb38o-0kldrrz.lock",
   "shell-slint/src/core/geom.rs",
   "shell-slint/src/core/mod.rs",
   "shell-slint/src/core/model_json.rs",
@@ -10265,7 +10423,10 @@
   "tests/10-markers-stop-halfway/out.dwg",
   "tests/10-markers-stop-halfway/workitem-report.txt",
   "tests/ENGINE-TEST-BACKLOG.md",
+  "tests/client-tests.json",
+  "tests/credential-scan.txt",
   "tests/da-harness.json",
+  "tests/resolution-summary.md",
   "tools/alpha-probe/Cargo.toml",
   "tools/alpha-probe/src/main.rs",
   "tools/check-code-mode-live.py",
