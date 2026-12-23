@@ -1578,6 +1578,10 @@ pub struct SheetShape {
     pub label: String,
     /// Text height in millimetres, so the page can decide whether it is readable at this zoom.
     pub height: f32,
+    /// The drawing's own layer for this primitive. A layer is what the file puts an element on,
+    /// and it is the only handle the page has for hiding a part of the sheet: an eye on a layer
+    /// removes that layer's ink, and nothing else on the page moves.
+    pub layer: String,
 }
 
 pub const PLAN_CUT_HEIGHT: f32 = 1200.0;

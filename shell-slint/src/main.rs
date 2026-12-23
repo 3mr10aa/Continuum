@@ -7984,6 +7984,11 @@ fn core_tool_rows(c: &core::Core) -> Vec<ToolRow> {
 
 /// Everything the page shows, set from the one state it has.
 fn core_apply(ui: &AppWindow, c: &mut core::Core) {
+    // The sheet can arrive by either of two roads, and one of them fills it after the first
+    // frame. The layer list is taken here, once, the first time there is a sheet to read it from.
+    if c.layers.is_empty() && !c.sheet.is_empty() {
+        collect_layers(c);
+    }
     ui.set_core_has_model(c.loaded);
     ui.set_core_demo(c.demo);
     ui.set_core_name(c.name.clone().into());
@@ -8205,6 +8210,28 @@ stairs={stairs} foundations={foundations} rooms={rooms} points={points}");
 /// changes: this decides how much of the page the drawing fills, not what the drawing is.
 /// The box a drawing with no recognised element still has: every primitive of the sheet,
 /// folded into one frame. Without this the page fits nothing and the file draws off-screen.
+/// The drawing's own layers, busiest first, and the busiest is the current one: a person who
+/// opens a file and presses الحالية must land on the layer the drawing is mostly made of, not on
+/// whichever layer the file happened to list first. Both ways a sheet arrives call this, because
+/// a layer that only exists on one of them is a layer the eye cannot reach.
+fn collect_layers(c: &mut core::Core) {
+    use std::collections::HashMap;
+    let mut counts: HashMap<&str, usize> = HashMap::new();
+    for sh in &c.sheet {
+        if !sh.layer.is_empty() {
+            *counts.entry(sh.layer.as_str()).or_insert(0) += 1;
+        }
+    }
+    let mut ranked: Vec<(&str, usize)> = counts.into_iter().collect();
+    ranked.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    c.layers = ranked.iter().map(|(name, _)| name.to_string()).collect();
+    if c.cur_layer.is_empty() || !c.layers.iter().any(|l| *l == c.cur_layer) {
+        c.cur_layer = c.layers.first().cloned().unwrap_or_default();
+    }
+    let known = c.layers.clone();
+    c.hidden_layers.retain(|h| known.iter().any(|l| l == h));
+}
+
 fn fit_plan_to_sheet(c: &mut core::Core, paper: Option<(f32, f32)>) -> (usize, usize) {
     // A file that states a sheet is framed by the sheet, not by what is drawn on it: the paper
     // is 0..paper_width_mm by 0..paper_height_mm, and the sheet's own content never decides how
@@ -8901,6 +8928,7 @@ fn core_open_set(
                     rank: rank_of(role),
                     label: String::new(),
                     height: 0.0,
+                    layer: item.get("lay").and_then(|x| x.as_str()).unwrap_or("").to_string(),
                 });
             }
         }
@@ -8922,6 +8950,7 @@ fn core_open_set(
                     rank: 8,
                     label: said.to_string(),
                     height: item.get("height").and_then(|x| x.as_f64()).unwrap_or(200.0) as f32,
+                    layer: item.get("lay").and_then(|x| x.as_str()).unwrap_or("").to_string(),
                 });
             }
         }
@@ -8971,6 +9000,7 @@ fn core_open_set(
         scene.vertices.extend_from_slice(&part.vertices);
         scene.indices.extend(part.indices.iter().map(|i| i + offset));
     }
+    collect_layers(&mut c);
     // The frame is the drawing's own body, decided before the marks go in: a mark is two
     // pixels wide and has no say in how big the drawing is.
     let (kept, total) = fit_plan_to_sheet(&mut c, None);
@@ -8992,6 +9022,7 @@ fn core_open_set(
             rank: 3,
             label: String::new(),
             height: 0.0,
+            layer: String::new(),
         });
     }
     // Six indices are one quad, which is the unit the solids are written in.
@@ -9362,6 +9393,8 @@ fn core_show_answer(
                                     },
                                     label,
                                     height: third,
+                                    layer: item.get("l").or_else(|| item.get("lay"))
+                                        .and_then(|x| x.as_str()).unwrap_or("").to_string(),
                                 });
                             }
                         }
@@ -9495,6 +9528,8 @@ fn core_show_answer(
                                     },
                                     label: item.get("s").and_then(|x| x.as_str()).unwrap_or("").to_string(),
                                     height: third,
+                                    layer: item.get("l").or_else(|| item.get("lay"))
+                                        .and_then(|x| x.as_str()).unwrap_or("").to_string(),
                                 });
                             }
                             // The frame is the sheet's paper, not the windows drawn on it: the
@@ -9634,6 +9669,7 @@ fn core_show_answer(
                             // long into the page's box and shrank the paper to a stamp.
                         } else if c.sheet.iter().any(|s| s.pts.len() > 1) {
                             let _ = fit_plan_to_sheet(&mut c, sheet_layout.map(|(w, h, _)| (w, h)));
+                            collect_layers(&mut c);
                         } else {
                             fit_plan_to_plan(&mut c);
                         }

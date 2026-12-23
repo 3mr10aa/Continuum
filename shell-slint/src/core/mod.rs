@@ -74,6 +74,11 @@ pub struct Core {
     pub plan_level: String,
     pub levels: Vec<(String, String, f32)>,
     pub hidden: Vec<bool>,
+    /// The drawing's layers, and the ones the person has switched off. A layer is not a level:
+    /// the levels are the storeys, and their eyes are the solid view's. This is the sheet's.
+    pub layers: Vec<String>,
+    pub cur_layer: String,
+    pub hidden_layers: Vec<String>,
     pub mode_3d: bool,
     pub solid: bool,
     pub details: bool,
@@ -180,6 +185,9 @@ impl Default for Core {
             plan_level: String::new(),
             levels: Vec::new(),
             hidden: Vec::new(),
+            layers: Vec::new(),
+            cur_layer: String::new(),
+            hidden_layers: Vec::new(),
             mode_3d: true,
             solid: true,
             details: false,
@@ -781,6 +789,7 @@ impl Core {
             pan: self.pan,
             hover: self.hover,
             details: if self.details { 1.0 } else { 0.0 },
+            hidden_layers: &self.hidden_layers,
         }
     }
 

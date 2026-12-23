@@ -619,29 +619,32 @@ impl Keys {
                 // nothing, and a row that does nothing is a row that lies. It walks to the next
                 // level instead, the way the sheet tabs walk, and the command line names the one
                 // it landed on: no new control, and the drawing follows the level it moved to.
-                if c.levels.is_empty() {
-                    return "مفيش طبقة حالية".into();
+                if c.layers.is_empty() {
+                    return "مفيش طبقات في الرسمة".into();
                 }
-                let i = c.levels.iter().position(|(n, _, _)| *n == c.plan_level);
+                let i = c.layers.iter().position(|l| *l == c.cur_layer);
                 let next = match i {
-                    Some(i) => (i + 1) % c.levels.len(),
+                    Some(i) => (i + 1) % c.layers.len(),
                     None => 0,
                 };
-                c.set_level(next);
-                format!("الطبقة الحالية: {}", c.plan_level)
+                c.cur_layer = c.layers[next].clone();
+                format!("الطبقة الحالية: {}", c.cur_layer)
             }
             Act::LayerShow | Act::LayerHide => {
+                // A layer, not a level. `LA` is AutoCAD's LAYER: the eye here removes that
+                // layer's ink from the sheet, and the levels' eyes belong to the solid view.
                 let on = act == Act::LayerShow;
-                let i = c.levels.iter().position(|(n, _, _)| *n == c.plan_level);
-                match i {
-                    Some(i) => {
-                        if c.hidden.get(i).copied().unwrap_or(false) != !on {
-                            c.toggle_eye(i);
-                        }
-                        format!("{}: {}", if on { "إظهار" } else { "إخفاء" }, c.plan_level)
-                    }
-                    None => "مفيش طبقة حالية".into(),
+                if c.cur_layer.is_empty() {
+                    return "مفيش طبقة حالية".into();
                 }
+                let name = c.cur_layer.clone();
+                let hidden = c.hidden_layers.iter().any(|h| *h == name);
+                if on && hidden {
+                    c.hidden_layers.retain(|h| *h != name);
+                } else if !on && !hidden {
+                    c.hidden_layers.push(name.clone());
+                }
+                format!("{}: {}", if on { "إظهار" } else { "إخفاء" }, name)
             }
             Act::Undo => {
                 if k.view_previous(c) {

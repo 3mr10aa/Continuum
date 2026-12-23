@@ -231,6 +231,10 @@ pub struct PlanArgs<'a> {
     pub hover: Option<usize>,
     /// 0 closed, 1 open. Stairs, beams and the raft are drawn only above zero.
     pub details: f32,
+    /// The layers the person switched off. An eye on a layer removes that layer's ink from the
+    /// sheet and nothing else: a layer is what the file put an element on, and it is the only
+    /// handle the page has for hiding part of a drawing it did not author.
+    pub hidden_layers: &'a [String],
 }
 
 const C_WALL: [f32; 3] = [0.914, 0.925, 0.953];
@@ -364,6 +368,9 @@ fn draw_sheet(
     // cost the page, so the cap is the page's own budget, not the file's.
     let mut words = 0usize;
     for s in args.sheet.iter().filter(|s| s.rank >= from_rank && s.rank <= to_rank) {
+        if !s.layer.is_empty() && args.hidden_layers.iter().any(|h| *h == s.layer) {
+            continue;
+        }
         if s.pts.len() == 1 {
             // A word: drawn where the file puts it, at the height the file gives it. Below
             // six pixels a word is a smudge, so it is not written at all.
