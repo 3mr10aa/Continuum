@@ -2270,8 +2270,15 @@ class ApiServer:
                 # A keyless call carries no key of ours at all, so there is no secret to
                 # protect: the chain's own hosts are where those providers answer. The guard
                 # stays for every call that could spend a stored key.
+                # The keyless flag is the one the comment above is about: a keyless call
+                # carries no key of ours, so there is nothing for this guard to protect. It
+                # was written but never read, so the auto route - which picks a keyless entry
+                # and sets exactly this flag - was refused with base_url_refused before it
+                # reached the provider. Measured: kilo answers on ai-gateway.kilo.ai/api/v1
+                # (200) while providers.json records api.kilo.ai/api/gateway/v1, so the
+                # hostnames never matched and no keyless call could pass.
                 if requested_host and record_host and requested_host != record_host \
-                        and not loopback and not own_key:
+                        and not loopback and not own_key and not model.get("keyless"):
                     return self._fail(
                         400, "base_url_refused",
                         "That host is not the provider's own, and the request carries no key of "
@@ -3200,6 +3207,14 @@ class ApiServer:
                         elif isinstance(exc, ModelCallError) and exc.status in (401, 403):
                             code = "key_refused"
                             said = ("المزوّد رفض المفتاح. راجع المفتاح على صفحة المفاتيح، وبعدها ابعت تاني.")
+                        elif model.get("keyless"):
+                            # The keyless chain is what a fresh install talks to, and when it
+                            # answers nothing the person can do something specific: set a model.
+                            # A generic "the model did not answer" sent him to retry a chain that
+                            # has nothing in it that answers.
+                            code = "keyless_none"
+                            said = ("مفيش مزوّد بلا مفتاح بيرد — ظبّط موديل من صفحة الموديلات، "
+                                    "وبعدها ابعت تاني.")
                         else:
                             code = "provider_error"
                             said = "الموديل ما ردّش. جرّب تاني، أو غيّر الموديل من زر «تلقائي»."

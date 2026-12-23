@@ -1,8 +1,12 @@
 """The providers that answer with no key, tried in order, so a fresh install
 talks to something before the person has configured anything.
 
-Measured on 14 December 2026 from the build box, model `openai`:
-Pollinations answered 10 of 10 calls in 0.220-0.498 s.
+Measured on 23 December 2026 from the build box, one tiny request each:
+Kilo answered 200. Pollinations answered 200 on `/openai` and 404 "Cannot POST" on
+`/chat/completions` - the base was right and the door was wrong, which is a defect
+in this file, not a service that went down. Free.ai answered 402 "This chat request
+needs ~100 tokens. You have 5 available": it is a paid provider now, so it is not in
+a keyless chain at all. That is a decision recorded here, not a comment.
 
 Kilo is the second entry below and it answers: 200 on six shapes of request
 (plain, stream, max_tokens 512 and 4096, a 12,000-character system message, and
@@ -47,12 +51,11 @@ CHAIN = [
     {"id": "pollinations", "base_url": "https://text.pollinations.ai", "path": "/openai",
      "model": "openai", "timeout_s": 20.0, "languages": ["ar", "en"],
      "min_interval_s": 45.0},
-    # Last, and measured: on 23 December it answered 429 "Daily limit reached" (and 402 "needs
-    # ~100 tokens, you have 5 available" before that). It is still in the chain - it may answer
-    # again - but it is behind the two that answer now, because a fresh install that reaches a
-    # refusal first waits on it before it reaches a provider that works.
-    {"id": "free.ai", "base_url": "https://api.free.ai/v1", "model": "qwen25-vl",
-     "timeout_s": 20.0, "languages": ["ar", "en"]},
+    # Free.ai is out of this chain, and the reason is in the code rather than in a promise to
+    # look later: on 23 December it answered 402 "This chat request needs ~100 tokens. You have
+    # 5 available (0 balance)", which is a paid provider refusing a keyless caller. A keyless
+    # chain that carries a paid provider spends the first screen's seconds on a refusal. It
+    # comes back when someone sets a key for it, and then it is a keyed provider, not this list.
 ]
 
 # No privacy line: using the app is the consent. Amr's words, 14 December 2026:
@@ -78,3 +81,78 @@ def chain_for(text: str) -> list[dict]:
 def chain() -> list[dict]:
     """The order, as data. The engine reads this; the shell never invents a provider."""
     return [dict(entry) for entry in CHAIN]
+
+
+# ---------------------------------------------------------------- does any of them answer
+
+PROBE_TIMEOUT_S = 8.0
+# The smallest request a provider will take. Four tokens is not an answer to read; it is
+# the fact that the door opens, which is what a chain entry is worth.
+PROBE_BODY = {
+    "model": None,
+    "messages": [{"role": "user", "content": "hi"}],
+    "max_tokens": 4,
+    "temperature": 0,
+    "top_p": 1,
+}
+
+
+def probe(entry: dict, timeout_s: float | None = None) -> tuple[bool, str]:
+    """One tiny request to one entry: (did it answer, what the answer was).
+
+    A provider that answers 200 is in the chain for a reason; one that answers 402 or 404
+    is a defect or a paid service, and either way the person waiting on a fresh install
+    should not be the one to discover it. The probe reads the status, not the words.
+    """
+    import json
+    import urllib.error
+    import urllib.request
+
+    base = str(entry.get("base_url") or "").rstrip("/")
+    path = str(entry.get("path") or "/chat/completions")
+    body = dict(PROBE_BODY)
+    body["model"] = entry.get("model")
+    data = json.dumps(body).encode("utf-8")
+    req = urllib.request.Request(
+        base + path, data=data,
+        headers={"content-type": "application/json", "accept": "application/json"},
+        method="POST",
+    )
+    limit = float(timeout_s if timeout_s is not None else entry.get("timeout_s") or PROBE_TIMEOUT_S)
+    try:
+        with urllib.request.urlopen(req, timeout=min(limit, PROBE_TIMEOUT_S)) as r:
+            r.read(64)
+            return True, str(r.status)
+    except urllib.error.HTTPError as exc:
+        return False, str(exc.code)
+    except Exception as exc:  # a transport failure is an answer too: not this one
+        return False, type(exc).__name__
+
+
+def answering(entries: list[dict] | None = None,
+              timeout_s: float | None = None) -> tuple[int, int, list[str], dict]:
+    """How many of the chain answer right now: (answered, asked, ids that answered, why not).
+
+    A number, not a promise: a fresh install says "one of two answered" and the person
+    knows whether the chain is a chain today.
+    """
+    asked = [dict(e) for e in (entries if entries is not None else CHAIN)]
+    good: list[str] = []
+    why: dict[str, str] = {}
+    for entry in asked:
+        ok, said = probe(entry, timeout_s)
+        if ok:
+            good.append(str(entry.get("id") or ""))
+        else:
+            why[str(entry.get("id") or "")] = said
+    return len(good), len(asked), good, why
+
+
+def answering_line(counts: tuple[int, int, list[str], dict]) -> str:
+    """The count as one sentence, in the language the person reads."""
+    answered, asked, good, why = counts
+    if asked == 0:
+        return "مفيش مزوّد بلا مفتاح في السلسلة."
+    if answered == 0:
+        return f"مفيش مزوّد بلا مفتاح بيرد (٠ من {asked}) — ظبّط موديل."
+    return f"{answered} من {asked} مزوّد بلا مفتاح بيرد: " + "، ".join(good)
