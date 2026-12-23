@@ -409,6 +409,43 @@ def _zero_notes(drawing, plan, counts, heights=()):
     return notes
 
 
+def _walls_are_structure(walls, min_walls: int = 4) -> tuple[bool, str]:
+    """Whether another recogniser's walls are a building or an accident.
+
+    The second recogniser in this tree pairs each line with its nearest parallel partner and
+    accepts the pair with no further test. On the ASCII museum sheet that is five walls at
+    112.3, 111.5, 149.2, 151.2 and 340.0 mm, on a drawing whose own reader found no wall form
+    at all and whose subject is 36 door symbols. A building agrees on its thicknesses and its
+    walls meet each other; five pairs that share neither are lines that happen to run side by
+    side, and adopting them puts walls on a page that has none.
+
+    The test is the one the primary reader applies to a named wall layer: enough walls to be
+    structure, most of them at one thickness, and most of them joined to another wall.
+    """
+    if len(walls) < min_walls:
+        return False, f"{len(walls)} walls is fewer than {min_walls}: not a building"
+    ts = sorted(float(w["thickness"]) for w in walls)
+    median = ts[len(ts) // 2]
+    agree = sum(1 for t in ts if abs(t - median) <= 0.2 * max(median, 1.0))
+    if agree < 0.7 * len(ts):
+        return False, (f"{agree} of {len(ts)} walls agree on a thickness (median {median:.1f} mm); "
+                       f"thicknesses {', '.join(f'{t:.1f}' for t in ts)}")
+    joined = 0
+    for i, a in enumerate(walls):
+        for j, b in enumerate(walls):
+            if i == j:
+                continue
+            if (abs(a["start"][0] - b["start"][0]) <= 50.0 and abs(a["start"][1] - b["start"][1]) <= 50.0) \
+                    or (abs(a["start"][0] - b["end"][0]) <= 50.0 and abs(a["start"][1] - b["end"][1]) <= 50.0) \
+                    or (abs(a["end"][0] - b["start"][0]) <= 50.0 and abs(a["end"][1] - b["start"][1]) <= 50.0) \
+                    or (abs(a["end"][0] - b["end"][0]) <= 50.0 and abs(a["end"][1] - b["end"][1]) <= 50.0):
+                joined += 1
+                break
+    if joined < 0.4 * len(walls):
+        return False, f"{joined} of {len(walls)} walls meet another wall: they stand alone"
+    return True, f"{len(walls)} walls, {agree} at one thickness, {joined} joined"
+
+
 def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                 pdf_scale: float | None = None, keep: bool = False,
                 svg3d_path: str | None = None):
@@ -450,34 +487,54 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         except Exception:
             other = {}
         if other.get("walls"):
-            plan["walls"] = [
-                {"id": w["id"], "level": "L1", "start": tuple(w["start"]), "end": tuple(w["end"]),
-                 "thickness": w["thickness"], "height": wall_height, "layer": w["layer"],
-                 "form": "straight", "path": [tuple(w["start"]), tuple(w["end"])],
-                 "length": math.hypot(w["end"][0] - w["start"][0], w["end"][1] - w["start"][1]),
-                 "source": {"layer": w["layer"], "form": "straight"}}
-                for w in other["walls"]]
-            plan["openings"] = [
-                {"id": o["id"], "kind": o["kind"], "host": o.get("host"), "offset": o.get("offset"),
-                 "width": o["width"], "height": o.get("height", 2100.0), "sill": o.get("sill", 0.0),
-                 "level": "L1", "layer": o.get("layer", ""),
-                 # The page marks an opening at the point it was drawn at; an opening read
-                 # without one is placed at the middle of the wall it sits in.
-                 "center": o.get("center") or ((o.get("host_wall") or {}).get("center") if isinstance(o.get("host_wall"), dict) else None)
-                           or (0.0, 0.0),
-                 "symbol": o.get("symbol")}
-                for o in (other.get("openings") or [])]
-            plan["recogniser"] = "programs/autodesk/tools/model.py"
-            # The counts were taken before the fallback ran, so they still say zero walls while
-            # the model carries twelve. A number on the page that disagrees with the model under
-            # it is worse than no number.
-            plan["counts"] = {**plan.get("counts", {}), "walls": len(plan["walls"]),
-                              "openings": len(plan["openings"]),
-                              "doors": sum(1 for o in plan["openings"] if o["kind"] == "door"),
-                              "windows": sum(1 for o in plan["openings"] if o["kind"] == "window")}
-            drawing.notes.append(
-                f"{len(plan['walls'])} walls and {len(plan['openings'])} openings were read by "
-                f"programs/autodesk/tools/model.py: the page's own recogniser found none in this file")
+            _ok, _why = _walls_are_structure(other["walls"])
+            if not _ok:
+                # The fallback exists so a page never says "nothing to build" over a plan
+                # full of walls. It must not say "five walls" over a plan full of door
+                # symbols: a fallback with no structural test trades one wrong answer for
+                # a worse one, because a wrong zero is visible and a wrong wall is not.
+                plan["recogniser_rejected"] = {
+                    "recogniser": "programs/autodesk/tools/model.py",
+                    "walls": len(other["walls"]), "reason": _why}
+                drawing.notes.append(
+                    f"programs/autodesk/tools/model.py read {len(other['walls'])} walls in "
+                    f"this file and they were not adopted: {_why}")
+                other = {}
+            if _ok:
+                # The form says which reader drew these walls. Left as "none" it would tell
+                # the page there are no walls while the model carries them.
+                plan["wall_form"] = "fallback_two_faces"
+                plan["wall_form_reason"] = (
+                    f"{len(other['walls'])} walls read by programs/autodesk/tools/model.py: "
+                    f"{_why}")
+                plan["walls"] = [
+                    {"id": w["id"], "level": "L1", "start": tuple(w["start"]), "end": tuple(w["end"]),
+                     "thickness": w["thickness"], "height": wall_height, "layer": w["layer"],
+                     "form": "straight", "path": [tuple(w["start"]), tuple(w["end"])],
+                     "length": math.hypot(w["end"][0] - w["start"][0], w["end"][1] - w["start"][1]),
+                     "source": {"layer": w["layer"], "form": "straight"}}
+                    for w in other["walls"]]
+                plan["openings"] = [
+                    {"id": o["id"], "kind": o["kind"], "host": o.get("host"), "offset": o.get("offset"),
+                     "width": o["width"], "height": o.get("height", 2100.0), "sill": o.get("sill", 0.0),
+                     "level": "L1", "layer": o.get("layer", ""),
+                     # The page marks an opening at the point it was drawn at; an opening read
+                     # without one is placed at the middle of the wall it sits in.
+                     "center": o.get("center") or ((o.get("host_wall") or {}).get("center") if isinstance(o.get("host_wall"), dict) else None)
+                               or (0.0, 0.0),
+                     "symbol": o.get("symbol")}
+                    for o in (other.get("openings") or [])]
+                plan["recogniser"] = "programs/autodesk/tools/model.py"
+                # The counts were taken before the fallback ran, so they still say zero walls while
+                # the model carries twelve. A number on the page that disagrees with the model under
+                # it is worse than no number.
+                plan["counts"] = {**plan.get("counts", {}), "walls": len(plan["walls"]),
+                                  "openings": len(plan["openings"]),
+                                  "doors": sum(1 for o in plan["openings"] if o["kind"] == "door"),
+                                  "windows": sum(1 for o in plan["openings"] if o["kind"] == "window")}
+                drawing.notes.append(
+                    f"{len(plan['walls'])} walls and {len(plan['openings'])} openings were read by "
+                    f"programs/autodesk/tools/model.py: the page's own recogniser found none in this file")
     verdict = classify(drawing, plan)
 
     walls = [{"id": w["id"], "level": "L1", "start": w["start"], "end": w["end"],
@@ -575,6 +632,15 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                       "r": prim.get("r"), "name": prim.get("name"),
                       "closed": bool(prim.get("closed"))})
     counts = dict(plan["counts"])
+    # One writer for the wall and opening counts: the records that are actually returned.
+    # They used to be written in three places - recognise, the fallback patch below, and
+    # here - and they drifted apart: the same object said "no walls" in its form and shipped
+    # five in its count. A number on a page that disagrees with the model under it is worse
+    # than no number.
+    counts["walls"] = len(walls)
+    counts["openings"] = len(openings)
+    counts["doors"] = sum(1 for o in openings if o["kind"] == "door")
+    counts["windows"] = sum(1 for o in openings if o["kind"] == "window")
     counts["plates"] = len(plates)
     counts["facades"] = sum(1 for f in facades if f.get("form") == "curtain_wall")
     counts["facade_details"] = sum(1 for f in facades if f.get("form") == "facade_detail")
@@ -723,6 +789,10 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         # without caps. A layer read by the second rule is a weaker reading and says so.
         "walls_by_geometry_rule": plan.get("walls_by_geometry_rule") or {},
         "wall_layer_warnings": plan.get("wall_layer_warnings") or [],
+        # A fallback that was refused is a fact about the read, not an internal detail: the
+        # page said "no walls" over a file another recogniser called five walls, and the
+        # reason belongs where a person can read it.
+        "recogniser_rejected": plan.get("recogniser_rejected"),
         "layers_used": plan.get("layers_used") or {},
         # A zero is not an answer. Each one carries the line that says what was looked at.
         "zero_notes": _zero_notes(drawing, plan, counts, heights),

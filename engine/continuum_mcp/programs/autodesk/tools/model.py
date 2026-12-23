@@ -84,38 +84,103 @@ def recognize(entities: list[dict], height=3000.0, t_min=50.0, t_max=600.0,
               level_name="Level 1", blocks: dict | None = None) -> dict:
     """Raw CAD entities -> canonical model. Walls from parallel line pairs."""
     lvl = {"id": "L1", "name": level_name, "elevation": 0.0}
-    segs = _segments(entities, WALL_LAYER)
-    used, walls = set(), []
-    # pair each segment with the closest parallel, overlapping partner
+    # A block instance is a symbol, not a wall: six copies of one block give six identical
+    # face pairs that trivially agree on a thickness, which is exactly how the museum's
+    # door symbols read as sixteen walls. The linework a wall is made of is drawn on the
+    # layer itself, so the primitives that came out of a block are left out here.
+    segs = _segments([e for e in entities if not e.get("parent")], WALL_LAYER)
+    # A pair's thickness band comes from the drawing, not from a constant. A museum plan drawn
+    # in metres has its wall faces a fraction of a unit apart and a millimetre plan has them two
+    # hundred apart; a fixed 50-600 band rejects real walls on one and accepts a 0.9-unit gap on
+    # the other, which is how a sheet of door symbols came back as five walls.
+    cand = []
     for i, (a1, b1, layer1) in enumerate(segs):
-        if i in used:
+        d1 = _sub(b1, a1)
+        L1 = _len(d1)
+        if L1 <= 0:
             continue
-        d1 = _sub(b1, a1); L1 = _len(d1); u = (d1[0] / L1, d1[1] / L1)
+        u = (d1[0] / L1, d1[1] / L1)
         n = (-u[1], u[0])
-        best = None
-        for j, (a2, b2, _layer2) in enumerate(segs):
-            if j <= i or j in used:
+        for j, (a2, b2, layer2) in enumerate(segs):
+            if j <= i:
                 continue
             d2 = _sub(b2, a2)
-            if abs(abs(_dot(u, d2) / _len(d2)) - 1) > 1e-3:
+            L2 = _len(d2)
+            if L2 <= 0:
+                continue
+            if abs(abs(_dot(u, d2) / L2) - 1) > 1e-3:
+                continue
+            # Two faces are one wall on one layer, or on two layers the file names for walls.
+            # A line on Muros paired with a line on Muro-Alto 340 units away is two drawings of
+            # the same edge, not a wall between them.
+            if layer1 != layer2 and not (WALL_LAYER.search(layer1) and WALL_LAYER.search(layer2)):
                 continue
             dist = abs(_dot(_sub(a2, a1), n))
-            if not (t_min <= dist <= t_max):
+            # The overlap is measured on both faces. Measuring it on the first face only let a
+            # one-metre face pair with a twenty-metre line that merely ran past it.
+            u2 = (d2[0] / L2, d2[1] / L2)
+            s1 = sorted([_dot(_sub(a2, a1), u), _dot(_sub(b2, a1), u)])
+            o1 = min(L1, s1[1]) - max(0.0, s1[0])
+            s2 = sorted([_dot(_sub(a1, a2), u2), _dot(_sub(b1, a2), u2)])
+            o2 = min(L2, s2[1]) - max(0.0, s2[0])
+            if o1 <= 0 or o2 <= 0 or min(o1, o2) < 0.5 * min(L1, L2):
                 continue
-            s = sorted([_dot(_sub(a2, a1), u), _dot(_sub(b2, a1), u)])
-            lo, hi = max(0.0, s[0]), min(L1, s[1])
-            if hi - lo < 0.5 * min(L1, s[1] - s[0]):
+            cand.append((i, j, dist, max(0.0, s1[0]), min(L1, s1[1]), layer1,
+                         _dot(_sub(a2, a1), n)))
+    if cand:
+        ds = sorted(c[2] for c in cand)
+        median_d = ds[len(ds) // 2]
+        if median_d > 0:
+            lo_band, hi_band = 0.25 * median_d, 4.0 * median_d
+            t_min = max(t_min, lo_band) if t_min < lo_band else lo_band
+            t_max = min(t_max, hi_band) if t_max > hi_band else hi_band
+            if t_max <= t_min:
+                t_min, t_max = lo_band, hi_band
+    used, walls = set(), []
+    # Closest partner first, so a face pairs with the line beside it and not with one across
+    # the room that happens to be inside the band.
+    for (i, j, dist, lo, hi, layer1, side) in sorted(cand, key=lambda c: c[2]):
+        if i in used or j in used:
+            continue
+        if not (t_min <= dist <= t_max):
+            continue
+        used |= {i, j}
+        a1, b1, _ = segs[i]
+        d1 = _sub(b1, a1)
+        L1 = _len(d1)
+        u = (d1[0] / L1, d1[1] / L1)
+        n = (-u[1], u[0])
+        off = side / 2
+        p = lambda s: [round(a1[0] + u[0] * s + n[0] * off, 3), round(a1[1] + u[1] * s + n[1] * off, 3)]
+        walls.append({"id": f"W{len(walls)+1}", "level": "L1", "start": p(lo), "end": p(hi),
+                      "thickness": round(dist, 3), "height": height,
+                      "layer": layer1, "source": {"segments": [i, j]}})
+    # A layer carries walls or it carries furniture. Three pairs at one thickness is a wall
+    # layer; one pair is two lines that happen to run side by side, and a museum of door symbols
+    # is made of those. The tolerance is the one _walls_by_geometry uses, so both readers agree
+    # on what one thickness means.
+    by_layer = {}
+    for w in walls:
+        by_layer.setdefault(w["layer"], []).append(w)
+    kept = []
+    for _layer, group in by_layer.items():
+        ts = sorted(w["thickness"] for w in group)
+        median_t = ts[len(ts) // 2]
+        agree = [w for w in group if abs(w["thickness"] - median_t) <= 0.2 * max(median_t, 1.0)]
+        if len(agree) < 3:
+            continue
+        # One axis, one wall: the same line paired twice is one wall, at the layer's thickness.
+        seen = set()
+        for w in agree:
+            key = (round(w["start"][0], 1), round(w["start"][1], 1),
+                   round(w["end"][0], 1), round(w["end"][1], 1))
+            if key in seen:
                 continue
-            if best is None or dist < best[1]:
-                best = (j, dist, lo, hi, _dot(_sub(a2, a1), n))
-        if best:
-            j, t, lo, hi, side = best
-            used |= {i, j}
-            off = side / 2
-            p = lambda s: [round(a1[0] + u[0] * s + n[0] * off, 3), round(a1[1] + u[1] * s + n[1] * off, 3)]
-            walls.append({"id": f"W{len(walls)+1}", "level": "L1", "start": p(lo), "end": p(hi),
-                          "thickness": round(t, 3), "height": height,
-                          "layer": layer1, "source": {"segments": [i, j]}})
+            seen.add(key)
+            w["thickness"] = round(median_t, 3)
+            kept.append(w)
+    walls = [{"id": f"W{n + 1}", **{k: v for k, v in w.items() if k != "id"}}
+             for n, w in enumerate(kept)]
     # Which layers the walls actually came from. Not a decision - the fallback to every layer
     # stays - but without it a wall traced from a centre line is indistinguishable from one
     # traced from the wall layer, and the drawing cannot be judged.
