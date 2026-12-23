@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-23T08:26Z",
+ "generated_at": "2026-12-23T08:33Z",
  "root": "continuum",
  "excludes": [
   "MANIFEST.json",
@@ -12,7 +12,7 @@
   "native/revit-appbundle/Contents/*.dll"
  ],
  "file_count": 1473,
- "total_bytes": 30602212,
+ "total_bytes": 30608386,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -797,8 +797,8 @@
   },
   {
    "path": "engine/continuum_mcp/core_geometry.py",
-   "bytes": 37338,
-   "sha256": "478001cda8623082a92551075519a24ce64e2699fae12d7dd360de8d366719b5"
+   "bytes": 38840,
+   "sha256": "f5aee4673019229690b0de8f80355ebb812d5dd81ff3960f4a92cd11f1541624"
   },
   {
    "path": "engine/continuum_mcp/da_core.py",
@@ -1792,8 +1792,8 @@
   },
   {
    "path": "engine/continuum_mcp/reader/tests/test_reader.py",
-   "bytes": 31955,
-   "sha256": "ca5a72abbaae5eb43f6564ca361300b9d93c09b9f190f361beefbc2b504ab889"
+   "bytes": 34622,
+   "sha256": "8d844bb7b830c7edc1e5e382d6464be3b38c9b6ac602e6124ee6b6cf7d30e5be"
   },
   {
    "path": "engine/continuum_mcp/routing.py",
@@ -3182,8 +3182,8 @@
   },
   {
    "path": "native/tools/make-manifest.py",
-   "bytes": 14191,
-   "sha256": "9a3045877e03d2c5333a8dcc6c0dae6dac7afeccfd0402583d4eca39ed85b664"
+   "bytes": 16196,
+   "sha256": "0ea606c3fe4dab221d7ad7a56a117c8f15007528800c6e3b9c3c0fcba9122852"
   },
   {
    "path": "native/tools/readme-counts.py",
