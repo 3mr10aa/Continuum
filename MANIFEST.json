@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-23T08:46Z",
+ "generated_at": "2026-12-23T08:52Z",
  "file_count": 1473,
  "files": [
   {
@@ -1146,8 +1146,8 @@
   },
   {
    "path": "engine/continuum_mcp/http_api.py",
-   "bytes": 218807,
-   "sha256": "11d757224e11e71c7d18a3f1ae4bbd8291c20efc57732c887b0bbabd7d146e0c",
+   "bytes": 219229,
+   "sha256": "5329852b3073c9af2f98dfa28398a9e976a088be5eb0457072d390122279c3af",
    "state": "unclassified"
   },
   {
@@ -1164,8 +1164,8 @@
   },
   {
    "path": "engine/continuum_mcp/keyless.py",
-   "bytes": 3213,
-   "sha256": "2fdf2cd23d26725199ab3b9a0a60c5850ab12efa96c854d26b1995840afc424c",
+   "bytes": 4196,
+   "sha256": "ede3af7e1fd14bd3014248e33079b5657ab18d6c539a947eb1986c4dd4828c24",
    "state": "unclassified"
   },
   {
@@ -7866,8 +7866,8 @@
   },
   {
    "path": "shell-slint/src/main.rs",
-   "bytes": 1029299,
-   "sha256": "14a5a1a63dd5373c90f3ef4f6defd40001c29e57802f16b81e60709462d6853c",
+   "bytes": 1029811,
+   "sha256": "b30cfbe0cf676be7ff5cae3722b1ac2a01d5f8ee92d846e3d967db386b66ee1b",
    "state": "unclassified"
   },
   {
