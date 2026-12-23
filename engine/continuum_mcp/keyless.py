@@ -2,10 +2,15 @@
 talks to something before the person has configured anything.
 
 Measured on 14 December 2026 from the build box, model `openai`:
-Pollinations answered 10 of 10 calls in 0.220-0.498 s. Kilo answered 401
-`PAID_MODEL_AUTH_REQUIRED` for every model tried, so it is not in this chain: a
-provider that cannot answer without signing in is not a keyless provider, and
-listing it would only make the first screen slower.
+Pollinations answered 10 of 10 calls in 0.220-0.498 s.
+
+Kilo is the second entry below and it answers: 200 on six shapes of request
+(plain, stream, max_tokens 512 and 4096, a 12,000-character system message, and
+tools with auto choice). An earlier note here said Kilo answered 401
+`PAID_MODEL_AUTH_REQUIRED` for every model and was therefore not in the chain -
+it is in the chain, and the note was wrong about the provider while describing
+it. One 400 was recorded by a test run and could not be reproduced; that is
+written down as one recorded failure, not as a defect in Kilo.
 
 Nothing here is silent. Every attempt is announced before it is made, a failure
 moves to the next entry, and the person is told which one answered or that all
@@ -28,6 +33,11 @@ CHAIN = [
     #                           it is the last resort and never the fast path
     # The old host, gen.pollinations.ai, answered 401 to everything without a key
     # and is not used.
+
+    # Measured on 23 December 2026: 429 "Daily limit reached", and 402 "needs ~100 tokens,
+    # you have 5 available" before that. It is in the chain first and it refuses; the order
+    # is kept as it is until the person decides, because moving it changes what a fresh
+    # install does before it reaches a provider that answers.
     {"id": "free.ai", "base_url": "https://api.free.ai/v1", "model": "qwen25-vl",
      "timeout_s": 20.0, "languages": ["ar", "en"]},
     {"id": "kilo", "base_url": "https://ai-gateway.kilo.ai/api/v1",
@@ -36,7 +46,11 @@ CHAIN = [
      # Kilo puts its answer in message.content and its thinking in
      # message.reasoning; an empty content is not an empty answer.
      "read_reasoning": True},
-    {"id": "pollinations", "base_url": "https://text.pollinations.ai",
+    # Its text API answers on /openai, not on the OpenAI-compatible /chat/completions every
+    # other provider here uses: the same body to https://text.pollinations.ai/openai answers
+    # 200 and to /chat/completions answers 404 "Cannot POST". The service was up the whole
+    # time; the app was calling a door that is not there.
+    {"id": "pollinations", "base_url": "https://text.pollinations.ai", "path": "/openai",
      "model": "openai", "timeout_s": 20.0, "languages": ["ar", "en"],
      "min_interval_s": 45.0},
 ]

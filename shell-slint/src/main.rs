@@ -14629,6 +14629,8 @@ fn ask_image(prompt: &str, status: Option<&dyn Fn(&str)>) -> (String, String) {
     };
     let agent = ureq::AgentBuilder::new()
         .timeout_connect(std::time::Duration::from_secs(10))
+        // The image chain is a provider call like the chat's: it takes the same ceiling.
+        .timeout(std::time::Duration::from_secs(HTTP_MODEL_TIMEOUT_SECONDS))
         .build();
     let body = serde_json::json!({ "prompt": prompt });
     let resp = match agent
@@ -15513,6 +15515,10 @@ fn ask_engine_with(message: &str, chosen: Option<&serde_json::Value>, files: &[A
     }
     let agent = ureq::AgentBuilder::new()
         .timeout_connect(std::time::Duration::from_secs(10))
+        // A connect timeout alone ends nothing: an engine that connected and then never
+        // answered left the turn "thinking" forever, with no error and no way out. A chat
+        // turn is measured in minutes, so it takes the model timeout, not a short one.
+        .timeout(std::time::Duration::from_secs(HTTP_MODEL_TIMEOUT_SECONDS))
         .build();
     // What the app sends, so it can be compared with what the engine sends on: the roles,
     // the model it named, and whether the question travels as `message` or `messages`.

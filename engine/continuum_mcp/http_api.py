@@ -285,7 +285,12 @@ def routed_model(app, body: dict) -> dict:
         if tried:
             entry = tried[0]
             return {"provider": entry["id"], "model": entry["model"],
-                    "base_url": entry["base_url"], "auto": True, "keyless": True,
+                    "base_url": entry["base_url"],
+                    # A provider's own path, when it is not the OpenAI-compatible one. The
+                    # chain carries it beside the URL so a provider that answers elsewhere is
+                    # not called at a door that does not exist.
+                    "path": entry.get("path") or "/chat/completions",
+                    "auto": True, "keyless": True,
                     "why": "no key is configured, so the keyless chain answers",
                     "tier": "keyless", "why_code": "keyless",
                     "why_args": {"provider": entry["id"]}}
@@ -2689,6 +2694,7 @@ class ApiServer:
                             for kind, payload in app.model_caller.stream(
                                     provider=model.get("provider", ""), base_url=model.get("base_url", ""),
                                     model=model.get("model", ""), messages=messages,
+                                    path=model.get("path") or "/chat/completions",
                                     purpose=body.get("purpose", "chat"), keyless=bool(model.get("keyless")),
                                     api_key=own_key or None,
                                     tools=surface.specs if surface is not None else None,
