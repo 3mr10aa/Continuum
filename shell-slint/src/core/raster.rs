@@ -235,6 +235,8 @@ pub struct PlanArgs<'a> {
     /// sheet and nothing else: a layer is what the file put an element on, and it is the only
     /// handle the page has for hiding part of a drawing it did not author.
     pub hidden_layers: &'a [String],
+    /// Layers the person locked: drawn faint, never removed.
+    pub locked_layers: &'a [String],
 }
 
 const C_WALL: [f32; 3] = [0.914, 0.925, 0.953];
@@ -371,6 +373,9 @@ fn draw_sheet(
         if !s.layer.is_empty() && args.hidden_layers.iter().any(|h| *h == s.layer) {
             continue;
         }
+        // A locked layer keeps its ink and loses its strength: it is there, it is not yours to
+        // touch. Nothing else on the page changes.
+        let locked = !s.layer.is_empty() && args.locked_layers.iter().any(|h| *h == s.layer);
         if s.pts.len() == 1 {
             // A word: drawn where the file puts it, at the height the file gives it. Below
             // six pixels a word is a smudge, so it is not written at all.
@@ -431,7 +436,15 @@ fn draw_sheet(
         };
         let stated = if s.weight > 0.0 { (s.weight * 0.5).clamp(0.5, 3.0) } else { 0.0 };
         let w = if stated > 0.0 { stated.max(by_role * 0.8) } else { by_role } * lw;
-        let alpha = if to_rank < 5 { 0.95 } else { 1.0 };
+        // A locked layer keeps its geometry and loses its strength: it is there, and it is not
+        // yours to touch, which is the difference between a lock and an eye.
+        let alpha = if locked {
+            0.32
+        } else if to_rank < 5 {
+            0.95
+        } else {
+            1.0
+        };
         if s.closed && pts.len() > 2 {
             for i in 0..pts.len() {
                 buf.line(pts[i], pts[(i + 1) % pts.len()], s.color, w, alpha);
@@ -1049,6 +1062,7 @@ mod fit_tests {
             hover: None,
             details: 0.0,
             hidden_layers: &[],
+            locked_layers: &[],
         };
         let (w, h) = (687.0f32, 876.0f32);
         let v = View2::new(&args, w, h);
@@ -1075,5 +1089,72 @@ mod fit_tests {
         let (inside, worst) = corners_inside([-29_410.0, 29_362.0]);
         println!("FITBOX centre=cluster inside={inside} worst={worst:.1}px");
         assert!(!inside, "the defect has to be measurable: {worst:.1} px outside is inside");
+    }
+}
+
+#[cfg(test)]
+mod lock_tests {
+    use super::*;
+    use crate::core::geom::SheetShape;
+
+    /// A lock is not an eye. The layer's ink stays on the page and loses its strength, so the two
+    /// have to be told apart by measurement: the same shape count drawn, and less light on the
+    /// canvas. Both numbers come from the rasteriser the window uses, at the size of a real canvas.
+    /// The page's own numbers for one wall on one layer: the pixels its ink covers, and how
+    /// strong that ink is. Premultiplied, so strength is the alpha the rasteriser left.
+    fn drawn(locked: &[String]) -> (u64, u64) {
+        let shape = SheetShape {
+            pts: vec![[-5000.0, -5000.0], [5000.0, 5000.0]],
+            color: [1.0, 1.0, 1.0],
+            weight: 0.0,
+            closed: false,
+            rank: 5,
+            label: String::new(),
+            height: 0.0,
+            layer: "WALLS".to_string(),
+        };
+        let sheet = vec![shape];
+        let args = PlanArgs {
+            ss: 1,
+            shapes: &[],
+            sheet: &sheet,
+            center: [0.0, 0.0],
+            span: 20_000.0,
+            extents: [20_000.0, 20_000.0],
+            zoom: 1.0,
+            pan: [0.0, 0.0],
+            hover: None,
+            details: 0.0,
+            hidden_layers: &[],
+            locked_layers: locked,
+        };
+        let (frame, _labels, _hidden) = plan_frame(687, 876, &args);
+        let ink: u64 = frame.rgba.chunks(4).map(|p| p[0] as u64 + p[1] as u64 + p[2] as u64).sum();
+        let strength: u64 = frame.rgba.chunks(4).map(|p| p[3] as u64).sum();
+        (ink, strength)
+    }
+
+    #[test]
+    fn a_locked_layer_keeps_its_ink_and_loses_its_strength() {
+        let (ink_open, strength_open) = drawn(&[]);
+        let (ink_locked, strength_locked) = drawn(&["WALLS".to_string()]);
+        println!("LOCK ink open={ink_open} locked={ink_locked} | strength open={strength_open} locked={strength_locked}");
+        assert_eq!(ink_open, ink_locked, "a lock removes nothing from the sheet");
+        assert!(strength_locked > 0, "a locked layer still draws its ink");
+        // 0.32 against 1.0: a third of the strength, every pixel of the ink still there.
+        let ratio = strength_locked as f64 / strength_open as f64;
+        assert!(
+            (0.28..0.36).contains(&ratio),
+            "a locked layer is faint, not gone: strength ratio {ratio:.2}"
+        );
+    }
+
+    #[test]
+    fn another_layer_is_not_affected_by_the_lock() {
+        let (ink_open, strength_open) = drawn(&[]);
+        let (ink_other, strength_other) = drawn(&["DIM".to_string()]);
+        println!("LOCK other ink={ink_other} strength={strength_other} open={strength_open}");
+        assert_eq!(ink_open, ink_other, "a lock touches only the layer it names");
+        assert_eq!(strength_open, strength_other, "another layer keeps its strength");
     }
 }

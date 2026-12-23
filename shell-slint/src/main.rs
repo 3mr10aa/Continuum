@@ -3680,8 +3680,8 @@ slint::slint! {
                                 vertical-alignment: center;
                                 horizontal-alignment: root.is-rtl ? right : left;
                                 text: lay;
-                                color: lay == root.core-cur-layer ? #ffffffef : #ffffffb4;
-                                font-size: 11px;
+                                color: lay == root.core-cur-layer ? #ffffffef : #ffffffd8;
+                                font-size: 12px;
                             }
                             TouchArea { clicked => { root.core_layer_pick(i); } }
                         }
@@ -8285,6 +8285,10 @@ fn collect_layers(c: &mut core::Core) {
     }
     let mut ranked: Vec<(&str, usize)> = counts.into_iter().collect();
     ranked.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    // Only the layers that carry something on this sheet: choosing a layer with nothing on it
+    // is not a choice, and a list of fifty-two that includes three empty ones tells a person
+    // they did something when they did not. When the page can draw on a layer, the list is the
+    // file's own.
     c.layers = ranked.iter().map(|(name, _)| name.to_string()).collect();
     if c.cur_layer.is_empty() || !c.layers.iter().any(|l| *l == c.cur_layer) {
         c.cur_layer = c.layers.first().cloned().unwrap_or_default();

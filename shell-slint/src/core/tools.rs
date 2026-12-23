@@ -269,7 +269,7 @@ pub const TOOLS: &[Tool] = &[
     Tool { sec: Sec::Layers, act: Act::LayerShow, ar: "إظهار", en: "Show", key: "LAYON", ready: Ready::Yes },
     Tool { sec: Sec::Layers, act: Act::LayerHide, ar: "إخفاء", en: "Hide", key: "LAYOFF", ready: Ready::Yes },
     Tool { sec: Sec::Layers, act: Act::LayerFreeze, ar: "تجميد", en: "Freeze", key: "LAYFRZ", ready: Ready::NotYet(NY_LAY2) },
-    Tool { sec: Sec::Layers, act: Act::LayerLock, ar: "قفل", en: "Lock", key: "LAYLCK", ready: Ready::NotYet(NY_LAY2) },
+    Tool { sec: Sec::Layers, act: Act::LayerLock, ar: "قفل", en: "Lock", key: "LAYLCK", ready: Ready::Yes },
     Tool { sec: Sec::View, act: Act::ZoomIn, ar: "زوم داخل", en: "Zoom in", key: "Z+", ready: Ready::Yes },
     Tool { sec: Sec::View, act: Act::ZoomOut, ar: "زوم خارج", en: "Zoom out", key: "Z-", ready: Ready::Yes },
     Tool { sec: Sec::View, act: Act::ZoomAll, ar: "زوم كل", en: "Zoom all", key: "ZA", ready: Ready::Yes },
@@ -626,6 +626,26 @@ impl Keys {
                 // time. The list is the panel's own overlay, so nothing on the page changes shape.
                 c.picker = true;
                 format!("اختار طبقة من {} طبقة", c.layers.len())
+            }
+            Act::LayerLock => {
+                // A lock is visible without an editor: the layer's ink stays on the page and goes
+                // faint, so a person can see which layer they cannot touch. Picking is not wired
+                // yet - the model's own shapes do not carry a layer, only the sheet's do - and
+                // that is said rather than pretended.
+                if c.cur_layer.is_empty() {
+                    return "مفيش طبقة حالية".into();
+                }
+                let name = c.cur_layer.clone();
+                if let Some(i) = c.locked_layers.iter().position(|l| *l == name) {
+                    c.locked_layers.remove(i);
+                    format!("فتح قفل: {}", name)
+                } else {
+                    c.locked_layers.push(name.clone());
+                    format!("قفل: {} (اتقفلت، والاختيار عليها لسه مش موصول)", name)
+                }
+            }
+            Act::LayerFreeze => {
+                "التجميد مستني تجديد الرسم: مفيش تجديد دلوقتي، والإخفاء هو اللي بيشيل الطبقة من الورقة".into()
             }
             Act::LayerShow | Act::LayerHide => {
                 // A layer, not a level. `LA` is AutoCAD's LAYER: the eye here removes that

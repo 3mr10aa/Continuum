@@ -79,6 +79,9 @@ pub struct Core {
     pub layers: Vec<String>,
     pub cur_layer: String,
     pub hidden_layers: Vec<String>,
+    /// Layers the person locked: their ink is drawn faint and they are not picked. A locked
+    /// layer is still there - that is the difference between a lock and an eye.
+    pub locked_layers: Vec<String>,
     /// Whether the layer list is open over the panel. The list is the only way to choose one of
     /// fifty-two layers: walking them one press at a time is not a choice, it is a count.
     pub picker: bool,
@@ -191,6 +194,7 @@ impl Default for Core {
             layers: Vec::new(),
             cur_layer: String::new(),
             hidden_layers: Vec::new(),
+            locked_layers: Vec::new(),
             picker: false,
             mode_3d: true,
             solid: true,
@@ -794,6 +798,7 @@ impl Core {
             hover: self.hover,
             details: if self.details { 1.0 } else { 0.0 },
             hidden_layers: &self.hidden_layers,
+            locked_layers: &self.locked_layers,
         }
     }
 
@@ -1348,7 +1353,9 @@ mod tests {
             assert!(!said.contains("مش متاح") && !said.contains("مش مبني"),
                     "{} ({}) is marked live but answers like a stub: {said}", t.ar, t.key);
         }
-        assert_eq!(live, 16, "the number of live rows is stated, not assumed");
+        // Seventeen: the lock joined the sixteen that ran before it. A row that is stated
+        // live has to run here, so this number moves with the palette and never quietly.
+        assert_eq!(live, 17, "the number of live rows is stated, not assumed");
     }
 
     /// The demo is the one model that opens with no file on the machine, so the page
