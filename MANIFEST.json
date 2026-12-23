@@ -1,8 +1,8 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-23T00:13Z",
- "file_count": 1468,
+ "generated_at": "2026-12-23T04:29Z",
+ "file_count": 1469,
  "files": [
   {
    "path": ".github/scripts/about_shot.py",
@@ -210,8 +210,8 @@
   },
   {
    "path": ".github/workflows/engine-tests.yml",
-   "bytes": 2600,
-   "sha256": "c9a04d3f80ce166414c955ead069c94bdd6fda634e4767b9d6856f87c756c15a",
+   "bytes": 3821,
+   "sha256": "a5f544617108d03b405ba816ce65531cf58eb881c8cb367b44fca59ebba7ad00",
    "state": "unclassified"
   },
   {
@@ -338,8 +338,8 @@
   },
   {
    "path": "README.md",
-   "bytes": 27570,
-   "sha256": "dcd408d05dd108c6f564d649c0cf77389d4b6f8ad002dfcaf4f16d5c7a1fb335",
+   "bytes": 27572,
+   "sha256": "2342c40dfb2039552e7deea9632cfaea23b8af6502bbc76cfc2b51aacdf590e6",
    "state": "written",
    "purpose": "The receiver's guide: what each item answers in the brief's 0.3, states, proven vs not, traps, build order, weakest part."
   },
@@ -1640,8 +1640,8 @@
   },
   {
    "path": "engine/continuum_mcp/programs/autodesk/tools/model.py",
-   "bytes": 23401,
-   "sha256": "8d79125c33cf49c66313384aa6ac2fa6cc9794c57a422d1b4292b1ea502a5787",
+   "bytes": 26876,
+   "sha256": "6c2fe1d2575d033fbf67d45d797210ecf49c0c6471b7fcc5dc5389fcfcd19096",
    "state": "unclassified"
   },
   {
@@ -1946,14 +1946,14 @@
   },
   {
    "path": "engine/continuum_mcp/reader/model.py",
-   "bytes": 41612,
-   "sha256": "9f410c6a2706aba3a24b63c6bd6e2c52a9d332cd22806cbd2b37a5acfb557517",
+   "bytes": 47131,
+   "sha256": "09af212cb36a536967436863a785fcfed6f49e17af84fa716a30ae4f50f87584",
    "state": "unclassified"
   },
   {
    "path": "engine/continuum_mcp/reader/plan.py",
-   "bytes": 130299,
-   "sha256": "27f099c517503c6b6ba3adc45bdfa050b4b05277f2088edc50ecde31ddcfeab9",
+   "bytes": 139741,
+   "sha256": "bc32eee1a11e5cb0a56cbd9d7c8413d6987699de36264fa11e2d924bf1758eff",
    "state": "unclassified"
   },
   {
@@ -1975,6 +1975,12 @@
    "state": "unclassified"
   },
   {
+   "path": "engine/continuum_mcp/reader/tests/data/museum-walls-sample.dxf",
+   "bytes": 169322,
+   "sha256": "5ab285980cced4c5ad791f04899d3d474590bc157e1769e7c0bf288709dc82d4",
+   "state": "unclassified"
+  },
+  {
    "path": "engine/continuum_mcp/reader/tests/test_converter_lookup.py",
    "bytes": 3614,
    "sha256": "1b821b4400b5814b0ee2dd48adeeecb2bbab55ed56e975dabfeb3c70dfc09c6a",
@@ -1988,8 +1994,8 @@
   },
   {
    "path": "engine/continuum_mcp/reader/tests/test_reader.py",
-   "bytes": 22632,
-   "sha256": "553cee64399b2903a84f58003589102c188e6b540d63987da7457c4c3ce19e35",
+   "bytes": 23859,
+   "sha256": "eccf249010586196792abf9188701c4bca92a987a28c260d9a082da28279a393",
    "state": "unclassified"
   },
   {
@@ -3656,8 +3662,8 @@
   },
   {
    "path": "native/tools/make-manifest.py",
-   "bytes": 13901,
-   "sha256": "1ba068c3d66f8485181469fb22658a91227482134cd27cf1cf92b85d940e34d0",
+   "bytes": 14191,
+   "sha256": "9a3045877e03d2c5333a8dcc6c0dae6dac7afeccfd0402583d4eca39ed85b664",
    "state": "unclassified"
   },
   {
@@ -7824,20 +7830,20 @@
   },
   {
    "path": "shell-slint/src/core/geom.rs",
-   "bytes": 73612,
-   "sha256": "c57ccf9a66e81f9fe5b83a1230ce836220e47a0d2c3d2c1833daab2d83eda18f",
+   "bytes": 96956,
+   "sha256": "c2b4e3497c346ab0a3f3fd36efdb1f58d310032ded6092566d10f3b2bbb58c9e",
    "state": "unclassified"
   },
   {
    "path": "shell-slint/src/core/mod.rs",
-   "bytes": 70107,
-   "sha256": "2daa11f14b0301da6c381d2d3e158ea2f30dc815c0273ea8a4744c3078360b5e",
+   "bytes": 74158,
+   "sha256": "e92d2f892d7609095dffa0a6600bcdf829cb904d15e2711bc91acc501da10544",
    "state": "unclassified"
   },
   {
    "path": "shell-slint/src/core/model_json.rs",
-   "bytes": 6625,
-   "sha256": "4e360886718e664728509abe6b89b71ecb601bb6a99bec7cdfa7a46038bb636f",
+   "bytes": 10316,
+   "sha256": "32793cdf882c12b50c0e5c1f62e8891e10390504869af3793890390a608f18e9",
    "state": "unclassified"
   },
   {
@@ -7860,8 +7866,8 @@
   },
   {
    "path": "shell-slint/src/main.rs",
-   "bytes": 987177,
-   "sha256": "4ef582f2c712c47837fa68e9f2387b890e5e20a839d76bace765785f0016bd09",
+   "bytes": 1012565,
+   "sha256": "861760edd3eb54dfc3f3fcd2fdc32bc0e9158692ec1204211fc39479ba5a0930",
    "state": "unclassified"
   },
   {
@@ -8021,7 +8027,7 @@
    "state": "unclassified"
   },
   {
-   "path": "shell/assets/تجريبي.json",
+   "path": "shell/assets/\u062a\u062c\u0631\u064a\u0628\u064a.json",
    "bytes": 15567,
    "sha256": "6268add9023afe1dab9642979fb839bcf784d4d5b7f3c0cff42ab7e89f237288",
    "state": "unclassified"
@@ -9160,6 +9166,7 @@
   "engine/continuum_mcp/reader/render.py",
   "engine/continuum_mcp/reader/solid.py",
   "engine/continuum_mcp/reader/tests/__init__.py",
+  "engine/continuum_mcp/reader/tests/data/museum-walls-sample.dxf",
   "engine/continuum_mcp/reader/tests/test_converter_lookup.py",
   "engine/continuum_mcp/reader/tests/test_holdout.py",
   "engine/continuum_mcp/reader/tests/test_reader.py",
@@ -10149,7 +10156,7 @@
   "shell/assets/bg-window.png",
   "shell/assets/mark.png",
   "shell/assets/mark.svg",
-  "shell/assets/تجريبي.json",
+  "shell/assets/\u062a\u062c\u0631\u064a\u0628\u064a.json",
   "shell/build.rs",
   "shell/data/lexicon/README.md",
   "shell/data/lexicon/arabised-map.tsv",
