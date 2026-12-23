@@ -2,7 +2,7 @@
  "package": "continuum",
  "form": "repository tree",
  "generated_at": "2026-12-23T00:13Z",
- "file_count": 1485,
+ "file_count": 1487,
  "files": [
   {
    "path": ".git",
@@ -1975,6 +1975,12 @@
    "state": "unclassified"
   },
   {
+   "path": "engine/continuum_mcp/reader/tests/__init__.py",
+   "bytes": 0,
+   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "state": "unclassified"
+  },
+  {
    "path": "engine/continuum_mcp/reader/tests/test_converter_lookup.py",
    "bytes": 3614,
    "sha256": "1b821b4400b5814b0ee2dd48adeeecb2bbab55ed56e975dabfeb3c70dfc09c6a",
@@ -2704,6 +2710,12 @@
    "path": "engine/tests/test_dwg_inspect_route.py",
    "bytes": 3513,
    "sha256": "c9d6ae3192beed9354133182e0f236325fcda6af63760d940e6e7f133bb783db",
+   "state": "unclassified"
+  },
+  {
+   "path": "engine/tests/test_facade_is_one_surface_per_stack.py",
+   "bytes": 3545,
+   "sha256": "09e46eaf2f8e3ff48ca8239df9c2af8dd6ba965c0d1e166ef48fd27083d9a08a",
    "state": "unclassified"
   },
   {
@@ -8123,7 +8135,7 @@
    "state": "unclassified"
   },
   {
-   "path": "shell/assets/\u062a\u062c\u0631\u064a\u0628\u064a.json",
+   "path": "shell/assets/تجريبي.json",
    "bytes": 15567,
    "sha256": "6268add9023afe1dab9642979fb839bcf784d4d5b7f3c0cff42ab7e89f237288",
    "state": "unclassified"
@@ -9262,6 +9274,7 @@
   "engine/continuum_mcp/reader/plan.py",
   "engine/continuum_mcp/reader/render.py",
   "engine/continuum_mcp/reader/solid.py",
+  "engine/continuum_mcp/reader/tests/__init__.py",
   "engine/continuum_mcp/reader/tests/test_converter_lookup.py",
   "engine/continuum_mcp/reader/tests/test_holdout.py",
   "engine/continuum_mcp/reader/tests/test_reader.py",
@@ -9384,6 +9397,7 @@
   "engine/tests/test_drawing_attachments.py",
   "engine/tests/test_drawing_geometry_reaches_the_model.py",
   "engine/tests/test_dwg_inspect_route.py",
+  "engine/tests/test_facade_is_one_surface_per_stack.py",
   "engine/tests/test_fix_landed.py",
   "engine/tests/test_geometry_route.py",
   "engine/tests/test_glossary_guard.py",
@@ -10268,7 +10282,7 @@
   "shell/assets/bg-window.png",
   "shell/assets/mark.png",
   "shell/assets/mark.svg",
-  "shell/assets/\u062a\u062c\u0631\u064a\u0628\u064a.json",
+  "shell/assets/تجريبي.json",
   "shell/build.rs",
   "shell/data/lexicon/README.md",
   "shell/data/lexicon/arabised-map.tsv",
