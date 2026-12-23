@@ -12,7 +12,7 @@
   "native/revit-appbundle/Contents/*.dll"
  ],
  "file_count": 1473,
- "total_bytes": 30592521,
+ "total_bytes": 30593959,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -1792,8 +1792,8 @@
   },
   {
    "path": "engine/continuum_mcp/reader/tests/test_reader.py",
-   "bytes": 26443,
-   "sha256": "b146288a478ac369256a55aa26aad5fdcaf12eb04affb37f0b3a18ec3699a478"
+   "bytes": 27881,
+   "sha256": "3c10d7afbe4210fda62e9764613468139e7dbb86f5f83de457ae4f99eb60661f"
   },
   {
    "path": "engine/continuum_mcp/routing.py",
