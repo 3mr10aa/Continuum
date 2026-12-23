@@ -3492,6 +3492,21 @@ slint::slint! {
                 border-radius: 12px;
                 background: #101a2ae0;
                 border-width: 1px; border-color: #ffffff16;
+                // The panel swallows what lands on it. Its rows carry their own presses, but a
+                // caption or the space between rows has nothing to press - and a press that
+                // finds nothing here went through the panel to the screen behind it, which
+                // navigated away from the drawing. An empty area still eats the press.
+                TouchArea { }
+                // The list opens at its first row. The viewport is a two-way binding, and the
+                // flickable re-clamps it when the model is replaced - the clamp lands in the
+                // binding but not in the picture, so the rows were drawn a page down from the
+                // first one while the property said 0. Writing 0 after the layout settles puts
+                // the two back in step.
+                pal-top := Timer {
+                    interval: 60ms;
+                    triggered => { root.core-pal-scroll = 0px; }
+                }
+                init => { pal-top.start(); }
                 // The two tabs above it: the palette's own details, and the rebar details.
                 Rectangle {
                     x: 8px; y: 8px; width: parent.width - 16px; height: 30px;
