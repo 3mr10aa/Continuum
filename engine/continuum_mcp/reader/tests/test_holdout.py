@@ -20,8 +20,7 @@ HOLDOUT = Path(os.environ["HOLDOUT_DIR"]) if os.environ.get("HOLDOUT_DIR") else 
 SUFFIXES = {".dwg", ".dxf", ".rvt", ".ifc"}
 
 
-@pytest.mark.skipif(HOLDOUT is None or not HOLDOUT.exists(),
-                    reason="set HOLDOUT_DIR to a folder of drawings to run the holdout")
+@pytest.mark.needs_drawing("holdout")
 def test_every_holdout_drawing_is_read_or_refused_by_name():
     files = sorted(p for p in HOLDOUT.rglob("*") if p.suffix.lower() in SUFFIXES)
     assert files, f"no drawings under {HOLDOUT}"

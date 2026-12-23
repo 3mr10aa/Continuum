@@ -1,25 +1,41 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""A skipped test is a green tick over a test that never ran.
+"""Drawings a test needs, in one place, so a skip can never be silent again.
 
-The reader's tests that need a real drawing skip when the drawing is not on the machine, which
-is right for a runner that has none - but it is how 38 kernel tests skipped while the suite read
-clean. A full local run sets CONTINUUM_DRAWINGS_REQUIRED=1 and every skip is reported as a
-failure, so a green run means every test ran.
+The reader's tests that need a real drawing used to call pytest.skip where the drawing was
+missing, and a skipped test is a green tick over a test that never ran - which is how 38 kernel
+tests skipped while the suite read clean. The drawing is now data on the test
+(`@pytest.mark.needs_drawing("26-3")`), one hook reads it, and CI reports every skip by name.
+A full local run sets CONTINUUM_DRAWINGS_REQUIRED=1 and a missing drawing is a failure.
 """
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 import pytest
 
+DRAWINGS = {
+    "26-3": Path("/downloads/26-3-fb5024a9.dxf"),
+    "FLOOR": Path("/downloads/FLOOR-835be3c5.dxf"),
+    "museum": Path("/downloads/museum-1-ascii-81b8247a.dxf"),
+    "hall": Path("/downloads/multipurpose-hall-plan-1-100-24-x-15-m-with-stage-and-courts-3e02c603.dxf"),
+    "holdout": Path(os.environ["HOLDOUT_DIR"]) if os.environ.get("HOLDOUT_DIR") else None,
+}
 
-@pytest.hookimpl(hookwrapper=True)
-def pytest_runtest_makereport(item, call):
-    outcome = yield
-    report = outcome.get_result()
-    if os.environ.get("CONTINUUM_DRAWINGS_REQUIRED") and report.skipped:
-        report.outcome = "failed"
-        report.longrepr = (
-            f"{item.nodeid}: CONTINUUM_DRAWINGS_REQUIRED=1 and this test did not run - "
-            f"the drawing it needs is not on this machine"
-        )
+
+def pytest_configure(config):
+    config.addinivalue_line(
+        "markers", "needs_drawing(name): the test needs a drawing that may not be on this machine")
+
+
+def pytest_runtest_setup(item):
+    for mark in item.iter_markers(name="needs_drawing"):
+        name = mark.args[0] if mark.args else "?"
+        path = DRAWINGS.get(name)
+        if path is not None and path.exists():
+            continue
+        where = str(path) if path else f"${name.upper()}_DIR"
+        if os.environ.get("CONTINUUM_DRAWINGS_REQUIRED"):
+            pytest.fail(f"{item.nodeid}: the {name} drawing is required on this machine and is "
+                        f"not there ({where})")
+        pytest.skip(f"the {name} drawing is not on this machine ({where})")

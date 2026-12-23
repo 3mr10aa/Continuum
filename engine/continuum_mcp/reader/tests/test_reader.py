@@ -21,22 +21,9 @@ DRAWING = Path("/downloads/26-3-fb5024a9.dxf")
 # with 103 symbols reported as leaves. The walls did not move.
 GROUND_TRUTH = {"walls": 200, "doors": 12, "windows": 0, "columns": 99, "stairs": 4, "plates": 20}
 
-needs_drawing = pytest.mark.skipif(not DRAWING.exists(), reason="the 26-3 drawing is not on this machine")
 
 
-def _skip(reason: str) -> None:
-    """A drawing a test needs is missing: skip on a runner, fail on a full local run.
-
-    A skip is a green tick over a test that never ran, which is how 38 kernel tests skipped
-    while the suite read clean. CI has no drawings on it, so the skip stays there; a full local
-    run sets CONTINUUM_DRAWINGS_REQUIRED=1 and the missing drawing is a failure that names it.
-    """
-    if os.environ.get("CONTINUUM_DRAWINGS_REQUIRED"):
-        pytest.fail("a drawing this test needs is not on this machine: " + reason)
-    pytest.skip(reason)
-
-
-@needs_drawing
+@pytest.mark.needs_drawing("26-3")
 def test_the_numbers_come_from_one_reading():
     model = build_model(str(DRAWING))
     counts = model["counts"]
@@ -46,6 +33,7 @@ def test_the_numbers_come_from_one_reading():
                                   + counts.get("openings_unclassified", 0))
 
 
+@pytest.mark.needs_drawing("FLOOR")
 def test_the_unit_that_is_computed_is_the_unit_that_is_applied():
     """FLOOR declares no unit and is drawn in metres.
 
@@ -54,8 +42,6 @@ def test_the_unit_that_is_computed_is_the_unit_that_is_applied():
     0.25 m. One path now: the drawing decides, applies, and reports the same number.
     """
     floor = Path("/downloads/FLOOR-835be3c5.dxf")
-    if not floor.exists():
-        _skip("the FLOOR drawing is not on this machine")
     drawing = open_drawing(str(floor))
     units = drawing.meta["units_detail"]
     assert drawing.meta["scale_mm"] == units["applied_mm"] == 1000.0
@@ -126,7 +112,7 @@ def test_two_units_that_make_walls_are_ranked_not_ambiguous(tmp_path):
     assert units["margin"]["walls"] is not None
 
 
-@needs_drawing
+@pytest.mark.needs_drawing("26-3")
 def test_a_sheet_kept_in_the_entities_section_finds_its_content():
     """26-3's D01: the layout is declared, and its entities sit in ENTITIES with 67=1 and no
     layout code (410). The layout's own block record is what names the sheet, so D01 read as
@@ -166,6 +152,7 @@ def test_the_fallback_does_not_invent_walls_out_of_block_content():
     assert "not a building" in rejected["reason"] or "thickness" in rejected["reason"]
 
 
+@pytest.mark.needs_drawing("museum")
 def test_a_symbol_with_no_wall_to_cut_is_not_an_opening():
     """The ASCII museum: 36 door symbols over a plan with no wall face pair.
 
@@ -173,8 +160,6 @@ def test_a_symbol_with_no_wall_to_cut_is_not_an_opening():
     are symbols, they are counted, and the frame says what they are standing in: nothing.
     """
     museum = Path("/downloads/museum-1-ascii-81b8247a.dxf")
-    if not museum.exists():
-        _skip("the ASCII museum is not on this machine")
     model = build_model(str(museum))
     counts = model["counts"]
     assert counts["walls"] == 0 and counts["openings"] == 0
@@ -184,7 +169,7 @@ def test_a_symbol_with_no_wall_to_cut_is_not_an_opening():
     assert "36 door/window symbols" in note["line"]
 
 
-@needs_drawing
+@pytest.mark.needs_drawing("26-3")
 def test_the_bracket_adds_up_to_the_number_before_it():
     """The frame read "96 openings (12 doors + 0 windows + 32 in curtain walls + 84)": 128.
 
@@ -206,7 +191,7 @@ def test_the_bracket_adds_up_to_the_number_before_it():
     assert "window symbols in curtain walls" in text
 
 
-@needs_drawing
+@pytest.mark.needs_drawing("26-3")
 def test_levels_are_marks_and_floors_and_rooms_are_counted_both_ways():
     """26-3 states 80 elevation marks over 7 values and declares no floor level.
 
@@ -227,7 +212,7 @@ def test_levels_are_marks_and_floors_and_rooms_are_counted_both_ways():
     assert any(note["count"] == "levels" for note in model["zero_notes"])
 
 
-@needs_drawing
+@pytest.mark.needs_drawing("26-3")
 def test_a_sheets_items_add_up_to_its_primitives():
     """A01 draws 485 items over 589 primitives; the 104 that are not drawn are named.
 
@@ -245,7 +230,7 @@ def test_a_sheets_items_add_up_to_its_primitives():
     assert all(item.get("pid") for item in read["draw"] if item.get("layout") == "AA4-F04-A01_100")
 
 
-@needs_drawing
+@pytest.mark.needs_drawing("26-3")
 def test_a_zero_window_count_says_what_it_saw():
     """A zero is not an answer: the frame has to say what was counted instead.
 
@@ -267,7 +252,8 @@ def test_a_zero_window_count_says_what_it_saw():
     assert note["nearest_wall_mm"] > 300.0
 
 
-@needs_drawing
+@pytest.mark.needs_drawing("hall")
+@pytest.mark.needs_drawing("26-3")
 def test_a_leaf_is_counted_inside_its_opening():
     """The hall's double door: one opening and its two leaves, not one opening and two strays.
 
@@ -275,8 +261,6 @@ def test_a_leaf_is_counted_inside_its_opening():
     leaves in it and a reader looking at the leaves saw 2 with no door. They belong to O001.
     """
     hall = Path("/downloads/multipurpose-hall-plan-1-100-24-x-15-m-with-stage-and-courts-3e02c603.dxf")
-    if not hall.exists():
-        _skip("the hall drawing is not on this machine")
     model = build_model(str(hall))
     counts = model["counts"]
     assert counts["openings"] == 1 and counts["opening_leaves"] == 2
@@ -286,7 +270,7 @@ def test_a_leaf_is_counted_inside_its_opening():
     assert [leaf["opening"] for leaf in model["opening_leaves"]] == ["O001", "O001"]
 
 
-@needs_drawing
+@pytest.mark.needs_drawing("26-3")
 def test_every_primitive_is_read_or_named():
     """Amr's rule as a test: nothing passes unread or unnamed.
 
@@ -318,7 +302,7 @@ def test_every_primitive_is_read_or_named():
         assert ledger["unread_types"], "an incomplete reading must say what it did not read"
 
 
-@needs_drawing
+@pytest.mark.needs_drawing("26-3")
 def test_the_plan_is_classified_before_it_is_drawn():
     drawing = open_drawing(str(DRAWING))
     plan = recognise(drawing)
@@ -328,7 +312,7 @@ def test_the_plan_is_classified_before_it_is_drawn():
     assert verdict["evidence"], "a kind without evidence is a guess"
 
 
-@needs_drawing
+@pytest.mark.needs_drawing("26-3")
 def test_reading_the_drawing_stays_inside_the_budget():
     started = time.perf_counter()
     build_model(str(DRAWING))
