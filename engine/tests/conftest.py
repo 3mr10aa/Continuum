@@ -15,6 +15,10 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
+# The app counts the keyless chain once at start, and a suite must not reach the network to
+# do it: the probe is off unless a test turns it on and stubs the answer.
+import os
+os.environ.setdefault("CONTINUUM_NO_KEYLESS_PROBE", "1")
 
 
 @pytest.fixture(scope="session", autouse=True)

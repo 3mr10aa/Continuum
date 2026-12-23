@@ -877,6 +877,30 @@ class ApiApp:
         # The epoch this process started, so /health answers how long it has run
         # instead of printing a zero it never computed.
         self.started_ts = time.time()
+        # The keyless chain, counted once at start. "Two of two answer" said in a message is a
+        # measurement of one moment; the same number written beside the run is a measurement
+        # with a date on it, and tomorrow's 1 of 2 is then visible instead of assumed. It runs
+        # on its own thread so a slow provider cannot hold the first screen, and it writes one
+        # line either way - a probe that answers nothing writes that too.
+        self.keyless_probe: dict = {}
+        if os.environ.get("CONTINUUM_NO_KEYLESS_PROBE") != "1":
+            threading.Thread(target=self._probe_keyless, daemon=True).start()
+
+    def _probe_keyless(self) -> None:
+        """One tiny request per chain entry, and one line in the run log: the count."""
+        from . import keyless
+        try:
+            counts = keyless.answering()
+        except Exception as exc:  # a probe that breaks is a fact about the probe, written down
+            self.keyless_probe = {"answered": 0, "asked": 0,
+                                  "error": f"{type(exc).__name__}: {exc}"}
+            self.run_log.append({"event": "keyless_probe", **self.keyless_probe})
+            return
+        answered, asked, good, why = counts
+        self.keyless_probe = {"answered": answered, "asked": asked, "answering": good, "why": why}
+        self.run_log.append({"event": "keyless_probe", "answered": answered, "asked": asked,
+                             "answering": good, "why": why,
+                             "line": keyless.answering_line(counts)})
 
     def definitions(self) -> dict:
         """What has been named by hand, and the kinds a name can be."""

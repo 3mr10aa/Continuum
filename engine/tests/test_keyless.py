@@ -132,5 +132,43 @@ class KeylessFailureTests(unittest.TestCase):
         self.assertIn("مفيش مزوّد بلا مفتاح بيرد", raw)
 
 
+class StartupProbeTests(unittest.TestCase):
+    """The count is written at start, so tomorrow's 1 of 2 is visible instead of assumed."""
+
+    def test_the_startup_probe_writes_its_count(self):
+        import os, time
+        from continuum_mcp import keyless
+        tmp = tempfile.TemporaryDirectory()
+        root = Path(tmp.name)
+        log = RunLog(root / "runlog")
+        gate = PermissionGate(root / "grants.json", runlog=log)
+        keys = ProviderKeyStore(root / "keys", allow_plaintext=True)
+        real = keyless.answering
+        keyless.answering = lambda *a, **k: (1, 2, ["kilo"], {"pollinations": "404"})
+        os.environ.pop("CONTINUUM_NO_KEYLESS_PROBE", None)
+        try:
+            app = ApiApp(providers_path=PROVIDERS, key_store=keys, run_log=log,
+                         permissions=gate, panel=None, model_caller=None)
+            for _ in range(50):
+                if app.keyless_probe:
+                    break
+                time.sleep(0.02)
+            # Read the log before the temp folder goes: the line is the point of the test.
+            rows = [json.loads(line) for f in (root / "runlog").glob("*.jsonl")
+                    for line in f.read_text(encoding="utf-8").splitlines() if line.strip()]
+        finally:
+            keyless.answering = real
+            os.environ["CONTINUUM_NO_KEYLESS_PROBE"] = "1"
+            tmp.cleanup()
+        self.assertEqual(app.keyless_probe.get("answered"), 1)
+        self.assertEqual(app.keyless_probe.get("asked"), 2)
+        # And the number is in the run log, which is the copy that gets sent back.
+        probes = [r for r in rows if r.get("event") == "keyless_probe"]
+        self.assertEqual(len(probes), 1, rows)
+        self.assertEqual((probes[0]["answered"], probes[0]["asked"]), (1, 2))
+        self.assertEqual(probes[0]["answering"], ["kilo"])
+        self.assertIn("1 من 2", probes[0]["line"])
+
+
 if __name__ == "__main__":
     unittest.main()
