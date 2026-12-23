@@ -195,16 +195,32 @@ def generate(loops, pattern_lines, scale=1.0, angle_deg=0.0, double=False, limit
         spacing = math.hypot(step_x, step_y)
         if spacing < 1e-9:
             continue
-        extent = 0.0
-        for loop in loops:
-            for x, y in loop:
-                extent = max(extent, abs((x - bx) * -uy + (y - by) * ux))
-        # A pattern scaled to a hairline would ask for millions of lines: the cap is a budget,
-        # and hitting it is reported by the caller rather than silently drawing a solid block.
-        count = min(int(extent / spacing) + 2, 4000)
         origin_x = bx * cos_r - by * sin_r
         origin_y = bx * sin_r + by * cos_r
-        for index in range(-count, count + 1):
+        # Where the boundary actually sits along this family's normal. Sweeping a capped
+        # count of lines from the pattern's own base drew nothing whenever the fill sat far
+        # from that base: a pattern scaled to 0.03 and stepped (-0.255, 0.36) under a vertical
+        # line asked for tens of thousands of steps, the cap stopped the sweep a few hundred
+        # units in, and every line it drew fell outside the boundary. The 5 patterned fills of
+        # the museum drawing came out empty exactly that way. The index is the corner's
+        # distance from the base along the normal divided by how far one step advances along
+        # that normal - the offset is usually perpendicular to the line and then it is just
+        # distance over spacing, but a hatch may step diagonally and dividing by the step's
+        # length instead put every line hundreds of units away from the fill.
+        advance = step_x * -uy + step_y * ux
+        if abs(advance) < 1e-12:
+            continue
+        across = [((x - origin_x) * -uy + (y - origin_y) * ux) / advance
+                  for loop in loops for x, y in loop]
+        first = int(math.floor(min(across))) - 1
+        last = int(math.ceil(max(across))) + 1
+        # A fill whose pattern is fine and whose boundary is far from the pattern's base asks
+        # for tens of thousands of lines. Capping that by stopping early drew nothing at all -
+        # every line landed outside the boundary - so the cap becomes a stride instead: the
+        # pattern is drawn coarser across the whole fill rather than densely in empty space.
+        span = last - first + 1
+        stride = max(1, int(math.ceil(span / 4000)))
+        for index in range(first, last + 1, stride):
             px = origin_x + step_x * index
             py = origin_y + step_y * index
             hits = []
