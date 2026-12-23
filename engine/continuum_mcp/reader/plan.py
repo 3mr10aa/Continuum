@@ -32,6 +32,9 @@ import re
 from collections import Counter, defaultdict
 
 TOL = 1.0            # mm: two coordinates closer than this are the same line
+# A plan is turned against the world more often than it is drawn square: a survey, a rotated
+# site, a sheet laid out at an angle. Below this the tilt cannot move a face out of TOL.
+NOISE_DEG = 0.05     # degrees
 T_MIN = 80.0         # mm: the thinnest partition the reader will call a wall
 T_MAX = 610.0        # mm: the thickest
 MIN_OVERLAP = 300.0  # mm: how much of the two faces must run together
@@ -66,10 +69,18 @@ def _segments(drawing, layers):
         closed = prim.get("closed") and len(pts) > 2
         pairs = list(zip(pts, pts[1:])) + ([(pts[-1], pts[0])] if closed else [])
         for (x1, y1), (x2, y2) in pairs:
-            if abs(y1 - y2) <= TOL and abs(x1 - x2) > TOL:
+            dx, dy = abs(x2 - x1), abs(y2 - y1)
+            # A face the drafter drew square arrives a few thousandths of a degree off its axis
+            # once the drawing has been turned back into its own frame - the angle is measured
+            # from a histogram, and the drawing's own faces carry a little noise. Over a
+            # forty-metre wall that residual is four millimetres, so the fixed 1 mm test threw
+            # the wall away and a turned plan came back with 198 walls against 200 square. The
+            # tolerance grows with the face's own length, and never past 0.006 degrees of tilt.
+            tol = max(TOL, (dx + dy) * 1e-4)
+            if abs(y1 - y2) <= tol and dx > tol:
                 segs.append({"o": "H", "off": y1, "a": min(x1, x2), "b": max(x1, x2),
                              "layer": prim["layer"], "prim": prim})
-            elif abs(x1 - x2) <= TOL and abs(y1 - y2) > TOL:
+            elif abs(x1 - x2) <= tol and dy > tol:
                 segs.append({"o": "V", "off": x1, "a": min(y1, y2), "b": max(y1, y2),
                              "layer": prim["layer"], "prim": prim})
     return segs
@@ -1447,9 +1458,15 @@ class _Rotated:
 
 
 def _turn_back(plan: dict, deg: float) -> None:
-    """Put every reported coordinate back in the file's own space."""
-    cos_a = math.cos(math.radians(-deg))
-    sin_a = math.sin(math.radians(-deg))
+    """Put every reported coordinate back in the file's own space.
+
+    The pipeline runs on geometry turned by -deg, so putting it back is a turn by +deg. It was
+    a turn by -deg, which turned a wall at 5 degrees into one at 10: every coordinate of a
+    turned plan was reported twice as far round as the drawing is, and the numbers looked
+    plausible because they were still walls in roughly the right place.
+    """
+    cos_a = math.cos(math.radians(deg))
+    sin_a = math.sin(math.radians(deg))
 
     def turn(point):
         if not point or len(point) < 2:
@@ -2164,7 +2181,13 @@ def recognise(drawing, wall_height: float = 3000.0) -> dict:
         drawing = _Scaled(drawing, plot_scale["factor"])
     angle = _dominant_rotation([p for p in drawing.prims if p.get("space") != "paper"],
                                drawing.layers)
-    if abs(angle) <= 1.0:
+    # The skip was a whole degree, and a whole degree is not noise: it is 1,570 mm across a 90 m
+    # plan, and the axis test that pairs faces allows 1 mm. So a plan turned by half a degree -
+    # half a degree, the sort of tilt a survey arrives with - was read unrotated, every face fell
+    # outside the axis test, and the drawing reported zero walls with no reason attached. The
+    # floor is now the angle whose displacement a face cannot feel: 0.05 degrees moves a
+    # one-metre face by 0.87 mm, just under the tolerance the reader already grants.
+    if abs(angle) <= NOISE_DEG:
         out = _recognise(drawing, wall_height)
         out["rotation"] = {"deg": round(angle, 3), "source": "segment_angle_histogram",
                            "applied": False}
