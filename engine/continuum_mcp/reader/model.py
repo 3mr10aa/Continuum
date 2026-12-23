@@ -794,6 +794,9 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         # without caps. A layer read by the second rule is a weaker reading and says so.
         "walls_by_geometry_rule": plan.get("walls_by_geometry_rule") or {},
         "wall_layer_warnings": plan.get("wall_layer_warnings") or [],
+        # The wall layers the plan left out on purpose, with how many walls each holds: an
+        # exclusion that is not counted is a disappearance, and 168 walls went that way on 26-3.
+        "excluded_wall_layers": plan.get("excluded_wall_layers") or [],
         # A fallback that was refused is a fact about the read, not an internal detail: the
         # page said "no walls" over a file another recogniser called five walls, and the
         # reason belongs where a person can read it.

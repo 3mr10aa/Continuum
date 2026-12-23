@@ -2275,6 +2275,28 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
     # named for walls and empty, and which layers do carry wall-like face pairs, so a zero has
     # a reason written next to it instead of a shrug.
     wall_layer_warnings = []
+    # A wall layer outside the cut plane is left out of the plan on purpose - a wall above the
+    # cut is not drawn on the floor plan - and the exclusion was silent: on 26-3 three layers
+    # named for walls carry 168 walls between them by the same rules, and nothing said so. The
+    # count is what makes the exclusion a decision rather than a disappearance.
+    excluded_wall_layers = []
+    for name in sorted(set(wall_layers) - cut_wall_layers):
+        if _linework(name) < 20:
+            continue
+        their = _segments(building, {name})
+        if not their:
+            continue
+        their_walls, _their_plates, _their_bodies = _walls(their)
+        if not their_walls:
+            continue
+        excluded_wall_layers.append({
+            "layer": name,
+            "primitives": _linework(name),
+            "segments": len(their),
+            "walls": len(their_walls),
+            "why": "outside the cut plane: a wall above or below the storey's cut is not drawn "
+                   "on the plan, and it is counted here rather than dropped in silence",
+        })
     if empty_named:
         elsewhere = {}
         for name in building.layers:
@@ -2638,6 +2660,7 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         "walls_by_geometry": by_geometry,
         "walls_by_geometry_rule": geometry_rules,
         "wall_layer_warnings": wall_layer_warnings,
+        "excluded_wall_layers": excluded_wall_layers,
         "layers_used": {"wall": sorted(cut_wall_layers),
                         "wall_from_name": sorted(wall_layers - set(by_geometry)),
                         "wall_from_geometry": sorted(by_geometry), "door": sorted(door_layers),

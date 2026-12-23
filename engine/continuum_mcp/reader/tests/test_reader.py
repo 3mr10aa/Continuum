@@ -585,6 +585,29 @@ def test_a_hatch_keeps_its_own_layer(tmp_path):
     assert not [p for p in drawing.prims if not p.get("layer")]
 
 
+@pytest.mark.needs_drawing("26-3")
+def test_a_wall_left_out_of_the_plan_says_how_many_it_left_out():
+    """A wall layer outside the cut plane is excluded on purpose, and the exclusion is counted.
+
+    A wall above or below the storey's cut is not drawn on a floor plan - that is a decision,
+    not a fault. What was a fault is that it was silent: on 26-3 three layers named for walls
+    carry 168 walls between them by the same rules the plan uses, and nothing in the answer said
+    so. Anyone reading 200 walls had no way to know 168 more existed one layer over.
+    """
+    from continuum_mcp.core_geometry import read_drawing
+
+    read = read_drawing(str(DRAWING))
+    excluded = read["model"].get("excluded_wall_layers") or []
+    by_layer = {row["layer"]: row for row in excluded}
+    assert set(by_layer) == {"a_bu_concrete_hb", "a_bu_concrete_hf", "a_bu_drywall_hb"}, by_layer
+    assert by_layer["a_bu_concrete_hf"]["walls"] == 112
+    assert by_layer["a_bu_drywall_hb"]["walls"] == 45
+    assert by_layer["a_bu_concrete_hb"]["walls"] == 11
+    assert sum(row["walls"] for row in excluded) == 168
+    for row in excluded:
+        assert row["why"], row
+
+
 def test_a_patterned_fill_draws_where_its_boundary_is():
     """A patterned fill draws lines inside its boundary, wherever the pattern's base sits.
 
