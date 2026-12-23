@@ -296,14 +296,17 @@ def test_a_zero_window_count_says_what_it_saw():
 
 
 @pytest.mark.needs_drawing("hall")
-@pytest.mark.needs_drawing("26-3")
-def test_a_leaf_is_counted_inside_its_opening():
+def test_a_leaf_is_counted_inside_its_opening(drawing_path):
     """The hall's double door: one opening and its two leaves, not one opening and two strays.
 
     The leaves were counted beside the opening, so a reader looking at the opening saw 0
     leaves in it and a reader looking at the leaves saw 2 with no door. They belong to O001.
+
+    This carried a 26-3 marker as well as the hall one, and the body read the hall file: the
+    marker that fired named the wrong drawing and the hall marker never got a say. The path now
+    comes from the marker, so the name and the file are one decision.
     """
-    hall = Path("/downloads/multipurpose-hall-plan-1-100-24-x-15-m-with-stage-and-courts-3e02c603.dxf")
+    hall = drawing_path
     model = build_model(str(hall))
     counts = model["counts"]
     assert counts["openings"] == 1 and counts["opening_leaves"] == 2
