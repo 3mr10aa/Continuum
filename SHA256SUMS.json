@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-23T08:13Z",
+ "generated_at": "2026-12-23T08:20Z",
  "root": "continuum",
  "excludes": [
   "MANIFEST.json",
@@ -12,7 +12,7 @@
   "native/revit-appbundle/Contents/*.dll"
  ],
  "file_count": 1473,
- "total_bytes": 30593959,
+ "total_bytes": 30598194,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -292,8 +292,8 @@
   },
   {
    "path": ".github/workflows/engine-tests.yml",
-   "bytes": 4560,
-   "sha256": "798fc66d7197e3605922dc07a0fc115af0dc6c4d73ebda0fd678c17b68a66050"
+   "bytes": 4958,
+   "sha256": "ae1e6cdd4e04b442e9f6a5e316df8cba9ac94b2011add4367404adf24f0778f0"
   },
   {
    "path": ".github/workflows/holdout-drawings.yml",
@@ -792,8 +792,8 @@
   },
   {
    "path": "engine/continuum_mcp/converters.py",
-   "bytes": 2840,
-   "sha256": "b6911960181c7931140d5bc1e73bec0ee570bfe5a95d860b81ca794cfcdfa7a9"
+   "bytes": 4780,
+   "sha256": "5dfd1bdc0d5754a8dfcffc7acdac779641f9a7e4b50ffcd6280b5d0b10a4fd05"
   },
   {
    "path": "engine/continuum_mcp/core_geometry.py",
@@ -842,8 +842,8 @@
   },
   {
    "path": "engine/continuum_mcp/drawing/dwg_route.py",
-   "bytes": 20888,
-   "sha256": "b2975fdfa980ee67a518a269f272b19988f5e834e3ea08ce7362dc5f2112c8f3"
+   "bytes": 21158,
+   "sha256": "406132e917000193485203f7acf9070212c1da880730279965e76345cc4c2c1b"
   },
   {
    "path": "engine/continuum_mcp/drawing/legacy/defect_support.py",
@@ -1792,8 +1792,8 @@
   },
   {
    "path": "engine/continuum_mcp/reader/tests/test_reader.py",
-   "bytes": 27881,
-   "sha256": "3c10d7afbe4210fda62e9764613468139e7dbb86f5f83de457ae4f99eb60661f"
+   "bytes": 29508,
+   "sha256": "84297b7ea95a2314d93f425c30e09dc0a0a1f84a8a3452653e1d75ba70f874d3"
   },
   {
    "path": "engine/continuum_mcp/routing.py",
