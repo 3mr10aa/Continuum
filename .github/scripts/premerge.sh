@@ -37,8 +37,11 @@ else
   fail=1
 fi
 
-# 3. The shell compiles. It cannot run here when the toolchain is not installed, and that is said
-#    in full rather than skipped quietly: the CI check job is then the only compile evidence.
+# 3. The shell compiles. A tree that touches .rs and cannot be compiled here is NOT ready: on 24
+#    December a branch reached this check with six `Opening` initializers missing two fields, said
+#    "cargo check: NOT RUN", and was pushed - the CI check job failed ten minutes later and the
+#    whole windows job was skipped. So "could not check" is a refusal by default, and skipping it
+#    takes a word: CARGO_CHECK=skip. A check that did not run is not a check that passed.
 if command -v cargo >/dev/null 2>&1; then
   if ( cd shell-slint && cargo check --locked --all-targets >/tmp/premerge-cargo.txt 2>&1 ); then
     say "cargo check: finished ($(grep -c '^warning' /tmp/premerge-cargo.txt) warning lines)"
@@ -47,8 +50,13 @@ if command -v cargo >/dev/null 2>&1; then
     grep -E '^(error|error\[)' /tmp/premerge-cargo.txt | head -10 | sed 's/^/    /'
     fail=1
   fi
+elif [ "${CARGO_CHECK:-}" = "skip" ]; then
+  say "cargo check: SKIPPED on purpose (CARGO_CHECK=skip). The CI check job is the only compile evidence, and this tree is not proved to compile."
 else
-  say "cargo check: NOT RUN - no cargo in this environment. The CI check job is the only compile evidence."
+  say "FAIL: cargo check: NOT RUN - no cargo in this environment, so nothing here proves this tree compiles."
+  say "    A tree that touches .rs is not ready until it has been compiled. Run this where cargo is,"
+  say "    or say CARGO_CHECK=skip out loud and accept that the CI check job is the only evidence."
+  fail=1
 fi
 
 if [ "$fail" -ne 0 ]; then
