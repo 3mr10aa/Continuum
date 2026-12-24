@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-24T15:30Z",
+ "generated_at": "2026-12-24T15:31Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -449,8 +449,8 @@
   },
   {
    "path": "ci/drawing-results.py",
-   "bytes": 16684,
-   "sha256": "6dbab6f2f5a43d9e769f38aeb83cd84a0a0fd61f80b3172da3bc19efcaa41825",
+   "bytes": 19043,
+   "sha256": "002adc9a0a14018171eaed3c64e068fe7b49dd7bec6f24e03604f4049a418731",
    "state": "unclassified"
   },
   {
@@ -463,6 +463,12 @@
    "path": "ci/drawings/empty.dxf",
    "bytes": 36,
    "sha256": "dc919c8f27c3229e9c4a240278f07819b2ed960642d983ceefc6604750b621f2",
+   "state": "unclassified"
+  },
+  {
+   "path": "ci/drawings/exclusions.json",
+   "bytes": 462,
+   "sha256": "bfcac7c73fc5da161759d68b89bdae9a624585a9df4017c854a050f8b5ce490e",
    "state": "unclassified"
   },
   {
@@ -9172,6 +9178,7 @@
   "ci/drawing-results.py",
   "ci/drawings/corpus.json",
   "ci/drawings/empty.dxf",
+  "ci/drawings/exclusions.json",
   "ci/drawings/make_local_manifest.py",
   "ci/drawings/make_synthetic_plan.py",
   "ci/drawings/manifest.json",
