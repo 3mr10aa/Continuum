@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-24T13:40Z",
+ "generated_at": "2026-12-24T13:42Z",
  "root": "continuum",
  "excludes": [
   "MANIFEST.json",
@@ -11,8 +11,7 @@
   "native/*/obj/",
   "native/revit-appbundle/Contents/*.dll"
  ],
- "file_count": 1491,
- "total_bytes": 30931834,
+ "total_bytes": 30935765,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -479,6 +478,11 @@
    "path": "ci/drawings/empty.dxf",
    "bytes": 36,
    "sha256": "dc919c8f27c3229e9c4a240278f07819b2ed960642d983ceefc6604750b621f2"
+  },
+  {
+   "path": "ci/drawings/make_local_manifest.py",
+   "bytes": 3332,
+   "sha256": "7ba6a125b9f1d03e9164f8920799b346a3074722b988b1ebba0c337da0feb50e"
   },
   {
    "path": "ci/drawings/make_synthetic_plan.py",
@@ -3267,8 +3271,8 @@
   },
   {
    "path": "native/tools/make-manifest.py",
-   "bytes": 16196,
-   "sha256": "0ea606c3fe4dab221d7ad7a56a117c8f15007528800c6e3b9c3c0fcba9122852"
+   "bytes": 16795,
+   "sha256": "467f7f5b039a2e229520e5fb9ca353ae6ecb7a5d87e498375f6c3641ab87bad1"
   },
   {
    "path": "native/tools/readme-counts.py",

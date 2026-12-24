@@ -1,0 +1,4 @@
+# A drawing the gate hashes is hashed byte for byte, so git must not rewrite its line endings on
+# checkout. Without this the same file hashes a050b988 on Linux and 456ddd32 on the Windows
+# runner, and the gate refuses it for a difference git made rather than one the reader made.
+ci/drawings/synthetic-plan-187.dxf -text
