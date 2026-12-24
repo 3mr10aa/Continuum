@@ -732,12 +732,17 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
     # from 1,547 primitives and nothing else - the thickness band found a real range in the
     # table's evenly spaced slats and paired every two of them. A wrong wall is invisible; a
     # refused drawing is not.
+    # Only a model that came from the second recogniser is refused on this rule: a drawing whose
+    # walls the reader's own face pairs found may be a structural plan with no openings at all,
+    # and refusing it would throw away a correct reading. The source is on the record.
     if ((counts.get("walls") or 0) > 50 and not counts.get("openings")
-            and not counts.get("rooms_total")):
+            and not counts.get("rooms_total")
+            and plan.get("wall_form") == "fallback_two_faces"):
         counts["walls_before_refusal"] = counts["walls"]
         counts["walls"] = 0
         plan["recogniser_rejected"] = {
             "recogniser": "reader/plan.py",
+            "source": "fallback",
             "walls": counts["walls_before_refusal"],
             "reason": "walls_without_a_single_opening",
             "detail": (f"{counts['walls_before_refusal']} walls, 0 openings and 0 rooms from "
