@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-24T16:32Z",
+ "generated_at": "2026-12-24T16:43Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -3274,6 +3274,12 @@
    "state": "unclassified"
   },
   {
+   "path": "engine/tests/test_manifest_needs_a_flag.py",
+   "bytes": 971,
+   "sha256": "9a4132de94d92299c7f4149a11cea8bdf8d007f84c5c2f1a2b22a5174252cb42",
+   "state": "unclassified"
+  },
+  {
    "path": "engine/tests/test_model_call_body_shapes.py",
    "bytes": 6542,
    "sha256": "61b8e378531f4c9636f34e1757dc59c93e43c2fc5adf16674a0ee6ad816af93a",
@@ -4199,8 +4205,8 @@
   },
   {
    "path": "native/tools/make-manifest.py",
-   "bytes": 19348,
-   "sha256": "35ebdbd85d185ddab24722b28edcadc8f061e017183e38add07fe18f5709c69f",
+   "bytes": 21856,
+   "sha256": "b7814778ce858bc441ae3d89d764fecab3a684df39eab8fdd95249ff796e3032",
    "state": "unclassified"
   },
   {
@@ -9928,6 +9934,7 @@
   "engine/tests/test_local_review.py",
   "engine/tests/test_local_runtime.py",
   "engine/tests/test_local_runtime_libredwg.py",
+  "engine/tests/test_manifest_needs_a_flag.py",
   "engine/tests/test_model_call_body_shapes.py",
   "engine/tests/test_model_candidates.py",
   "engine/tests/test_model_health_lock.py",

@@ -385,15 +385,19 @@ def main(argv=None):
     # how d6e8d4f75 and then d29ce75bf shipped a manifest missing a file and carrying one stale
     # hash, each time refused by premerge four minutes into a build.
     if "--check-manifest" not in argv:
-        dirty = subprocess.run(["git", "-C", root, "status", "--porcelain"],
-                               capture_output=True, text=True).stdout.strip()
+        status = subprocess.run(["git", "-C", root, "status", "--porcelain"],
+                                capture_output=True, text=True).stdout
+        # Only what the index does not already hold: a staged change (`M ` in the first column)
+        # is what this tool reads, and refusing on it would refuse the very order that works.
+        dirty = [line for line in status.splitlines()
+                 if line.startswith("??") or (len(line) > 1 and line[1] != " ")]
         if dirty:
             sys.stderr.write(
                 "refusing to write a manifest over an unstaged tree: %d path(s) differ from the "
                 "index, so their hashes would be the old ones and a new file would be missing.\n"
                 "  git add -A && python3 native/tools/make-manifest.py --manifest && "
-                "python3 native/tools/make-manifest.py --sums && git add -A\n" % len(dirty.splitlines()))
-            for line in dirty.splitlines()[:5]:
+                "python3 native/tools/make-manifest.py --sums && git add -A\n" % len(dirty))
+            for line in dirty[:5]:
                 sys.stderr.write("  " + line + "\n")
             return 3
     entries = collect(root)
