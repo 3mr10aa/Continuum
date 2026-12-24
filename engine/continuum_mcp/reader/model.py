@@ -527,6 +527,44 @@ def face_span_of(wall, prims_by_id):
     return span, ignored
 
 
+def _band_evidence(drawing) -> dict:
+    """How many bands a drawing offers: parallel pairs, and how many are closed at both ends.
+
+    A wall is a pair of parallel faces closed at both ends by a cap that crosses both of them.
+    Counting only the pairs is not enough - 12-.dwg offers 95,148 of them - and counting only a
+    perpendicular line somewhere inside the overlap is worse, because any line in the drawing
+    sits inside any span. The cap has to span the two faces itself.
+    """
+    from . import plan as _plan
+
+    segs = _plan._segments(drawing, {prim.get("layer") for prim in drawing.prims
+                                     if prim.get("layer")})
+    by_orientation = {}
+    for seg in segs:
+        by_orientation.setdefault(seg["o"], []).append(seg)
+    pairs = capped = 0
+    for orientation, group in by_orientation.items():
+        group.sort(key=lambda seg: seg["off"])
+        others = by_orientation.get("V" if orientation == "H" else "H", ())
+        for index, first in enumerate(group):
+            for second in group[index + 1:]:
+                gap = second["off"] - first["off"]
+                if gap < 50:
+                    continue
+                if gap > 600:
+                    break
+                lo, hi = max(first["a"], second["a"]), min(first["b"], second["b"])
+                if hi - lo < 0.5 * min(first["b"] - first["a"], second["b"] - second["a"]):
+                    continue
+                pairs += 1
+                ends = sum(1 for cap in others
+                           if lo - 1 <= cap["off"] <= hi + 1
+                           and cap["a"] <= first["off"] + 1 and cap["b"] >= second["off"] - 1)
+                if ends >= 2:
+                    capped += 1
+    return {"segments": len(segs), "pairs_50_600_mm": pairs, "closed_at_both_ends": capped}
+
+
 def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                 pdf_scale: float | None = None, keep: bool = False,
                 svg3d_path: str | None = None):
@@ -909,6 +947,30 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
             _detail = (f"the fallback recogniser was given {_segments} segments from {_searched} "
                        f"and paired none of them into a wall; {_linework} lines and polylines are "
                        f"in the file, so this is a drawing it could not pair, not an empty one")
+        # A drawing that offers no band at all is a different fact from a drawing the recogniser
+        # could not pair, and the two are told apart by measuring the bands rather than by
+        # describing the attempt. On 12-.dwg: 2,275 axis-aligned segments over twenty layers give
+        # 95,148 pairs 50 to 600 mm apart, and 22 of those are closed at both ends by a line that
+        # crosses both faces. Ninety-five thousand candidates with twenty-two survivors is not a
+        # rule - any rule that picked walls out of them would be inventing them - so the drawing
+        # is refused by name, with the numbers that say why.
+        if _segments:
+            try:
+                _bands = _band_evidence(drawing)
+            except Exception as exc:  # noqa: BLE001 - a measurement that fails must not hide the zero
+                _bands = {"error": f"{type(exc).__name__}: {exc}"}
+            if (_bands.get("pairs_50_600_mm") is not None
+                    and _bands.get("closed_at_both_ends") is not None
+                    and _bands["closed_at_both_ends"] <= max(50, 0.01 * _bands["pairs_50_600_mm"])):
+                _code = "walls_not_drawn_as_bands"
+                _detail = (
+                    f"the drawing does not draw walls as a band between two faces: "
+                    f"{_bands['segments']} axis-aligned segments over every layer give "
+                    f"{_bands['pairs_50_600_mm']} pairs 50 to 600 mm apart, and only "
+                    f"{_bands['closed_at_both_ends']} of them are closed at both ends by a line "
+                    f"crossing both faces. A rule that chose walls out of that many candidates "
+                    f"would be inventing them")
+            plan.setdefault("band_evidence", _bands)
         plan["walls_zero_reason"] = {"reason": _code, "detail": _detail,
                                      "recogniser": "programs/autodesk/tools/model.py",
                                      "segments_read": _segments, "layers_searched": _searched,
@@ -1065,6 +1127,9 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         # assembled from named keys, not from the plan dict: written into the plan alone it was
         # never in the answer at all.
         "walls_outside_header_extent": plan.get("walls_outside_header_extent"),
+        # What the bands measured, when there were no walls to show: the numbers behind the
+        # refusal, so a reader can check the count instead of trusting the sentence.
+        "band_evidence": plan.get("band_evidence"),
         "layers_used": plan.get("layers_used") or {},
         # A zero is not an answer. Each one carries the line that says what was looked at.
         "zero_notes": _zero_notes(drawing, plan, counts, heights),

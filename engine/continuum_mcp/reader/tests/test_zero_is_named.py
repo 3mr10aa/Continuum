@@ -44,7 +44,14 @@ def test_a_wall_layer_that_pairs_into_nothing_is_named(tmp_path):
     assert model["counts"]["walls"] == 0
     zero = model["walls_zero_reason"]
     assert zero is not None
-    assert zero["reason"] in ("no_two_faces_pair_into_a_wall", "no_linework_on_a_wall_layer")
+    # Three named reasons, not one: the fallback paired nothing, the layer carried nothing, or
+    # the drawing offers no band at all (which is a fact about the drawing, measured, and not the
+    # same fact as an attempt that failed). The test holds the contract - a zero is named - and
+    # each reason carries its own evidence.
+    assert zero["reason"] in ("no_two_faces_pair_into_a_wall", "no_linework_on_a_wall_layer",
+                              "walls_not_drawn_as_bands")
+    if zero["reason"] == "walls_not_drawn_as_bands":
+        assert model["band_evidence"]["pairs_50_600_mm"] is not None
     assert zero["segments_read"] is not None
     assert zero["detail"]
     assert model["counts"]["walls_zero_reason"] == zero["reason"]
