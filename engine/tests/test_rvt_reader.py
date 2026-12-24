@@ -6,7 +6,9 @@ text written here, because the thing under test is the parser's reading of the s
 not a vendor's export. The end-to-end read is one test that runs only when a real file is
 named in `CONTINUUM_RVT_SAMPLE`, so the suite passes on a machine that has none.
 """
+import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -208,6 +210,143 @@ class RouteTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BoundedReaderTests(unittest.TestCase):
+    """The bounded read: the same entities and the same geometry, held differently.
+
+    A bounded reader keeps an index and reads the file back one entity at a time instead of
+    holding every parsed argument list. These tests are the proof that "the same elements
+    come out" is a measurement and not a hope.
+    """
+
+    def _both(self, tmp):
+        from continuum_mcp.programs.unified.rvt_worker import GEOMETRY_ENTITIES
+        path = Path(tmp) / "sample.ifc"
+        path.write_text(IFC, encoding="utf-8")
+        whole = step_geometry.Reader(IFC, keep=GEOMETRY_ENTITIES)
+        bounded = step_geometry.Reader(keep=GEOMETRY_ENTITIES, path=path, bounded=True)
+        self.addCleanup(bounded.close)
+        return whole, bounded
+
+    def test_every_entity_reads_the_same_bounded_or_not(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            whole, bounded = self._both(tmp)
+            self.assertEqual(len(whole.entities), bounded.entity_count)
+            for ref_id, (kind, args) in whole.entities.items():
+                self.assertEqual(bounded.kind(("ref", ref_id)), kind)
+                self.assertEqual(bounded.args(("ref", ref_id)), args)
+            self.assertEqual(bounded.kind(("ref", 999999)), "")   # a reference the file lacks
+
+    def test_the_same_wall_and_door_geometry_comes_out_bounded(self):
+        from continuum_mcp.programs.unified.rvt_worker import _element_geometry
+        with tempfile.TemporaryDirectory() as tmp:
+            whole, bounded = self._both(tmp)
+            wall = whole.args(("ref", 20))
+            door = whole.args(("ref", 40))
+            self.assertEqual(_element_geometry(bounded, wall), _element_geometry(whole, wall))
+            self.assertEqual(_element_geometry(bounded, door), _element_geometry(whole, door))
+
+    def test_the_bound_read_keeps_nothing_parsed_between_elements(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _whole, bounded = self._both(tmp)
+            bounded.iter_of_kinds({"IFCTRIANGULATEDFACESET"}).__next__()
+            bounded.reset_element_caches()
+            self.assertEqual(bounded._index._cache, {})
+
+
+class MemoryBoundTests(unittest.TestCase):
+    """`memory_bound_reached`: a read that stopped itself, and every tool that shows it.
+
+    The state is added here and the display tools are tested here too - a new state whose
+    viewer is tested later is how a coverage tool crashes on the first row of it.
+    """
+
+    BOUND = {"name": "memory_bound_reached", "stage": "geometry_parse", "cap_mb": 400,
+             "export_peak_mb": 673.0, "peak_mb": 1100.5,
+             "elements_parsed": 1200, "elements_in_index": 3000}
+    MANIFEST = {"file": "big.rvt", "version": 2026,
+                "coverage": {"elements_solid": 3000, "elements_with_real_geometry": 1200,
+                             "elements_with_bounding_box_only": 0, "elements_without_geometry": 1800},
+                "memory": {"bound": BOUND}}
+
+    def test_a_read_that_hit_its_memory_bound_is_a_state_not_a_percentage(self):
+        gate = rvt_model.assess(self.MANIFEST)
+        self.assertEqual(gate["state"], "memory_bound_reached")
+        self.assertNotIn("geometry_fraction", gate)          # no share of a read that stopped
+        self.assertIsNone(gate["elements"])
+        self.assertIn("400 MB", gate["headline"])
+        self.assertIn("1200 of 3000", gate["headline"])
+
+    def test_the_coverage_tool_prints_a_memory_bound_row_instead_of_crashing(self):
+        gate = rvt_model.assess(self.MANIFEST)
+        with tempfile.TemporaryDirectory() as tmp:
+            records = Path(tmp) / "records"
+            records.mkdir()
+            (records / "big.json").write_text(json.dumps({
+                "file": "big.rvt", "sha256": "ab" * 32, "error": gate["headline"],
+                "gate": "memory_bound_reached", "exit_code": 3}), encoding="utf-8")
+            out = Path(tmp) / "coverage.json"
+            done = subprocess.run([sys.executable, str(ROOT / "tools" / "rvt-coverage.py"),
+                                   "--records", str(records), "--out", str(out)],
+                                  capture_output=True, text=True)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertIn("memory_bound_reached", done.stdout)
+            self.assertIn("1 memory bound", done.stdout)
+            data = json.loads(out.read_text(encoding="utf-8"))
+            self.assertEqual(data["totals"]["memory_bound_reached"], 1)
+            self.assertEqual(data["totals"]["no_verdict"], 0)   # a bound read is not "no verdict"
+
+    def test_the_geometry_route_names_a_memory_bound_read(self):
+        from continuum_mcp.programs.unified import rvt_reader
+        original = rvt_reader.read_rvt
+        rvt_reader.read_rvt = lambda path, **kw: {"exit_code": 3, "version": 2026, "elements": [],
+                                                  "manifest": self.MANIFEST}
+        name = None
+        try:
+            with tempfile.NamedTemporaryFile(suffix=".rvt", delete=False) as handle:
+                handle.write(b"a file the route only has to name")
+                name = handle.name
+            with self.assertRaises(GeometryRefused) as caught:
+                read_drawing(name)
+            self.assertEqual(caught.exception.code, "rvt_memory_bound_reached")
+            self.assertIn("memory bound", caught.exception.message)
+        finally:
+            rvt_reader.read_rvt = original
+            if name:
+                os.unlink(name)
+
+    @unittest.skipUnless(os.environ.get("CONTINUUM_RVT_SAMPLE"),
+                         "set CONTINUUM_RVT_SAMPLE to a real .rvt to run the bound end to end")
+    def test_the_bound_stops_a_real_read_and_names_itself(self):
+        from continuum_mcp.programs.unified import rvt_worker
+        original = rvt_worker.MEMORY_BOUND_MB
+        rvt_worker.MEMORY_BOUND_MB = 0          # the guard fires on its first check
+        try:
+            record = rvt_worker.read(Path(os.environ["CONTINUUM_RVT_SAMPLE"]))
+        finally:
+            rvt_worker.MEMORY_BOUND_MB = original
+        self.assertEqual(record["exit_code"], 3)
+        self.assertEqual(record["state"], "memory_bound_reached")
+        self.assertEqual(record["elements"], [])              # nothing claimed from a stopped read
+        self.assertIn("memory_bound_reached", record["reason"])
+        bound = record["manifest"]["memory"]["bound"]
+        self.assertEqual(bound["cap_mb"], 0)
+        self.assertGreater(bound["elements_parsed"], 0)
+        self.assertEqual(rvt_model.assess(record["manifest"])["state"], "memory_bound_reached")
+
+    def test_a_geometry_stage_that_hit_the_bound_does_not_merge_into_a_partial_model(self):
+        from continuum_mcp.programs.unified.rvt_worker import merge
+        meta = {"exit_code": 0, "file": "big.rvt", "elements": [
+            {"id": "1", "category": "wall", "ifc_type": "IFCWALL", "name": "W:200:1",
+             "geometry": {"source": "box", "bbox": [0, 0, 0, 1, 1, 1], "footprint": [], "plan_box": {}}}],
+            "manifest": {"coverage": {"elements_read": 10, "elements_in_ifc": 2}}}
+        geom = {"state": "memory_bound_reached", "reason": "memory_bound_reached: stopped",
+                "manifest": {"memory": {"bound": self.BOUND}}}
+        out = merge(meta, geom)
+        self.assertEqual(out["state"], "memory_bound_reached")
+        self.assertEqual(out["elements"], [])                       # no half a building
+        self.assertEqual(rvt_model.assess(out["manifest"])["state"], "memory_bound_reached")
 
 
 class MergeTests(unittest.TestCase):

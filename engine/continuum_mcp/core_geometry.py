@@ -144,6 +144,10 @@ def read_revit(path: Path) -> dict:
     model = model_from_reading(reading)
     manifest = reading.get("manifest") or {}
     gate = assess(manifest)
+    if gate["state"] == "memory_bound_reached":
+        # Its own code, not the coverage refusal: the page must be able to say the read
+        # stopped at a memory bound rather than that the file has no drawable geometry.
+        raise GeometryRefused("rvt_memory_bound_reached", gate["headline"])
     if gate["state"] != "drawn":
         raise GeometryRefused("rvt_no_drawable_geometry", gate["headline"])
     check = verify(model)

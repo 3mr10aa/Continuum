@@ -27,6 +27,10 @@ from __future__ import annotations
 
 import math
 import re
+import struct
+from array import array
+from bisect import bisect_left
+from pathlib import Path
 
 _ID_RE = re.compile(r"#(\d+)")
 _TOKEN_RE = re.compile(r"'[^']*'|[^,()]+|\(|\)")
@@ -107,6 +111,7 @@ def _atom(token: str):
 
 
 _ENTITY_RE = re.compile(r"^#(\d+)\s*=\s*([A-Za-z0-9_]+)\s*\((.*)\)\s*;\s*$", re.S)
+_ENTITY_RE_B = re.compile(rb"^#(\d+)\s*=\s*([A-Za-z0-9_]+)\s*\((.*)\)\s*;\s*$", re.S)
 
 
 def parse_step(text: str, keep: set[str] | None = None) -> dict[int, tuple[str, list]]:
@@ -132,6 +137,128 @@ def parse_step(text: str, keep: set[str] | None = None) -> dict[int, tuple[str, 
         except StepError:
             continue
     return out
+
+
+# ------------------------------------------------------------------ the bounded read
+class EntityIndex:
+    """A STEP file's entities addressed by byte offset, with nothing parsed kept.
+
+    The read that came before this kept every wanted entity's parsed argument list in a
+    dict. On a real MEP export that is 3.2 million coordinates held as Python floats in
+    lists - over a gigabyte, which is why the read was killed on a 2 GB machine.
+
+    Nothing about the text has to be in memory at once. This pass keeps, per kept entity,
+    a 14-byte record (type code, byte offset, byte length) in one bytearray and a sorted
+    table of ids - 8 bytes an entity, 2.8 MB for 355,101 of them. An entity is parsed when
+    geometry asks for it and dropped with the mesh that used it, so the peak is one
+    element's coordinates rather than the file's.
+
+    `keep` is the same filter `parse_step_file` takes; a type it drops is never recorded.
+    """
+
+    RECORD = struct.Struct("<HQI")  # type code, byte offset, byte length
+    #: Argument lists longer than this are not cached: a coordinate list belongs to one
+    #: element and caching it is the memory this class exists to avoid.
+    CACHE_BYTES = 4096
+    CACHE_LIMIT = 4096
+
+    def __init__(self, path, keep: set[str] | None = None):
+        self.path = Path(path)
+        self._names: list[str] = []
+        self._codes: dict[str, int] = {}
+        self._records = bytearray()
+        self._ids = array("I")
+        self._cache: dict[int, list | None] = {}
+        with self.path.open("rb") as handle:
+            offset = 0
+            for line in handle:
+                if line.startswith(b"#"):
+                    found = _ENTITY_RE_B.match(line)
+                    if found is not None:
+                        kind = found.group(2).decode("ascii", "replace").upper()
+                        if keep is None or kind in keep:
+                            self._records += self.RECORD.pack(self._code(kind), offset, len(line))
+                            self._ids.append(int(found.group(1)))
+                offset += len(line)
+        self._handle = self.path.open("rb")
+        self._sort()
+
+    # -- building
+    def _code(self, kind: str) -> int:
+        code = self._codes.get(kind)
+        if code is None:
+            code = len(self._names)
+            self._codes[kind] = code
+            self._names.append(kind)
+        return code
+
+    def _sort(self):
+        """Ids sorted, records in the same order, so a lookup is a binary search.
+
+        An export writes its entities in id order, so this normally finds them sorted and
+        does nothing; a file that does not is reordered rather than searched linearly.
+        """
+        ids = self._ids
+        if all(ids[i] < ids[i + 1] for i in range(len(ids) - 1)):
+            return
+        order = sorted(range(len(ids)), key=ids.__getitem__)
+        size = self.RECORD.size
+        packed = bytearray(len(order) * size)
+        for position, source in enumerate(order):
+            packed[position * size:(position + 1) * size] = self._records[source * size:(source + 1) * size]
+        self._ids = array("I", (ids[source] for source in order))
+        self._records = packed
+
+    # -- lookups
+    def __len__(self) -> int:
+        return len(self._ids)
+
+    def close(self):
+        try:
+            self._handle.close()
+        except Exception:
+            pass
+
+    def _find(self, ref_id: int) -> int:
+        position = bisect_left(self._ids, ref_id)
+        return position if position < len(self._ids) and self._ids[position] == ref_id else -1
+
+    def kind(self, ref_id: int) -> str:
+        position = self._find(ref_id)
+        if position < 0:
+            return ""
+        return self._names[self._records[position * self.RECORD.size]]
+
+    def kinds(self):
+        """(id, kind) for every kept entity, without parsing any argument list."""
+        size = self.RECORD.size
+        records = self._records
+        names = self._names
+        for position, ref_id in enumerate(self._ids):
+            yield ref_id, names[records[position * size]]
+
+    def args(self, ref_id: int) -> list | None:
+        if ref_id in self._cache:
+            return self._cache[ref_id]
+        position = self._find(ref_id)
+        value, length = None, 0
+        if position >= 0:
+            _code, offset, length = self.RECORD.unpack_from(self._records, position * self.RECORD.size)
+            self._handle.seek(offset)
+            found = _ENTITY_RE_B.match(self._handle.read(length))
+            if found is not None:
+                try:
+                    value = _parse_args(found.group(3).decode("utf-8", "replace"))
+                except StepError:
+                    value = None
+        if length <= self.CACHE_BYTES:
+            if len(self._cache) >= self.CACHE_LIMIT:
+                self._cache.clear()
+            self._cache[ref_id] = value
+        return value
+
+    def clear(self):
+        self._cache.clear()
 
 
 # ------------------------------------------------------------------ maths
@@ -168,30 +295,82 @@ def _sub(a, b):
 
 
 class Reader:
-    """One parsed STEP file, with the lookups geometry needs."""
+    """One parsed STEP file, with the lookups geometry needs.
 
-    def __init__(self, text: str = "", keep: set[str] | None = None, path=None):
-        self.entities = (parse_step_file(path, keep=keep) if path is not None
-                         else parse_step(text, keep=keep))
+    `bounded=True` (with a path) keeps the file on disk and holds only an `EntityIndex`:
+    an entity's arguments are parsed when geometry asks for them. The entities that come
+    out are the same; what changes is that the file's whole coordinate list is never in
+    memory at once.
+    """
+
+    def __init__(self, text: str = "", keep: set[str] | None = None, path=None, bounded: bool = False):
+        self.bounded = bool(bounded and path is not None)
+        self._index = EntityIndex(path, keep=keep) if self.bounded else None
+        self.entities = (None if self.bounded else
+                         (parse_step_file(path, keep=keep) if path is not None
+                          else parse_step(text, keep=keep)))
         self._placement_cache: dict[int, tuple] = {}
         self._item_cache: dict[int, tuple] = {}
         self.units = "m"
         self._read_units()
 
+    @property
+    def entity_count(self) -> int:
+        """Kept entities, whether they are held parsed or only indexed."""
+        return len(self._index) if self.bounded else len(self.entities)
+
+    def close(self):
+        if self._index is not None:
+            self._index.close()
+
     # -- lookups
     def kind(self, ref) -> str:
+        if self.bounded:
+            return self._index.kind(ref[1])
         return self.entities.get(ref[1], ("", []))[0]
 
     def args(self, ref) -> list:
+        if self.bounded:
+            value = self._index.args(ref[1])
+            return value if isinstance(value, list) else []
         return self.entities.get(ref[1], ("", []))[1]
+
+    def iter_of_kinds(self, kinds):
+        """(id, kind, args) for the entities whose type is in `kinds`, parsed on demand."""
+        if self.bounded:
+            for ref_id, kind in self._index.kinds():
+                if kind in kinds:
+                    value = self._index.args(ref_id)
+                    yield ref_id, kind, (value if isinstance(value, list) else [])
+            return
+        for ref_id, (kind, args) in self.entities.items():
+            if kind in kinds:
+                yield ref_id, kind, args
+
+    def count_of_kinds(self, kinds) -> int:
+        """How many kept entities are of a type in `kinds`, without parsing any of them."""
+        if self.bounded:
+            return sum(1 for _id, kind in self._index.kinds() if kind in kinds)
+        return sum(1 for kind, _args in self.entities.values() if kind in kinds)
+
+    def reset_element_caches(self):
+        """Drop what one element's geometry read left behind, before the next one.
+
+        The placement cache is kept: a placement is small and every element on a level
+        shares it. The item and argument caches are per element, and keeping them for a
+        whole file is exactly the memory this reader is bounded against.
+        """
+        self._item_cache.clear()
+        if self._index is not None:
+            self._index.clear()
 
     def is_ref(self, value) -> bool:
         return isinstance(value, tuple) and len(value) == 2 and value[0] == "ref"
 
     # -- units
     def _read_units(self):
-        for _id, (kind, args) in self.entities.items():
-            if kind != "IFCPROJECT" or len(args) < 9 or not self.is_ref(args[8]):
+        for _id, kind, args in self.iter_of_kinds({"IFCPROJECT"}):
+            if len(args) < 9 or not self.is_ref(args[8]):
                 continue
             for unit_ref in (self.args(args[8])[0] if self.args(args[8]) else []):
                 if not self.is_ref(unit_ref) or self.kind(unit_ref) != "IFCSIUNIT":
@@ -269,6 +448,8 @@ class Reader:
         key = ref[1]
         if key in self._placement_cache:
             return self._placement_cache[key]
+        if len(self._placement_cache) > 200_000:  # a level's placements, not the file's
+            self._placement_cache.clear()
         self._placement_cache[key] = IDENTITY  # a cycle is not a transform
         kind = self.kind(ref)
         if kind == "IFCLOCALPLACEMENT":

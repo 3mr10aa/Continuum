@@ -1,6 +1,6 @@
 {
  "schema": "continuum/rvt-coverage/1",
- "generated_at": "2026-12-24T12:05:20Z",
+ "generated_at": "2026-12-24T12:15:33Z",
  "gate": {
   "threshold": 0.9,
   "what_it_decides": "a read is drawn only when at least this share of its solid elements carry their own geometry rather than a bounding box; below it the Core panel says the file has element data but no drawable geometry"
@@ -8,10 +8,11 @@
  "totals": {
   "files": 7,
   "drawn": 6,
-  "refused": 0,
-  "no_verdict": 1,
+  "refused": 1,
+  "no_verdict": 0,
+  "memory_bound_reached": 0,
   "drawn_share": 0.8571,
-  "note": "no_verdict means the read did not finish (killed, timed out, or the reader is not installed); it has no percentage because a percentage from a read that did not finish is a number about the machine"
+  "note": "no_verdict means the read did not finish (killed, timed out, or the reader is not installed); it has no percentage because a percentage from a read that did not finish is a number about the machine. memory_bound_reached means the read stopped itself at its own memory bound: it has no percentage either, and the counts it stopped at are in that file's row"
  },
  "files": [
   {
@@ -26,8 +27,8 @@
    "geometry_share_of_read": 0.683465,
    "bounding_boxes": 26,
    "no_shape": 3,
-   "ifc_seconds": 0.2,
-   "total_seconds": 1.19,
+   "ifc_seconds": 0.21,
+   "total_seconds": 1.22,
    "gate": "drawn",
    "headline": "rac2014.rvt (Revit 2014): 463 elements, 434 with their own geometry (94%); 26 drawn from their bounding box, 3 with no shape. Counted: building elements only - element types, views, sheets, levels, grids, dimensions, annotations, tags and materials are not in this number.",
    "cause": {
@@ -60,8 +61,8 @@
    "geometry_share_of_read": 0.663566,
    "bounding_boxes": 16,
    "no_shape": 12,
-   "ifc_seconds": 1.01,
-   "total_seconds": 8.79,
+   "ifc_seconds": 1.06,
+   "total_seconds": 8.73,
    "gate": "drawn",
    "headline": "rac2026.rvt (Revit 2026): 456 elements, 428 with their own geometry (94%); 16 drawn from their bounding box, 12 with no shape. Counted: building elements only - element types, views, sheets, levels, grids, dimensions, annotations, tags and materials are not in this number.",
    "cause": {
@@ -95,7 +96,7 @@
    "bounding_boxes": 26,
    "no_shape": 12,
    "ifc_seconds": 0.18,
-   "total_seconds": 1.5,
+   "total_seconds": 1.55,
    "gate": "drawn",
    "headline": "rac_forge.rvt (Revit 2017): 456 elements, 418 with their own geometry (92%); 26 drawn from their bounding box, 12 with no shape. Counted: building elements only - element types, views, sheets, levels, grids, dimensions, annotations, tags and materials are not in this number.",
    "cause": {
@@ -128,8 +129,8 @@
    "geometry_share_of_read": 0.941728,
    "bounding_boxes": 0,
    "no_shape": 40,
-   "ifc_seconds": 2.28,
-   "total_seconds": 16.48,
+   "ifc_seconds": 2.26,
+   "total_seconds": 16.04,
    "gate": "drawn",
    "headline": "racadvanced2026.rvt (Revit 2026): 5567 elements, 5527 with their own geometry (99%); 0 drawn from their bounding box, 40 with no shape. Counted: building elements only - element types, views, sheets, levels, grids, dimensions, annotations, tags and materials are not in this number.",
    "cause": {
@@ -153,19 +154,19 @@
   {
    "file": "rmebasic2026.rvt",
    "sha256": "37127cf55f7488f16124c6149c0d46e974faf64fe1a87d541149c8715f3ead94",
-   "revit_version": null,
-   "revit_build": null,
-   "elements_read": null,
-   "elements_in_ifc": null,
-   "elements_with_geometry": null,
-   "geometry_share_of_ifc": null,
-   "geometry_share_of_read": null,
-   "bounding_boxes": null,
-   "no_shape": null,
-   "ifc_seconds": null,
-   "total_seconds": null,
-   "gate": "no_verdict",
-   "headline": "the .rvt reader was killed by the operating system (signal 9) before it wrote a record; on a 31 MB file that is the process running out of memory, not the file being unreadable. ",
+   "revit_version": 2026,
+   "revit_build": "20250227_1515(x64)",
+   "elements_read": 7167,
+   "elements_in_ifc": 6994,
+   "elements_with_geometry": 4999,
+   "geometry_share_of_ifc": 0.731811,
+   "geometry_share_of_read": 0.697502,
+   "bounding_boxes": 1799,
+   "no_shape": 33,
+   "ifc_seconds": 4.2,
+   "total_seconds": 27.17,
+   "gate": "element-data-only",
+   "headline": "rmebasic2026.rvt (Revit 2026): 6831 elements read, but only 4999 of them carry geometry that can be drawn (73%, below the 90% this build draws at); 1799 are bounding boxes and 33 have no shape at all. The elements are here; the drawing is not, because a building drawn from boxes looks right and is not. Counted: building elements only - element types, views, sheets, levels, grids, dimensions, annotations, tags and materials are not in this number.",
    "cause": {
     "geometry_failures": {
      "the element carries neither a body nor a box": 82,
@@ -195,7 +196,7 @@
    "bounding_boxes": 0,
    "no_shape": 17,
    "ifc_seconds": 0.4,
-   "total_seconds": 3.54,
+   "total_seconds": 3.52,
    "gate": "drawn",
    "headline": "rst2026.rvt (Revit 2026): 816 elements, 799 with their own geometry (98%); 0 drawn from their bounding box, 17 with no shape. Counted: building elements only - element types, views, sheets, levels, grids, dimensions, annotations, tags and materials are not in this number.",
    "cause": {
@@ -228,8 +229,8 @@
    "geometry_share_of_read": 0.800699,
    "bounding_boxes": 0,
    "no_shape": 15,
-   "ifc_seconds": 0.96,
-   "total_seconds": 10.43,
+   "ifc_seconds": 0.98,
+   "total_seconds": 9.83,
    "gate": "drawn",
    "headline": "rstadvanced2026.rvt (Revit 2026): 931 elements, 916 with their own geometry (98%); 0 drawn from their bounding box, 15 with no shape. Counted: building elements only - element types, views, sheets, levels, grids, dimensions, annotations, tags and materials are not in this number.",
    "cause": {

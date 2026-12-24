@@ -90,6 +90,18 @@ GEOMETRY_ENTITIES = set(PRODUCTS) | {
 #: tells nobody anything.
 MAX_IFC_BYTES = 220 * 1024 * 1024
 
+#: The geometry parse's own memory bound, in MB above the export that is already held.
+#:
+#: 400 MB, and the reason it is 400: `rvt`'s decode and export cost 673 MB on a real MEP
+#: project and cannot be reduced from here, so what this number bounds is what our code
+#: adds on top. 673 + 400 = 1,073 MB, which leaves ~950 MB of the 2 GB container this was
+#: measured in, and ~2.9 GB of the 4 GB machine the app runs on. 800 MB would put the read
+#: back at 1.47 GB - 75% of the container, which is the state that gets killed. 200 MB
+#: leaves no room for one large element's coordinates beside the index. The number is a
+#: guard, not a target: the read is expected to come in well under it, and when it does not,
+#: the read stops and says `memory_bound_reached` instead of being killed without a word.
+MEMORY_BOUND_MB = 400
+
 REAL_GEOMETRY = ("mesh", "brep", "extrusion")
 
 
@@ -125,6 +137,23 @@ def _peak_mb():
                 return round(counters.PeakWorkingSetSize / (1024.0 * 1024.0), 1)
         except Exception:
             pass
+    return None
+
+
+def _rss_mb():
+    """This process's resident memory right now, in MB, or None where it cannot be read.
+
+    `_peak_mb` is a high-water mark that never comes down, so on a read whose export already
+    peaked at 672 MB it cannot show what the parse adds. This one is the current number, so
+    the difference across the parse is the parse's own working set.
+    """
+    try:
+        with open("/proc/self/status", "r", encoding="ascii", errors="replace") as handle:
+            for line in handle:
+                if line.startswith("VmRSS:"):
+                    return round(int(line.split()[1]) / 1024.0, 1)
+    except Exception:
+        pass
     return None
 
 
@@ -180,7 +209,7 @@ def _family_and_type(name: str):
 def _storeys(reader: step.Reader):
     """IfcBuildingStorey ref -> (name, elevation in mm), and product ref -> storey ref."""
     storeys, contained = {}, {}
-    for _id, (kind, args) in reader.entities.items():
+    for _id, kind, args in reader.iter_of_kinds({"IFCBUILDINGSTOREY", "IFCRELCONTAINEDINSPATIALSTRUCTURE"}):
         if kind == "IFCBUILDINGSTOREY":
             name = args[2] if len(args) > 2 and isinstance(args[2], str) else ""
             elevation = args[9] if len(args) > 9 and isinstance(args[9], (int, float)) else 0.0
@@ -339,27 +368,39 @@ def read(path: Path, phase=None, stage: str = "all") -> dict:
     parsed = time.time()
     # The export goes to disk and the string is dropped: parsing from the file keeps
     # one copy of the text in memory instead of two, which is what a 150 MB export
-    # costs a process that is already holding the reader's own decode.
+    # costs a process that is already holding the reader's own decode. The file stays
+    # on disk for as long as the reader lives, because a bounded reader reads it back
+    # one entity at a time; it is removed when this process exits.
+    import atexit
+    import shutil
     import tempfile
-    with tempfile.TemporaryDirectory() as tmp:
-        ifc_path = Path(tmp) / "export.ifc"
-        ifc_path.write_text(ifc_text, encoding="utf-8")
-        del ifc_text
-        reader = step.Reader(keep=GEOMETRY_ENTITIES, path=ifc_path)
-        ifc_bytes = ifc_path.stat().st_size
-        timings["ifc_geometry_parse"] = round(time.time() - parsed, 2)
-        peaks["parse"] = _peak_mb()
+    tmp_dir = tempfile.mkdtemp(prefix="continuum-ifc-")
+    atexit.register(shutil.rmtree, tmp_dir, True)
+    ifc_path = Path(tmp_dir) / "export.ifc"
+    ifc_path.write_text(ifc_text, encoding="utf-8")
+    del ifc_text
+    reader = step.Reader(keep=GEOMETRY_ENTITIES, path=ifc_path, bounded=True)
+    ifc_bytes = ifc_path.stat().st_size
+    timings["ifc_geometry_parse"] = round(time.time() - parsed, 2)
+    peaks["parse"] = _peak_mb()
     storeys, contained = _storeys(reader)
     manifest["ifc"] = {"bytes": ifc_bytes,
-                       "entities": len(reader.entities),
+                       "entities": reader.entity_count,
                        "length_unit": reader.units, "mm_per_unit": reader.to_mm,
                        "storeys": [{"name": n, "elevation": e} for n, e in storeys.values()]}
 
-    # One pass over the IFC: every product of a type we map, with its shape.
+    # One pass over the IFC: every product of a type we map, with its shape. The reader is
+    # bounded, so this is where the file's memory is spent - one element at a time - and
+    # the bound is checked as it goes instead of being discovered by the operating system.
     shapes, geometry_failures, ifc_names = {}, {}, {}
-    for ref_id, (kind, args) in reader.entities.items():
-        if kind not in PRODUCTS:
-            continue
+    product_kinds = set(PRODUCTS)
+    products = 0
+    bound = None
+    baseline = peaks.get("export")
+    rss_start = _rss_mb()
+    rss_peak = rss_start
+    for ref_id, kind, args in reader.iter_of_kinds(product_kinds):
+        products += 1
         tag = args[7] if len(args) > 7 and isinstance(args[7], str) else ""
         key = tag if tag.isdigit() else f"ifc:{ref_id}"
         ifc_names[key] = {"ifc_type": kind, "name": args[2] if len(args) > 2 and isinstance(args[2], str) else "",
@@ -370,6 +411,47 @@ def read(path: Path, phase=None, stage: str = "all") -> dict:
             shapes[key] = geometry
         else:
             geometry_failures[why] = geometry_failures.get(why, 0) + 1
+        reader.reset_element_caches()
+        if products % 64 == 0 and rss_start is not None:
+            current = _rss_mb()
+            if current is not None:
+                rss_peak = current if rss_peak is None else max(rss_peak, current)
+                increment = round(rss_peak - rss_start, 1)
+                # The parse's own working set, not the process's high-water mark: a high-water
+                # mark cannot show growth that stays under the export's own peak, which is how a
+                # 600 MB parse could hide behind a 672 MB export.
+                if increment > MEMORY_BOUND_MB:
+                    bound = {"name": "memory_bound_reached", "stage": "geometry_parse",
+                             "cap_mb": MEMORY_BOUND_MB,
+                             "measured_as": ("resident memory during the parse above where the parse "
+                                             "started, checked every 64 elements"),
+                             "what_it_bounds": ("the geometry parse's own memory above the export rvt "
+                                                "already holds; the export is rvt's and cannot be reduced "
+                                                "from here"),
+                             "rss_at_parse_start_mb": rss_start, "peak_mb": rss_peak,
+                             "increment_mb": increment, "export_peak_mb": baseline,
+                             "elements_parsed": products,
+                             "elements_in_index": reader.count_of_kinds(product_kinds),
+                             "counted_what": ("IFC product entities of the types this build maps, not the "
+                                              "reader's exported element count; the two answer different "
+                                              "questions and are never quoted as one"),
+                             "where_the_number_lives": "MEMORY_BOUND_MB in rvt_worker.py, and RVT-MEMORY.md"}
+                    break
+
+    if bound is not None:
+        timings["total"] = round(time.time() - started, 2)
+        manifest["memory"] = {**_memory_report({**peaks, "parse": _peak_mb()}), "bound": bound}
+        manifest["timings"] = timings
+        record.update({"exit_code": EXIT_PARTIAL, "state": "memory_bound_reached",
+                       "version": manifest.get("version"), "build": manifest.get("build"),
+                       "elements": [], "levels": [], "manifest": manifest,
+                       "reason": (f"memory_bound_reached: the geometry parse stopped at its "
+                                  f"{MEMORY_BOUND_MB} MB bound after {bound['elements_parsed']} of "
+                                  f"{bound['elements_in_index']} elements (peak {bound['peak_mb']} MB on "
+                                  f"an export baseline of {baseline} MB). The part that fit is not the "
+                                  f"building, so nothing is drawn.")})
+        reader.close()
+        return record
 
     levels = {}
     for name, elevation in storeys.values():
@@ -377,11 +459,13 @@ def read(path: Path, phase=None, stage: str = "all") -> dict:
             levels[name] = elevation
     if stage == "geometry":
         timings["total"] = round(time.time() - started, 2)
+        entities = reader.entity_count
+        reader.close()
         return {"exit_code": EXIT_READ, "file": path.name, "sha256": digest, "shapes": shapes,
                 "ifc_names": ifc_names, "levels": [{"name": n, "elevation": e} for n, e in levels.items()],
                 "geometry_failures": geometry_failures,
                 "ifc": {"bytes": ifc_bytes,
-                        "entities": len(reader.entities), "length_unit": reader.units,
+                        "entities": entities, "length_unit": reader.units,
                         "mm_per_unit": reader.to_mm},
                 "timings": timings}
 
@@ -516,7 +600,18 @@ def read(path: Path, phase=None, stage: str = "all") -> dict:
     }
     timings["total"] = round(time.time() - started, 2)
     manifest["timings"] = timings
-    manifest["memory"] = _memory_report(peaks)
+    final = _rss_mb()
+    if final is not None and (rss_peak is None or final > rss_peak):
+        rss_peak = final
+    manifest["memory"] = {**_memory_report(peaks),
+                          "parse_own_working_set": {
+                              "rss_at_parse_start_mb": rss_start, "rss_peak_mb": rss_peak,
+                              "increment_mb": (round(rss_peak - rss_start, 1)
+                                               if rss_start is not None and rss_peak is not None else None),
+                              "note": ("the parse's own memory, measured as resident memory now rather than "
+                                       "the process high-water mark: on a read whose export already peaked at "
+                                       "672 MB the high-water mark cannot show what the parse adds"),
+                          }}
     record.update({"exit_code": EXIT_READ if with_real else EXIT_PARTIAL,
                    "version": manifest.get("version"), "build": manifest.get("build"),
                    "elements": elements, "manifest": manifest,
@@ -534,6 +629,16 @@ def merge(meta: dict, geom: dict) -> dict:
     150 MB of text and the reader's own decode is most of a process's memory.
     """
     record = dict(meta)
+    if geom.get("state") == "memory_bound_reached":
+        # The geometry stage stopped at its own bound, so there is no geometry to merge and
+        # no verdict to give: the record carries the state and the reason, and nothing else.
+        manifest = dict(record.get("manifest") or {})
+        manifest["memory"] = (geom.get("manifest") or {}).get("memory")
+        manifest["stages"] = ("two processes: the single-process read was killed, and the geometry "
+                              "process then reached its own memory bound")
+        record.update({"exit_code": EXIT_PARTIAL, "state": "memory_bound_reached",
+                       "reason": geom.get("reason"), "elements": [], "manifest": manifest})
+        return record
     shapes = geom.get("shapes") or {}
     names = geom.get("ifc_names") or {}
     levels = {level["name"]: level["elevation"] for level in (geom.get("levels") or [])}

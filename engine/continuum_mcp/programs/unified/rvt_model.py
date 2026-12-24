@@ -262,14 +262,29 @@ def assess(manifest: dict) -> dict:
     can see why, and what would change it.
     """
     coverage = (manifest or {}).get("coverage") or {}
+    name = (manifest or {}).get("file") or "the file"
+    version = (manifest or {}).get("version")
+    label = f"{name} (Revit {version})" if version else name
+    bound = ((manifest or {}).get("memory") or {}).get("bound") or {}
+    if bound.get("name") == "memory_bound_reached":
+        # The read stopped at its own memory bound: part of the file was parsed and part was
+        # not. A share of the part that fit is a number about this machine, not about the
+        # file, so there is no share - there is a state and the counts it stopped at.
+        return {"state": "memory_bound_reached", "threshold": GEOMETRY_THRESHOLD,
+                "elements": None, "with_geometry": None, "boxes": None, "without_geometry": None,
+                "cap_mb": bound.get("cap_mb"),
+                "elements_parsed": bound.get("elements_parsed"),
+                "elements_in_index": bound.get("elements_in_index"),
+                "headline": (f"{label}: the geometry parse reached its {bound.get('cap_mb')} MB memory "
+                             f"bound after {bound.get('elements_parsed')} of "
+                             f"{bound.get('elements_in_index')} IFC product entities of the types this build "
+                             f"maps, so nothing is drawn. The part that fit is not the building, and a plan "
+                             f"drawn from it would look right and be wrong.")}
     solid = coverage.get("elements_solid") or 0
     real = coverage.get("elements_with_real_geometry") or 0
     boxes = coverage.get("elements_with_bounding_box_only") or 0
     without = coverage.get("elements_without_geometry") or 0
     fraction = (real / solid) if solid else 0.0
-    name = (manifest or {}).get("file") or "the file"
-    version = (manifest or {}).get("version")
-    label = f"{name} (Revit {version})" if version else name
     if not solid:
         return {"state": "element-data-only", "geometry_fraction": 0.0, "threshold": GEOMETRY_THRESHOLD,
                 "elements": 0, "with_geometry": 0, "boxes": boxes, "without_geometry": without,

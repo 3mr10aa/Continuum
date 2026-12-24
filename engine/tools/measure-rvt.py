@@ -57,6 +57,12 @@ def measure(path: Path) -> dict:
     timings = (reading.get("manifest") or {}).get("timings") or {}
     model = model_from_reading(reading)
     gate = assess(reading.get("manifest") or {})
+    if gate["state"] == "memory_bound_reached":
+        # No percentage: the read stopped at its memory bound, so a share of what it managed
+        # to parse is a number about the machine. The counts it stopped at are in the manifest.
+        return {"file": path.name, "sha256": digest, "error": gate["headline"],
+                "gate": "memory_bound_reached", "exit_code": reading.get("exit_code"),
+                "manifest": reading.get("manifest")}
     row = {
         "file": path.name,
         "sha256": digest,
