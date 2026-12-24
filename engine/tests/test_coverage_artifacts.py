@@ -121,3 +121,44 @@ class TotalTests(unittest.TestCase):
         self.assertEqual(totals["with_a_host"] + totals["without_a_host"], totals["doors_and_windows"])
         self.assertEqual(totals["ifc_rel_voids"] - totals["ifc_rel_fills"],
                          totals["openings_without_a_filling"])
+
+
+class ModelTests(unittest.TestCase):
+    """The model the rvt path produces is the shape the plan draws from.
+
+    A wall is an instance with an axis, a thickness and a height; an opening names its host
+    and its offset along that axis. If these do not add up in the record, the drawing has to
+    guess - which is the one thing this path refuses to do.
+    """
+
+    def test_every_record_carries_the_model_counts_and_they_add_up(self):
+        for path in sorted(FOLDER.glob("*.json")):
+            row = json.loads(path.read_text(encoding="utf-8"))
+            model = row.get("model")
+            self.assertIsInstance(model, dict, f"{path.name} has no model block")
+            walls = model["counts"]["walls"]
+            self.assertEqual(model["walls_with_thickness"] + model["walls_without_thickness"], walls,
+                             f"{path.name}: thickness must account for every wall")
+            self.assertEqual(model["walls_with_height"] + model["walls_without_height"], walls,
+                             f"{path.name}: height must account for every wall")
+            self.assertEqual(sum(model["wall_thicknesses"].values()) <= walls, True)
+            openings = row["openings"]
+            self.assertEqual(model["openings_bound"] + model["openings_unhosted"],
+                             openings["doors"] + openings["windows"],
+                             f"{path.name}: every door and window is either bound or named unhosted")
+            self.assertEqual(model["openings_bound"], model["counts"]["openings"])
+            self.assertEqual(sum(model["unhosted_reasons"].values()), model["openings_unhosted"],
+                             f"{path.name}: every unhosted opening carries a reason")
+
+    def test_an_example_wall_is_named_with_its_axis_thickness_height_and_openings(self):
+        for path in sorted(FOLDER.glob("*.json")):
+            row = json.loads(path.read_text(encoding="utf-8"))
+            model = row["model"]
+            if not model["counts"]["walls"]:
+                self.assertIsNone(model["example_wall"], f"{path.name}: no walls, no example")
+                continue
+            wall = model["example_wall"]
+            for field in ("id", "level", "start", "end", "thickness", "height", "openings"):
+                self.assertIn(field, wall, f"{path.name}: example wall is missing {field}")
+            self.assertEqual(len(wall["start"]), 2)
+            self.assertEqual(len(wall["end"]), 2)

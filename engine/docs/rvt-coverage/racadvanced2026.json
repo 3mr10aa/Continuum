@@ -11,11 +11,11 @@
  "geometry_share_of_read": 0.941728,
  "bounding_boxes": 0,
  "no_shape": 0,
- "ifc_seconds": 2.21,
- "total_seconds": 16.32,
+ "ifc_seconds": 2.25,
+ "total_seconds": 16.1,
  "gate": "drawn",
  "headline": "racadvanced2026.rvt (Revit 2026): 5527 elements, 5527 with their own geometry (100%); 0 drawn from their bounding box. 40 more are hosts whose geometry is in the parts they aggregate. Counted: building elements only - element types, views, sheets, levels, grids, dimensions, annotations, tags and materials are not in this number.",
- "ifc_sha256": "2eb5d407ff1210c971d21d7fee12490f5c17b4ab53f02f98944ea091bf878b1f",
+ "ifc_sha256": "ce950eec3cb2f74c9f293c2598555de6efe1cfa137c97e8178556014f33bf23a",
  "drawn_share": 1.0,
  "with_real": 5527,
  "with_box": 0,
@@ -35,6 +35,87 @@
   "doors_zero_because": null,
   "windows_zero_because": null,
   "note": "a door does not name its wall: the export says it through IfcRelVoidsElement (the opening voids the wall) and IfcRelFillsElement (the door fills the opening). The element table's own host_revit_element_id is compared against that chain, and an element with neither is counted as without a host rather than guessed from its family name. In these files the IfcOpeningElement carries the same Tag as the door it serves (107 of 107 on rmbasic2026), so `opening` repeats the door's element id: what the chain adds is the wall, not the opening's identity"
+ },
+ "model": {
+  "counts": {
+   "levels": 5,
+   "walls": 146,
+   "openings": 100,
+   "columns": 176,
+   "beams": 3350,
+   "stairs": 10,
+   "foundations": 0,
+   "rooms": 116,
+   "slabs": 1442,
+   "elements": 5683
+  },
+  "walls_with_thickness": 146,
+  "walls_without_thickness": 0,
+  "wall_thicknesses": {
+   "138.5": 122,
+   "303.0": 8,
+   "290.0": 8,
+   "200.0": 4,
+   "225.0": 4
+  },
+  "walls_with_height": 146,
+  "walls_without_height": 0,
+  "wall_heights": {
+   "3535.0": 70,
+   "3800.0": 42,
+   "11400.0": 14,
+   "638.1": 9,
+   "666.4": 8,
+   "615.5": 3
+  },
+  "openings_bound": 100,
+  "openings_unhosted": 24,
+  "unhosted_reasons": {
+   "its host wall carries no plan axis, so its offset cannot be measured": 7,
+   "the file names no host wall for it": 17
+  },
+  "walls_with_an_opening": 32,
+  "example_wall": {
+   "id": "139857",
+   "level": "01 - Entry Level",
+   "start": [
+    6647.6,
+    30633.0
+   ],
+   "end": [
+    27511.9,
+    30633.0
+   ],
+   "thickness": 303.0,
+   "height": 11400.0,
+   "openings": [
+    "145607",
+    "145683",
+    "145733",
+    "145801",
+    "145843",
+    "145891",
+    "198996",
+    "199047",
+    "199097",
+    "199141",
+    "199187",
+    "199217",
+    "199255",
+    "199291",
+    "199317",
+    "199360",
+    "199402",
+    "199436",
+    "199468",
+    "199510",
+    "199558",
+    "199584",
+    "199614",
+    "199640"
+   ]
+  },
+  "note": "walls are instances with an axis, a thickness and a height; an opening names its host and its offset along that axis - the same shape the DXF reader produces, so the plan does not know which reader drew it"
  },
  "ifc_solids": 5567,
  "ifc_spaces": 116,

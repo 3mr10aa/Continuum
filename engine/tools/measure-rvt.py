@@ -82,6 +82,7 @@ def measure(path: Path) -> dict:
         "ifc_sha256_body": ((reading.get("manifest") or {}).get("ifc") or {}).get("sha256_body"),
         "with_parts": coverage.get("elements_with_geometry_in_their_parts"),
         "openings": coverage.get("openings"),
+        "model": _model_block(model),
         "ifc_solids": coverage.get("ifc_solids"),
         "ifc_spaces": coverage.get("ifc_spaces"),
         "spaces_with_body": coverage.get("spaces_with_body"),
@@ -93,6 +94,47 @@ def measure(path: Path) -> dict:
         "manifest": reading.get("manifest"),
     }
     return row
+
+
+def _model_block(model: dict) -> dict:
+    """What the canonical-bim/1 model carries, counted - the shape the DXF path produces.
+
+    A wall is an instance with an axis, a thickness and a height; an opening names its host
+    and its offset along that axis. These are the fields the plan draws from, so they are
+    counted here rather than asserted in a report.
+    """
+    walls = model.get("walls") or []
+    thicknesses, heights = {}, {}
+    for wall in walls:
+        if wall.get("thickness"):
+            thicknesses[wall["thickness"]] = thicknesses.get(wall["thickness"], 0) + 1
+        if wall.get("height"):
+            heights[wall["height"]] = heights.get(wall["height"], 0) + 1
+    reasons = {}
+    for opening in model.get("unhosted_openings") or []:
+        reasons[opening.get("why") or "unnamed"] = reasons.get(opening.get("why") or "unnamed", 0) + 1
+    example = None
+    if walls:
+        wall = max(walls, key=lambda w: len([o for o in model.get("openings") or [] if o["host"] == w["id"]]))
+        example = {key: wall.get(key) for key in ("id", "level", "start", "end", "thickness", "height")}
+        example["openings"] = [o["id"] for o in (model.get("openings") or []) if o["host"] == wall["id"]]
+    return {
+        "counts": model.get("counts"),
+        "walls_with_thickness": len([w for w in walls if w.get("thickness")]),
+        "walls_without_thickness": len([w for w in walls if not w.get("thickness")]),
+        "wall_thicknesses": dict(sorted(thicknesses.items(), key=lambda kv: -kv[1])[:8]),
+        "walls_with_height": len([w for w in walls if w.get("height")]),
+        "walls_without_height": len([w for w in walls if not w.get("height")]),
+        "wall_heights": dict(sorted(heights.items(), key=lambda kv: -kv[1])[:8]),
+        "openings_bound": len(model.get("openings") or []),
+        "openings_unhosted": len(model.get("unhosted_openings") or []),
+        "unhosted_reasons": reasons,
+        "walls_with_an_opening": len({o["host"] for o in (model.get("openings") or [])}),
+        "example_wall": example,
+        "note": ("walls are instances with an axis, a thickness and a height; an opening names its host "
+                 "and its offset along that axis - the same shape the DXF reader produces, so the plan "
+                 "does not know which reader drew it"),
+    }
 
 
 def _pct(value):

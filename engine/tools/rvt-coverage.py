@@ -96,6 +96,7 @@ def main(argv=None) -> int:
             "with_box": data.get("bounding_boxes"),
             "with_parts": data.get("with_parts"),
             "openings": data.get("openings"),
+            "model": data.get("model"),
             "ifc_solids": data.get("ifc_solids"),
             "ifc_spaces": data.get("ifc_spaces"),
             "spaces_with_body": data.get("spaces_with_body"),
