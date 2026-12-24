@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-24T16:04Z",
+ "generated_at": "2026-12-24T16:30Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -233,8 +233,8 @@
   },
   {
    "path": ".github/workflows/build-windows.yml",
-   "bytes": 498646,
-   "sha256": "9ee5c6a042899837716a1f9a4540d11c08d9cfa3966bf49909362676db980e97",
+   "bytes": 498149,
+   "sha256": "981420f6afbec6327da26ede2b648afd4d218fffd9b2c9a1bc819d7d4b2ea5b8",
    "state": "unclassified"
   },
   {
@@ -461,8 +461,8 @@
   },
   {
    "path": "ci/drawing-results.py",
-   "bytes": 19043,
-   "sha256": "002adc9a0a14018171eaed3c64e068fe7b49dd7bec6f24e03604f4049a418731",
+   "bytes": 19908,
+   "sha256": "1864dd4c793d623f6cc389c953c968bc416206934dd21e2380825a0b32cf5eda",
    "state": "unclassified"
   },
   {
@@ -965,8 +965,8 @@
   },
   {
    "path": "engine/continuum_mcp/data/providers.json",
-   "bytes": 218505,
-   "sha256": "95c1057daa78da9481266f37a62b5f429a9ed088c207ab371ef6d18c5b8665ce",
+   "bytes": 218541,
+   "sha256": "dd55bd2362a54195253aa9b1c068e10bf2b325d9a58bcda17fe97967974ae657",
    "state": "unclassified"
   },
   {
@@ -1259,8 +1259,8 @@
   },
   {
    "path": "engine/continuum_mcp/http_api.py",
-   "bytes": 222923,
-   "sha256": "fa0990caa0ee039e73dc51bac7b2319a17a2506ca691da8c11d14243dd2d2e0c",
+   "bytes": 224305,
+   "sha256": "8b46697244c1a6c8a9e986f6707980399ca21ea748730301f2a39775498f68f4",
    "state": "unclassified"
   },
   {
@@ -2188,6 +2188,12 @@
    "state": "unclassified"
   },
   {
+   "path": "engine/continuum_mcp/reader/tests/test_ledger_buckets_partition.py",
+   "bytes": 3440,
+   "sha256": "73ec1af6cbc0bb9100a5066687b84c621204f05fef167ae59cda5de7e9904250",
+   "state": "unclassified"
+  },
+  {
    "path": "engine/continuum_mcp/reader/tests/test_model_walls_counted_once.py",
    "bytes": 2153,
    "sha256": "bfef0992bee2eb2205790e6b14261b50caaf95914411eb793a0c2c4d6eb4f3aa",
@@ -2753,8 +2759,8 @@
   },
   {
    "path": "engine/scripts/check-no-hardcoded-version.py",
-   "bytes": 10667,
-   "sha256": "6f1568002fc68bd874c3074a3c89471bf0af5bcfabc4c5501c7fb08c9dfc91c6",
+   "bytes": 13528,
+   "sha256": "5bdd4ff5c9e98ae36abd776dd89110d73bee81948c128c613d51b3801e17b229",
    "state": "unclassified"
   },
   {
@@ -3364,6 +3370,12 @@
    "state": "unclassified"
   },
   {
+   "path": "engine/tests/test_provider_base_is_a_url.py",
+   "bytes": 2040,
+   "sha256": "bfa5cb97eb52fcc574a794440b5cbeb89d3c8fbdc7add78d5234534e7bc4bfb9",
+   "state": "unclassified"
+  },
+  {
    "path": "engine/tests/test_provider_catalogue.py",
    "bytes": 4187,
    "sha256": "2466ad668d5fe1f02eaebf8bd57ce1987277e723e297f8aa876d675df4697ae6",
@@ -3553,6 +3565,12 @@
    "path": "engine/tests/test_vendored_rvt.py",
    "bytes": 12209,
    "sha256": "0c8d7ca3a71f63b3aa19dbaec97bcc480aa053e6e399796a1728336687316091",
+   "state": "unclassified"
+  },
+  {
+   "path": "engine/tests/test_version_guard_skips.py",
+   "bytes": 2427,
+   "sha256": "5e799bb5faecc16980b5c6afa354f7da2eacc935e5177671b2346fb17154bb7e",
    "state": "unclassified"
   },
   {
@@ -8777,8 +8795,8 @@
   },
   {
    "path": "shell/tools/preflight_providers.py",
-   "bytes": 2437,
-   "sha256": "62979625d9d1ccafa1ca756e1491fbb09f33b73b759b6682bbf43aae1de7cbd7",
+   "bytes": 4841,
+   "sha256": "46aab62929bcd55f6ad390e9cbb78094e92136b5effca0d70935357cdcdb5c30",
    "state": "unclassified"
   },
   {
@@ -9729,6 +9747,7 @@
   "engine/continuum_mcp/reader/tests/test_converter_lookup.py",
   "engine/continuum_mcp/reader/tests/test_holdout.py",
   "engine/continuum_mcp/reader/tests/test_ifc_units.py",
+  "engine/continuum_mcp/reader/tests/test_ledger_buckets_partition.py",
   "engine/continuum_mcp/reader/tests/test_model_walls_counted_once.py",
   "engine/continuum_mcp/reader/tests/test_one_id_names_one_body.py",
   "engine/continuum_mcp/reader/tests/test_opening_accounting.py",
@@ -9925,6 +9944,7 @@
   "engine/tests/test_products.py",
   "engine/tests/test_progress_bridge.py",
   "engine/tests/test_protocol.py",
+  "engine/tests/test_provider_base_is_a_url.py",
   "engine/tests/test_provider_catalogue.py",
   "engine/tests/test_provider_check_message.py",
   "engine/tests/test_provider_models.py",
@@ -9957,6 +9977,7 @@
   "engine/tests/test_units_numbers_are_plausible.py",
   "engine/tests/test_utcp.py",
   "engine/tests/test_vendored_rvt.py",
+  "engine/tests/test_version_guard_skips.py",
   "engine/tests/test_voice_stream.py",
   "engine/tests/test_voice_terms_prompt.py",
   "engine/tests/test_web_safety.py",
