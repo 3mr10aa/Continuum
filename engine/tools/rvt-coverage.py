@@ -100,7 +100,10 @@ def main(argv=None) -> int:
           f"{len(undecided)} no verdict ({summary['totals']['drawn_share']:.0%} drawn at a "
           f"{args.threshold:.0%} threshold)")
     for row in records:
-        share = row["geometry_share_of_ifc"]
+        if row["gate"] not in ("drawn", "element-data-only"):
+            print(f"  {row['file']:<22} -> {row['gate']}: {(row['headline'] or '')[:70]}")
+            continue
+        share = row["geometry_share_of_ifc"] or 0.0
         print(f"  {row['file']:<22} v{row['revit_version']}  "
               f"{row['elements_with_geometry']}/{row['elements_in_ifc']} "
               f"({share:.1%})  boxes {row['bounding_boxes']}  -> {row['gate']}")

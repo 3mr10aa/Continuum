@@ -1,6 +1,6 @@
 {
  "schema": "continuum/rvt-coverage/1",
- "generated_at": "2026-12-24T12:04:37Z",
+ "generated_at": "2026-12-24T12:05:20Z",
  "gate": {
   "threshold": 0.9,
   "what_it_decides": "a read is drawn only when at least this share of its solid elements carry their own geometry rather than a bounding box; below it the Core panel says the file has element data but no drawable geometry"
