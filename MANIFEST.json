@@ -1,8 +1,8 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-18T20:47Z",
- "file_count": 1304,
+ "generated_at": "2026-12-24T11:30Z",
+ "file_count": 1315,
  "files": [
   {
    "path": ".github/scripts/about_shot.py",
@@ -102,8 +102,8 @@
   },
   {
    "path": "CREDITS.md",
-   "bytes": 15658,
-   "sha256": "c75ca5a7e739351a83cc736aaae655943a8831b5705eb502ddea6db17eedcc51",
+   "bytes": 16793,
+   "sha256": "cd4a5bf7ee7ca423b9e214f8d3f1992d0ae03b2f6036eae8a49eefea80f87f00",
    "state": "unclassified"
   },
   {
@@ -157,8 +157,8 @@
   },
   {
    "path": "NOTICE",
-   "bytes": 2559,
-   "sha256": "0aea21ae3ced079f2726a8e9ab25f25693b4ab56eb372d9aea595339895ca939",
+   "bytes": 2918,
+   "sha256": "3827296943a2ae82bf9bf2122fd4a24ca22c60c566a2f93b2740ec5aaa8618bf",
    "state": "unclassified"
   },
   {
@@ -170,8 +170,8 @@
   },
   {
    "path": "README.md",
-   "bytes": 26941,
-   "sha256": "b9911f1f6f5977ff99cf63ae1f4fa9def600b3a764a7fba93c2506c93e29e050",
+   "bytes": 26859,
+   "sha256": "3fea6c2b66232a11bc9f2e19fe94e22425a896c4f8c9acf34542dbbee220ae1a",
    "state": "written",
    "purpose": "The receiver's guide: what each item answers in the brief's 0.3, states, proven vs not, traps, build order, weakest part."
   },
@@ -183,8 +183,8 @@
   },
   {
    "path": "REUSE.toml",
-   "bytes": 1386,
-   "sha256": "4dab245a2f30fc6f3605414d2183ecac99450123cf5e62e896995d43d44b615b",
+   "bytes": 1371,
+   "sha256": "4c8a489b62cc4bfa7c41ee7751bd6cff7492a2615874ebec471e239d33a5b5d9",
    "state": "unclassified"
   },
   {
@@ -566,8 +566,8 @@
   },
   {
    "path": "engine/continuum_mcp/core_geometry.py",
-   "bytes": 7710,
-   "sha256": "e052ad62fd7d121ae684680d74a5fd2eecf899e58a3861a9f9d0a5c1b8e27a0f",
+   "bytes": 9692,
+   "sha256": "2b1a2f686a6c24d4cf98e1136d9b397587d3043e53a59f37d34d4863787a01e2",
    "state": "unclassified"
   },
   {
@@ -1519,9 +1519,33 @@
    "state": "unclassified"
   },
   {
+   "path": "engine/continuum_mcp/programs/unified/rvt_model.py",
+   "bytes": 16616,
+   "sha256": "248565aef009652014165688a3d6e3a76e33d069147e3483ab06861262e9cd3f",
+   "state": "unclassified"
+  },
+  {
+   "path": "engine/continuum_mcp/programs/unified/rvt_reader.py",
+   "bytes": 4182,
+   "sha256": "350b0bf78ea4db49e8bfdf238dbfe84c3a2240597010e6b027544c3e39852265",
+   "state": "unclassified"
+  },
+  {
+   "path": "engine/continuum_mcp/programs/unified/rvt_worker.py",
+   "bytes": 29156,
+   "sha256": "a4132c97290308ac559230825937adcf5e6ba17347cba7f54f603d75d5c6899e",
+   "state": "unclassified"
+  },
+  {
    "path": "engine/continuum_mcp/programs/unified/server.py",
    "bytes": 15323,
    "sha256": "b2b7ee046d10a46616a3a6579fd4d0c9984e0e759db6523dbf6a4fcac24cc902",
+   "state": "unclassified"
+  },
+  {
+   "path": "engine/continuum_mcp/programs/unified/step_geometry.py",
+   "bytes": 27348,
+   "sha256": "9ecbd37ceb0feb0b52010e3f2b5688b89ce7782de5fd7602c5eafc026df63f6d",
    "state": "unclassified"
   },
   {
@@ -1867,9 +1891,27 @@
    "state": "unclassified"
   },
   {
+   "path": "engine/docs/RVT-COUNT-RECONCILIATION.md",
+   "bytes": 6145,
+   "sha256": "b566a852579deebdff8e3ddea1e1946b0de1413d7bc4e5fee724893bbed1eb95",
+   "state": "unclassified"
+  },
+  {
+   "path": "engine/docs/RVT-MEASUREMENT.md",
+   "bytes": 6170,
+   "sha256": "8f89d0d77689fb57f93896daa9fc6a5f4d63375c06e61cf90da22436e180c5a1",
+   "state": "unclassified"
+  },
+  {
    "path": "engine/docs/SECURITY.md",
    "bytes": 2217,
    "sha256": "2fe28d1d0345befcf4adf863240e3e3cb1f9d99c1f23d0342decb7aa6a50f05e",
+   "state": "unclassified"
+  },
+  {
+   "path": "engine/docs/rvt-coverage.json",
+   "bytes": 6106,
+   "sha256": "bf13b71ed5b85014628b8288076735279b2e48ca9b8a1be6cfee8b8c9058d84a",
    "state": "unclassified"
   },
   {
@@ -1898,8 +1940,8 @@
   },
   {
    "path": "engine/requirements-lock-win.txt",
-   "bytes": 4887,
-   "sha256": "35dc729f7c71ba445832ca3a6468446e6fe2ea0ad6caca2488e247d633a79d72",
+   "bytes": 4991,
+   "sha256": "0d7912e6baf61e34a158cec48c53f663972e310dc420e3c33638b96bddb42901",
    "state": "unclassified"
   },
   {
@@ -2419,6 +2461,12 @@
    "state": "unclassified"
   },
   {
+   "path": "engine/tests/test_rvt_reader.py",
+   "bytes": 12173,
+   "sha256": "c4df47158f7fd020a930ae74c9350364682348e619bbb5c594fa05637f5ee09d",
+   "state": "unclassified"
+  },
+  {
    "path": "engine/tests/test_shared_recognition.py",
    "bytes": 1786,
    "sha256": "9cc388286a1f6ac8237f7ddfb08f1b0a0c338e0d13599864af3dabb5abb79c8e",
@@ -2482,6 +2530,24 @@
    "path": "engine/tests/test_web_search_backend.py",
    "bytes": 2839,
    "sha256": "a71c6d3de60ca885e44a991ffd12ef782702225d32d588aaa0f6b10a0e171522",
+   "state": "unclassified"
+  },
+  {
+   "path": "engine/tools/measure-rvt.py",
+   "bytes": 6402,
+   "sha256": "45f10e4ddb66e57321f2ff72b2e88529c9b046f51964e545142363f67b2d1f64",
+   "state": "unclassified"
+  },
+  {
+   "path": "engine/tools/reconcile-rvt-counts.py",
+   "bytes": 6399,
+   "sha256": "825a18a5e8699dd43672d20f86c055f94abcad52f074b2f077e5e34047672936",
+   "state": "unclassified"
+  },
+  {
+   "path": "engine/tools/rvt-coverage.py",
+   "bytes": 4166,
+   "sha256": "4f2c2042e311654f6975ac120a5df33457f662b7590a668211065bd8a606a241",
    "state": "unclassified"
   },
   {
@@ -3020,8 +3086,8 @@
   },
   {
    "path": "native/tools/readme-counts.py",
-   "bytes": 3195,
-   "sha256": "e031a0cd0f95ddcae2a192700e14fc0ee62e221a6bad2b454d88a0ec13c864f0",
+   "bytes": 3212,
+   "sha256": "92265d04004afb42ee3168783a7aa85140a4828dfe3e9be3f3e0da3522f3af5a",
    "state": "unclassified"
   },
   {
@@ -8100,7 +8166,11 @@
   "engine/continuum_mcp/programs/unified/model.py",
   "engine/continuum_mcp/programs/unified/pdf_reader.py",
   "engine/continuum_mcp/programs/unified/report.py",
+  "engine/continuum_mcp/programs/unified/rvt_model.py",
+  "engine/continuum_mcp/programs/unified/rvt_reader.py",
+  "engine/continuum_mcp/programs/unified/rvt_worker.py",
   "engine/continuum_mcp/programs/unified/server.py",
+  "engine/continuum_mcp/programs/unified/step_geometry.py",
   "engine/continuum_mcp/programs/unified/tests/fake_mcp_server.py",
   "engine/continuum_mcp/programs/unified/tests/fixtures/ezdxf_block_r2000.dxf",
   "engine/continuum_mcp/programs/unified/tests/fixtures/ezdxf_entities_r2018.dxf",
@@ -8158,7 +8228,10 @@
   "engine/docs/ARCHITECTURE.md",
   "engine/docs/DECISIONS.md",
   "engine/docs/OPERATIONS.md",
+  "engine/docs/RVT-COUNT-RECONCILIATION.md",
+  "engine/docs/RVT-MEASUREMENT.md",
   "engine/docs/SECURITY.md",
+  "engine/docs/rvt-coverage.json",
   "engine/examples/mcp_client_config.json",
   "engine/optional-runtime-imports.txt",
   "engine/pyproject.toml",
@@ -8250,6 +8323,7 @@
   "engine/tests/test_repetition_stop.py",
   "engine/tests/test_run_approval.py",
   "engine/tests/test_runs_route.py",
+  "engine/tests/test_rvt_reader.py",
   "engine/tests/test_shared_recognition.py",
   "engine/tests/test_shell_contract.py",
   "engine/tests/test_solid.py",
@@ -8261,6 +8335,9 @@
   "engine/tests/test_voice_terms_prompt.py",
   "engine/tests/test_web_safety.py",
   "engine/tests/test_web_search_backend.py",
+  "engine/tools/measure-rvt.py",
+  "engine/tools/reconcile-rvt-counts.py",
+  "engine/tools/rvt-coverage.py",
   "engine/version.txt",
   "installer/close-app.ps1",
   "installer/continuum.iss",

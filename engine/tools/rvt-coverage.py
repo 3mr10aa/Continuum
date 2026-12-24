@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Assemble the per-file coverage record the UI reads from measurement records.
+
+`tools/measure-rvt.py --out DIR` writes one `<file>.json` per Revit file. This turns a
+folder of those into one record that says, per file, what the reader read, how much of it
+carries drawable geometry, and whether the gate lets it be drawn - plus the totals, so a
+screen can say "5 of 7 files can be drawn" instead of a bare percentage.
+
+    python3 tools/rvt-coverage.py --records /tmp/m --out engine/docs/rvt-coverage.json
+
+The record is a statement about the files that were measured, not about Revit: every
+figure in it came from a read that ran, and each file is named by its SHA-256 so the read
+can be repeated on the same bytes.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--records", required=True, help="folder of <file>.json from measure-rvt.py --out")
+    parser.add_argument("--out", required=True, help="where to write the coverage record")
+    parser.add_argument("--threshold", type=float, default=0.90)
+    args = parser.parse_args(argv)
+
+    records = []
+    for path in sorted(Path(args.records).glob("*.json")):
+        if path.name.endswith(".manifest.json"):
+            continue
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if "file" not in data:
+            continue
+        records.append({
+            "file": data.get("file"),
+            "sha256": data.get("sha256"),
+            "revit_version": data.get("revit_version"),
+            "revit_build": data.get("revit_build"),
+            "elements_read": data.get("elements_read"),
+            "elements_in_ifc": data.get("elements_in_ifc"),
+            "elements_with_geometry": data.get("elements_with_geometry"),
+            "geometry_share_of_ifc": data.get("geometry_share_of_ifc"),
+            "geometry_share_of_read": data.get("geometry_share_of_read"),
+            "bounding_boxes": data.get("bounding_boxes"),
+            "no_shape": data.get("no_shape"),
+            "ifc_seconds": data.get("ifc_seconds"),
+            "total_seconds": data.get("total_seconds"),
+            "gate": data.get("gate") or ("refused" if data.get("error") else None),
+            "headline": data.get("headline") or data.get("error"),
+        })
+    if not records:
+        print(f"no measurement records under {args.records}", file=sys.stderr)
+        return 2
+
+    drawn = [r for r in records if r["gate"] == "drawn"]
+    refused = [r for r in records if r["gate"] != "drawn"]
+    summary = {
+        "schema": "continuum/rvt-coverage/1",
+        "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "gate": {
+            "threshold": args.threshold,
+            "what_it_decides": ("a read is drawn only when at least this share of its solid elements "
+                                "carry their own geometry rather than a bounding box; below it the Core "
+                                "panel says the file has element data but no drawable geometry"),
+        },
+        "totals": {"files": len(records), "drawn": len(drawn), "refused": len(refused),
+                   "drawn_share": round(len(drawn) / len(records), 4)},
+        "files": records,
+    }
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(summary, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(f"{out}: {len(records)} files, {len(drawn)} drawn, {len(refused)} refused "
+          f"({summary['totals']['drawn_share']:.0%} drawn at a {args.threshold:.0%} threshold)")
+    for row in records:
+        share = row["geometry_share_of_ifc"]
+        print(f"  {row['file']:<22} v{row['revit_version']}  "
+              f"{row['elements_with_geometry']}/{row['elements_in_ifc']} "
+              f"({share:.1%})  boxes {row['bounding_boxes']}  -> {row['gate']}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
