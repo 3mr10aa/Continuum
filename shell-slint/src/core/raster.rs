@@ -361,6 +361,10 @@ fn draw_sheet(
     // and in the log, so "thin line across the plan" always has a name.
     let mut helper_slot = 0usize;
     let mut helpers: Vec<String> = Vec::new();
+    // Every word this pass met, with the height the file states and the pixels it comes out at,
+    // so the count is a distribution and not a single number that can be argued with.
+    let mut word_px: Vec<f32> = Vec::new();
+    let mut word_mm: Vec<f32> = Vec::new();
     for s in args.sheet.iter().filter(|s| s.rank >= from_rank && s.rank <= to_rank) {
         seen += 1;
         if s.pts.len() == 1 {
@@ -391,6 +395,8 @@ fn draw_sheet(
                     // at this scale is not drawn larger to fit - it is counted, and it comes back
                     // when the person zooms, because the judgement is made per frame on the scale
                     // this frame is drawn at.
+                    word_px.push(px);
+                    word_mm.push(s.height);
                     let size = px;
                     if !args.text_real && px < TEXT_READABLE_PX {
                         text_counts.1 += 1;
@@ -473,6 +479,26 @@ fn draw_sheet(
             helper_slot += 1;
             helpers.push(format!("{named} ({})", s.layer));
         }
+    }
+    if std::env::var("PROTO_GATE_COUNTERS").is_ok() && !word_px.is_empty() {
+        let mut px = word_px.clone();
+        px.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        let mut mm = word_mm.clone();
+        mm.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        let at = |v: &Vec<f32>, q: f32| -> f32 {
+            if v.is_empty() { return 0.0; }
+            let i = ((v.len() as f32 - 1.0) * q).round() as usize;
+            v[i.min(v.len() - 1)]
+        };
+        eprintln!(
+            "text_px_histogram: min={:.2} p50={:.2} p90={:.2} max={:.2} n={}",
+            px[0], at(&px, 0.5), at(&px, 0.9), px[px.len() - 1], px.len()
+        );
+        eprintln!(
+            "text_height_mm:    min={:.1} p50={:.1} max={:.1} n={}",
+            mm[0], at(&mm, 0.5), mm[mm.len() - 1], mm.len()
+        );
+        eprintln!("text_scale_used:   s={:.6} ss={} (px = height * s / ss)", v.s, ss);
     }
     if std::env::var("PROTO_GATE_COUNTERS").is_ok() && !helpers.is_empty() {
         eprintln!("helper: {} marks on helper layers, drawn thin and named: {}", helpers.len(), helpers.join(", "));
