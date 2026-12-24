@@ -312,6 +312,18 @@ def identity(drawing) -> dict:
     # name it - which is how 08-.dwg writes its scale, twice. The pair is a candidate beside the
     # one-line scale, so two different pairs are still two answers.
     candidates.extend(_scale_pairs(texts, frame_layers))
+    # The same label is read once per instance, so one "1:100" written in a title block arrived
+    # four times and the count beside it said four scales were written. A candidate is one label
+    # at one place: the same scale at the same point on the same layer is one, and the count
+    # beside it then means what it says.
+    _seen, _unique = set(), []
+    for candidate in candidates:
+        key = (candidate.get("scale"), candidate.get("at"), candidate.get("layer"))
+        if key in _seen:
+            continue
+        _seen.add(key)
+        _unique.append(candidate)
+    candidates = _unique
     inside_candidates = [c for c in candidates if c["inside_frame"] is not False] or candidates
     # A text that IS a scale ("1:125") outranks one that mentions one in a sentence.
     exact = [c for c in inside_candidates if re.fullmatch(r"1\s*[:/]\s*\d{1,4}", c["text"])]
