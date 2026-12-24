@@ -281,7 +281,7 @@ impl View2 {
         }
     }
 
-    fn to(&self, p: [f32; 2]) -> [f32; 3] {
+    pub(crate) fn to(&self, p: [f32; 2]) -> [f32; 3] {
         [
             self.w / 2.0 + self.pan[0] + (p[0] - self.cx) * self.s,
             self.h / 2.0 + self.pan[1] - (p[1] - self.cy) * self.s,

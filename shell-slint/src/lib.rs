@@ -8463,6 +8463,21 @@ stairs={stairs} foundations={foundations} rooms={rooms} points={points}");
 
 /// The plan is fitted to the plan.
 ///
+/// The file's own box, written in one place: the span the fit uses, the centre the page is
+/// fitted around, and the box the 2D scale is taken from. These used to be two fields kept in
+/// step by hand - `plan_extents` here and `fit_file_extents` beside it - so a later fit (a file
+/// of lines framed by its lines, a sheet framed by its paper) moved the page and left the copy
+/// holding the previous box. Going back to the whole file then restored a box the drawing no
+/// longer had. One writer, one value.
+fn set_file_box(c: &mut core::Core, span: f32, center: [f32; 2], extents: [f32; 2]) {
+    c.fit_file = Some(core::FitFile { span, center, extents });
+    c.plan_center = center;
+    c.plan_span = span;
+    c.plan_extents = extents;
+    c.plan_zoom = 1.0;
+    c.pan = [0.0, 0.0];
+}
+
 /// The flat drawing used to take its centre and span from the whole 3D scene, so one known
 /// element far from the rest - a wall 200 m out - made the span 204,800 mm and the walls he
 /// actually wanted to see came out as hairlines. The numbers are taken from the geometry the
@@ -8571,11 +8586,7 @@ fn fit_plan_to_sheet(c: &mut core::Core, paper: Option<(f32, f32)>) -> (usize, u
     let (w, h) = ((x1 - x0).max(1.0), (y1 - y0).max(1.0));
     // Two per cent past the edge when the sheet is known: the paper is the page.
     let margin = if paper_size.is_some() { 1.02 } else { 1.08 };
-    c.plan_center = [(x0 + x1) / 2.0, (y0 + y1) / 2.0];
-    c.plan_extents = [w * margin, h * margin];
-    c.plan_span = w.max(h) * margin;
-    c.plan_zoom = 1.0;
-    c.pan = [0.0, 0.0];
+    set_file_box(c, w.max(h) * margin, [(x0 + x1) / 2.0, (y0 + y1) / 2.0], [w * margin, h * margin]);
     (kept, total)
 }
 
@@ -8821,9 +8832,13 @@ fn fit_plan_to_plan(c: &mut core::Core) {
             .max(1.0) * 1.12;
         (span, [(sc.bbox_min[0] + sc.bbox_max[0]) / 2.0, (sc.bbox_min[1] + sc.bbox_max[1]) / 2.0])
     });
-    c.fit_file = file_fit;
+    // The file's box carries the extents the scale is taken from, in the same value as its span
+    // and centre: the page that goes back to the whole file reads this, not a copy of it. The
+    // extents are the scene's own box from the match above, not `plan_extents` here, which a
+    // moment later may already be a building's.
+    let file_extents = extents;
+    c.fit_file = file_fit.map(|(span, center)| core::FitFile { span, center, extents: file_extents });
     c.fit_buildings = buildings.clone();
-    c.fit_file_extents = c.plan_extents;
     // The rule is measured, not guessed: the page opens on a building only when that building
     // is at least ten times smaller than the file. A drawing whose building is most of the
     // file keeps the file's own box, and a drawing with no wall keeps the cluster.
@@ -8854,8 +8869,8 @@ fn fit_plan_to_plan(c: &mut core::Core) {
 /// 0..n a building. Both views take the same box, so a picture cannot say two stories.
 fn apply_fit_index(c: &mut core::Core, index: i32) {
     let (span, center, extents) = if index < 0 {
-        let Some((span, center)) = c.fit_file else { return };
-        (span, center, c.fit_file_extents)
+        let Some(file) = c.fit_file else { return };
+        (file.span, file.center, file.extents)
     } else {
         let Some((span, center)) = c.fit_buildings.get(index as usize).copied() else { return };
         let side = span / 1.12;
@@ -8878,9 +8893,10 @@ fn apply_fit_index(c: &mut core::Core, index: i32) {
 /// page - and is itself the way to the other one. Both numbers are always said, so nobody can
 /// mistake the building for everything the drawing carries.
 fn fit_note(c: &core::Core) -> String {
-    let Some((file_span, _)) = c.fit_file else {
+    let Some(file) = c.fit_file else {
         return String::new();
     };
+    let file_span = file.span;
     // The 1.12 air is the page's, not the drawing's, so it comes off the number that is said.
     // The number is the model's own box, not the drawing's: the file's entities can span
     // kilometres around the building (26-3 has one block parked 9.4 km away), and a line that
@@ -18495,6 +18511,68 @@ mod core_zoom_tests {
             c.plan_center
         );
         assert_eq!(c.plan_extents, [93040.0, 93040.0]);
+    }
+
+    // The file's box has one owner.
+    //
+    // The span, the centre and the extents a page is scaled by used to live in two places kept
+    // in step by hand: `plan_extents` and a copy beside it, `fit_file_extents`. A later fit - a
+    // file of lines framed by its own lines, a sheet framed by its paper - wrote the first and
+    // left the second holding the box from before it, so going back to the whole file restored
+    // a box the drawing no longer had. This test is red on that code and green on one value.
+    #[test]
+    fn a_later_fit_does_not_leave_the_file_box_behind() {
+        let mut c = crate::core::Core::default();
+        c.load_demo().expect("the demo model loads");
+        if let Some(sc) = c.scene.as_mut() {
+            sc.bbox_min = [0.0, 0.0, 0.0];
+            sc.bbox_max = [20000.0, 10000.0, 3000.0];
+        }
+        c.plan = vec![crate::core::geom::PlanShape {
+            kind: crate::core::geom::PlanKind::Wall,
+            points: vec![[0.0, 0.0], [20000.0, 0.0], [20000.0, 10000.0], [0.0, 10000.0]],
+            id: "W1".into(),
+            label: String::new(),
+            step: 0.0,
+        }];
+        super::fit_plan_to_plan(&mut c);
+        let scene_box = c.plan_extents;
+        // The drawing's own lines, well inside the scene: the fit that frames a file by what it
+        // draws rather than by everything the file carries.
+        c.sheet = vec![
+            vec![[1000.0, 1000.0], [9000.0, 1000.0]],
+            vec![[9000.0, 1000.0], [9000.0, 6000.0]],
+            vec![[9000.0, 6000.0], [1000.0, 6000.0]],
+            vec![[1000.0, 6000.0], [1000.0, 1000.0]],
+        ]
+        .into_iter()
+        .map(|pts| crate::core::geom::SheetShape {
+            pts,
+            color: [0.0, 0.0, 0.0],
+            weight: 0.25,
+            closed: false,
+            rank: 3,
+            label: String::new(),
+            height: 0.0,
+            layer: String::new(),
+        })
+        .collect();
+        let (kept, total) = super::fit_plan_to_sheet(&mut c, None);
+        assert_eq!((kept, total), (4, 4), "the sheet fit has to have a box to write");
+        let sheet_box = c.plan_extents;
+        assert_ne!(
+            sheet_box, scene_box,
+            "the two fits have to give different boxes or this proves nothing"
+        );
+        super::apply_fit_index(&mut c, -1);
+        println!(
+            "FILEBOX scene={:?} sheet={:?} back={:?}",
+            scene_box, sheet_box, c.plan_extents
+        );
+        assert_eq!(
+            c.plan_extents, sheet_box,
+            "the whole file is the box the last fit wrote, not the one before it"
+        );
     }
 
     // The full path on a real drawing: the shell's own fit, then the shell's own raster, and the

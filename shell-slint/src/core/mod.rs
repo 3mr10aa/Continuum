@@ -39,6 +39,17 @@ pub struct Row {
     pub tint: i32,
 }
 
+/// The file's own box: the span the fit uses, the centre the page is fitted around, and the box
+/// the 2D scale is taken from. One value, written in one place (`set_file_box`), because a page
+/// that centred on one box and scaled by another drew the drawing off the canvas - and a copy
+/// kept beside `plan_extents` stayed behind whenever a later fit moved the page.
+#[derive(Clone, Copy, Debug)]
+pub struct FitFile {
+    pub span: f32,
+    pub center: [f32; 2],
+    pub extents: [f32; 2],
+}
+
 pub struct Core {
     pub loaded: bool,
     pub demo: bool,
@@ -123,16 +134,12 @@ pub struct Core {
     /// The boxes a page can be fitted to: the whole file, and the buildings it holds. A site
     /// plan carries several separate buildings, so a building is a cluster of walls, not "all
     /// the walls": four structures over a plot are four boxes to look at, not one.
-    pub fit_file: Option<(f32, [f32; 2])>,
+    pub fit_file: Option<FitFile>,
     pub fit_buildings: Vec<(f32, [f32; 2])>,
     /// Which box the page is on: -1 is the whole file, 0..n is a building. The note line
     /// walks this list on a press, so every box the drawing has is reachable and none is
     /// hidden behind another.
     pub fit_index: i32,
-    /// The pixel scale of the plan is taken from `plan_extents`, not from `plan_span`
-    /// (`raster.rs`, `View2::new`), so the box a page is fitted to has to be written there as
-    /// well: setting only the centre and the span moved nothing on the page.
-    pub fit_file_extents: [f32; 2],
     /// Where the press started, whether it has moved, and which button it was: a
     /// press that never moved is a click, and a click names an element.
     pub press: Option<[f32; 2]>,
@@ -212,7 +219,6 @@ impl Default for Core {
             fit_file: None,
             fit_buildings: Vec::new(),
             fit_index: -1,
-            fit_file_extents: [1.0; 2],
             press: None,
             moved: false,
             panning: false,
@@ -857,7 +863,7 @@ impl Core {
             return None;
         }
         let chosen = if self.fit_index < 0 {
-            self.fit_file.map(|(span, _)| span)
+            self.fit_file.map(|f| f.span)
         } else {
             self.fit_buildings.get(self.fit_index as usize).map(|(span, _)| *span)
         };
@@ -1124,7 +1130,7 @@ impl Core {
         }
         let (span, center) = if self.fit_index < 0 {
             match self.fit_file {
-                Some(v) => v,
+                Some(f) => (f.span, f.center),
                 None => return,
             }
         } else {
