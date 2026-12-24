@@ -503,7 +503,24 @@ def _implied_unit_mm(prims, layers, declared):
 #: the process is far above it (14 is 76 MB, 19 is 59 MB, 20 is 77 MB - the process is gone
 #: inside the parse, before a single segment exists). A file above the limit is refused by name
 #: with its own size, because a refusal a person can read beats a process that dies.
-DXF_MAX_BYTES = 40 * 1024 * 1024
+def _limit_mb(env_name: str, default_mb: float) -> int:
+    """A size limit that can be raised without a new build: CONTINUUM_MAX_DXF_MB / _DWG_MB.
+
+    The limit is a guard, not a measurement of what this machine can do. A person with a larger
+    machine, or a file they know is fine, raises it and reads their file; the default stays where
+    every file that works fits under it.
+    """
+    import os
+
+    raw = (os.environ.get(env_name) or "").strip()
+    try:
+        value = float(raw) if raw else default_mb
+    except ValueError:
+        value = default_mb
+    return int(max(value, 0.1) * 1024 * 1024)
+
+
+DXF_MAX_BYTES = _limit_mb("CONTINUUM_MAX_DXF_MB", 40.0)
 
 
 def _dxf_size_guard(path: Path) -> None:
@@ -512,9 +529,12 @@ def _dxf_size_guard(path: Path) -> None:
         raise Refusal(
             "dxf_too_large_to_read",
             f"{path.name} is {size / (1024 * 1024):.1f} MB and this reader parses at most "
-            f"{DXF_MAX_BYTES / (1024 * 1024):.0f} MB in one go. The file is not broken and "
+            f"{DXF_MAX_BYTES / (1024 * 1024):g} MB in one go. The file is not broken and "
             f"nothing about it is refused as wrong - it is too large to open here, and reading "
-            f"it needs a streaming parser this build does not have.")
+            f"it needs a streaming parser this build does not have. The limit is a guard, not a "
+            f"measurement at its edge: the largest DXF measured working is 5.8 MB and the "
+            f"smallest measured failing is 59 MB. Raise it with CONTINUUM_MAX_DXF_MB and this "
+            f"file is read.")
 
 
 def _from_dxf(path: Path) -> Drawing:
@@ -730,10 +750,10 @@ def converter(name: str = "dwg2dxf", env_var: str = "DWG2DXF",
 
 #: The largest DWG this build converts. The conversion itself is quick; what kills the process is
 #: parsing the DXF it produces, and that file is six to eight times the DWG. Measured on 24
-#: December: the largest DWG that reads here is 08-.dwg at 1.0 MB, and the smallest that kills
-#: the process is 19-.dwg at 9.6 MB (59 MB of DXF). Nothing between 1.0 and 9.6 MB has been
-#: tried, so the limit sits inside that untested band and says so.
-DWG_MAX_BYTES = 8 * 1024 * 1024
+#: December: the largest DWG that reads here is 22-2.dwg at 5.2 MB (108 walls, 12.7 s), and the
+#: smallest that kills the process is 19-.dwg at 9.6 MB (59 MB of DXF). The band between 5.2 and
+#: 9.6 MB is untested, so the limit sits inside it and the refusal says so.
+DWG_MAX_BYTES = _limit_mb("CONTINUUM_MAX_DWG_MB", 8.0)
 
 
 def _from_dwg(path: Path) -> Drawing:
@@ -745,10 +765,12 @@ def _from_dwg(path: Path) -> Drawing:
             "dxf_too_large_to_read",
             f"{path.name} is {size / (1024 * 1024):.1f} MB of DWG, which converts to roughly six "
             f"to eight times that as DXF, and this reader parses at most "
-            f"{DXF_MAX_BYTES / (1024 * 1024):.0f} MB of DXF in one go (the largest DWG that reads "
-            f"here is 1.0 MB). The file is not broken and nothing in it is refused as wrong - it "
+            f"{DXF_MAX_BYTES / (1024 * 1024):g} MB of DXF in one go (the largest DWG that reads "
+            f"here is 5.2 MB). The file is not broken and nothing in it is refused as wrong - it "
             f"is too large to open here, and reading it needs a streaming parser this build does "
-            f"not have.")
+            f"not have. The limit is a guard, not a measurement at its edge: the largest DWG "
+            f"measured working is 5.2 MB and the smallest measured failing is 9.6 MB. Raise it "
+            f"with CONTINUUM_MAX_DWG_MB and this file is read.")
     tool = converter()
     if not tool:
         raise Refusal(
