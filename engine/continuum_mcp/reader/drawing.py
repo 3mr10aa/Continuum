@@ -930,7 +930,12 @@ def _from_pdf(path: Path, scale: float | None) -> Drawing:
                       f"{path.name} opened as a PDF but its pages carry no vector linework - a scanned "
                       "page is a picture, and this reader does not invent lines for one")
     layers = _roles_for({p.get("layer", "PDF") for p in prims})
+    # A PDF carries no unit at all. What makes these numbers millimetres is the scale the caller
+    # gave - 1:100 - and that is written beside them as the source, rather than "mm" standing on
+    # its own as if the file had said it.
     meta = {"suffix": ".pdf", "insunits": 0, "units": "mm", "scale_mm": 1.0,
+            "units_detail": {"unit_unknown": False, "source": "caller_scale",
+                             "drawing_scale": scale, "declared_by_file": False},
             "sha256": _sha256(path), "unsupported": {}, "records_source": "pdfplumber"}
     return Drawing(path, prims, layers, meta,
                    [f"PDF has no layers and no units; it was read at the scale you gave (1:{scale:g})"])
