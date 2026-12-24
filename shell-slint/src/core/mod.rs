@@ -435,6 +435,10 @@ impl Core {
         // number are curved, because "187 walls" over a drawing with a curved wall in it is a
         // number that leaves out one of the things on the page.
         let curved_n = model.curved_walls.len();
+        // A wall of no thickness is a line, and saying "4 walls" over four lines is a name that
+        // promises a body the drawing does not have. Same rule as a wall read as a column.
+        let lines_n = model.walls.iter().filter(|w| w.thickness <= 0.0).count();
+        let solid_walls = model.walls.len() + curved_n - lines_n;
         // What the page draws, not what the file holds: 73 of 109 openings reach the plan and
         // the other 36 are named on the counters. A header saying "109" over a drawing with 73
         // doors in it sends the reader looking for 36 doors that are not there.
@@ -443,16 +447,32 @@ impl Core {
             .iter()
             .filter(|s| matches!(s.kind, geom::PlanKind::Door | geom::PlanKind::Window))
             .count();
+        // A room is drawn as its label only: the plan strokes walls and openings. A room with no
+        // geometry on the page is named as that, because an area written on an empty page reads
+        // like a drawing that is there.
+        let room_note = if model.rooms.is_empty() {
+            String::new()
+        } else {
+            " · الغرف: مفيش هندسة على الصفحة دي (حيوط وفتحات بس)".to_string()
+        };
         self.status += &format!(
-            "{} حائط{} · {drawn_openings} من {} فتحة · {} عمود · {} كمرة · {} سلم · {} أساس · {} غرفة",
-            model.walls.len() + curved_n,
-            if curved_n > 0 { format!(" (منهم {curved_n} قوس)") } else { String::new() },
+            "{}{} · {drawn_openings} من {} فتحة · {} عمود · {} كمرة · {} سلم · {} أساس · {} غرفة{}",
+            if solid_walls > 0 {
+                format!("{} حائط{}", solid_walls,
+                        if curved_n > 0 { format!(" (منهم {curved_n} قوس)") } else { String::new() })
+            } else {
+                String::new()
+            },
+            if lines_n == 1 { " · 1 خط (مسقط) بسماكة ٠".to_string() }
+            else if lines_n > 1 { format!(" · {lines_n} خطوط (مسقط) بسماكة ٠") }
+            else { " · 0 خط".to_string() },
             model.openings.len(),
             model.columns.len(),
             model.beams.len(),
             model.stairs.len(),
             model.foundations.len(),
-            model.rooms.len()
+            model.rooms.len(),
+            room_note
         );
         #[cfg(feature = "frames")]
         if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
