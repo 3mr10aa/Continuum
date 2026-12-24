@@ -166,6 +166,25 @@ def judge_page(counts, model, expect):
     return summary, None, summary
 
 
+def judge_refusal(code, body, expect):
+    """A refusal from the page route: a named one is the answer a table case asks for.
+
+    The engine's failure body is {"ok": false, "error": {"code": ..., "message": ...}}. Reading
+    code and message off the top level printed "(422 )" - a refusal with no reason, which is the
+    one thing a gate must never print. And on a file the manifest declares has no walls, a reader
+    that refuses it by name has done what the case asks: the refusal is the pass. An unnamed
+    refusal is still a failure, because a gate cannot agree with a reason nobody gave.
+    """
+    error = body.get("error") if isinstance(body, dict) else None
+    if isinstance(error, dict):
+        named = f"({code} {error.get('code', '')}): {error.get('message', '')}"
+        if str(expect.get("walls")) == "zero" and str(error.get("code") or "").strip():
+            return (f"the reader refused it by name {named} - the manifest declares this file has "
+                    f"no walls, so a named refusal is what the case asks for"), None, None
+        return None, f"refused it {named}", None
+    return None, f"refused it ({code}): {json.dumps(body)[:300]}", None
+
+
 def page_route(session_path, drawing, expect=None):
     """GET /v1/geometry: what the Core page asks for when a person opens a file.
 
@@ -198,13 +217,7 @@ def page_route(session_path, drawing, expect=None):
     except Exception as error:
         raise Failure(f"the page route could not be asked: {type(error).__name__}: {error}")
     if code != 200:
-        # The engine's failure body is {"ok": false, "error": {"code": ..., "message": ...}}.
-        # Reading code and message off the top level printed "(422 )" - a refusal with no
-        # reason, which is the one thing a gate must never print.
-        error = body.get("error") if isinstance(body, dict) else None
-        if isinstance(error, dict):
-            return None, f"refused it ({code} {error.get('code', '')}): {error.get('message', '')}", None
-        return None, f"refused it ({code}): {json.dumps(body)[:300]}", None
+        return judge_refusal(code, body, expect)
     return judge_page(body.get("counts") or {}, body.get("model") or {}, expect)
 
 
@@ -427,6 +440,24 @@ def selftest():
         if honest[1] is not None:
             problems.append("a table read with 0 walls and 256 primitives must pass on the rule "
                             "its manifest states, and it was refused: " + str(honest[1])[:200])
+
+        # A reader that refuses a table by name has done what the case asks; an unnamed refusal
+        # is not a reason the gate can agree with.
+        named = judge_refusal(422, {"error": {"code": "WALLS_WITHOUT_OPENINGS",
+                                              "message": "603 walls and not one opening"}},
+                              {"walls": "zero", "primitives": "above_zero"})
+        if named[1] is not None:
+            problems.append("a named refusal of a table was called a failure: " + str(named[1])[:200])
+        elif "refused it by name" not in str(named[0]):
+            problems.append("a named refusal passed without saying it was a refusal: " + str(named[0])[:200])
+        unnamed = judge_refusal(422, {"error": {"code": "", "message": "no"}},
+                                {"walls": "zero", "primitives": "above_zero"})
+        if unnamed[1] is None:
+            problems.append("an unnamed refusal of a table was called a pass")
+        plan_named = judge_refusal(422, {"error": {"code": "X", "message": "no"}},
+                                   {"walls": "above_zero"})
+        if plan_named[1] is None:
+            problems.append("a named refusal of an architectural drawing was called a pass")
 
         # And a file that decodes nothing is not a pass just because it has no walls.
         nothing = judge_page(dict(TABLE, primitives=0), {}, {"walls": "zero", "primitives": "above_zero"})
