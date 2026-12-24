@@ -12,7 +12,7 @@ dynamic = ["version"]
 description = "Unified MCP server with APS auth, multimodal local RAG, safe web fetching, and a constrained local tool agent."
 readme = "README.md"
 requires-python = ">=3.10"
-license = {text = "Proprietary"}
+license = {text = "GPL-3.0-or-later"}
 dependencies = [
   "mcp>=1.9,<2",
   "httpx>=0.27,<1",

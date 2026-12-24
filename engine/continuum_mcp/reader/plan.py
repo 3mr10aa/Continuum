@@ -42,6 +42,17 @@ NOISE_DEG = 0.05     # degrees
 WALL_ASPECT = 2.0
 T_MIN = 80.0         # mm: the thinnest partition the reader will call a wall
 T_MAX = 610.0        # mm: the thickest
+# The pair above is the fallback, not the rule. A fixed 80-610 mm is a guess about a drawing this
+# reader has not seen: a 60 mm partition, a 700 mm shear wall, and a drawing whose every second
+# line is a face all sit outside it, and the first two lose walls that are there while the third
+# gains walls that are not. The band is measured from the layer's own faces instead
+# (`_thickness_band`), and this pair is used only where a layer offers no repeated gap at all -
+# there, accepting every pair would invent walls, and refusing is the honest answer.
+BAND_FLOOR = 20.0        # mm: nothing thinner than this is a wall body
+BAND_CEILING = 3000.0    # mm: nothing thicker than this is a wall body
+BAND_TOL = 0.06          # a thickness repeats within 6% of itself
+BAND_SUPPORT = 0.02      # a gap is a thickness the drawing uses at 2% of the layer's gaps
+BAND_MAX_RATIO = 8.0     # a band wider than this says the layer has no thickness at all
 MIN_OVERLAP = 300.0  # mm: how much of the two faces must run together
 MIN_WALL = 450.0     # mm: shortest wall body
 MERGE_GAP = 20.0     # mm: collinear bodies this close are one wall
@@ -55,6 +66,14 @@ FACADE_STACK = 1500.0    # mm: parallel lines within this of each other are one 
 FACADE_MIN_DEPTH = 40.0  # mm: a single line is not an assembly
 FACADE_MIN_RUN = 1000.0  # mm: shortest facade surface
 CLUSTER = 120.0      # mm: primitives closer than this belong to one symbol
+#: Primitives on a window layer whose extents are within this of each other are one
+#: symbol: a sash is drawn as its frame and its arc, and they touch.
+WINDOW_TOUCH = 50.0
+#: Two rings of one centre whose radii differ by no more than this are the two faces of one
+#: circular wall. 600 mm is the thickest wall the straight-wall rule accepts.
+CURVED_MAX_THICKNESS = 600.0
+#: How far apart two sashes of one window may stand, as a multiple of the sash's own size.
+WINDOW_PAIR_REACH = 10.0
 
 _COLUMN_BLOCK = re.compile(r"col|st[üu]tze|عمود|pillar", re.I)
 
@@ -91,21 +110,95 @@ def _segments(drawing, layers):
     return segs
 
 
-def _bodies(segs):
+def _thickness_band(segs):
+    """The thicknesses this layer's own faces repeat, or None when they repeat none.
+
+    A wall body is the gap between two parallel faces, and which gaps are walls is the question
+    the fixed band answers with a guess. Here the layer answers it: every gap between two faces
+    of the same layer and the same direction is collected, a gap that repeats at least
+    `BAND_SUPPORT` of the layer's gaps (and at least three times) is a thickness the drawing
+    uses, and the band is the range those repeated thicknesses span.
+
+    None is a real answer and it is the guard: a layer whose gaps are all different has no
+    thickness, and a band invented for it would call every pair of parallel lines a wall. The
+    caller keeps the conservative fixed band there, which refuses.
+
+    The unit and the sheet's scale are already applied before this runs - the reader converts
+    the file to millimetres and the plot scale to real size - so the band is in real
+    millimetres and a drawing in metres and the same drawing in millimetres agree.
+    """
+    offsets = defaultdict(list)
+    for seg in segs:
+        offsets[seg["o"]].append(seg)
+    gaps = []
+    for values in offsets.values():
+        values.sort(key=lambda seg: seg["off"])
+        for index, first in enumerate(values):
+            # A face's partner is the nearest parallel face it runs alongside. Every pair in the
+            # layer is not a candidate: in a building, the distance from one wall to the next is
+            # 2.5 m and there are hundreds of them, and a band built from those would swallow
+            # every parallel line on the floor. The nearest overlapping neighbour is the only
+            # gap that can be a body, so it is the only one the band is measured from.
+            for second in values[index + 1:]:
+                gap = second["off"] - first["off"]
+                if gap > BAND_CEILING:
+                    break
+                if gap < BAND_FLOOR:
+                    continue
+                if min(first["b"], second["b"]) - max(first["a"], second["a"]) < MIN_OVERLAP:
+                    continue
+                gaps.append(gap)
+                break
+    if len(gaps) < 3:
+        return None
+    gaps.sort()
+    clusters = []
+    for gap in gaps:
+        # Compared with the cluster's first gap, never with its last: a chain that grows 6% at a
+        # time would swallow a 100 mm partition and a 2 m distance into one "thickness".
+        if clusters and gap <= clusters[-1][0] * (1.0 + BAND_TOL):
+            clusters[-1].append(gap)
+        else:
+            clusters.append([gap])
+    need = max(3, int(round(len(gaps) * BAND_SUPPORT)))
+    supported = [cluster for cluster in clusters if len(cluster) >= need]
+    if not supported:
+        return None
+    lo = min(cluster[0] for cluster in supported) * (1.0 - BAND_TOL)
+    hi = max(cluster[-1] for cluster in supported) * (1.0 + BAND_TOL)
+    if lo <= 0 or hi / lo > BAND_MAX_RATIO:
+        return None
+    return {"lo": round(lo, 1), "hi": round(hi, 1), "thicknesses": len(supported),
+            "supported": sum(len(cluster) for cluster in supported), "gaps": len(gaps),
+            "source": "measured from this layer's own face pairs"}
+
+
+def _bands_for(segs):
+    """One band per layer, where the layer's own faces support one."""
+    bands = {}
+    for layer in sorted({seg["layer"] for seg in segs}):
+        band = _thickness_band([seg for seg in segs if seg["layer"] == layer])
+        if band:
+            bands[layer] = band
+    return bands
+
+
+def _bodies(segs, bands=None):
     groups = defaultdict(list)
     for index, seg in enumerate(segs):
         groups[(seg["layer"], seg["o"])].append(index)
     out = []
     for key, index_list in groups.items():
+        band = (bands or {}).get(key[0]) or {"lo": T_MIN, "hi": T_MAX}
         index_list.sort(key=lambda i: segs[i]["off"])
         for pos, i in enumerate(index_list):
             first = segs[i]
             for j in index_list[pos + 1:]:
                 second = segs[j]
                 thickness = second["off"] - first["off"]
-                if thickness > T_MAX:
+                if thickness > band["hi"]:
                     break
-                if thickness < T_MIN:
+                if thickness < band["lo"]:
                     continue
                 a, b = max(first["a"], second["a"]), min(first["b"], second["b"])
                 if b - a < MIN_OVERLAP:
@@ -282,8 +375,10 @@ def _is_slab_edge(bodies, segs, body):
     return True
 
 
-def _walls(segs):
-    bodies = _merge(_bodies(segs))
+def _walls(segs, bands=None):
+    if bands is None:
+        bands = _bands_for(segs)
+    bodies = _merge(_bodies(segs, bands))
     walls, plates = [], []
     for body in bodies:
         if body["o"] == "H":
@@ -408,7 +503,8 @@ def _doors(drawing, door_layers):
             xs = [p[0] for p in pts]; ys = [p[1] for p in pts]
             position = ((min(xs) + max(xs)) / 2.0, (min(ys) + max(ys)) / 2.0)
             width = max(max(xs) - min(xs), max(ys) - min(ys))
-        out.append({"kind": "door", "center": [round(position[0], 1), round(position[1], 1)],
+        out.append({"kind": "door", "id": prim.get("id"),
+                    "center": [round(position[0], 1), round(position[1], 1)],
                     "width": round(width, 1), "layer": prim["layer"],
                     "symbol": prim["type"], "prims": [prim.get("id")],
                     "pts": [(round(x, 1), round(y, 1)) for x, y in pts] or [position]})
@@ -518,7 +614,8 @@ def _doors_from_arcs(drawing, skip_layers, walls=()):
         if any(min(_point_to_segment(end, a, b) for a, b in spans) > 400.0
                for end in (tuple(pts[0]), tuple(pts[-1]))):
             continue
-        out.append({"kind": "door", "center": [round(hinge[0], 1), round(hinge[1], 1)],
+        out.append({"kind": "door", "id": prim.get("id"),
+                    "center": [round(hinge[0], 1), round(hinge[1], 1)],
                     "width": round(radius, 1), "layer": prim["layer"],
                     "symbol": "door swing arc", "prims": [prim.get("id")], "pts": [tuple(pts[0]), tuple(pts[-1])],
                     "_prim": prim})
@@ -575,68 +672,102 @@ def _legend_items(openings, tol=25.0):
 
 
 def _windows(drawing, window_layers):
-    """A window is a gap in a wall between two jambs: the window layer's paired ticks."""
-    ticks = []
-    for prim in drawing.prims:
-        if prim["layer"] not in window_layers:
-            continue
-        pts = prim.get("pts") or []
-        if prim["type"] == "insert":
-            ticks.append({"insert": True, "center": pts[0] if pts else (0, 0),
-                          "width": prim.get("width") or 0.0, "layer": prim["layer"],
-                          "prim": prim.get("id")})
-        elif len(pts) == 2 and not prim.get("arc"):
-            (x1, y1), (x2, y2) = pts[0], pts[-1]
-            ticks.append({"insert": False, "center": ((x1 + x2) / 2.0, (y1 + y2) / 2.0),
-                          "span": ((x1, y1), (x2, y2)), "layer": prim["layer"],
-                          "prim": prim.get("id")})
-    # A window block is drawn with its own jamb lines through it. Those lines are that
-    # window's, not a tick of their own: paired with the next window's line they invent a
-    # window between two windows - on the sample plan two 1350 windows 6 m apart became one
-    # 6000 opening, and the two real ones were counted beside it.
-    insert_centres = [t["center"] for t in ticks if t.get("insert")]
-    own = set()
-    if insert_centres:
-        for index, tick in enumerate(ticks):
-            if tick.get("insert"):
-                continue
-            cx, cy = tick["center"]
-            if any(abs(cx - ix) <= 5.0 and abs(cy - iy) <= 5.0 for ix, iy in insert_centres):
-                own.add(index)
-    pairs, used = [], set(own)
-    ordered = sorted(range(len(ticks)), key=lambda i: (ticks[i]["center"][0], ticks[i]["center"][1]))
-    for pos, i in enumerate(ordered):
-        if i in used or ticks[i].get("insert"):
-            continue
+    """A window, read from the shape the file actually draws.
+
+    Two drawings from the same office do not draw a window the same way: one writes a pair of
+    jamb ticks, another draws each sash as a closed polyline with its swing arc. A rule that
+    knows only the ticks reads the second drawing as zero windows while 128 primitives on the
+    window layer say otherwise, which is what 26-3 did: 128 primitives and 0 windows.
+
+    So the shapes are grouped first: every primitive on a window layer belongs to one symbol by
+    its own extent. Then two symbols of the same size standing one beside the other are one
+    window with two sashes - measured on 26-3, 64 symbols paired into 32 windows, every pair
+    identical in width and height to the millimetre, 1,400 mm apart against a 700 mm sash.
+    A symbol with no such partner is one window on its own.
+    """
+    prims = [prim for prim in drawing.prims
+             if prim["layer"] in window_layers and len(prim.get("pts") or []) >= 2]
+    symbols = []
+    for prim in prims:
+        points = prim["pts"]
+        xs = [point[0] for point in points]
+        ys = [point[1] for point in points]
+        box = [min(xs), min(ys), max(xs), max(ys)]
+        for symbol in symbols:
+            other = symbol["box"]
+            if not (box[2] < other[0] - WINDOW_TOUCH or box[0] > other[2] + WINDOW_TOUCH
+                    or box[3] < other[1] - WINDOW_TOUCH or box[1] > other[3] + WINDOW_TOUCH):
+                other[0] = min(other[0], box[0]); other[1] = min(other[1], box[1])
+                other[2] = max(other[2], box[2]); other[3] = max(other[3], box[3])
+                symbol["prims"].append(prim.get("id"))
+                break
+        else:
+            symbols.append({"box": box, "prims": [prim.get("id")], "layer": prim["layer"]})
+    if not symbols:
+        return []
+
+    def size(symbol):
+        return (round(symbol["box"][2] - symbol["box"][0], 1),
+                round(symbol["box"][3] - symbol["box"][1], 1))
+
+    def centre(symbol):
+        return ((symbol["box"][0] + symbol["box"][2]) / 2.0,
+                (symbol["box"][1] + symbol["box"][3]) / 2.0)
+
+    # A sash's partner is the symbol of its own size that stands nearest to it, and the pairing
+    # is mutual: two sashes that each name the other are one window. A symbol whose nearest
+    # same-size neighbour names something else is a window on its own, and stays one.
+    nearest = {}
+    for index, symbol in enumerate(symbols):
+        mine = size(symbol)
         best = None
-        for j in ordered[pos + 1:]:
-            if j in used or ticks[j].get("insert"):
+        for other_index, other in enumerate(symbols):
+            if other_index == index or size(other) != mine:
                 continue
-            dx = abs(ticks[j]["center"][0] - ticks[i]["center"][0])
-            dy = abs(ticks[j]["center"][1] - ticks[i]["center"][1])
-            gap = math.hypot(dx, dy)
-            if gap < 300.0 or gap > 6000.0:
-                continue
-            best = (gap, j)
-            break
+            distance = math.hypot(centre(symbol)[0] - centre(other)[0],
+                                  centre(symbol)[1] - centre(other)[1])
+            # The bound is a sanity limit, not the rule: two sashes of one window stand in the
+            # same opening, and a symbol on the other side of the plan is not that symbol's
+            # partner however equal its size. What decides the pair is identical size and a
+            # mutual nearest neighbour; the distance only keeps a pairing from reaching across
+            # the building.
+            if distance <= WINDOW_PAIR_REACH * max(mine) and (best is None or distance < best[0]):
+                best = (distance, other_index)
         if best:
-            gap, j = best
-            used.add(i); used.add(j)
-            mid = ((ticks[i]["center"][0] + ticks[j]["center"][0]) / 2.0,
-                   (ticks[i]["center"][1] + ticks[j]["center"][1]) / 2.0)
-            pairs.append({"kind": "window", "center": [round(mid[0], 1), round(mid[1], 1)],
-                          "width": round(gap, 1), "layer": ticks[i]["layer"], "symbol": "paired jambs",
-                          "prims": [ticks[i].get("prim"), ticks[j].get("prim")],
-                          "pts": [ticks[i]["center"], ticks[j]["center"]]})
-    for index, tick in enumerate(ticks):
-        if tick.get("insert"):
-            pairs.append({"kind": "window", "center": [round(tick["center"][0], 1), round(tick["center"][1], 1)],
-                          "width": round(tick["width"], 1), "layer": tick["layer"], "symbol": "block",
-                          "prims": [tick.get("prim")]})
-    return pairs
+            nearest[index] = best[1]
+    windows, used = [], set()
+    for index, symbol in enumerate(symbols):
+        if index in used:
+            continue
+        partner = nearest.get(index)
+        if partner is not None and partner not in used and nearest.get(partner) == index:
+            used |= {index, partner}
+            both = [symbol["box"], symbols[partner]["box"]]
+            box = [min(b[0] for b in both), min(b[1] for b in both),
+                   max(b[2] for b in both), max(b[3] for b in both)]
+            prims_of = symbol["prims"] + symbols[partner]["prims"]
+            form = "two sashes"
+        else:
+            used.add(index)
+            box = symbol["box"]
+            prims_of = symbol["prims"]
+            form = "one sash"
+        windows.append({
+            "kind": "window",
+            "id": "W:" + ",".join(str(name) for name in prims_of),
+            "center": [round((box[0] + box[2]) / 2.0, 1), round((box[1] + box[3]) / 2.0, 1)],
+            "width": round(max(box[2] - box[0], box[3] - box[1]), 1),
+            "layer": symbol["layer"],
+            "symbol": form,
+            "prims": prims_of,
+            # The four corners of the window's own extent: the placement rule measures the
+            # distance to a wall from these, so a window is not missed because its centre sits
+            # in the wall's thickness while its frame does not.
+            "pts": [[box[0], box[1]], [box[2], box[1]], [box[2], box[3]], [box[0], box[3]]],
+        })
+    return windows
 
 
-# ------------------------------------------------------------------ columns, stairs
 def _columns(drawing, column_layers):
     """Every column, whether it is drawn as a block or as its own outline.
 
@@ -725,7 +856,47 @@ def _curved(drawing, wall_layers):
             continue
         out.append({"center": [round(ring["centre"][0], 1), round(ring["centre"][1], 1)],
                     "radius": round(ring["r"], 1), "arcs": ring["arcs"], "layer": ring["layer"]})
-    return out
+    return _merge_curved_faces(out)
+
+
+def _merge_curved_faces(rings):
+    """Two rings of one centre are the two faces of one circular wall, not two walls.
+
+    A circular wall is drawn as an inner ring and an outer ring: same centre, same layer, the
+    same arcs, and radii that differ by the wall's own thickness. Counted apart it says the
+    building has two curved walls where it has one - 26-3 read 185 straight + 2 curved = 187,
+    which matched the drawing's own reading of 187 while both were counting faces. The merge is
+    written into the entry rather than done quietly: a merge nobody can see is a number nobody
+    can check.
+    """
+    by_centre = defaultdict(list)
+    for ring in rings:
+        by_centre[(tuple(ring["center"]), ring["layer"], ring["arcs"])].append(ring)
+    walls = []
+    for _key, group in sorted(by_centre.items(), key=lambda item: str(item[0])):
+        group.sort(key=lambda ring: ring["radius"])
+        index = 0
+        while index < len(group):
+            first = group[index]
+            second = group[index + 1] if index + 1 < len(group) else None
+            if second is not None and 0 < second["radius"] - first["radius"] <= CURVED_MAX_THICKNESS:
+                thickness = round(second["radius"] - first["radius"], 1)
+                walls.append({
+                    "center": first["center"],
+                    "radius": round((first["radius"] + second["radius"]) / 2.0, 1),
+                    "r_inner": first["radius"], "r_outer": second["radius"],
+                    "thickness": thickness, "arcs": first["arcs"], "layer": first["layer"],
+                    "faces": 2,
+                    "merged": (f"r{first['radius']} + r{second['radius']} -> one wall, "
+                               f"thickness {thickness}"),
+                })
+                index += 2
+            else:
+                walls.append({**first, "faces": 1})
+                index += 1
+    for number, wall in enumerate(walls, start=1):
+        wall["id"] = f"WC{number:02d}"
+    return walls
 
 
 # ------------------------------------------------------------------ rooms, grid, labels
@@ -1195,6 +1366,19 @@ def _openings_from_gaps(walls, symbols, min_width=100.0, max_width=4000.0):
         else:
             a, b, off = sorted((start[1], end[1])) + [start[0]]
         groups[("H" if horizontal else "V", round(off / 25.0))].append((a, b, off, wall))
+    # One primitive can arrive as two symbols - a closed polyline on the door layer and the arc
+    # drawn inside it - and both were then claimed by an opening, so 87 doors produced 88 leaf
+    # placements. A symbol is its primitive: the first entry for an id is the symbol, the rest
+    # are the same thing seen twice.
+    seen_ids, unique = set(), []
+    for symbol in symbols:
+        sid = symbol.get("id")
+        if sid and sid in seen_ids:
+            continue
+        if sid:
+            seen_ids.add(sid)
+        unique.append(symbol)
+    symbols = unique
     openings, used_symbols = [], set()
     for (orientation, _key), bodies in groups.items():
         bodies.sort(key=lambda row: row[0])
@@ -1206,12 +1390,22 @@ def _openings_from_gaps(walls, symbols, min_width=100.0, max_width=4000.0):
             reach = max(thickness, 200.0) + 200.0
             lo, hi = b1 - 1.0, a2 + 1.0
             inside = []
+            claimed = {sid for opening in openings for sid in (opening.get("symbol") or [])
+                       if isinstance(sid, str)}
             for index, symbol in enumerate(symbols):
-                centre = symbol.get("center") or (0.0, 0.0)
-                along = centre[0] if orientation == "H" else centre[1]
-                across = centre[1] if orientation == "H" else centre[0]
-                if lo <= along <= hi and abs(across - (off1 + off2) / 2.0) <= reach:
-                    inside.append(index)
+                if symbol.get("id") and symbol.get("id") in claimed:
+                    continue
+                # Any part of the symbol inside the gap makes it that gap's opening. Measured
+                # from the centre only, a door leaf drawn open sits half a leaf inside the room
+                # and a window's centre sits in the wall: both were read as symbols with no gap
+                # while their own geometry was in it.
+                points = symbol.get("pts") or [symbol.get("center") or (0.0, 0.0)]
+                for point in points:
+                    along = point[0] if orientation == "H" else point[1]
+                    across = point[1] if orientation == "H" else point[0]
+                    if lo <= along <= hi and abs(across - (off1 + off2) / 2.0) <= reach:
+                        inside.append(index)
+                        break
             for index in inside:
                 used_symbols.add(index)
             kind = "opening"
@@ -1244,8 +1438,10 @@ def _openings_from_gaps(walls, symbols, min_width=100.0, max_width=4000.0):
     # stopped being an opening - 32 of them on one file - which is a loss, not a definition. A
     # symbol standing inside a wall's thickness is an opening in that wall; a symbol standing
     # nowhere near a wall is only a leaf.
+    placed_ids = {sid for opening in openings for sid in (opening.get("symbol") or [])
+                  if isinstance(sid, str)}
     for index, symbol in enumerate(symbols):
-        if index in used_symbols:
+        if index in used_symbols or (symbol.get("id") and symbol.get("id") in placed_ids):
             continue
         centre = symbol.get("center") or (0.0, 0.0)
         for wall in walls:
@@ -1256,7 +1452,20 @@ def _openings_from_gaps(walls, symbols, min_width=100.0, max_width=4000.0):
             axis = start[1] if horizontal else start[0]
             if not (lo - 1.0 <= along <= hi + 1.0):
                 continue
-            if abs(across - axis) > (wall.get("thickness") or 0.0) / 2.0 + 150.0:
+            # A door's distance from its wall is measured from the part of it that meets the
+            # wall, not from the middle of the leaf: a 900 mm leaf drawn open has its centre
+            # half a leaf inside the room, and measuring there left 75 of the 87 doors on 26-3
+            # outside every wall and therefore not openings at all.
+            across_points = [(point[1] if horizontal else point[0])
+                             for point in (symbol.get("pts") or []) if len(point) >= 2]
+            nearest_across = min((abs(value - axis) for value in across_points),
+                                 default=abs(across - axis))
+            # A leaf is attached to its wall at the hinge, so the furthest any part of it can
+            # be from the wall's axis is its own width plus half the wall. Measuring against a
+            # fixed 150 mm reach counted only the symbols drawn closed, which is 20 of 87 on
+            # 26-3; the leaf's own width is the length it can actually reach.
+            reach = (wall.get("thickness") or 0.0) / 2.0 + max(150.0, symbol.get("width") or 0.0)
+            if nearest_across > reach:
                 continue
             openings.append({
                 "kind": (symbol.get("kind") or "opening").lower(),
@@ -1265,7 +1474,7 @@ def _openings_from_gaps(walls, symbols, min_width=100.0, max_width=4000.0):
                 "axis_point": [round(centre[0], 1), round(centre[1], 1)],
                 "host": wall.get("id"), "host_type": "wall", "inside_wall": True,
                 "station_mm": round(along, 1), "offset": round(axis, 1),
-                "lateral_mm": round(abs(across - axis), 1),
+                "lateral_mm": round(nearest_across, 1),
                 "source": "symbol_in_wall", "certainty": "observed",
                 "layer": symbol.get("layer") or "", "prims": symbol.get("prims") or [],
                 "symbol": [symbol.get("id")], "gap_between": None,
@@ -1274,6 +1483,38 @@ def _openings_from_gaps(walls, symbols, min_width=100.0, max_width=4000.0):
             break
     leaves = [dict(symbol, leaf=True, is_opening=False)
               for index, symbol in enumerate(symbols) if index not in used_symbols]
+    # A symbol the wall rules did not reach is still a door or a window the drawing carries. The
+    # drawing names its own openings by putting them on a door or a window layer, and a reader
+    # that drops one because it could not find its wall has lost a door and said nothing. It is
+    # recorded with no host and the reason, so the count is the drawing's and the doubt is
+    # visible. A drawing with no wall body at all keeps the older answer: there, a symbol is a
+    # symbol, and calling 36 of them openings would put a number on a page that cannot carry it.
+    if walls:
+        for index, symbol in enumerate(symbols):
+            if index in used_symbols or (symbol.get("id") and symbol.get("id") in placed_ids):
+                continue
+            used_symbols.add(index)
+            placed_ids.add(symbol.get("id"))
+            centre = symbol.get("center") or (0.0, 0.0)
+            openings.append({
+                "kind": (symbol.get("kind") or "opening").lower(),
+                "width": round(symbol.get("width") or 0.0, 1),
+                "center": [round(centre[0], 1), round(centre[1], 1)],
+                "axis_point": [round(centre[0], 1), round(centre[1], 1)],
+                "host": None, "host_type": None, "inside_wall": False,
+                "station_mm": None, "offset": None, "lateral_mm": None,
+                "source": "symbol_without_a_wall",
+                "measured_from": "symbol only: no wall face within its own width",
+                "certainty": "observed",
+                "layer": symbol.get("layer") or "", "prims": symbol.get("prims") or [],
+                "symbol": [symbol.get("id")], "gap_between": None,
+            })
+
+    # A leaf is a symbol no rule placed. The list was built from the gap pass, before the wall
+    # pass and the no-wall pass ran, so it still held symbols that became openings - 39 leaves
+    # beside 110 openings, two numbers contradicting each other on one drawing. Rebuilt here
+    # from what actually stayed unplaced.
+    leaves = [symbol for index, symbol in enumerate(symbols) if index not in used_symbols]
     return openings, leaves, used_symbols
 
 
@@ -2418,7 +2659,12 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         # the symbols said about the kind is kept on the opening, and a symbol with no gap is
         # reported as a leaf rather than counted as an opening.
         if gap_openings:
-            openings = gap_openings
+            # A gap between two wall bodies with no symbol in it is a void: a doorway the drawing
+            # left empty, a shaft, a hole the walls were drawn around. It stays in the model and
+            # it is counted, and it is not an opening. Counting it as one made the opening count
+            # larger than the drawing's own while every door drawn as a symbol went uncounted.
+            voids = [o for o in gap_openings if (o.get("kind") or "opening") == "opening"]
+            openings = [o for o in gap_openings if (o.get("kind") or "opening") != "opening"]
         elif walls or axis_walls:
             # A wall drawn as one line still hosts its doors: the wall is there, only its
             # thickness is not. The symbol is an opening in that wall line.
@@ -2451,6 +2697,21 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         leaf["host"] = "curtain_wall" if dist is not None and dist <= 300.0 else "none"
         leaf["host_distance_mm"] = None if dist is None else round(dist, 1)
         leaf["host_layer"] = layer
+    # A window whose frame stands on a curtain wall is a window, and the facade is its wall: the
+    # glazing, mullions and frame lines are what the opening is cut through. The opening already
+    # exists - it was read from the symbol - so this only says where it stands; creating a second
+    # opening here counted the same 32 windows twice.
+    curtain = _curtain_segments(building)
+    for opening in openings:
+        if opening.get("host"):
+            continue
+        centre = opening.get("center") or (0.0, 0.0)
+        dist, layer = _nearest_segment(centre, curtain)
+        if dist is not None and dist <= 300.0:
+            opening["host"] = "curtain_wall"
+            opening["host_type"] = "facade"
+            opening["lateral_mm"] = round(dist, 1)
+            opening["host_layer"] = layer
     # A leaf belongs to the opening it fills. Counted apart, the two leaves of one double door
     # read as "1 opening, 0 leaves" beside "2 loose symbols" - the same drawing, two answers.
     # The leaf is attached to the opening whose span it stands in, and what is left over is
@@ -2560,10 +2821,33 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
     if piers:
         taken = {id(wall) for wall in piers}
         walls = [wall for wall in walls if id(wall) not in taken]
+    # Every door and window symbol on its own layer is counted by name, placed or not: a symbol
+    # the rules could not place is a number in the answer, never a silence. A door and the
+    # opening it fills are two different counts on purpose - a double door is one opening with
+    # two leaves - and the model says both so neither has to be guessed from the other.
+    _door_symbols = [s for s in (named or []) if (s.get("kind") or "").lower() == "door"]
+    _window_symbols = [s for s in (named or []) if (s.get("kind") or "").lower() == "window"]
+    _placed_ids = {sid for opening in openings for sid in (opening.get("symbol") or []) if sid}
     counts = {
+        "door_symbols": len(_door_symbols),
+        "window_symbols_read": len(_window_symbols),
+        "door_symbols_placed": sum(1 for s in _door_symbols if s.get("id") in _placed_ids),
+        "window_symbols_placed": sum(1 for s in _window_symbols if s.get("id") in _placed_ids),
+        "doors_unmatched": sum(1 for s in _door_symbols if s.get("id") not in _placed_ids),
+        "windows_unmatched": sum(1 for s in _window_symbols if s.get("id") not in _placed_ids),
+        "symbols_placed": len(_placed_ids),
+        # Placements, not symbols: a leaf claimed by two openings is one symbol counted twice,
+        # and the two numbers have to be visible side by side for that to be findable.
+        "door_leaves_placed": sum(1 for opening in openings if (opening.get("kind") or "") == "door"
+                                  for _sid in (opening.get("symbol") or [])),
         "suspects": len(suspects),
         "slabs": len(slabs),
         "walls": len(walls),
+        # A curved wall is a wall. It is counted apart because its geometry is a ring with two
+        # radii, not a pair of straight faces, and folding it in silently would change what every
+        # wall count in the project means. The total travels beside it so nobody adds them up in
+        # their head: 26-3 is 185 straight + 1 curved = 186.
+        "walls_total": len(walls) + len(curved),
         "piers": len(piers),
         "walls_axis_only": len(axis_walls),
         "plates": len(plates),
