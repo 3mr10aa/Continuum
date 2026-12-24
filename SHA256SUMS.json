@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-24T15:37Z",
+ "generated_at": "2026-12-24T16:04Z",
  "root": "continuum",
  "excludes": [
   "MANIFEST.json",
@@ -11,7 +11,7 @@
   "native/*/obj/",
   "native/revit-appbundle/Contents/*.dll"
  ],
- "total_bytes": 40976849,
+ "total_bytes": 40977462,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -2411,8 +2411,8 @@
   },
   {
    "path": "engine/scripts/check-no-hardcoded-version.py",
-   "bytes": 10054,
-   "sha256": "6b80afd57a26f63261111556090cacd325cd504c225acc802f079abae799b26e"
+   "bytes": 10667,
+   "sha256": "6f1568002fc68bd874c3074a3c89471bf0af5bcfabc4c5501c7fb08c9dfc91c6"
   },
   {
    "path": "engine/scripts/check-runtime-imports.py",
