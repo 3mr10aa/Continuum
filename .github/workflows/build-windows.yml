@@ -3120,10 +3120,21 @@ jobs:
             foreach ($u in $unreadable) { Write-Host "unreadable: $u" }
             throw "$($unreadable.Count) file(s) in the payload could not be hashed, so the setup could not check them; they are named above"
           }
-          $lines | Set-Content -Path 'installer/payload-manifest.txt' -Encoding utf8NoBOM
+          # The manifest declares its own file count on line 1; the setup and the folder check read
+          # it and refuse a manifest whose lines do not add up, so one cut off in the middle is not
+          # read as a smaller payload that happens to be complete. Counted from $lines after the
+          # filter that built it (every entry is a "<sha256>  <path>" line), never from raw lines.
+          $manifestLines = @("count=$($lines.Count)") + $lines
+          $manifestLines | Set-Content -Path 'installer/payload-manifest.txt' -Encoding utf8NoBOM
           $bytes = (@(Get-ChildItem $root -Recurse -File -Force) | Measure-Object -Property Length -Sum).Sum
-          Write-Host ("payload manifest: {0} file(s), {1} bytes, {2}" -f $lines.Count, $bytes, (Resolve-Path 'installer/payload-manifest.txt').Path)
-          if ($lines.Count -lt 100) { throw "the payload manifest has $($lines.Count) entries; that is not the payload" }
+          # Read the file back: a number printed from the variable it came from proves nothing.
+          $written = @(Get-Content -LiteralPath 'installer/payload-manifest.txt')
+          $declared = -1
+          if ($written.Count -gt 0 -and $written[0] -match '^count=([0-9]+)$') { $declared = [int]$Matches[1] }
+          $carried = @($written | Where-Object { $_ -match '^[0-9a-f]{64}  ' }).Count
+          Write-Host ("payload manifest: declares {0}, carries {1} file line(s), {2} line(s) in the file, {3} bytes, {4}" -f $declared, $carried, $written.Count, $bytes, (Resolve-Path 'installer/payload-manifest.txt').Path)
+          if ($declared -ne $carried) { throw "the payload manifest declares $declared file(s) and carries $carried file line(s); a count that disagrees with its own file is worse than none" }
+          if ($carried -lt 100) { throw "the payload manifest has $carried entries; that is not the payload" }
           "payload manifest: $($lines.Count) file(s), $bytes bytes" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       - name: Build the installer
