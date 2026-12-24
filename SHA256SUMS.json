@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-24T12:49Z",
+ "generated_at": "2026-12-24T12:51Z",
  "root": "continuum",
  "excludes": [
   "MANIFEST.json",
@@ -12,7 +12,7 @@
   "native/revit-appbundle/Contents/*.dll"
  ],
  "file_count": 1489,
- "total_bytes": 30853687,
+ "total_bytes": 30854257,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -232,8 +232,8 @@
   },
   {
    "path": ".github/scripts/premerge.sh",
-   "bytes": 3396,
-   "sha256": "1fcb1cd9fa1af1afc7d2131233c5e27507609f79e96240e6949e2160b166de62"
+   "bytes": 3966,
+   "sha256": "6539703028fc51fde23e1d412c0e7bafe60600ebc1c9edab4c063acc16b53530"
   },
   {
    "path": ".github/scripts/product_questions.py",

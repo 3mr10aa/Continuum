@@ -12,6 +12,7 @@ set -u
 cd "$(dirname "$0")/../.." || exit 2
 
 fail=0
+skipped=0
 say() { printf '%s\n' "$*"; }
 
 # 1. One product carries one version: the three files the build compares.
@@ -52,6 +53,7 @@ if command -v cargo >/dev/null 2>&1; then
   fi
 elif [ "${CARGO_CHECK:-}" = "skip" ]; then
   say "cargo check: SKIPPED on purpose (CARGO_CHECK=skip). The CI check job is the only compile evidence, and this tree is not proved to compile."
+  skipped=1
 else
   say "FAIL: cargo check: NOT RUN - no cargo in this environment, so nothing here proves this tree compiles."
   say "    A tree that touches .rs is not ready until it has been compiled. Run this where cargo is,"
@@ -62,5 +64,13 @@ fi
 if [ "$fail" -ne 0 ]; then
   say "premerge: REFUSED - do not push this tree."
   exit 1
+fi
+# Exit 0 means "ran and passed". A skipped compile is neither: the other checks passed and this
+# tree is not proved to build, and a green line over that is the number that reads as a verdict
+# when it is only the absence of one. Exit 3 is that state, and it is not 0.
+if [ "${skipped:-0}" -ne 0 ]; then
+  say "NOT VERIFIED: cargo check skipped - the checks above passed, and this tree is not proved to compile."
+  say "premerge: NOT VERIFIED on $(git rev-parse --short HEAD) ($(git rev-parse --abbrev-ref HEAD)) - exit 3, not a pass."
+  exit 3
 fi
 say "premerge: the checks above passed on $(git rev-parse --short HEAD) ($(git rev-parse --abbrev-ref HEAD))"
