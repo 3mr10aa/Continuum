@@ -651,6 +651,27 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
     # extent - the shorter of the two - while the other face of the same wall runs past it
     # (W180: faces 3,525 and 7,200, body 3,525). Neither number is dropped - `span_mm` is the
     # body, `face_span_mm` is the longest line it was read from.
+    # A wall outside the drawing's own stated extent is named, not dropped from a coverage figure
+    # that quietly measures the header instead of the drawing. The header extent is in the file's
+    # declared units and the walls are in millimetres, so the extent is scaled to match them.
+    _hdr_min, _hdr_max = drawing.meta.get("extmin"), drawing.meta.get("extmax")
+    _unit_scale = drawing.meta.get("scale_mm") or 1.0
+    if _hdr_min and _hdr_max and None not in list(_hdr_min) + list(_hdr_max):
+        _x0, _y0 = _hdr_min[0] * _unit_scale, _hdr_min[1] * _unit_scale
+        _x1, _y1 = _hdr_max[0] * _unit_scale, _hdr_max[1] * _unit_scale
+        _outside = []
+        for wall in walls:
+            points = [wall.get("start"), wall.get("end")] + list(wall.get("path") or ())
+            points = [point for point in points if point]
+            if points and not any(_x0 - 1 <= point[0] <= _x1 + 1 and _y0 - 1 <= point[1] <= _y1 + 1
+                                  for point in points):
+                _outside.append({"id": wall["id"], "layer": wall.get("layer")})
+        plan["walls_outside_header_extent"] = {"count": len(_outside),
+                                              "named": _outside[:20],
+                                              "extent_mm": [round(_x1 - _x0, 1), round(_y1 - _y0, 1)]}
+    else:
+        plan["walls_outside_header_extent"] = {"count": None,
+                                              "reason": "the file states no extent in its header"}
     _prims_by_id = {prim.get("id"): prim for prim in drawing.prims if prim.get("id")}
     _ignored_hatch_lines = 0
     for wall in walls:
