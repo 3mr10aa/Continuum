@@ -816,11 +816,56 @@ def records_of_text(text: str) -> dict:
     return counts
 
 
-def _decode(raw: bytes) -> str:
+#: The codepages a DXF header can declare, by the name AutoCAD writes in $DWGCODEPAGE.
+CODEPAGES = {
+    "ANSI_1250": "cp1250", "ANSI_1251": "cp1251", "ANSI_1252": "cp1252",
+    "ANSI_1253": "cp1253", "ANSI_1254": "cp1254", "ANSI_1255": "cp1255",
+    "ANSI_1256": "cp1256", "ANSI_1257": "cp1257", "ANSI_1258": "cp1258",
+    "ANSI_874": "cp874", "ANSI_932": "cp932", "ANSI_936": "gbk",
+    "ANSI_949": "cp949", "ANSI_950": "cp950", "DOS437": "cp437",
+    "DOS850": "cp850", "DOS852": "cp852", "DOS866": "cp866",
+    "UTF8": "utf-8", "UTF-8": "utf-8",
+}
+
+
+def declared_codepage(raw: bytes) -> str | None:
+    """The codepage the file itself declares, or None when it declares none."""
+    head = raw[:400000]
+    marker = b"$DWGCODEPAGE"
+    at = head.find(marker)
+    if at < 0:
+        return None
+    lines = head[at:at + 200].split(b"\r\n")
+    for index, line in enumerate(lines[:-2]):
+        if line.strip() == marker and lines[index + 1].strip() == b"3":
+            return lines[index + 2].strip().decode("ascii", "replace") or None
+    return None
+
+
+def decode_with_name(raw: bytes) -> tuple[str, str]:
+    """The file's text, and the decoder that produced it.
+
+    Every non-UTF-8 drawing used to be decoded as cp1256 - "older Arabic drawings" - and that
+    is a guess applied to every file: 26-3 declares ANSI_1252 and its Vietnamese "NGÀY THÁNG"
+    arrived as "NGہY THءNG", Arabic letters standing in for Vietnamese ones. Text decoded into
+    the wrong alphabet reads as text, which is worse than text left unread, because nothing on
+    the page says it is wrong.
+
+    So the decoder comes from the file: UTF-8 when the bytes are UTF-8, else the codepage the
+    header declares, and only when it declares none is the AutoCAD default - cp1252 - used. The
+    name travels with the answer so a wrong alphabet can be seen rather than guessed at.
+    """
     try:
-        return raw.decode("utf-8-sig")
+        return raw.decode("utf-8-sig"), "utf-8"
     except UnicodeDecodeError:
-        return raw.decode("cp1256", errors="replace")  # older Arabic drawings
+        pass
+    declared = (declared_codepage(raw) or "").upper()
+    encoding = CODEPAGES.get(declared, "cp1252")
+    return raw.decode(encoding, errors="replace"), encoding
+
+
+def _decode(raw: bytes) -> str:
+    return decode_with_name(raw)[0]
 
 
 def _converter_version(tool: str) -> str:
@@ -1064,7 +1109,7 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
     # string, and holding all three at once is what a 2 GB machine cannot do. The record
     # counts are taken in the one pass that reads them, instead of decoding the whole file a
     # second time for the count.
-    text = _decode(raw)
+    text, text_decoder = decode_with_name(raw)
     del raw, original
     counted = {} if converted else None
     structural = {"BLOCK", "ENDBLK", "SECTION", "ENDSEC", "EOF", "TABLE", "ENDTAB", "CLASS"}
@@ -1377,6 +1422,7 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
             # A DWG is decoded by dwg2dxf first, so these are the converter's records, not the
             # DWG container's: the container declares no per-type count of its own.
             "records": dict(sorted(counted.items())) if counted is not None else None,
+            "text_decoder": text_decoder,
             "records_source": (f"converted DXF from dwg2dxf ({_converter_version(shutil.which('dwg2dxf') or 'dwg2dxf')})"
                                if converted else "the file itself"),
             "expansion": {"max_depth": expander.max_depth, "blocks_expanded": expander.expanded,
