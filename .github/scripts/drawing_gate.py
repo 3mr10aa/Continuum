@@ -140,8 +140,13 @@ def judge_page(counts, model, expect):
     objects = sum(len(model.get(key) or []) for key in ("walls", "columns", "openings")) or (
         walls + columns + openings + beams)
     shapes = walls + columns + openings + beams
-    summary = (f"elements={objects} shapes={shapes} walls={walls} columns={columns} "
-               f"openings={openings} beams={beams} primitives={primitives}")
+    # Which reader answered is part of the number: below 2018 the route is libre first and native
+    # as a fallback, so two files that disagree may have been read by two different readers, and a
+    # line that omits the route cannot tell that apart from a reader that reads one file and
+    # invents on another.
+    answered = model.get("route") if isinstance(model, dict) else None
+    summary = (f"route={answered or 'unstated'} elements={objects} shapes={shapes} walls={walls} "
+               f"columns={columns} openings={openings} beams={beams} primitives={primitives}")
     if str(expect.get("walls")) == "zero":
         # The manifest says this file has no walls. Then a wall here is not a pass, it is the
         # reader inventing one, and the number of them is the size of the invention.
