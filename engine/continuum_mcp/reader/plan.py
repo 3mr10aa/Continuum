@@ -3105,6 +3105,17 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
     # reason, the accepted band in design is 2 to 3, and 2 is the one that catches the
     # near-square element; what it takes out is listed by name rather than dropped.
     walls, piers, unmeasured = _split_piers(walls)
+    # The form was decided before this split, so its sentence counted the walls as they stood
+    # then: on 08-.dwg it said "118 walls, each paired from two faces" beside a list of 109, and
+    # the sentence was false about the nine that left. Two numbers for one thing, in one output.
+    # The sentence is written from the list it describes, and what left is named with its number.
+    if wall_form == "two_faces":
+        wall_form_reason = (f"{len(walls)} walls, each paired from two faces on "
+                            f"{len({w['layer'] for w in walls})} layer(s)")
+        if piers:
+            wall_form_reason += (f"; {len(piers)} more bodies were taken out as piers, each "
+                                 f"shorter than {WALL_ASPECT:g} times its thickness, and every "
+                                 f"one is listed by id in `piers`")
     # Every door and window symbol on its own layer is counted by name, placed or not: a symbol
     # the rules could not place is a number in the answer, never a silence. A door and the
     # opening it fills are two different counts on purpose - a double door is one opening with

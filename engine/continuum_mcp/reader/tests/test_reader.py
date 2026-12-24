@@ -857,3 +857,22 @@ def test_a_facade_of_identical_windows_is_not_a_schedule():
 
     openings = [_window(1400.0, -46475.0 + 4200.0 * i, 46475.0) for i in range(7)]
     assert _legend_items(openings) == []
+
+
+@pytest.mark.needs_drawing("26-3")
+def test_the_wall_form_sentence_counts_the_walls_that_are_there():
+    """The sentence and the list say one number, and what left the list is still named.
+
+    On 08-.dwg the form's sentence said "118 walls, each paired from two faces" beside a list of
+    109: the count was written before the piers were taken out and never rewritten, so one output
+    carried two numbers for one thing and the sentence was false about the nine that left.
+    """
+    model = build_model(str(DRAWING))
+    assert model["wall_form"] == "two_faces"
+    said = int(model["wall_form_reason"].split()[0])
+    assert said == len(model["walls"]), (said, len(model["walls"]))
+    # Taken out is not gone: every pier is carried by id, and none of them is still a wall.
+    assert model["piers"], "26-3 takes piers out of the walls, so the field must carry them"
+    wall_ids = {wall["id"] for wall in model["walls"]}
+    assert not ({pier["id"] for pier in model["piers"]} & wall_ids)
+    assert f"{len(model['piers'])} more bodies" in model["wall_form_reason"]

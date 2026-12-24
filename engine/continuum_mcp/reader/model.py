@@ -1005,6 +1005,11 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         "storeys": plan.get("storeys") or [],
         "storeys_on_paper": plan.get("storeys_on_paper") or [],
         "walls": walls,
+        # A body shorter than twice its own thickness is a pier, not a wall, and it leaves the
+        # wall count. Leaving is not disappearing: the walls taken out are carried here by id and
+        # geometry, because a body removed from a count without a name is the same defect as a
+        # primitive that passes unread. The form's own sentence points at this field.
+        "piers": plan.get("piers") or [],
         "plates": plates,
         # The envelope. A curtain wall is not a wall body: it is a stack of parallel lines -
         # glazing, mullion, steel, insulation, facing - and the reader pairs it into one surface
