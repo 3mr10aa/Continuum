@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-24T15:35Z",
+ "generated_at": "2026-12-24T15:37Z",
  "root": "continuum",
  "excludes": [
   "MANIFEST.json",
@@ -11,7 +11,7 @@
   "native/*/obj/",
   "native/revit-appbundle/Contents/*.dll"
  ],
- "total_bytes": 40977411,
+ "total_bytes": 40976849,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -481,13 +481,13 @@
   },
   {
    "path": "bundle.sh",
-   "bytes": 2808,
-   "sha256": "31a267f1501927b8753ad5f24cd30e2b6558cf35b137efe5e424ff57795cea57"
+   "bytes": 1599,
+   "sha256": "b9887cf78f5eb198951d0524b4b6e8c3bbc4c3f8a1d47eaf0eae3ded39702655"
   },
   {
    "path": "ci/bundle.sh",
-   "bytes": 6299,
-   "sha256": "d11d03c74a1155066c17b68390078bc345ac1f8fbfcde36d99110e3af7123a19"
+   "bytes": 6946,
+   "sha256": "800d49cb2489c36250462113fcd59e4ffb872720932bb8c682ac0a760a5e30f2"
   },
   {
    "path": "ci/check_locks.py",
