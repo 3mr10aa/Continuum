@@ -1,8 +1,8 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-24T08:47Z",
- "file_count": 1476,
+ "generated_at": "2026-12-24T09:10Z",
+ "file_count": 1478,
  "files": [
   {
    "path": ".github/scripts/about_shot.py",
@@ -276,8 +276,8 @@
   },
   {
    "path": "CREDITS.md",
-   "bytes": 18447,
-   "sha256": "acf60ba081f1dde1314af927115e0e91dd5f647f00831cd23760001a8f963564",
+   "bytes": 21848,
+   "sha256": "ba0071f4170c056be9b14758a10bfa7be869f3f21aa91ea023a76caf9d5a89a0",
    "state": "unclassified"
   },
   {
@@ -822,8 +822,8 @@
   },
   {
    "path": "engine/continuum_mcp/core_geometry.py",
-   "bytes": 39280,
-   "sha256": "35c229b86ba9e160506e176c053f9ac12c748a1f1efc2e4683305e44993be443",
+   "bytes": 39634,
+   "sha256": "df3eb376d522ec6de681a268bca142e63e0d50f9a9dfc258499619910c402f71",
    "state": "unclassified"
   },
   {
@@ -1950,8 +1950,8 @@
   },
   {
    "path": "engine/continuum_mcp/reader/plan.py",
-   "bytes": 145027,
-   "sha256": "3c6a15809552de0f8162198438157b1bfd241a6685f8b5d06e359ff0e55ad50c",
+   "bytes": 161829,
+   "sha256": "d20410204f1823c96f5514e2a3c6e00ff5356b49781341bbddb8ca4e025d08e8",
    "state": "unclassified"
   },
   {
@@ -2016,8 +2016,14 @@
   },
   {
    "path": "engine/continuum_mcp/reader/tests/test_reader.py",
-   "bytes": 38996,
-   "sha256": "7a1a2a8c24ac768ba70fd2c1233dac1e67423da7f127fae3ab7df0cbea4d4027",
+   "bytes": 42264,
+   "sha256": "f5a1df08adb734e32662bba96a91010230dc882a1343ad492b6eff935671086b",
+   "state": "unclassified"
+  },
+  {
+   "path": "engine/continuum_mcp/reader/tests/test_thickness_band.py",
+   "bytes": 4043,
+   "sha256": "8cdd61c132a33f8f7a8f2a8c9e466febe0488b690c005709f5eae54e3ebd56d0",
    "state": "unclassified"
   },
   {
@@ -2340,8 +2346,8 @@
   },
   {
    "path": "engine/pyproject.toml",
-   "bytes": 1922,
-   "sha256": "fce0e94cd0b64b826018cf3c455940aa7fd8c1854c5b9f32bd48026d598eeaaf",
+   "bytes": 1927,
+   "sha256": "f339fc557fb08a75ebbe42ce68b0d435c614a99270eeb57d382c49daa0a4dc20",
    "state": "unclassified"
   },
   {
@@ -3014,6 +3020,12 @@
    "path": "engine/tests/test_read_paths_do_not_write.py",
    "bytes": 5490,
    "sha256": "32172d4aed846390fe7af9818a2e16c5c9dd58d7b9aadae54f278ef320585767",
+   "state": "unclassified"
+  },
+  {
+   "path": "engine/tests/test_reader_cache_key.py",
+   "bytes": 2710,
+   "sha256": "3bd69d82d3587620ed1c586a7d0b0f58e6ccae5424b511945c183f8c36453582",
    "state": "unclassified"
   },
   {
@@ -9198,6 +9210,7 @@
   "engine/continuum_mcp/reader/tests/test_converter_lookup.py",
   "engine/continuum_mcp/reader/tests/test_holdout.py",
   "engine/continuum_mcp/reader/tests/test_reader.py",
+  "engine/continuum_mcp/reader/tests/test_thickness_band.py",
   "engine/continuum_mcp/routing.py",
   "engine/continuum_mcp/security/__init__.py",
   "engine/continuum_mcp/security/clarify.py",
@@ -9364,6 +9377,7 @@
   "engine/tests/test_providers_freshness.py",
   "engine/tests/test_question_templates.py",
   "engine/tests/test_read_paths_do_not_write.py",
+  "engine/tests/test_reader_cache_key.py",
   "engine/tests/test_refusals_name_a_cause.py",
   "engine/tests/test_registry_single_build.py",
   "engine/tests/test_repeated_span_cut.py",
