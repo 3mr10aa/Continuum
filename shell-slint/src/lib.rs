@@ -9162,6 +9162,32 @@ fn plan_box_fit(c: &mut core::Core) {
             }
         }
     }
+    // How many shapes and how many records carry one wall's name, and where each of them
+    // actually is: a shape built from a record cannot reach past that record.
+    #[cfg(feature = "frames")]
+    if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+        for id in ["W183", "W180", "W178"] {
+            let shapes: Vec<_> = c.plan.iter().filter(|s| s.id == id).collect();
+            eprintln!("diag {id}: plan shapes={}", shapes.len());
+            for sh in shapes.iter() {
+                let (mut y0, mut y1) = (f32::MAX, f32::MIN);
+                let (mut x0, mut x1) = (f32::MAX, f32::MIN);
+                for p in &sh.points {
+                    x0 = x0.min(p[0]); x1 = x1.max(p[0]);
+                    y0 = y0.min(p[1]); y1 = y1.max(p[1]);
+                }
+                eprintln!("diag {id}:   kind={:?} x=[{x0:.0}..{x1:.0}] y=[{y0:.0}..{y1:.0}]", sh.kind);
+            }
+            if let Some(m) = &c.model {
+                let recs: Vec<_> = m.walls.iter().filter(|w| w.id == id).collect();
+                eprintln!("diag {id}: model records={}", recs.len());
+                for w in recs.iter() {
+                    eprintln!("diag {id}:   axis=({:.0},{:.0})..({:.0},{:.0}) t={:.0}",
+                              w.start[0], w.start[1], w.end[0], w.end[1], w.thickness);
+                }
+            }
+        }
+    }
     let walls_known = min[0].is_finite() && max[0].is_finite() && max[0] > min[0];
     if walls_known {
         let (w, h) = (max[0] - min[0], max[1] - min[1]);

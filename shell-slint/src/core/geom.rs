@@ -1732,6 +1732,25 @@ pub fn build_plan(model: &Model, level: &str) -> Vec<PlanShape> {
             }
         }
         gaps.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        // An opening's offset is measured along the wall, so it cannot lie past the wall's own
+        // end. On 26-3 three walls state a length and carry openings beyond it - W183 is 15,600
+        // mm long with an opening at 38,425 - and drawing the wall out to that offset drew a
+        // 38,425 mm face for a 15,600 mm wall, 22,825 mm of wall that the model does not have.
+        // The wall is drawn to its own stated end, and an opening past that end is counted.
+        let mut past_end = 0usize;
+        for (g0, g1, _) in gaps.iter() {
+            if *g1 > len + 1.0 || *g0 > len + 1.0 {
+                past_end += 1;
+            }
+        }
+        if past_end > 0 && std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+            eprintln!("opening_past_wall_end: {past_end} on {} (length {:.0} mm)", w.id, len);
+        }
+        let gaps: Vec<(f32, f32, PlanKind)> = gaps
+            .into_iter()
+            .map(|(g0, g1, kind)| (g0.clamp(0.0, len), g1.clamp(0.0, len), kind))
+            .filter(|(g0, g1, _)| g1 > g0)
+            .collect();
         let mut cursor = -ext_s;
         for (g0, g1, kind) in gaps {
             if g0 > cursor {
