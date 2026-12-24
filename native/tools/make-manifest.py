@@ -218,7 +218,7 @@ def excluded(path):
     return path in ("native/revit-appbundle/Contents.sha256", "native/revit-appbundle/SHA256SUMS.txt")
 
 
-def blob_entries(root, paths):
+def blob_entries(root, paths, revision=":"):
     """The bytes git stores for each path, hashed - not the bytes in the working tree.
 
     A working-tree file is a checkout, and a checkout is not the content: core.autocrlf rewrites
@@ -231,7 +231,7 @@ def blob_entries(root, paths):
     So the hash comes from the blob. `git cat-file --batch` answers every path in one process -
     one subprocess per file over 1,400 files is a wait nobody would keep paying.
     """
-    request = "".join(":" + path + "\n" for path in paths).encode()
+    request = "".join(revision + path + "\n" for path in paths).encode()
     completed = subprocess.run(["git", "-C", root, "cat-file", "--batch"],
                                input=request, capture_output=True)
     if completed.returncode != 0:
@@ -250,6 +250,24 @@ def blob_entries(root, paths):
         entries.append({"path": path, "bytes": size,
                         "sha256": hashlib.sha256(body).hexdigest()})
     return entries
+
+def collect_head(root):
+    """The tree as a fresh checkout of HEAD gets it, which is what CI sees.
+
+    --check-manifest compares the manifest with the index, and the manifest is written from the
+    index, so the two agree even when the index is a commit behind the work: d6e8d4f75, f9e6e51ce
+    and d29ce75bf all passed the local check and were refused by premerge four minutes into a
+    build. A check that cannot disagree with what it checks is not a check. This one reads HEAD.
+    """
+    completed = subprocess.run(["git", "-C", root, "ls-tree", "-r", "--name-only", "-z", "HEAD"],
+                               capture_output=True)
+    if completed.returncode != 0:
+        raise RuntimeError("git has no HEAD to compare the manifest with")
+    names = [name.decode("utf-8", "replace") for name in completed.stdout.split(b"\0") if name]
+    entries = blob_entries(root, [name for name in names if not excluded(name)], revision="HEAD:")
+    entries.sort(key=lambda item: item["path"])
+    return entries
+
 
 def collect(root):
     tracked = tracked_paths(root)
@@ -370,13 +388,14 @@ def main(argv=None):
     # exactly how a commit shipped a manifest missing three new files and carrying five stale
     # hashes until premerge refused it (d6e8d4f75). A tool that reports a number for work it
     # did not do is worse than a tool that stops.
-    if not ({"--manifest", "--check-manifest", "--sums"} & set(argv)):
+    if not ({"--manifest", "--check-manifest", "--check-head", "--sums"} & set(argv)):
         sys.stderr.write(
             "refusing to run with no flag: a bare call writes SHA256SUMS.* and leaves "
             "MANIFEST.json untouched, so the number it prints is not the work it did.\n"
             "  python3 native/tools/make-manifest.py --manifest        # write MANIFEST.json\n"
             "  python3 native/tools/make-manifest.py --sums            # write SHA256SUMS.*\n"
-            "  python3 native/tools/make-manifest.py --check-manifest  # compare, write nothing\n")
+            "  python3 native/tools/make-manifest.py --check-manifest  # compare the index\n"
+            "  python3 native/tools/make-manifest.py --check-head      # compare the commit (pre-push)\n")
         return 2
     root = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
     # This tool reads the git index, not the working tree: a new file that is not staged is not
@@ -384,6 +403,8 @@ def main(argv=None):
     # manifest written over a dirty tree is a manifest of a tree that does not exist - which is
     # how d6e8d4f75 and then d29ce75bf shipped a manifest missing a file and carrying one stale
     # hash, each time refused by premerge four minutes into a build.
+    if "--check-head" in argv:
+        return check_manifest(root, collect_head(root))
     if "--check-manifest" not in argv:
         status = subprocess.run(["git", "-C", root, "status", "--porcelain"],
                                 capture_output=True, text=True).stdout

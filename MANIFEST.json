@@ -1,12 +1,18 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-24T16:43Z",
+ "generated_at": "2026-12-24T16:46Z",
  "files": [
   {
    "path": ".gitattributes",
    "bytes": 323,
    "sha256": "4d59f70185fca39f01f227088048d3e5cccd986946a347f3e5104a42abb83c3e",
+   "state": "unclassified"
+  },
+  {
+   "path": ".githooks/pre-push",
+   "bytes": 753,
+   "sha256": "6dd2eb81b3eec64200800e81775aac7df2da116590173ff860a82d060a78a88c",
    "state": "unclassified"
   },
   {
@@ -383,8 +389,8 @@
   },
   {
    "path": "REUSE.toml",
-   "bytes": 1424,
-   "sha256": "b0b93f66a6ab309f65474e76a3a8ab457c44f3f998bb4b17662d256af35f30ae",
+   "bytes": 1437,
+   "sha256": "a2991d25adcf3274ca1abf0b8b4d00b44625ced91486ee23a7344ad094587c5a",
    "state": "unclassified"
   },
   {
@@ -4205,8 +4211,8 @@
   },
   {
    "path": "native/tools/make-manifest.py",
-   "bytes": 21856,
-   "sha256": "b7814778ce858bc441ae3d89d764fecab3a684df39eab8fdd95249ff796e3032",
+   "bytes": 23096,
+   "sha256": "670add86c2005d1816a8576967c34890f82bedcdc2562b61d81cde639d8a38a4",
    "state": "unclassified"
   },
   {
@@ -9390,6 +9396,7 @@
  ],
  "unclassified": [
   ".gitattributes",
+  ".githooks/pre-push",
   ".github/scripts/about_shot.py",
   ".github/scripts/app_prompt_spec.py",
   ".github/scripts/arena_frame_shot.py",

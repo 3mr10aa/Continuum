@@ -1,0 +1,12 @@
+#!/bin/sh
+# The last moment the manifest can be checked against the commit that is leaving.
+#
+# --check-manifest reads the index and so does the manifest: they agree even when both are a
+# commit behind, which is how three pushes in one evening reached CI with a stale manifest and
+# were refused there. --check-head reads the commit a fresh checkout gets, which is what the
+# build sees. Install once per clone: git config core.hooksPath .githooks
+python3 native/tools/make-manifest.py --check-head || {
+  echo "push refused: MANIFEST.json does not describe the commit being pushed" >&2
+  echo "  git add -A && python3 native/tools/make-manifest.py --manifest && python3 native/tools/make-manifest.py --sums && git add -A && git commit" >&2
+  exit 1
+}
