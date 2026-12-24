@@ -182,6 +182,66 @@ def _footprint(product):
     return None
 
 
+#: What one of the file's own length units is worth in millimetres, by SI prefix.
+_PREFIX_MM = {"EXA": 1e21, "PETA": 1e18, "TERA": 1e15, "GIGA": 1e12, "MEGA": 1e9,
+              "KILO": 1e6, "HECTO": 1e5, "DECA": 1e4, None: 1e3, "DECI": 1e2,
+              "CENTI": 1e1, "MILLI": 1.0, "MICRO": 1e-3, "NANO": 1e-6, "PICO": 1e-9}
+
+
+def _length_unit(model):
+    """The length unit the file declares, in millimetres, and the line it was read from.
+
+    This is the whole difference between a 20 m bridge segment and a 20 km one. The reader used
+    to multiply every footprint by 1000 on the assumption that a model is in metres;
+    ifc43-infra-bridge declares `IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.)`, so every length in
+    it came out 1000 times too big. The unit is in the file, so it is read rather than assumed.
+
+    A unit this build cannot convert - feet, inches, or a conversion-based unit - comes back
+    with `mm_per_unit: None` and the reason named, never as a guess: the counts survive an
+    unknown unit, the measurements do not.
+    """
+    for project in model.by_type("IfcProject"):
+        units = getattr(project, "UnitsInContext", None)
+        for unit in getattr(units, "Units", []) or []:
+            if not (getattr(unit, "UnitType", "") or "").endswith("LENGTHUNIT"):
+                continue
+            if unit.is_a("IfcConversionBasedUnit"):
+                # A foot or an inch is not an SI unit: IFC writes it as a conversion-based unit
+                # whose factor is a value in an SI unit, so the value times that unit's own
+                # millimetres is what one of them is worth. 0.0254 m is 25.4 mm and 0.3048 m is
+                # 304.8 mm, and neither is a number this build should be guessing at.
+                factor = getattr(unit, "ConversionFactor", None)
+                value = getattr(getattr(factor, "ValueComponent", None), "wrappedValue", None)
+                si = getattr(factor, "UnitComponent", None)
+                si_prefix = getattr(si, "Prefix", None)
+                si_mm = _PREFIX_MM.get(si_prefix) if getattr(si, "Name", "") == "METRE" else None
+                name = getattr(unit, "Name", "") or unit.is_a()
+                if value is None or si_mm is None:
+                    return {"name": name, "prefix": None, "mm_per_unit": None,
+                            "source": unit.is_a(),
+                            "reason": f"the file declares its length unit as {name}, and its "
+                                      f"conversion factor could not be read"}
+                return {"name": name, "prefix": None, "mm_per_unit": float(value) * si_mm,
+                        "source": f"{unit.is_a()}({name}, {value} x SI {si_prefix or ''}METRE)"}
+            if unit.is_a("IfcSIUnit"):
+                prefix = unit.Prefix or None
+                name = unit.Name or ""
+                factor = _PREFIX_MM.get(prefix)
+                written = f"IFCSIUNIT(*,.LENGTHUNIT.,{'.' + prefix + '.' if prefix else '$'},.{name}.)"
+                if name != "METRE" or factor is None:
+                    return {"name": name, "prefix": prefix, "mm_per_unit": None,
+                            "source": written,
+                            "reason": f"the file declares {prefix or ''} {name} as its length unit, "
+                                      f"which this reader does not convert"}
+                return {"name": name, "prefix": prefix, "mm_per_unit": factor, "source": written}
+            return {"name": getattr(unit, "Name", ""), "prefix": None, "mm_per_unit": None,
+                    "source": unit.is_a(),
+                    "reason": f"the file declares its length unit as {unit.is_a()} "
+                              f"({getattr(unit, 'Name', '')}), which this reader does not convert"}
+    return {"name": None, "prefix": None, "mm_per_unit": None, "source": None,
+            "reason": "the file declares no length unit"}
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="unified_bim.ifc_worker")
     parser.add_argument("--file", required=True)
@@ -225,6 +285,7 @@ def main(argv=None) -> int:
         elif built and "defeated" in built:
             entry["defeated"] = built["defeated"]
         products.append(entry)
+    record["length_unit"] = _length_unit(model)
     record.update({"records": {"in_file": sum(1 for line in text.splitlines() if line.startswith("#")),
                                "read": len(list(model))},
                    "types": types, "products": products,

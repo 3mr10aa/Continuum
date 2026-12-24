@@ -798,6 +798,13 @@ def _from_ifc(path: Path) -> Drawing:
     except IfcReadError as exc:
         raise Refusal("read_failed", f"{path.name} could not be read: {exc}") from exc
     prims, layers = [], {}
+    # A model carries its own length unit, and this build reads it rather than assuming metres:
+    # multiplying by 1000 turned a millimetre model's 20 m segment into 20 km. A unit this build
+    # cannot convert is not guessed at - the primitives stay in the file's own units and the
+    # model says the unit is unknown, so the counts are read and the measurements are not.
+    unit = record.get("length_unit") or {}
+    mm_per_unit = unit.get("mm_per_unit")
+    scale = float(mm_per_unit) if mm_per_unit else 1.0
     products = [p for p in (record.get("products") or ()) if len(p.get("footprint") or []) >= 3]
     reclassified = _proxy_walls(products)
     for product in products:
@@ -807,7 +814,7 @@ def _from_ifc(path: Path) -> Drawing:
         layers.setdefault(layer, {"role": _ifc_role(layer.split("/")[-1])})
         prims.append({"type": "poly", "layer": layer, "handle": product.get("guid") or "",
                       "closed": True,
-                      "pts": [(q[0] * 1000.0, q[1] * 1000.0) for q in product["footprint"]]})
+                      "pts": [(q[0] * scale, q[1] * scale) for q in product["footprint"]]})
     if not prims:
         raise Refusal("no_geometry",
                       f"{path.name} opened as IFC but carries no product with a plan footprint")
@@ -824,7 +831,18 @@ def _from_ifc(path: Path) -> Drawing:
         notes.append(f"{len(skipped)} products carry no plan outline this build can read "
                      f"({', '.join(kinds[:6])})"
                      + (f"; what defeated them: {', '.join(why[:4])}" if why else ""))
-    meta = {"suffix": ".ifc", "insunits": 6, "units": "mm", "scale_mm": 1000.0,
+    if mm_per_unit:
+        units_detail = {"unit_unknown": False, "mm_per_unit": scale,
+                        "declared": unit.get("source")}
+    else:
+        units_detail = {"unit_unknown": True, "choice_reason": unit.get("reason")}
+        notes.append(
+            f"the file's length unit could not be converted ({unit.get('reason')}): the counts "
+            "are read and every number on this page is in the file's own units, not millimetres")
+    meta = {"suffix": ".ifc", "insunits": 6,
+            "units": "mm" if mm_per_unit else "unknown",
+            "scale_mm": scale if mm_per_unit else None,
+            "units_detail": units_detail,
             "sha256": _sha256(path), "unsupported": {}, "records_source": "IfcOpenShell"}
     return Drawing(path, prims, layers, meta, notes)
 
