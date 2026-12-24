@@ -10151,10 +10151,50 @@ fn core_show_answer(
                             }
                             let primitives = v.get("draw_count").and_then(|x| x.as_i64()).unwrap_or(0);
                             let drawn = c.sheet.len() as i64;
+                            // The primitives the page did not draw are named, not left as a
+                            // subtraction. On sample_plan the page draws 18 of 22 and the four
+                            // that are left are the four block references, which are drawn by
+                            // the contents they expanded into: "22 primitives, 18 drawn" reads
+                            // as four missing shapes when nothing is missing at all. The kinds
+                            // come from the ledger's own per-type counts, so the sentence says
+                            // what the reader said and not what this line assumes.
+                            let kinds = v.get("ledger").and_then(|l| l.get("types"));
+                            let kread = |k: &str| -> i64 {
+                                kinds
+                                    .and_then(|t| t.get(k))
+                                    .and_then(|x| x.get("read"))
+                                    .and_then(|x| x.as_i64())
+                                    .unwrap_or(0)
+                            };
+                            let mut said_ar = String::new();
+                            let mut said_en = String::new();
+                            let gap = primitives - drawn;
+                            if gap > 0 {
+                                let mut left = gap;
+                                let mut ar: Vec<String> = Vec::new();
+                                let mut en: Vec<String> = Vec::new();
+                                for (kind, name_ar, name_en) in [
+                                    ("insert", "مرجع بلوك بيترسم بمحتواه", "a block reference, drawn by its contents"),
+                                    ("text", "نص مش هندسة", "text, not geometry"),
+                                ] {
+                                    let n = kread(kind).min(left);
+                                    if n > 0 {
+                                        ar.push(format!("{n} {name_ar}"));
+                                        en.push(format!("{n} {name_en}"));
+                                        left -= n;
+                                    }
+                                }
+                                if left > 0 {
+                                    ar.push(format!("{left} من نوع مش مسمّى"));
+                                    en.push(format!("{left} of an unnamed kind"));
+                                }
+                                said_ar = format!(" · {gap} بدائية مش على الصفحة ({})", ar.join("، "));
+                                said_en = format!(" · {gap} primitives not on the page ({})", en.join(", "));
+                            }
                             if records > 0 {
                                 c.status = trf(
-                                    format!("الملف {records} سجل · بعد فك البلوكات {expanded} · {}بدائيات {} · مرسوم {drawn}", if primitives <= expanded { "منها " } else { "" }, primitives),
-                                    format!("file {records} records · expanded {expanded} · {}primitives · drawn {drawn}", if primitives <= expanded { "of them " } else { "" }),
+                                    format!("الملف {records} سجل · بعد فك البلوكات {expanded} · {}بدائيات {} · مرسوم {drawn}{said_ar}", if primitives <= expanded { "منها " } else { "" }, primitives),
+                                    format!("file {records} records · expanded {expanded} · {}primitives · drawn {drawn}{said_en}", if primitives <= expanded { "of them " } else { "" }),
                                 )
                                 .to_string();
                             }
