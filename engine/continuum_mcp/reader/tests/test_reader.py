@@ -312,7 +312,11 @@ def test_levels_are_marks_and_floors_and_rooms_are_counted_both_ways():
     marks = model["elevations"]
     assert sum(row["marks"] for row in marks) == 80
     assert len(marks) == 7
-    assert [round(row["value_mm"], 2) for row in marks] == [-0.2, 0.0, 0.2, 16.4, 16.5, 17.9, 18.0]
+    # The drawing writes its levels in metres - "+-0.00", "+16.43", "+17.93" - and the field is
+    # named value_mm, so they are millimetres here. They used to be left as metres under that
+    # name, and the shell received 0.2-7.7 where it expected 200-7660.
+    assert [round(row["value_mm"], 2) for row in marks] == [
+        -200.0, 0.0, 200.0, 16430.0, 16500.0, 17930.0, 18000.0]
     assert model["floor_levels"]["levels"] == []
     assert "no layer" in model["floor_levels"]["reason"]
     assert model["rooms_total"] == 3

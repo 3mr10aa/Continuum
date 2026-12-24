@@ -51,8 +51,12 @@ def _heights(texts):
                 value = float(match.group(1).replace(",", ".").replace("±", "").replace("+", "").replace(" ", ""))
             except (TypeError, ValueError):
                 continue
-            if kind != "level":
-                value *= 1000.0        # "7 m" is metres; the model is millimetres
+            # Every height on a drawing is written in metres - "±0.00", "+16.43", "7 m" - and
+            # this field is named value_mm, so every one of them is converted here. A level was
+            # the exception, and that is how the model came to hold -0.2 and 16.4 under a name
+            # that promises millimetres: the shell received 0.2-7.7 where it expected 200-7660,
+            # a thousand times too small, and nothing in the field said so.
+            value *= 1000.0
             found.append({"kind": kind, "value_mm": round(value, 1), "text": body,
                           "layer": text.get("layer") or "",
                           "at": [round(v, 1) for v in
