@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-24T08:46Z",
+ "generated_at": "2026-12-24T08:47Z",
  "root": "continuum",
  "excludes": [
   "MANIFEST.json",
@@ -11,8 +11,8 @@
   "native/*/obj/",
   "native/revit-appbundle/Contents/*.dll"
  ],
- "file_count": 1475,
- "total_bytes": 30652856,
+ "file_count": 1476,
+ "total_bytes": 30654301,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -144,6 +144,11 @@
    "path": ".github/scripts/attachment_proof.py",
    "bytes": 20906,
    "sha256": "e6f1519cd52d89de9262c7007f04ef549e71513c8a008f1b37ffe93f720edea7"
+  },
+  {
+   "path": ".github/scripts/cargo-check.sh",
+   "bytes": 1154,
+   "sha256": "550c7d2719535b6bc2c0d2e5f463097a1e1c89ea5f58ad3a6687fd57121ef9c3"
   },
   {
    "path": ".github/scripts/chain_proof.py",
@@ -287,8 +292,8 @@
   },
   {
    "path": ".github/workflows/build-windows.yml",
-   "bytes": 497127,
-   "sha256": "0e0ea5d92b0b986889573329dcfd505179c17783a2cc39a2e4567ebc99a8c9b9"
+   "bytes": 497418,
+   "sha256": "bff7b9f0ed8095905d8667ff18a9f4f87892c30736bb9cdb50d7b4642e389e06"
   },
   {
    "path": ".github/workflows/engine-tests.yml",

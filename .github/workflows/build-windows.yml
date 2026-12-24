@@ -481,7 +481,10 @@ jobs:
         working-directory: shell-slint
         # The errors come from the script, in full: `| tail -60` here printed sixty warnings and
         # cut the error that named the file. See .github/scripts/cargo-check.sh.
-        run: bash ../.github/scripts/cargo-check.sh
+        # The path is absolute on purpose. This step runs inside shell-slint, so a relative
+        # `../.github/...` happens to resolve here and stops resolving the moment the step's
+        # working-directory changes - and "No such file" reads like a broken tree.
+        run: bash "${{ github.workspace }}/.github/scripts/cargo-check.sh"
 
   # ---------------------------------------------------------------------------------------
   # The build, the installer, the proof, the release.

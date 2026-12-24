@@ -1,8 +1,8 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-24T08:46Z",
- "file_count": 1475,
+ "generated_at": "2026-12-24T08:47Z",
+ "file_count": 1476,
  "files": [
   {
    "path": ".github/scripts/about_shot.py",
@@ -32,6 +32,12 @@
    "path": ".github/scripts/attachment_proof.py",
    "bytes": 20906,
    "sha256": "e6f1519cd52d89de9262c7007f04ef549e71513c8a008f1b37ffe93f720edea7",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/cargo-check.sh",
+   "bytes": 1154,
+   "sha256": "550c7d2719535b6bc2c0d2e5f463097a1e1c89ea5f58ad3a6687fd57121ef9c3",
    "state": "unclassified"
   },
   {
@@ -204,8 +210,8 @@
   },
   {
    "path": ".github/workflows/build-windows.yml",
-   "bytes": 497127,
-   "sha256": "0e0ea5d92b0b986889573329dcfd505179c17783a2cc39a2e4567ebc99a8c9b9",
+   "bytes": 497418,
+   "sha256": "bff7b9f0ed8095905d8667ff18a9f4f87892c30736bb9cdb50d7b4642e389e06",
    "state": "unclassified"
   },
   {
@@ -8861,6 +8867,7 @@
   ".github/scripts/arena_frame_shot.py",
   ".github/scripts/arena_shot.py",
   ".github/scripts/attachment_proof.py",
+  ".github/scripts/cargo-check.sh",
   ".github/scripts/chain_proof.py",
   ".github/scripts/chat_shot.py",
   ".github/scripts/choice_probe.py",
