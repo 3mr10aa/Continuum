@@ -334,6 +334,36 @@ def _distance_to_walls(point, walls):
     return best
 
 
+def _layer_wall_shapes(plan) -> list:
+    """Every wall layer with how many distinct (length, thickness) pairs its walls use.
+
+    A layer whose every wall is the same length and the same thickness is one symbol drawn
+    again - a table, a case, a block - and not a run of walls. The reader cannot know that
+    from a single wall, and a count on its own never shows it: 12 walls reads as 12 walls
+    whether they are a building or a drawing of a table. So the count and the number of
+    distinct sizes are printed side by side, and the flag is the arithmetic of those two
+    numbers and nothing else. It is a described fact, not a verdict.
+    """
+    by_layer = {}
+    for wall in plan.get("walls") or []:
+        layer = str(wall.get("layer") or "")
+        entry = by_layer.setdefault(layer, {"walls": 0, "sizes": set()})
+        entry["walls"] += 1
+        entry["sizes"].add((round(float(wall.get("thickness") or 0.0), 3),
+                            round(float(wall.get("length") or 0.0), 3)))
+    out = []
+    for layer in sorted(by_layer):
+        entry = by_layer[layer]
+        distinct = len(entry["sizes"])
+        out.append({
+            "layer": layer,
+            "walls": entry["walls"],
+            "distinct": distinct,
+            "layer_symbol_like": bool(entry["walls"] >= 3 and distinct == 1),
+        })
+    return out
+
+
 def _zero_notes(drawing, plan, counts, heights=()):
     """Every count that came out zero, with what was seen and counted in its place.
 
@@ -1180,6 +1210,11 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         # without caps. A layer read by the second rule is a weaker reading and says so.
         "walls_by_geometry_rule": plan.get("walls_by_geometry_rule") or {},
         "wall_layer_warnings": plan.get("wall_layer_warnings") or [],
+        # Every wall layer with its wall count and the number of distinct (length, thickness)
+        # pairs in it, and whether that layer is one symbol drawn again. Described, not judged:
+        # a layer with n >= 3 walls all of one size is flagged, and the two numbers that make
+        # the flag are printed next to it so a reader can check the flag instead of trusting it.
+        "layer_wall_shapes": _layer_wall_shapes(plan),
         # The wall layers the plan left out on purpose, with how many walls each holds: an
         # exclusion that is not counted is a disappearance, and 168 walls went that way on 26-3.
         "excluded_wall_layers": plan.get("excluded_wall_layers") or [],
