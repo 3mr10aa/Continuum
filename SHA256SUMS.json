@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-24T11:29Z",
+ "generated_at": "2026-12-24T11:42Z",
  "root": "continuum",
  "excludes": [
   "MANIFEST.json",
@@ -12,7 +12,7 @@
   "native/revit-appbundle/Contents/*.dll"
  ],
  "file_count": 1315,
- "total_bytes": 25845173,
+ "total_bytes": 25856110,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -1387,8 +1387,8 @@
   },
   {
    "path": "engine/continuum_mcp/programs/unified/rvt_worker.py",
-   "bytes": 29156,
-   "sha256": "a4132c97290308ac559230825937adcf5e6ba17347cba7f54f603d75d5c6899e"
+   "bytes": 29239,
+   "sha256": "b94aa7ef895934b913747f01c9374a0d605187f3f455ef54bbb18bd4e79f5a6a"
   },
   {
    "path": "engine/continuum_mcp/programs/unified/server.py",
@@ -1397,8 +1397,8 @@
   },
   {
    "path": "engine/continuum_mcp/programs/unified/step_geometry.py",
-   "bytes": 27348,
-   "sha256": "9ecbd37ceb0feb0b52010e3f2b5688b89ce7782de5fd7602c5eafc026df63f6d"
+   "bytes": 33175,
+   "sha256": "5b9108831c09983a4631f2ea734574ada58ba50709c16c1d0bcd26c5c09d5da2"
   },
   {
    "path": "engine/continuum_mcp/programs/unified/tests/fake_mcp_server.py",
@@ -1692,8 +1692,8 @@
   },
   {
    "path": "engine/docs/RVT-MEASUREMENT.md",
-   "bytes": 6170,
-   "sha256": "8f89d0d77689fb57f93896daa9fc6a5f4d63375c06e61cf90da22436e180c5a1"
+   "bytes": 6375,
+   "sha256": "8a2884edf3e2b6c0761f45b029a60837a3c7b76fddbfe4d36444d0329910bc88"
   },
   {
    "path": "engine/docs/SECURITY.md",
@@ -1702,8 +1702,8 @@
   },
   {
    "path": "engine/docs/rvt-coverage.json",
-   "bytes": 6106,
-   "sha256": "bf13b71ed5b85014628b8288076735279b2e48ca9b8a1be6cfee8b8c9058d84a"
+   "bytes": 9949,
+   "sha256": "463973a317b647461389e0f7e52a8323901602efce65a71b4560e7acb483323e"
   },
   {
    "path": "engine/examples/mcp_client_config.json",
@@ -2232,8 +2232,8 @@
   },
   {
    "path": "engine/tools/rvt-coverage.py",
-   "bytes": 4166,
-   "sha256": "4f2c2042e311654f6975ac120a5df33457f662b7590a668211065bd8a606a241"
+   "bytes": 5145,
+   "sha256": "0857dc3d6e512a56fc55c1515c0eaccdba21e124ddbaa5221f167396a85ac548"
   },
   {
    "path": "engine/version.txt",
