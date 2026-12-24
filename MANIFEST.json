@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-24T17:24Z",
+ "generated_at": "2026-12-24T18:08Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -2863,6 +2863,12 @@
    "path": "engine/tests/BASELINE.md",
    "bytes": 934,
    "sha256": "6f99e23d7ee9e162a3eb2b8c756d458db4c5790a9806b37964ef0d3f7a9916e1",
+   "state": "unclassified"
+  },
+  {
+   "path": "engine/tests/SKIPS.md",
+   "bytes": 2208,
+   "sha256": "cc53310aef44fdd385d2a0ec658235331f1242fd6de605201bad832411fecfa8",
    "state": "unclassified"
   },
   {
@@ -9878,6 +9884,7 @@
   "engine/scripts/word_diff.py",
   "engine/server.py",
   "engine/tests/BASELINE.md",
+  "engine/tests/SKIPS.md",
   "engine/tests/_body_probe.py",
   "engine/tests/conftest.py",
   "engine/tests/fixtures/phase4-fixes.diff",
