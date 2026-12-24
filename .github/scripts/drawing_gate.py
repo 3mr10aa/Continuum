@@ -19,6 +19,18 @@ The files are never Amr's in the repository. In CI they are LibreDWG's own test
 drawings, fetched at run time and checked against the sha256 in the manifest. On his
 machine they are his own, from a folder he names, never committed and never uploaded.
 
+What each case must show is not one rule: it is what the case's own manifest entry says the file
+contains. A drawing whose content is a table on a sheet has no walls, and a gate that asks it for
+walls gets them from a reader that invents them - which is what happened, and why every green
+before 24 December 2026 was a false green. So the rule is read per case, and a case whose entry
+does not say what it contains is refused by name rather than given a default.
+
+And a refusal is not a failure by itself: a refusal that names its reason is the answer a
+no-walls case asks for - the reader saying what it will not do - so it passes, and the line says
+so. A refusal with no code is not a refusal, it is a crash wearing one, and it stays a failure.
+A gate that counts every refusal as a failure makes the correct refusal look like a fault, and
+the next person removes the guard to turn the light green.
+
 Every failure names the route, the version, the file and the source.
 """
 import argparse
