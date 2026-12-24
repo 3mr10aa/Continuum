@@ -246,6 +246,20 @@ const C_DOOR: [f32; 3] = [0.35, 0.72, 0.68];
 const C_WIN: [f32; 3] = [0.40, 0.62, 0.95];
 const C_STAIR: [f32; 3] = [0.45, 0.78, 0.95];
 const C_HIDDEN: [f32; 3] = [0.62, 0.66, 0.74];
+/// A helper line: the drawing's own construction marks, drawn lighter than a wall so a person
+/// reads it as a note about the building and not as part of it.
+const C_HELPER: [f32; 3] = [0.52, 0.60, 0.70];
+
+/// The drawing's own construction marks: the layers it names `__hilf_*` (helper: layout axes,
+/// area checks, construction lines) and the steel reference layer 26-3 draws its own frame on.
+/// The file's marks stay drawn - nothing is deleted and nothing is hidden - and they are drawn
+/// thin and light with their name beside them, because a line 110,891 mm long across the middle
+/// of the building is an axis, not a wall, and the person looking has to be able to tell.
+const HELPER_LAYERS: &[&str] = &["a_bu_steel_hb"];
+
+fn is_helper_layer(layer: &str) -> bool {
+    layer.starts_with("__hilf") || HELPER_LAYERS.contains(&layer)
+}
 
 struct View2 {
     w: f32,
@@ -338,6 +352,10 @@ fn draw_sheet(
     // cost the page, so the cap is the page's own budget, not the file's.
     let mut words = 0usize;
     let mut seen = 0usize;
+    // Helper marks drawn in this pass, in the order they are met: each one is named on the page
+    // and in the log, so "thin line across the plan" always has a name.
+    let mut helper_slot = 0usize;
+    let mut helpers: Vec<String> = Vec::new();
     for s in args.sheet.iter().filter(|s| s.rank >= from_rank && s.rank <= to_rank) {
         seen += 1;
         if s.pts.len() == 1 {
@@ -403,17 +421,49 @@ fn draw_sheet(
             _ => 1.00, // other
         };
         let stated = if s.weight > 0.0 { (s.weight * 0.5).clamp(0.5, 3.0) } else { 0.0 };
-        let w = if stated > 0.0 { stated.max(by_role * 0.8) } else { by_role } * lw;
-        let alpha = if to_rank < 5 { 0.95 } else { 1.0 };
+        // A helper mark is the file's note about the building, not the building: it is drawn
+        // thinner than anything else on the page and in a quieter colour, and it carries its
+        // own name. It is still drawn, at the place the file puts it.
+        let helper = is_helper_layer(&s.layer);
+        let ink = if helper { C_HELPER } else { s.color };
+        let w = if helper {
+            0.35 * lw
+        } else if stated > 0.0 {
+            stated.max(by_role * 0.8) * lw
+        } else {
+            by_role * lw
+        };
+        let alpha = if helper { 0.80 } else if to_rank < 5 { 0.95 } else { 1.0 };
         if s.closed && pts.len() > 2 {
             for i in 0..pts.len() {
-                buf.line(pts[i], pts[(i + 1) % pts.len()], s.color, w, alpha);
+                buf.line(pts[i], pts[(i + 1) % pts.len()], ink, w, alpha);
             }
         } else {
             for pair in pts.windows(2) {
-                buf.line(pair[0], pair[1], s.color, w, alpha);
+                buf.line(pair[0], pair[1], ink, w, alpha);
             }
         }
+        if helper {
+            let n = pts.len() as f32;
+            let cx = pts.iter().map(|p| p[0]).sum::<f32>() / n;
+            let cy = pts.iter().map(|p| p[1]).sum::<f32>() / n;
+            let named = if s.id.is_empty() { "بلا اسم".to_string() } else { s.id.clone() };
+            let text = format!("خط مساعدة {named} · {}", s.layer);
+            let size = 11.0f32;
+            let wl = text.chars().count() as f32 * size * 0.62 + 8.0;
+            labels.push(Label {
+                x: cx / ss as f32,
+                y: cy / ss as f32 + helper_slot as f32 * 15.0,
+                text,
+                size,
+                w: wl,
+            });
+            helper_slot += 1;
+            helpers.push(format!("{named} ({})", s.layer));
+        }
+    }
+    if std::env::var("PROTO_GATE_COUNTERS").is_ok() && !helpers.is_empty() {
+        eprintln!("helper: {} marks on helper layers, drawn thin and named: {}", helpers.len(), helpers.join(", "));
     }
     if std::env::var("PROTO_CORE_COUNT").is_ok() {
         eprintln!("draw_sheet {from_rank}..{to_rank}: saw {seen} shapes, {words} words");

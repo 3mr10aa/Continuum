@@ -337,6 +337,7 @@ impl Core {
                 label: String::new(),
                 height: 0.0,
                 layer: String::new(),
+                id: String::new(),
             });
             self.sheet.push(geom::SheetShape {
                 pts: vec![mid],
@@ -347,6 +348,7 @@ impl Core {
                 label: text,
                 height: 420.0,
                 layer: String::new(),
+                id: String::new(),
             });
         }
         self.dims_drawn = self

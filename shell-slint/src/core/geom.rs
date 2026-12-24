@@ -1582,6 +1582,10 @@ pub struct SheetShape {
     /// and it is the only handle the page has for hiding a part of the sheet: an eye on a layer
     /// removes that layer's ink, and nothing else on the page moves.
     pub layer: String,
+    /// The primitive's own name in the file (`P00055`), so the page can say which line it is
+    /// drawing thin and why. A helper line that is drawn but unnamed is a line the person
+    /// looking cannot tell from a wall.
+    pub id: String,
 }
 
 pub const PLAN_CUT_HEIGHT: f32 = 1200.0;
