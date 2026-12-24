@@ -1132,6 +1132,12 @@ pub fn joined_walls(model: &Model) -> Vec<Wall> {
 
 pub fn build_scene(model: &Model) -> Scene {
     let mut s = Scene::new();
+    // What the 3D view is made of, counted where it is built: whether it is a model or a
+    // picture is decided by these numbers, not by how it looks.
+    let mut wall_boxes = 0usize;
+    let mut void_boxes = 0usize;
+    let mut walls_with_boxes = 0usize;
+    let mut slab_quads = 0usize;
 
     // The elevations the drawing writes, with each floor's two entries collapsed - not the
     // model's own list, which holds only the level a plate was recognised on. See
@@ -1198,6 +1204,7 @@ pub fn build_scene(model: &Model) -> Scene {
         let before = s.regions.len();
         let vertices_before = s.vertices.len();
         build_floor(&mut s, &joined, &wall_level, *elev, slab_on);
+        slab_quads += (s.vertices.len() - vertices_before) / 4;
         let mut hide_above = |s: &mut Scene, from: usize| {
             // A plate above the lowest level is the ceiling of the rooms below it. Filled, it is
             // a lid over the whole interior and the building reads as a box with nothing in it;
@@ -1234,6 +1241,14 @@ pub fn build_scene(model: &Model) -> Scene {
                 ),
             });
         }
+    }
+
+    #[cfg(feature = "frames")]
+    if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+        eprintln!(
+            "scene3d: wall_records={} walls_boxed={} wall_boxes={} void_boxes={} closed_regions={} slab_quads={} openings_in_model={} openings_cut={}",
+            joined.len(), walls_with_boxes, wall_boxes, void_boxes, s.regions.len(), slab_quads,
+            model.openings.len(), void_boxes);
     }
 
     // Beams: a box along the beam's axis, its top at the level plus its offset
@@ -1372,10 +1387,13 @@ pub fn build_scene(model: &Model) -> Scene {
         if storey > 1.0 {
             storey_wall.height = storey;
         }
+        let mut pushed_here = 0usize;
         for (t0, t1, z0, z1, color, kind) in wall_pieces(&storey_wall, base, &model.openings) {
             if t1 - t0 < 1e-6 || z1 - z0 < 1e-6 {
                 continue;
             }
+            pushed_here += 1;
+            if kind > 0.5 { void_boxes += 1; } else { wall_boxes += 1; }
             let a = [w.start[0] + ux * t0, w.start[1] + uy * t0];
             let b = [w.start[0] + ux * t1, w.start[1] + uy * t1];
             let c = oriented_box(a, b, ht, z0, z1);
@@ -1386,6 +1404,9 @@ pub fn build_scene(model: &Model) -> Scene {
             for f in BOX_FACES {
                 s.push_quad_of(c[f[0]], c[f[1]], c[f[2]], c[f[3]], color, kind, face, &w.id);
             }
+        }
+        if pushed_here > 0 {
+            walls_with_boxes += 1;
         }
     }
 
