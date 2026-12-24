@@ -108,6 +108,20 @@ MEMORY_BOUND_MB = 400
 
 REAL_GEOMETRY = ("mesh", "brep", "extrusion")
 
+#: IFC type -> discipline, for the disciplines an IFC type actually determines. A wall or a
+#: slab does not say whether it is architectural or structural, so those stay unknown with a
+#: reason instead of being filed as "arch" by default: a structural wall filed under
+#: architecture is a wrong number with a plausible label. Fire protection is its own
+#: discipline in MEP work, and the contract's own comment says it is waiting to be added.
+DISCIPLINE = {
+    "IFCDUCTSEGMENT": "mech", "IFCDUCTFITTING": "mech", "IFCAIRTERMINAL": "mech",
+    "IFCFLOWTERMINAL": "mech", "IFCFLOWSEGMENT": "mech", "IFCFLOWFITTING": "mech",
+    "IFCPIPESEGMENT": "plumb", "IFCPIPEFITTING": "plumb", "IFCSANITARYTERMINAL": "plumb",
+    "IFCCABLECARRIERSEGMENT": "elec", "IFCCABLECARRIERFITTING": "elec",
+    "IFCLIGHTFIXTURE": "elec", "IFCELECTRICAPPLIANCE": "elec", "IFCOUTLET": "elec",
+    "IFCFIRESUPPRESSIONTERMINAL": "fire", "IFCFIRESUPPRESSIONSEGMENT": "fire",
+}
+
 
 def _peak_mb():
     """This process's peak resident memory, in MB, or None when the platform will not say.
@@ -213,11 +227,23 @@ def _family_and_type(name: str):
 def _storeys(reader: step.Reader):
     """IfcBuildingStorey ref -> (name, elevation in mm), and product ref -> storey ref."""
     storeys, contained = {}, {}
-    for _id, kind, args in reader.iter_of_kinds({"IFCBUILDINGSTOREY", "IFCRELCONTAINEDINSPATIALSTRUCTURE"}):
+    for _id, kind, args in reader.iter_of_kinds({"IFCBUILDINGSTOREY", "IFCRELCONTAINEDINSPATIALSTRUCTURE",
+                                                 "IFCRELAGGREGATES"}):
         if kind == "IFCBUILDINGSTOREY":
             name = args[2] if len(args) > 2 and isinstance(args[2], str) else ""
             elevation = args[9] if len(args) > 9 and isinstance(args[9], (int, float)) else 0.0
             storeys[("ref", _id)] = (name, round(float(elevation) * reader.to_mm, 1))
+        elif kind == "IFCRELAGGREGATES":
+            # A space is aggregated to its storey, not contained in it: `IfcSpace` is a spatial
+            # element, so the export writes IfcRelAggregates where an element would get
+            # IfcRelContainedInSpatialStructure. Reading only the containment left every space
+            # on "(none)" while the element table named its level.
+            target = args[4] if len(args) > 4 else None
+            if not reader.is_ref(target) or reader.kind(target) != "IFCBUILDINGSTOREY":
+                continue
+            for product in (args[5] if len(args) > 5 and isinstance(args[5], list) else []):
+                if reader.is_ref(product):
+                    contained[product[1]] = target
         elif kind == "IFCRELCONTAINEDINSPATIALSTRUCTURE":
             target = args[5] if len(args) > 5 else None
             for product in (args[4] if len(args) > 4 and isinstance(args[4], list) else []):
@@ -511,15 +537,26 @@ def read(path: Path, phase=None, stage: str = "all") -> dict:
                 "timings": timings}
 
     elements, by_category, with_real, with_box, without, solids = [], {}, 0, 0, 0, 0
+    space_rows = 0
     with_parts, parts_by_type = 0, {}
     spaces, spaces_with_body = 0, 0
+    by_discipline = {}
     seen = set()
     for row in schedule:
         element_id = str(row.get("revit_element_id") or "").strip()
         if not element_id:
             continue
+        discipline = DISCIPLINE.get((row.get("ifc_type") or "").upper())
         seen.add(element_id)
         ifc = ifc_names.get(element_id, {})
+        if (row.get("ifc_type") or "").upper() == "IFCSPACE":
+            # A space is represented by the IFC product, which carries its body; the element
+            # table's row for the same room has no key that joins the two (name 0 of 163,
+            # centre 114 of 163, bounding-box overlap 114 of 163, ambiguous). Counting both
+            # would report every room twice, so the row is counted here and the room itself
+            # comes from the IFC below.
+            space_rows += 1
+            continue
         ifc_type = (row.get("ifc_type") or ifc.get("ifc_type") or "").upper()
         category = CATEGORY.get(ifc_type, "other")
         if ifc_type == "IFCSLAB" and (row.get("predefined_type") or "").upper() == "BASESLAB":
@@ -540,6 +577,11 @@ def read(path: Path, phase=None, stage: str = "all") -> dict:
                     geometry_failures[why] = geometry_failures.get(why, 0) + 1
         elements.append({
             "id": element_id, "ifc_type": ifc_type, "category": category,
+            "category_reason": ("the exporter writes this family as IFCBUILDINGELEMENTPROXY, a generic "
+                                "proxy; mapping a family to a category is a contract decision"
+                                if category == "other" else None),
+            "discipline": discipline,
+            "discipline_source": "ifc_type" if discipline else "unknown_from_type",
             "class_name": (row.get("class_name") or ""), "name": row.get("name") or ifc.get("name") or "",
             "family": family, "type_name": type_name, "level": level, "level_elevation": elevation,
             "material": (row.get("material") or "").strip() or None,
@@ -549,6 +591,7 @@ def read(path: Path, phase=None, stage: str = "all") -> dict:
                 "parts_by_ifc_type": cause["parts_by_ifc_type"]} if cause else {}),
         })
         by_category[category] = by_category.get(category, 0) + 1
+        by_discipline[discipline] = by_discipline.get(discipline, 0) + 1
         if category == "space":
             spaces += 1
             spaces_with_body += 1 if geometry and geometry["source"] in REAL_GEOMETRY else 0
@@ -574,6 +617,9 @@ def read(path: Path, phase=None, stage: str = "all") -> dict:
         family, type_name = _family_and_type(info.get("name"))
         category = CATEGORY.get(info.get("ifc_type", ""), "other")
         elements.append({"id": key, "ifc_type": info.get("ifc_type", ""), "category": category,
+                         "discipline": DISCIPLINE.get(info.get("ifc_type", "")),
+                         "discipline_source": ("ifc_type" if info.get("ifc_type", "") in DISCIPLINE
+                                               else "unknown_from_type"),
                          "class_name": "", "name": info.get("name", ""), "family": family,
                          "type_name": type_name, "level": info.get("storey") or "",
                          "level_elevation": info.get("storey_elevation"), "material": None,
@@ -625,6 +671,17 @@ def read(path: Path, phase=None, stage: str = "all") -> dict:
         "elements_solid": solids,
         "spaces": spaces,
         "spaces_with_body": spaces_with_body,
+        "space_rows_in_element_table": space_rows,
+        "space_rows_note": ("the spaces above come from the IFC products, which carry the bodies; the "
+                            "element table's rows for the same rooms have no key that joins the two "
+                            "(name 0 of 163, plan centre 114 of 163, bounding-box overlap 114 of 163 and "
+                            "many-to-one), so they are counted here and not added as elements"),
+        "by_discipline": {str(k): v for k, v in sorted(by_discipline.items(),
+                                                       key=lambda kv: (kv[0] is None, kv[0] or ""))},
+        "discipline_note": ("discipline is derived from the IFC type, not read from the drawing; an IFC "
+                            "type that does not determine a discipline (a wall, a slab) is left out and "
+                            "counted under unknown, because calling it architectural by default would be "
+                            "wrong with a plausible label"),
         "ifc_solids": ifc_elements - int((exported.get("by_ifc_type") or {}).get("IFCSPACE") or 0),
         "geometry_share_of_ifc": round(with_real / max(1, ifc_elements - int(
             (exported.get("by_ifc_type") or {}).get("IFCSPACE") or 0)), 6) if ifc_elements else None,

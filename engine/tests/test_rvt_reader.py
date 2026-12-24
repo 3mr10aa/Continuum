@@ -422,3 +422,40 @@ class FittingTests(unittest.TestCase):
             self.assertEqual(rvt_worker.CATEGORY[kind], "terminal")
             self.assertIn(kind, rvt_worker.PRODUCTS)
         self.assertEqual(contract.CATEGORY_CODES["fitting"], "FITTING")
+
+
+class DisciplineAndSpaceTests(unittest.TestCase):
+    """A discipline is derived from the IFC type or left unknown; a space is counted once."""
+
+    def test_a_discipline_comes_from_the_type_or_stays_unknown(self):
+        from continuum_mcp.programs.unified import rvt_worker
+        self.assertEqual(rvt_worker.DISCIPLINE["IFCDUCTFITTING"], "mech")
+        self.assertEqual(rvt_worker.DISCIPLINE["IFCPIPEFITTING"], "plumb")
+        self.assertEqual(rvt_worker.DISCIPLINE["IFCCABLECARRIERFITTING"], "elec")
+        self.assertEqual(rvt_worker.DISCIPLINE["IFCFIRESUPPRESSIONTERMINAL"], "fire")
+        # a wall does not say whether it is architectural or structural
+        self.assertNotIn("IFCWALL", rvt_worker.DISCIPLINE)
+        self.assertNotIn("IFCSLAB", rvt_worker.DISCIPLINE)
+
+    def test_the_contract_has_a_code_for_fire(self):
+        from continuum_mcp.programs.unified import contract
+        self.assertEqual(contract.DISCIPLINE_CODES["fire"], "F")
+
+    def test_a_space_gets_its_storey_from_the_aggregate_it_is_in(self):
+        from continuum_mcp.programs.unified.rvt_worker import _storeys
+        text = IFC.replace(
+            "#60=IFCRELCONTAINEDINSPATIALSTRUCTURE('r',$,$,$,(#20,#40),#10);",
+            "#60=IFCRELCONTAINEDINSPATIALSTRUCTURE('r',$,$,$,(#20,#40),#10);\n"
+            "#80=IFCSPACE('sp',$,'28',$,$,#11,$,'Technology',.ELEMENT.,.INTERNAL.);\n"
+            "#81=IFCRELAGGREGATES('ag',$,$,$,#10,(#80));")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "space.ifc"
+            path.write_text(text, encoding="utf-8")
+            reader = step_geometry.Reader(keep={"IFCBUILDINGSTOREY", "IFCRELAGGREGATES",
+                                                "IFCRELCONTAINEDINSPATIALSTRUCTURE", "IFCSPACE",
+                                                "IFCCARTESIANPOINT", "IFCAXIS2PLACEMENT3D"},
+                                          path=path, bounded=True)
+            self.addCleanup(reader.close)
+            storeys, contained = _storeys(reader)
+        self.assertEqual(contained.get(80), ("ref", 10))     # the space is in Level 1
+        self.assertEqual(storeys[("ref", 10)][0], "Level 1")

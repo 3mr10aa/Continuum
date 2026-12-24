@@ -1,6 +1,6 @@
 {
  "schema": "continuum/rvt-coverage/1",
- "generated_at": "2026-12-24T12:47:16Z",
+ "generated_at": "2026-12-24T12:54:59Z",
  "gate": {
   "threshold": 0.9,
   "what_it_decides": "a read is drawn only when at least this share of its solid elements carry their own geometry rather than a bounding box; below it the Core panel says the file has element data but no drawable geometry"
@@ -28,13 +28,12 @@
    "bounding_boxes": 26,
    "no_shape": 0,
    "ifc_seconds": 0.2,
-   "total_seconds": 1.23,
+   "total_seconds": 1.24,
    "gate": "drawn",
    "headline": "rac2014.rvt (Revit 2014): 460 elements, 434 with their own geometry (94%); 26 drawn from their bounding box. 3 more are hosts whose geometry is in the parts they aggregate. Counted: building elements only - element types, views, sheets, levels, grids, dimensions, annotations, tags and materials are not in this number.",
    "cause": {
     "geometry_failures": {
-     "the export wrote no body for this element": 26,
-     "the element carries neither a body nor a box": 14
+     "the export wrote no body for this element": 26
     },
     "unsupported_features": [
      "project_units_from_revit_bytes",
@@ -61,14 +60,13 @@
    "geometry_share_of_read": 0.663566,
    "bounding_boxes": 16,
    "no_shape": 0,
-   "ifc_seconds": 1.09,
-   "total_seconds": 8.88,
+   "ifc_seconds": 1.02,
+   "total_seconds": 8.92,
    "gate": "drawn",
    "headline": "rac2026.rvt (Revit 2026): 444 elements, 428 with their own geometry (96%); 16 drawn from their bounding box. 12 more are hosts whose geometry is in the parts they aggregate. Counted: building elements only - element types, views, sheets, levels, grids, dimensions, annotations, tags and materials are not in this number.",
    "cause": {
     "geometry_failures": {
-     "the export wrote no body for this element": 16,
-     "the element carries neither a body nor a box": 14
+     "the export wrote no body for this element": 16
     },
     "unsupported_features": [
      "partial_element_geometry",
@@ -95,14 +93,13 @@
    "geometry_share_of_read": 0.665605,
    "bounding_boxes": 26,
    "no_shape": 0,
-   "ifc_seconds": 0.18,
-   "total_seconds": 1.54,
+   "ifc_seconds": 0.19,
+   "total_seconds": 1.58,
    "gate": "drawn",
    "headline": "rac_forge.rvt (Revit 2017): 444 elements, 418 with their own geometry (94%); 26 drawn from their bounding box. 12 more are hosts whose geometry is in the parts they aggregate. Counted: building elements only - element types, views, sheets, levels, grids, dimensions, annotations, tags and materials are not in this number.",
    "cause": {
     "geometry_failures": {
-     "the export wrote no body for this element": 26,
-     "the element carries neither a body nor a box": 14
+     "the export wrote no body for this element": 26
     },
     "unsupported_features": [
      "project_units_from_revit_bytes",
@@ -129,14 +126,12 @@
    "geometry_share_of_read": 0.941728,
    "bounding_boxes": 0,
    "no_shape": 0,
-   "ifc_seconds": 2.2,
-   "total_seconds": 16.12,
+   "ifc_seconds": 2.24,
+   "total_seconds": 16.7,
    "gate": "drawn",
    "headline": "racadvanced2026.rvt (Revit 2026): 5527 elements, 5527 with their own geometry (100%); 0 drawn from their bounding box. 40 more are hosts whose geometry is in the parts they aggregate. Counted: building elements only - element types, views, sheets, levels, grids, dimensions, annotations, tags and materials are not in this number.",
    "cause": {
-    "geometry_failures": {
-     "the element carries neither a body nor a box": 116
-    },
+    "geometry_failures": {},
     "unsupported_features": [
      "partial_element_geometry",
      "revit_compound_assemblies_and_walltype_widths",
@@ -162,14 +157,12 @@
    "geometry_share_of_read": 0.948514,
    "bounding_boxes": 0,
    "no_shape": 0,
-   "ifc_seconds": 4.19,
-   "total_seconds": 31.9,
+   "ifc_seconds": 4.26,
+   "total_seconds": 33.07,
    "gate": "drawn",
    "headline": "rmebasic2026.rvt (Revit 2026): 6798 elements, 6798 with their own geometry (100%); 0 drawn from their bounding box. 33 more are hosts whose geometry is in the parts they aggregate. Counted: building elements only - element types, views, sheets, levels, grids, dimensions, annotations, tags and materials are not in this number.",
    "cause": {
-    "geometry_failures": {
-     "the element carries neither a body nor a box": 49
-    },
+    "geometry_failures": {},
     "unsupported_features": [
      "partial_element_geometry",
      "typed_door_window_discrimination_and_host_binding",
@@ -194,13 +187,12 @@
    "bounding_boxes": 0,
    "no_shape": 0,
    "ifc_seconds": 0.4,
-   "total_seconds": 3.43,
+   "total_seconds": 3.54,
    "gate": "drawn",
    "headline": "rst2026.rvt (Revit 2026): 799 elements, 799 with their own geometry (100%); 0 drawn from their bounding box. 17 more are hosts whose geometry is in the parts they aggregate. Counted: building elements only - element types, views, sheets, levels, grids, dimensions, annotations, tags and materials are not in this number.",
    "cause": {
     "geometry_failures": {
-     "the export wrote no body for this element": 1,
-     "the element carries neither a body nor a box": 1
+     "the export wrote no body for this element": 1
     },
     "unsupported_features": [
      "revit_levels_to_ifc_storeys",
@@ -227,8 +219,8 @@
    "geometry_share_of_read": 0.800699,
    "bounding_boxes": 0,
    "no_shape": 0,
-   "ifc_seconds": 0.98,
-   "total_seconds": 9.96,
+   "ifc_seconds": 1.0,
+   "total_seconds": 10.05,
    "gate": "drawn",
    "headline": "rstadvanced2026.rvt (Revit 2026): 916 elements, 916 with their own geometry (100%); 0 drawn from their bounding box. 15 more are hosts whose geometry is in the parts they aggregate. Counted: building elements only - element types, views, sheets, levels, grids, dimensions, annotations, tags and materials are not in this number.",
    "cause": {

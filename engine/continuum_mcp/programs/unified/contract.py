@@ -47,10 +47,11 @@ DISCIPLINES = {
     "X": "unknown or unplaced",
 }
 
-#: The package's own discipline names -> the contract's codes. `fire` has no code yet:
-#: section 2 rule 1 says a discipline is added by changing the table, not by inventing a layer,
-#: so fire protection lands on X until FP is added there.
-DISCIPLINE_CODES = {"arch": "A", "struct": "S", "mech": "H", "plumb": "P", "elec": "E", "G": "G"}
+#: The package's own discipline names -> the contract's codes. `fire` is added here because
+#: fire protection is its own discipline in MEP work and the IFC types say so
+#: (IFCFIRESUPPRESSIONTERMINAL/SEGMENT); before this it landed on X.
+DISCIPLINE_CODES = {"arch": "A", "struct": "S", "mech": "H", "plumb": "P", "elec": "E", "fire": "F",
+                    "G": "G"}
 
 #: The package's categories -> the contract's category vocabulary.
 #: `fitting` is an addition to this vocabulary, not an original code: 1,799 MEP elements in a
