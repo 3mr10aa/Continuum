@@ -8894,13 +8894,25 @@ fn fit_note(c: &core::Core) -> String {
     // said "the whole drawing 94 m" about a 9473 m drawing is a number that lies.
     let metres = |v: f32| (v / 1.12 / 1000.0).round();
     let file = metres(file_span);
+    // No file, no file number. A model drawn from a sentence in the session has no file to be on
+    // the edge of, and a line that says "the model is 7 m - the page is fitted to the file" over
+    // a 6 x 4 m rectangle is two numbers about nothing. What is said is what is there.
+    let has_file = !c.path.trim().is_empty();
     let count = c.fit_buildings.len();
     let building = |i: usize| c.fit_buildings.get(i).map(|(s, _)| metres(*s)).unwrap_or(0.0);
     if c.fit_index < 0 {
-        if count == 0 {
+        if count == 0 && !has_file {
+            String::new()
+        } else if count == 0 {
             trf(
                 format!("الموديل عرضه {file} م — اضغط السطر ده تعرض حدود المبنى."),
                 format!("the model is {file} m across - press this line to fit the building."),
+            )
+            .to_string()
+        } else if count == 1 && !has_file {
+            trf(
+                format!("المبنى عرضه {} م — اضغط السطر ده تعرض المبنى.", building(0)),
+                format!("the building is {} m across - press this line to fit the building.", building(0)),
             )
             .to_string()
         } else if count == 1 {
