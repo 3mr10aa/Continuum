@@ -57,6 +57,10 @@ CATEGORY = {
     "IFCSYSTEMFURNITUREELEMENT": "furniture",
     "IFCLIGHTFIXTURE": "light", "IFCFLOWTERMINAL": "terminal",
     "IFCPIPESEGMENT": "pipe", "IFCDUCTSEGMENT": "duct", "IFCCABLECARRIERSEGMENT": "tray",
+    # Fittings are counted, not measured along a length, so one category holds them; the
+    # difference between a duct fitting and a pipe fitting belongs to the system, not the count.
+    "IFCDUCTFITTING": "fitting", "IFCPIPEFITTING": "fitting", "IFCCABLECARRIERFITTING": "fitting",
+    "IFCAIRTERMINAL": "terminal", "IFCFIRESUPPRESSIONTERMINAL": "terminal",
     "IFCELECTRICAPPLIANCE": "equipment", "IFCSANITARYTERMINAL": "terminal",
     "IFCGEOGRAPHICELEMENT": "site", "IFCSITE": "site", "IFCBUILDINGELEMENTPROXY": "other",
     "IFCELEMENTASSEMBLY": "other", "IFCPROXY": "other",

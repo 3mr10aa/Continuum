@@ -403,3 +403,22 @@ class AssemblyTests(unittest.TestCase):
             self.addCleanup(reader.close)
             parts = _parts(reader)
         self.assertEqual(parts.get(70), [20, 40])          # the wall and the door it aggregates
+
+
+class FittingTests(unittest.TestCase):
+    """MEP fittings are a category, so their geometry is read instead of their box drawn.
+
+    1,799 elements in a real Revit MEP sample came out as bounding boxes because five IFC
+    types had no category at all and the geometry loop never visited them - their bodies
+    were there and readable. The mapping is the fix, and this is what keeps it mapped.
+    """
+
+    def test_the_five_mep_types_are_mapped_and_read(self):
+        from continuum_mcp.programs.unified import contract, rvt_worker
+        for kind in ("IFCDUCTFITTING", "IFCPIPEFITTING", "IFCCABLECARRIERFITTING"):
+            self.assertEqual(rvt_worker.CATEGORY[kind], "fitting")
+            self.assertIn(kind, rvt_worker.PRODUCTS)          # the geometry loop visits it
+        for kind in ("IFCAIRTERMINAL", "IFCFIRESUPPRESSIONTERMINAL"):
+            self.assertEqual(rvt_worker.CATEGORY[kind], "terminal")
+            self.assertIn(kind, rvt_worker.PRODUCTS)
+        self.assertEqual(contract.CATEGORY_CODES["fitting"], "FITTING")

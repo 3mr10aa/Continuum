@@ -53,9 +53,14 @@ DISCIPLINES = {
 DISCIPLINE_CODES = {"arch": "A", "struct": "S", "mech": "H", "plumb": "P", "elec": "E", "G": "G"}
 
 #: The package's categories -> the contract's category vocabulary.
+#: `fitting` is an addition to this vocabulary, not an original code: 1,799 MEP elements in a
+#: real Revit sample were drawn as bounding boxes because their IFC types had no category at
+#: all, so their geometry was never read. One category, because a fitting is counted and not
+#: measured along a length; duct against pipe belongs to the system, not to the count. It can
+#: be removed if the contract should not carry it.
 CATEGORY_CODES = {"wall": "WALL", "door": "DOOR", "window": "WINDOW", "column": "COLUMN", "beam": "BEAM",
                   "duct": "DUCT", "pipe": "PIPE", "tray": "CABLE_TRAY", "space": "ROOM", "grid": "GRID",
-                  "text": "TEXT"}
+                  "text": "TEXT", "fitting": "FITTING"}
 
 #: Reader entity types -> the contract's geom types.
 GEOM_TYPES = {"line": "polyline", "poly": "polyline", "circle": "circle", "text": "text", "insert": "point"}
