@@ -555,6 +555,40 @@ def _from_dxf(path: Path) -> Drawing:
         code = "converter_loss" if path.suffix.lower() == ".dwg" else "no_entities"
         raise Refusal(code, f"{path.name} opened but carries no entities in its model space"
                             + (" - the converter lost the drawing" if code == "converter_loss" else ""))
+    # The unit as the file declares it, the drawing's size in that unit, and whether a building
+    # that size is possible. The declaration is a claim and the size is measured, so the two are
+    # recorded side by side: `12-.dwg` declares nothing at all ($INSUNITS 0) and its 193.4 by
+    # 77.1 units read as millimetres is a hall 19 cm wide, which is not a building. Naming that
+    # is what stops the millimetre number travelling as if the file had said it.
+    _xs = [q[0] for prim in prims for q in (prim.get("pts") or ())]
+    _ys = [q[1] for prim in prims for q in (prim.get("pts") or ())]
+    _w = round(max(_xs) - min(_xs), 1) if _xs else 0.0
+    _h = round(max(_ys) - min(_ys), 1) if _ys else 0.0
+    _declared = read.get("insunits")
+    _unit_names = {0: "absent", 1: "inches", 2: "feet", 4: "millimetres", 5: "centimetres",
+                   6: "metres", 14: "decimetres"}
+    _unit = _unit_names.get(_declared, f"INSUNITS {_declared}")
+    declared_unit = {"insunits": _declared, "name": _unit,
+                     "source": (f"DXF header $INSUNITS {_declared}" if _declared
+                                else "absent: the file declares no unit")}
+    # A hall is metres to tens of metres. The bounds are deliberately wide - they are here to
+    # catch a factor of 1000, not to judge a building.
+    _span = max(_w, _h)
+    if _span <= 0:
+        plausibility = {"verdict": "implausible", "reason": "the drawing has no extent"}
+    elif _span < 1000.0:
+        _as = "and the file declares no unit" if _unit == "absent" else f"read as {_unit}"
+        plausibility = {"verdict": "implausible",
+                        "reason": f"the drawing measures {_span:g} units across, {_as}: that is "
+                                  f"under a metre, which is not a building"}
+    elif _span > 500000.0:
+        plausibility = {"verdict": "implausible",
+                        "reason": f"the drawing measures {_span:g} units across, read as {_unit}: "
+                                  f"that is over half a kilometre"}
+    else:
+        plausibility = {"verdict": "plausible_for_a_building",
+                        "reason": f"{_span:g} units across, read as {_unit}"}
+    bbox_in_declared_unit = [_w, _h]
     table = dxf.read_layer_table(str(path)) if hasattr(dxf, "read_layer_table") else {}
     layers = _roles_for({p["layer"] for p in prims} | set(table))
     for name, state in table.items():
@@ -659,6 +693,8 @@ def _from_dxf(path: Path) -> Drawing:
                      f"measure another unit ({implied or 'none'}); the file's unit is unresolved "
                      "and its lengths are not measurements")
     meta = {"suffix": path.suffix.lower(), "insunits": read["insunits"],
+            "declared_unit": declared_unit, "bbox_in_declared_unit": bbox_in_declared_unit,
+            "plausibility": plausibility,
             "units": "mm", "scale_mm": units["applied_mm"],
             # Which unit was applied and where it came from: header, walls, or a conflict.
             "units_detail": units,
