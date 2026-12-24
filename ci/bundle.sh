@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# A bundle with its guards, because a bundle made by hand is a bundle with no guards.
+#
+# Every guard here was written after a failure on 24 December 2026, not before:
+#   * `gc --auto` started in the background after a fetch and repacked while a bundle was being
+#     read: `error: pack-....pack is not a GIT packfile` twice, and a segfault out of `git fsck`.
+#     The repository was never broken; a background process was writing while another read.
+#   * a bundle was sent whose tree had already moved, so the receiving side had to re-fetch.
+#     The tip and the required ancestor are printed, and the ancestor is checked in the bundle.
+#
+# Usage:
+#   ci/bundle.sh <branch-or-rev> <output-prefix> [--part-bytes N] [--require-ancestor <sha>]
+#
+# Output: the parts, their sha256 and md5, the combined sha256, and the tip the bundle carries -
+# after re-cloning the bundle and reading the tip out of the clone.
+set -euo pipefail
+
+branch="${1:?the branch or revision to bundle}"
+prefix="${2:?an output prefix, e.g. /downloads/reader/wip/universal-reader}"
+part_bytes=11000000
+require_ancestor=""
+shift 2
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --part-bytes) part_bytes="$2"; shift 2 ;;
+    --require-ancestor) require_ancestor="$2"; shift 2 ;;
+    *) echo "unknown argument: $1" >&2; exit 2 ;;
+  esac
+done
+
+# Guard 1: no automatic repack, and no detached gc, in this tree.
+git config gc.auto 0
+git config gc.autoDetach false
+
+# Guard 2: the object store is sound before anything is written from it.
+if ! git fsck --full >/tmp/bundle-fsck.log 2>&1; then
+  echo "refusing to bundle: git fsck --full is not clean" >&2
+  sed -n 1,20p /tmp/bundle-fsck.log >&2
+  exit 3
+fi
+
+# Guard 3: no other git process is writing in this tree while the bundle is read.
+if pgrep -f "git (gc|repack|fetch|merge)" >/dev/null 2>&1; then
+  echo "refusing to bundle: a git process is running (gc/repack/fetch/merge)" >&2
+  pgrep -af "git (gc|repack|fetch|merge)" >&2
+  exit 4
+fi
+
+tip="$(git rev-parse "$branch")"
+echo "tip      $tip $(git log -1 --format=%s "$branch")"
+echo "branch   $(git rev-parse --abbrev-ref HEAD) at $(git rev-parse --short HEAD)"
+dirty="$(git status --porcelain | wc -l)"
+echo "dirty    $dirty files"
+if [ "$dirty" != "0" ]; then
+  # A bundle carries commits, not a working tree: a tree with changes in it ships something
+  # other than what was tested, and the receiving side cannot tell. Commit, then bundle.
+  echo "refusing to bundle: $dirty uncommitted files in the tree" >&2
+  git status --porcelain >&2
+  exit 8
+fi
+
+rm -f "${prefix}.bundle" "${prefix}".bundle.part-*
+git bundle create "${prefix}.bundle" "$branch" >/tmp/bundle-create.log 2>&1 || {
+  echo "git bundle create failed" >&2; sed -n 1,20p /tmp/bundle-create.log >&2; exit 5; }
+
+# Guard 4: the bundle carries the tip it was asked for, and the ancestor the receiving side
+# already has - a bundle whose history starts after that ancestor cannot be applied on top of it.
+clone="$(mktemp -d)"
+trap 'rm -rf "$clone"' EXIT
+git clone -q -b "$(git rev-parse --abbrev-ref "$branch" 2>/dev/null || echo "$branch")" \
+    "${prefix}.bundle" "$clone" 2>/dev/null || git clone -q "${prefix}.bundle" "$clone"
+got="$(git -C "$clone" rev-parse HEAD)"
+if [ "$got" != "$tip" ]; then
+  echo "refusing to send: the bundle carries $got, not $tip" >&2
+  exit 6
+fi
+if [ -n "$require_ancestor" ]; then
+  if ! git -C "$clone" merge-base --is-ancestor "$require_ancestor" "$got"; then
+    echo "refusing to send: $require_ancestor is not an ancestor of $got inside the bundle" >&2
+    exit 7
+  fi
+  echo "ancestor $require_ancestor is in the bundle"
+fi
+
+split -b "$part_bytes" -d "${prefix}.bundle" "${prefix}.bundle.part-"
+sha256sum "${prefix}.bundle" "${prefix}".bundle.part-* 
+md5sum "${prefix}".bundle.part-*
+echo "combined $(cat "${prefix}".bundle.part-* | sha256sum | cut -d' ' -f1)"
+echo "bytes    $(stat -c %s "${prefix}".bundle)"
+echo "parts    $(ls -1 "${prefix}".bundle.part-* | wc -l)"
+echo "clone    $got (read back out of the bundle)"

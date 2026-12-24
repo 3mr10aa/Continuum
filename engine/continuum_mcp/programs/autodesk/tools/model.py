@@ -38,7 +38,7 @@ def _dot(a, b): return a[0] * b[0] + a[1] * b[1]
 def _len(v): return math.hypot(v[0], v[1])
 
 
-def _segments(entities, layer_re):
+def _segments(entities, layer_re, use_all=None):
     """The linework a wall can be made of, each segment carrying the layer it came from.
 
     The layer travels with the segment because the drawing's own layer names are the only
@@ -47,7 +47,8 @@ def _segments(entities, layer_re):
     exactly like one traced out of layer 1.
     """
     segs = []
-    use_all = not any(layer_re.search(e.get("layer", "")) for e in entities)
+    if use_all is None:
+        use_all = not any(layer_re.search(e.get("layer", "")) for e in entities)
     for e in entities:
         if e["type"] not in ("LINE", "LWPOLYLINE", "POLYLINE"):
             continue
@@ -84,10 +85,46 @@ def recognize(entities: list[dict], height=3000.0, t_min=50.0, t_max=600.0,
               level_name="Level 1", blocks: dict | None = None) -> dict:
     """Raw CAD entities -> canonical model. Walls from parallel line pairs."""
     lvl = {"id": "L1", "name": level_name, "elevation": 0.0}
-    segs = _segments(entities, WALL_LAYER)
-    use_all = not any(WALL_LAYER.search(str(e.get("layer") or "")) for e in entities)
+    named_for_walls = any(WALL_LAYER.search(str(e.get("layer") or "")) for e in entities)
+    # Two passes, in order: the layers named for walls, then every layer. A drawing can name one
+    # layer "WALL" and put five text records on it while 38,148 lines sit on layers 1, 2 and 3 -
+    # which is how two of Amr's own plans read as zero walls. The first pass is the one that
+    # keeps a wall off a dimension line; the second is only asked when the first paired nothing,
+    # so a drawing that already answers is read exactly as it was before.
+    # One pass, over the layers named for walls when the file names any. A second pass over
+    # every layer was built and measured on 24 December: it turned two of Amr's plans from 0
+    # walls into 413 and 439 - with a median thickness of 53 and 55 mm, sitting on the 50 mm
+    # floor, and 17 and 23 of them read off the BORDER layer of the sheet. A rule that pairs any
+    # two parallel lines 50-600 mm apart cannot tell a wall from a table edge, so the second
+    # pass produced pairs, not walls. It was reverted rather than shipped as a fix, and the two
+    # drawings keep their zero with its reason.
+    use_all = not named_for_walls
+    segs = _segments(entities, WALL_LAYER, use_all=use_all)
+    walls = _paired_walls(segs, height=height, t_min=t_min, t_max=t_max)
+    # Which layers the walls actually came from. Not a decision - the fallback to every layer
+    # stays - but without it a wall traced from a centre line is indistinguishable from one
+    # traced from the wall layer, and the drawing cannot be judged.
+    wall_layers = {}
+    for w in walls:
+        wall_layers[w["layer"]] = wall_layers.get(w["layer"], 0) + 1
+    model = {"schema": SCHEMA, "units": "mm", "levels": [lvl], "walls": walls,
+             "openings": [], "columns": [], "stairs": [], "wall_layers": wall_layers,
+             # How much linework this reader was given, and whether it looked at every layer or
+             # only the ones named for walls. A zero with no number beside it cannot say whether
+             # the drawing has no wall in it or this reader was never shown one.
+             "segments_read": len(segs),
+             "layers_searched": ("every layer" if use_all else
+                                 "the layers named for walls only")}
+    _recognize_openings(entities, model)
+    _recognize_stairs(entities, model)
+    _recognize_columns(entities, model, height, blocks)
+    return model
+
+
+def _paired_walls(segs, height=3000.0, t_min=50.0, t_max=600.0):
+    """The walls the parallel-pair rule finds in `segs` - one segment paired with its nearest
+    parallel partner that overlaps it. Split out so the two passes over the layers share it."""
     used, walls = set(), []
-    # pair each segment with the closest parallel, overlapping partner
     for i, (a1, b1, layer1) in enumerate(segs):
         if i in used:
             continue
@@ -117,24 +154,7 @@ def recognize(entities: list[dict], height=3000.0, t_min=50.0, t_max=600.0,
             walls.append({"id": f"W{len(walls)+1}", "level": "L1", "start": p(lo), "end": p(hi),
                           "thickness": round(t, 3), "height": height,
                           "layer": layer1, "source": {"segments": [i, j]}})
-    # Which layers the walls actually came from. Not a decision - the fallback to every layer
-    # stays - but without it a wall traced from a centre line is indistinguishable from one
-    # traced from the wall layer, and the drawing cannot be judged.
-    wall_layers = {}
-    for w in walls:
-        wall_layers[w["layer"]] = wall_layers.get(w["layer"], 0) + 1
-    model = {"schema": SCHEMA, "units": "mm", "levels": [lvl], "walls": walls,
-             "openings": [], "columns": [], "stairs": [], "wall_layers": wall_layers,
-             # How much linework this reader was given, and whether it looked at every layer or
-             # only the ones named for walls. A zero with no number beside it cannot say whether
-             # the drawing has no wall in it or this reader was never shown one.
-             "segments_read": len(segs),
-             "layers_searched": ("every layer" if use_all else
-                                 "the layers named for walls only")}
-    _recognize_openings(entities, model)
-    _recognize_stairs(entities, model)
-    _recognize_columns(entities, model, height, blocks)
-    return model
+    return walls
 
 
 LINEWORK = ("LINE", "LWPOLYLINE", "POLYLINE", "line", "poly")

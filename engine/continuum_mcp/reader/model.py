@@ -623,34 +623,6 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                 drawing.notes.append(
                     f"{len(plan['walls'])} walls and {len(plan['openings'])} openings were read by "
                     f"programs/autodesk/tools/model.py: the page's own recogniser found none in this file")
-    if not plan.get("walls"):
-        # A zero is not an answer. "Nothing to build" over a drawing full of lines is the one
-        # thing the reader is not allowed to say, and saying it with no reason beside it is how
-        # three of Amr's own files came back clean and empty. The cause is named from what was
-        # read: no linework at all, linework only on layers named for walls that pair into no
-        # face, or every layer searched and no two faces found.
-        _linework = sum(1 for prim in drawing.prims if prim.get("type") in ("line", "poly"))
-        _segments = fallback.get("segments_read")
-        _searched = fallback.get("layers_searched") or "not read"
-        if not _linework:
-            _code = "no_linework_in_the_file"
-            _detail = (f"the file carries {len(drawing.prims)} primitives and not one line or "
-                       f"polyline: there is nothing here to be a wall")
-        elif _segments == 0:
-            _code = "no_linework_on_a_wall_layer"
-            _detail = (f"the file carries {_linework} lines and polylines and the fallback "
-                       f"recogniser was given none of them: it searched {_searched}")
-        else:
-            _code = "no_two_faces_pair_into_a_wall"
-            _detail = (f"the fallback recogniser was given {_segments} segments from {_searched} "
-                       f"and paired none of them into a wall; {_linework} lines and polylines are "
-                       f"in the file, so this is a drawing it could not pair, not an empty one")
-        plan["walls_zero_reason"] = {"reason": _code, "detail": _detail,
-                                     "recogniser": "programs/autodesk/tools/model.py",
-                                     "segments_read": _segments, "layers_searched": _searched,
-                                     **({"fallback_failed": fallback["failed"]}
-                                        if fallback.get("failed") else {})}
-        drawing.notes.append(f"0 walls: {_detail}")
     verdict = classify(drawing, plan)
 
     walls = [{"id": w["id"], "level": "L1", "start": w["start"], "end": w["end"],
@@ -879,6 +851,34 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
     counts["walls_from_the_fallback_band"] = sum(1 for wall in walls
                                                  if wall.get("layer") not in _band_layers)
     counts["face_span_ignored_hatch_lines"] = _ignored_hatch_lines
+    if not plan.get("walls") and not plan.get("recogniser_rejected"):
+        # A zero is not an answer. "Nothing to build" over a drawing full of lines is the one
+        # thing the reader is not allowed to say, and saying it with no reason beside it is how
+        # three of Amr's own files came back clean and empty. The cause is named from what was
+        # read: no linework at all, linework only on layers named for walls that pair into no
+        # face, or every layer searched and no two faces found.
+        _linework = sum(1 for prim in drawing.prims if prim.get("type") in ("line", "poly"))
+        _segments = fallback.get("segments_read")
+        _searched = fallback.get("layers_searched") or "not read"
+        if not _linework:
+            _code = "no_linework_in_the_file"
+            _detail = (f"the file carries {len(drawing.prims)} primitives and not one line or "
+                       f"polyline: there is nothing here to be a wall")
+        elif _segments == 0:
+            _code = "no_linework_on_a_wall_layer"
+            _detail = (f"the file carries {_linework} lines and polylines and the fallback "
+                       f"recogniser was given none of them: it searched {_searched}")
+        else:
+            _code = "no_two_faces_pair_into_a_wall"
+            _detail = (f"the fallback recogniser was given {_segments} segments from {_searched} "
+                       f"and paired none of them into a wall; {_linework} lines and polylines are "
+                       f"in the file, so this is a drawing it could not pair, not an empty one")
+        plan["walls_zero_reason"] = {"reason": _code, "detail": _detail,
+                                     "recogniser": "programs/autodesk/tools/model.py",
+                                     "segments_read": _segments, "layers_searched": _searched,
+                                     **({"fallback_failed": fallback["failed"]}
+                                        if fallback.get("failed") else {})}
+        drawing.notes.append(f"0 walls: {_detail}")
     counts["walls_zero_reason"] = (plan.get("walls_zero_reason") or {}).get("reason")
     counts["layers_seen"] = sorted({prim.get("layer") for prim in drawing.prims
                                     if prim.get("layer")})
