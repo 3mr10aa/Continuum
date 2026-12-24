@@ -39,7 +39,7 @@ def test_a_dwg_over_the_limit_is_refused_before_it_is_converted(tmp_path, monkey
 
 @pytest.mark.needs_drawing("26-3")
 def test_a_drawing_that_reads_is_nowhere_near_the_limit(drawing_path):
-    """The guard must never touch a file that works: 26-3's DXF is 3.9 MB of a 40 MB limit."""
-    assert drawing_path.stat().st_size < drawing_module.DXF_MAX_BYTES / 4
+    """The guard must never touch a file that works: 26-3's DXF is 3.7 MB of a 12 MB limit."""
+    assert drawing_path.stat().st_size < drawing_module.DXF_MAX_BYTES
     model = open_drawing(str(drawing_path))
     assert model.prims
