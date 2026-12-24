@@ -63,8 +63,28 @@ def sha256_of(path):
     return digest.hexdigest()
 
 
-def run_suite():
-    """The drawing-marked tests, one run, and the summary line the runner prints."""
+def run_suite(logs=None):
+    """The drawing-marked tests, and the summary line the runner prints.
+
+    One run of the whole directory is the normal shape. `--suite-log` takes runs that were made
+    separately - one per file, the way the Windows step does it - because a suite that grows past
+    a single command's time limit is still a suite that has to be recorded, and splitting it is
+    better than not running it.
+    """
+    if logs:
+        runs = []
+        for path in logs:
+            with open(path, encoding="utf-8") as handle:
+                runs.append(json.load(handle))
+        total = {"passed": 0, "failed": 0, "skipped": 0, "xfailed": 0, "exit": 0}
+        for run in runs:
+            for key in ("passed", "failed", "skipped", "xfailed"):
+                total[key] += run.get(key) or 0
+            if run.get("exit"):
+                total["exit"] = run["exit"]
+        total["summary"] = "; ".join("%s: %s" % (run["file"], run["summary"]) for run in runs)
+        total["runs"] = runs
+        return total
     env = dict(os.environ)
     env.pop("CONTINUUM_DRAWINGS_REQUIRED", None)
     completed = subprocess.run(
@@ -145,6 +165,7 @@ def write(args):
             for name in sorted(entries)]
     result = {
         "form": "drawing suite results",
+        "suite_logs": args.suite_log or [],
         "why": ("The reader's drawing tests skip on a machine without the drawings, and the CI "
                 "has none of them. This file is the evidence that they ran somewhere, on a named "
                 "tree, over a named corpus. ci/bundle.sh refuses a bundle that does not carry it."),
@@ -156,7 +177,7 @@ def write(args):
         "measured_at": subprocess.run(
             ["date", "-u", "+%Y-%m-%dT%H:%M:%SZ"], capture_output=True, text=True).stdout.strip(),
         "machine": os.environ.get("COMPUTERNAME") or os.uname().nodename,
-        "suite": run_suite(),
+        "suite": run_suite(args.suite_log),
         "drawings": rows,
     }
     with open(os.path.join(ROOT, OUT), "w", encoding="utf-8") as handle:
@@ -279,6 +300,8 @@ def main(argv=None):
                         help="check the results carried by a commit instead of writing one")
     parser.add_argument("--expect-sha", default=None, help="the commit the bundle carries")
     parser.add_argument("--tree", default=None, help="record this commit as the measured tree")
+    parser.add_argument("--suite-log", action="append", default=None,
+                        help="a pytest run already made, as json with file/summary/exit")
     parser.add_argument("--fill-hashes", action="store_true",
                         help="write the sha256 of each drawing present into the corpus")
     args = parser.parse_args(argv)
