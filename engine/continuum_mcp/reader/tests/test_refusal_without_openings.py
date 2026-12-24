@@ -1,29 +1,38 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Hundreds of walls and not one opening is not a building.
 
-LibreDWG's example_r13 is a table drawn as evenly spaced slats. Its differences are regular, so
-`_thickness_band` finds a real range in them and pairs every two slats into a wall: 603 walls out
-of 1,547 primitives, with no opening, no room and no dimension anywhere. The drawing is refused by
+A table drawn as evenly spaced slats has regular differences, so `_thickness_band` finds a real
+range in them and pairs every two slats into a wall: 200 walls out of a lattice `lattice.py`
+builds on the spot, with no opening, no room and no dimension anywhere. The drawing is refused by
 name rather than drawn, because a wrong wall is invisible on the page and a refusal is not.
+
+The drawing used to be LibreDWG's example_r13.dwg, converted and stored: 603 walls, 1,547
+primitives. That file is GPL and this repository is public, so it is no longer carried. The
+number moved with the drawing (603 to 200); the refusal by name did not.
 """
 from __future__ import annotations
 
 import pytest
 
 from continuum_mcp.reader import build_model
+from continuum_mcp.reader.tests.lattice import build_lattice
 
 
-@pytest.mark.needs_drawing("r13")
-def test_a_table_of_slats_is_refused_by_name(drawing_path):
-    model = build_model(str(drawing_path))
+@pytest.fixture
+def lattice_path(tmp_path):
+    return build_lattice(tmp_path / "lattice.dxf")
+
+
+def test_a_table_of_slats_is_refused_by_name(lattice_path):
+    model = build_model(str(lattice_path))
     rejected = model["recogniser_rejected"]
     assert rejected is not None
-    # The second recogniser read 603 walls off the table; the file carries no dimension anywhere,
+    # The second recogniser read 200 walls off the lattice; the file carries no dimension anywhere,
     # so its answer is refused before it is adopted - and the reader's own paths use the same
     # test, so the walls-without-an-opening gate behind it never has to fire here.
     assert rejected["reason"] == "walls_without_a_dimension_anywhere"
     assert rejected["recogniser"] == "programs/autodesk/tools/model.py"
-    assert rejected["walls"] > 50
+    assert rejected["walls"] == 200
     assert model["counts"]["walls"] == 0
     assert model["walls"] == []
 
@@ -47,11 +56,10 @@ def test_where_the_walls_came_from_is_on_the_page(drawing_path):
     assert counts["walls"] == 187
 
 
-@pytest.mark.needs_drawing("r13")
-def test_a_refused_drawing_still_says_which_layers_it_saw(drawing_path):
-    counts = build_model(str(drawing_path))["counts"]
+def test_a_refused_drawing_still_says_which_layers_it_saw(lattice_path):
+    counts = build_model(str(lattice_path))["counts"]
     assert counts["walls"] == 0
     assert counts["walls_from_a_derived_band"] == 0
     assert counts["walls_from_the_fallback_band"] == 0
     assert counts["walls"] == 0
-    assert len(counts["layers_seen"]) == 4
+    assert sorted(counts["layers_seen"]) == ["FRAME", "SLATS", "TEXT"]

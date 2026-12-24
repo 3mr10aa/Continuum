@@ -490,6 +490,32 @@ def _curved_walls_with_length(curved_walls):
     return out
 
 
+def face_span_of(wall, prims_by_id):
+    """The span of the faces a wall was read from, and how many hatch lines were left out.
+
+    A hatch line is fill the reader generated from a HATCH, not a face of the wall. One of them
+    runs past the wall's own line - on the merged tree W020 carries a hatch line from 18,440 to
+    19,022.9 on a_bu_concrete_xxx-u1, which made face_span_mm 6,722.9 instead of 6,140 - so the
+    face span is measured from the faces only, and every one left out is counted. A filter that
+    says nothing is how that number reached a test with nothing in the output naming its cause.
+    """
+    (x1, y1), (x2, y2) = wall["start"], wall["end"]
+    dx, dy = x2 - x1, y2 - y1
+    axis_length = math.hypot(dx, dy) or 1.0
+    ux, uy = dx / axis_length, dy / axis_length
+    reach = []
+    ignored = 0
+    for prim_id in wall.get("prims") or ():
+        prim = prims_by_id.get(prim_id) or {}
+        if prim.get("type") == "hatch_line":
+            ignored += 1
+            continue
+        for q in prim.get("pts") or ():
+            reach.append((q[0] - x1) * ux + (q[1] - y1) * uy)
+    span = round(max(reach) - min(reach), 1) if reach else round(wall.get("length") or 0.0, 1)
+    return span, ignored
+
+
 def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                 pdf_scale: float | None = None, keep: bool = False,
                 svg3d_path: str | None = None):
@@ -609,18 +635,12 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
     # (W180: faces 3,525 and 7,200, body 3,525). Neither number is dropped - `span_mm` is the
     # body, `face_span_mm` is the longest line it was read from.
     _prims_by_id = {prim.get("id"): prim for prim in drawing.prims if prim.get("id")}
+    _ignored_hatch_lines = 0
     for wall in walls:
         wall["span_mm"] = round(wall.get("length") or 0.0, 1)
-        (x1, y1), (x2, y2) = wall["start"], wall["end"]
-        dx, dy = x2 - x1, y2 - y1
-        axis_length = math.hypot(dx, dy) or 1.0
-        ux, uy = dx / axis_length, dy / axis_length
-        reach = []
-        for prim_id in wall.get("prims") or ():
-            prim = _prims_by_id.get(prim_id) or {}
-            for q in prim.get("pts") or ():
-                reach.append((q[0] - x1) * ux + (q[1] - y1) * uy)
-        wall["face_span_mm"] = round(max(reach) - min(reach), 1) if reach else wall["span_mm"]
+        wall["face_span_mm"], ignored = face_span_of(wall, _prims_by_id)
+        wall["face_span_ignored_hatch_lines"] = ignored
+        _ignored_hatch_lines += ignored
     openings = [{"id": f"{'D' if o['kind'] == 'door' else 'O'}{index:03d}",
                  "kind": o["kind"], "host": o.get("host"), "axis_coordinate_mm": o.get("axis_coordinate_mm"),
                  "host_type": o.get("host_type"), "station_mm": o.get("station_mm"),
@@ -824,6 +844,7 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                                               if wall.get("layer") in _band_layers)
     counts["walls_from_the_fallback_band"] = sum(1 for wall in walls
                                                  if wall.get("layer") not in _band_layers)
+    counts["face_span_ignored_hatch_lines"] = _ignored_hatch_lines
     counts["layers_seen"] = sorted({prim.get("layer") for prim in drawing.prims
                                     if prim.get("layer")})
     heights = _heights(texts)

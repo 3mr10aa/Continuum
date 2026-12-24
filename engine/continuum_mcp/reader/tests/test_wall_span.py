@@ -84,3 +84,40 @@ def test_no_wall_names_the_same_primitive_twice(model):
     repeated = {wall["id"]: wall["prims"] for wall in model["walls"]
                 if len(set(wall["prims"])) != len(wall["prims"])}
     assert repeated == {}
+
+
+def test_a_hatch_line_is_not_a_face_and_is_counted_not_dropped():
+    """The merged tree gave W020 a hatch line past its own face; the span must ignore it loudly.
+
+    On the merged tree W020 carries 28 primitives, one of them a hatch line on
+    `a_bu_concrete_xxx-u1` running 18,440 to 19,022.9, and `face_span_mm` came out 6,722.9
+    against this tree's 6,140. The hatch line is fill, not a face, so it is left out - and the
+    number left out is on the wall and in the model's counts, because a silent filter is how
+    that figure reached a test with nothing in the output saying where it came from.
+    """
+    from continuum_mcp.reader.model import face_span_of
+
+    wall = {"start": (12300.0, 21300.0), "end": (18440.0, 21300.0), "length": 6140.0,
+            "prims": ["P10447", "P10446", "P15225"]}
+    prims = {
+        "P10447": {"type": "line", "pts": [(12900.0, 20700.0), (18440.0, 20700.0)]},
+        "P10446": {"type": "line", "pts": [(12300.0, 21300.0), (18440.0, 21300.0)]},
+        "P15225": {"type": "hatch_line", "pts": [(18440.0, 21300.0), (19022.9127, 21300.0)]},
+    }
+    span, ignored = face_span_of(wall, prims)
+    assert span == 6140.0          # the face, not the fill that runs 582.9 mm past it
+    assert ignored == 1            # named, not dropped
+    # Without the hatch line the same wall reads the same span, which is the point: the fill
+    # never was a face. A gate that changed the answer for a wall with no fill would be wrong.
+    span_without, ignored_without = face_span_of({**wall, "prims": ["P10447", "P10446"]}, prims)
+    assert (span_without, ignored_without) == (6140.0, 0)
+
+
+def test_w020_on_this_drawing_has_two_prims_and_a_6140_face(model):
+    """Measured from the input file, not from a reader: the two faces are 5,540 and 6,140."""
+    wall = _wall(model, "W020")
+    assert wall["prims"] == ["P10447", "P10446"]
+    assert wall["span_mm"] == 6400.0
+    assert wall["face_span_mm"] == 6140.0
+    assert wall["face_span_ignored_hatch_lines"] == 0
+    assert model["counts"]["face_span_ignored_hatch_lines"] == 0
