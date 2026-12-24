@@ -414,6 +414,22 @@ def run(app, plan: dict, *, session_id: str = "") -> dict:
         return {"handled": True, "said": plan["question"], "result": {}, "asked": True}
     call = {"function": {"name": plan["tool"], "arguments": json.dumps(plan["arguments"])}}
     out = execute_call(registry, call, allow_writes=bool(plan.get("confirmed")))
+    # A tool that asks before it writes asks a second time, from inside. The questions the
+    # message already answered are answered; the rest go to the person with their ticket.
+    body = _body(out)
+    if body.get("status") == "needs_answers":
+        answers = answers_from_the_words(body.get("questions") or [], plan)
+        if answers is None:
+            asked = "; ".join(str(q.get("question") or q.get("id") or "") for q in body.get("questions") or [])
+            return {"handled": True, "asked": True, "result": body,
+                    "said": f"الأداة سألت سؤال مش في كلامك، فمفيش حاجة اتنفّذت: {asked} "
+                            f"(رقم الطلب {body.get('ticket')})."}
+        again = dict(plan.get("arguments") or {})
+        again["ticket"] = body.get("ticket")
+        again["answers"] = answers
+        out = execute_call(registry, {"function": {"name": plan["tool"],
+                                                   "arguments": json.dumps(again)}},
+                           allow_writes=True)
     said = _say(plan, out)
     answer = {"handled": True, "said": said, "result": out, "asked": False}
     # A drawing the engine just wrote is a drawing the window can show. The path is the one
@@ -436,6 +452,42 @@ def run(app, plan: dict, *, session_id: str = "") -> dict:
     if plan["intent"] == "export" and out.get("ok") and written and os.path.isfile(written):
         answer["ui"] = {"action": "open_drawing", "value": written}
     return answer
+
+
+def _body(out: dict) -> dict:
+    """The tool's own JSON body, whichever way it came back."""
+    content = (out or {}).get("result") if isinstance(out, dict) else None
+    if content is None:
+        content = (out or {}).get("content") if isinstance(out, dict) else None
+    if isinstance(content, str):
+        try:
+            content = json.loads(content)
+        except Exception:  # noqa: BLE001 - not JSON is not an answer
+            return {}
+    return content if isinstance(content, dict) else {}
+
+
+def answers_from_the_words(questions: list, plan: dict) -> dict | None:
+    """The answers the person's own message already gave, or None when one question is not one.
+
+    A tool that asks before it writes asks with a kind. `confirm` on a value the message itself
+    carried - the drawing the person opened or attached - is a question the message answered, so
+    it is answered. Anything else - a choice, a value nobody stated, a kind this does not know -
+    is not answered here: it goes to the person with its ticket, because an agent that answers
+    its own questions turns the gate into decoration.
+    """
+    known = dict(plan.get("arguments") or {})
+    if plan.get("path"):
+        known.setdefault("entities_path", plan["path"])
+        known.setdefault("dwg_path", plan["path"])
+    answers: dict = {}
+    for q in questions or []:
+        qid = str(q.get("id") or "")
+        kind = str(q.get("kind") or "")
+        if kind != "confirm" or qid not in known:
+            return None
+        answers[qid] = True
+    return answers or None
 
 
 def _say(plan: dict, out: dict) -> str:
