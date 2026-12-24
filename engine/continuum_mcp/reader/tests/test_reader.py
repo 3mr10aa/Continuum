@@ -63,6 +63,13 @@ def test_the_numbers_come_from_one_reading():
     # counted once: the two numbers that were 88 against 87 are now equal by construction.
     assert counts["doors_unmatched"] == 0 and counts["windows_unmatched"] == 0
     assert counts["door_leaves_placed"] == counts["door_symbols_placed"]
+    # Every symbol is in exactly one place, and the two places add up to the symbols the
+    # drawing carries: a symbol is either placed in an opening or left beside one. `opening_leaves`
+    # counts the ones left beside - the name is older than the rule - and `leaves_in_openings`
+    # counts the ones inside, placed or attached to the opening they stand in.
+    symbols = counts["door_symbols"] + counts["window_symbols"]
+    assert counts["opening_leaves"] + counts["symbols_placed"] == symbols, counts
+    assert counts["leaves_in_openings"] + counts["leaves_unattached"] == symbols, counts
 
 
 @pytest.mark.needs_drawing("FLOOR")
@@ -224,7 +231,7 @@ def test_a_grid_of_cells_is_not_a_plan():
 
 
 def test_a_symbol_with_no_wall_to_cut_is_not_an_opening(tmp_path):
-    """The ASCII museum: 37 symbols - 36 door symbols and one window - over no wall face pair.
+    """The ASCII museum: 36 door symbols over a plan with no wall face pair.
 
     Read as openings they put 36 doors on a drawing that has no wall to cut them into. They
     are symbols, they are counted, and the frame says what they are standing in: nothing.
@@ -241,18 +248,22 @@ def test_a_symbol_with_no_wall_to_cut_is_not_an_opening(tmp_path):
     model = build_model(str(museum))
     counts = model["counts"]
     assert counts["walls"] == 0 and counts["openings"] == 0
-    # 37, and the 37th is named rather than counted: L037 is a window on VENTANARIOS, one
-    # window drawn with 35 primitives - an outer frame, a second frame 0.8 units inside it,
-    # mullions, and a round light of radius 6.8 at its centre - 50.8 x 50.8 units at
-    # (615.1, 1402.9). The other 36 are unchanged door symbols: 33 on PUERTAS and 3 on Puerta.
-    # A window layer the rule for jamb ticks never read is why the number moved, not a leaf
-    # counted twice: no leaf is in the list twice, and the 36 door leaves are the same 36.
-    assert counts["opening_leaves"] == 37
+    # 36, and what VENTANARIOS carries is why it is not 37: one assembly of 35 primitives,
+    # 1,290 mm square (the file declares inches, $INSUNITS=1), a frame with a second frame
+    # 20 mm inside it, mullions and a round light of radius 173 mm. That is a window drawn as
+    # a detail, not a sash, and the sash rule refuses it by its primitive count instead of
+    # reading a detail as a window. The 36 leaves are the door symbols: 33 PUERTAS, 3 Puerta.
+    assert counts["opening_leaves"] == 36
+    assert counts["window_symbols"] == 0
     note = next(n for n in model["zero_notes"] if n["count"] == "openings")
     assert "0 wall bodies" in note["line"]
-    assert "37 door/window symbols" in note["line"]
-    assert "1 on VENTANARIOS" in note["line"]
-    assert [leaf["layer"] for leaf in model["opening_leaves"]].count("VENTANARIOS") == 1
+    assert "36 door/window symbols" in note["line"]
+    # 36 symbols and nothing counted twice: no wall body in the file means no symbol can be
+    # placed, so all 36 are leaves beside openings, none inside.
+    symbols = counts["door_symbols"] + counts["window_symbols"]
+    assert symbols == 36
+    assert counts["opening_leaves"] + counts["symbols_placed"] == symbols
+    assert counts["leaves_in_openings"] + counts["leaves_unattached"] == symbols
 
 
 @pytest.mark.needs_drawing("26-3")

@@ -72,8 +72,19 @@ WINDOW_TOUCH = 50.0
 #: Two rings of one centre whose radii differ by no more than this are the two faces of one
 #: circular wall. 600 mm is the thickest wall the straight-wall rule accepts.
 CURVED_MAX_THICKNESS = 600.0
+#: A sash is one drawn shape: a closed outline, or the outline and its arc. A frame with
+#: mullions and a light inside it is a window assembly, drawn as 35 primitives - the museum's
+#: VENTANARIOS carries one, 1,290 mm square in a file that declares inches - and an assembly
+#: read as a sash turns a detail into a window. The rule was measured where a sash is one
+#: primitive; it refuses a group it was never written for rather than counting the detail.
+WINDOW_MAX_PRIMS = 4
 #: How far apart two sashes of one window may stand, as a multiple of the sash's own size.
-WINDOW_PAIR_REACH = 10.0
+#: The two sashes of one window stand inside one opening and meet at its middle, so their
+#: centres are at most two sash-widths apart; the extra tenth is drawing slop. At 10 this
+#: paired two windows six metres apart into one 7,350 mm window, because a reach measured in
+#: the sash's own size with no ceiling reaches across a whole room. On 26-3 the paired sashes
+#: stand 1,400 mm apart against a 700 mm sash - exactly two sash-widths, and inside this bound.
+WINDOW_PAIR_REACH = 2.2
 
 _COLUMN_BLOCK = re.compile(r"col|st[üu]tze|عمود|pillar", re.I)
 
@@ -703,6 +714,9 @@ def _windows(drawing, window_layers):
                 break
         else:
             symbols.append({"box": box, "prims": [prim.get("id")], "layer": prim["layer"]})
+    # A group of more primitives than a sash is an assembly, not a sash: counted, refused, and
+    # named, so a window layer full of detail is not read as a window.
+    symbols = [symbol for symbol in symbols if len(symbol["prims"]) <= WINDOW_MAX_PRIMS]
     if not symbols:
         return []
 
@@ -1444,6 +1458,11 @@ def _openings_from_gaps(walls, symbols, min_width=100.0, max_width=4000.0):
     # nowhere near a wall is only a leaf.
     placed_ids = {sid for opening in openings for sid in (opening.get("symbol") or [])
                   if isinstance(sid, str)}
+    # A door is drawn as a leaf and its swing, and the two meet at the hinge. Placing each of
+    # them as an opening of its own counted one door twice: a wall with one door drawn as two
+    # polylines read "2 openings" on a drawing that has one. A symbol that meets a symbol
+    # already placed, at a point they share, is part of that door and not a second one.
+    hinge_owner = {}
     for index, symbol in enumerate(symbols):
         if index in used_symbols or (symbol.get("id") and symbol.get("id") in placed_ids):
             continue
@@ -1471,6 +1490,15 @@ def _openings_from_gaps(walls, symbols, min_width=100.0, max_width=4000.0):
             reach = (wall.get("thickness") or 0.0) / 2.0 + max(150.0, symbol.get("width") or 0.0)
             if nearest_across > reach:
                 continue
+            hinge = None
+            for point in symbol.get("pts") or ():
+                if len(point) >= 2 and (round(point[0], 1), round(point[1], 1)) in hinge_owner:
+                    hinge = hinge_owner[(round(point[0], 1), round(point[1], 1))]
+                    break
+            if hinge is not None:
+                openings[hinge]["leaves"].append(symbol.get("id"))
+                used_symbols.add(index)
+                break
             openings.append({
                 "kind": (symbol.get("kind") or "opening").lower(),
                 "width": round(symbol.get("width") or 0.0, 1),
@@ -1484,6 +1512,9 @@ def _openings_from_gaps(walls, symbols, min_width=100.0, max_width=4000.0):
                 "symbol": [symbol.get("id")], "gap_between": None,
                 "leaves": [symbol.get("id")],
             })
+            for point in symbol.get("pts") or ():
+                if len(point) >= 2:
+                    hinge_owner[(round(point[0], 1), round(point[1], 1))] = len(openings) - 1
             used_symbols.add(index)
             break
     leaves = [dict(symbol, leaf=True, is_opening=False)
