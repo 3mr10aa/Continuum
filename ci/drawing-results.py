@@ -135,15 +135,21 @@ def write(args):
 
 
 def check(args):
-    path = args.check
-    if not os.path.exists(path):
-        sys.stderr.write("refusing: no drawing suite results at %s - run ci/drawing-results.py "
-                         "on the machine that has the drawings, and commit the file\n" % path)
+    # The file is read out of the commit being bundled, not off this disk: a copy on disk that
+    # nobody committed is a result the bundle does not carry, and reading it would let the check
+    # pass over evidence that never travels.
+    committed = subprocess.run(["git", "-C", ROOT, "show", "%s:%s" % (args.expect_sha, OUT)],
+                               capture_output=True, text=True)
+    if committed.returncode != 0:
+        sys.stderr.write("refusing to bundle: the commit being bundled (%s) does not carry %s - "
+                         "evidence on this disk and not in the bundle does not travel\n"
+                         % (args.expect_sha[:9], OUT))
         return 1
     try:
-        result = json.load(open(path, encoding="utf-8"))
-    except (ValueError, OSError) as error:
-        sys.stderr.write("refusing: %s is not readable json: %s\n" % (path, error))
+        result = json.loads(committed.stdout)
+    except ValueError as error:
+        sys.stderr.write("refusing: %s in %s is not readable json: %s\n"
+                         % (OUT, args.expect_sha[:9], error))
         return 1
     expect = args.expect_sha
     measured = result.get("measured_tree", "")
