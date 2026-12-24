@@ -682,9 +682,24 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
             continue
         station = opening["station_mm"]
         (_inside if -0.5 <= station <= _wall_span[host] + 0.5 else _outside).append(opening["id"])
-    counts["openings_inside_own_wall"] = len(_inside)
-    counts["openings_outside_own_wall"] = len(_outside)
-    counts["openings_outside_own_wall_ids"] = _outside
+    # Five places an opening can be, and their sum is every opening: inside the body of the wall
+    # it is hosted on, beyond that body, on a facade (a curtain wall is not a wall body - no
+    # thickness, no axis), on an id no wall carries, or on nothing at all. Each is named so the
+    # page can say why 109 openings do not all draw as 109 holes.
+    _facade = [opening["id"] for opening in openings
+               if opening.get("host") in ("curtain_wall", "facade")
+               or opening.get("host_type") in ("facade", "curtain_wall")]
+    _facade_set = set(_facade)
+    counts["openings_inside_wall_body"] = len([i for i in _inside if i not in _facade_set])
+    counts["openings_station_beyond_body"] = len([i for i in _outside if i not in _facade_set])
+    counts["openings_station_beyond_body_ids"] = [i for i in _outside if i not in _facade_set]
+    counts["openings_hosted_on_facade"] = len(_facade)
+    counts["openings_host_missing"] = len([opening["id"] for opening in openings
+                                           if opening.get("host") and opening["id"] not in _facade_set
+                                           and opening.get("host") not in _wall_span
+                                           and opening.get("station_mm") is None])
+    counts["openings_with_no_host"] = len([opening["id"] for opening in openings
+                                           if not opening.get("host")])
     counts["openings"] = len(openings)
     counts["doors"] = sum(1 for o in openings if o["kind"] == "door")
     counts["windows"] = sum(1 for o in openings if o["kind"] == "window")

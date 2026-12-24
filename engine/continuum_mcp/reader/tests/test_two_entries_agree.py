@@ -22,8 +22,9 @@ pytestmark = pytest.mark.needs_drawing("26-3")
 # cannot answer - and a test that quietly skips them would pass over a real disagreement.
 MODEL_ONLY = {
     "dropped", "lines", "openings_without_host", "prims_total", "solids", "texts", "wall_faces",
-    "walls_including_curved", "openings_inside_own_wall", "openings_outside_own_wall",
-    "openings_outside_own_wall_ids",
+    "walls_including_curved", "openings_inside_wall_body",
+    "openings_station_beyond_body", "openings_station_beyond_body_ids",
+    "openings_hosted_on_facade", "openings_host_missing", "openings_with_no_host",
 }
 
 
