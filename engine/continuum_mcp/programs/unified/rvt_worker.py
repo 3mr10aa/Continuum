@@ -34,6 +34,9 @@ import traceback
 import warnings
 from pathlib import Path
 
+from ..._vendor.revit_wheel import RvtWheelCorrupt, RvtWheelMissing
+from ..._vendor.revit_wheel import load as load_rvt
+from . import revit_parameters
 from . import step_geometry as step
 
 EXIT_READ, EXIT_REFUSED, EXIT_PARTIAL, EXIT_MISSING, EXIT_FAILED, EXIT_TIMEOUT = 0, 2, 3, 4, 5, 6
@@ -193,6 +196,14 @@ COVERED_FEATURES = {
         "doors and windows are typed from the IFC type and bound to their wall through "
         "IfcRelVoidsElement and IfcRelFillsElement",
         "doors_and_windows_with_no_host_named"),
+    # The reader says the element parameters are only partly decoded because a built-in
+    # parameter has an id and no name. Every row now has a name except the ids Autodesk does
+    # not publish, and those are named by id and counted rather than left as a word.
+    "partial_revit_element_parameters": (
+        "every parameter row the reader decodes is named: the file names its own, and a "
+        "built-in id is named from the table generated from Autodesk's published "
+        "BuiltInParameter enumeration (coverage.parameters.table)",
+        "parameters_built_in_rows_without_a_name"),
 }
 
 
@@ -205,11 +216,125 @@ def _covered_features(features: list, **counts) -> tuple:
             remaining.append(feature)
             continue
         covered_by, remainder_key = entry
+        remainder = counts.get(f"{remainder_key}_text") or (
+            f"{counts.get(remainder_key, 0)} {remainder_key.replace('_', ' ')}")
         covered.append({"feature": feature, "covered_by": covered_by,
-                        "remainder": f"{counts.get(remainder_key, 0)} {remainder_key.replace('_', ' ')}",
+                        "remainder": remainder,
                         "note": ("removed from unsupported_features because this build does it; the part "
                                  "that is still not done is named in remainder, with its count")})
     return remaining, covered
+
+
+def _parameters(elements: list) -> tuple:
+    """Every parameter row the reader decoded, named where the file or Autodesk names it.
+
+    A .rvt element table stores a parameter's value and, for a built-in parameter, its integer
+    id. The file names its own parameters; the built-in ones it does not, because their names
+    live in Revit. `revit_parameters` carries the names Autodesk publishes, so a built-in row
+    gets a name here, and the ids it does not publish are counted with their rows.
+
+    What is attached to an element, and what is not:
+
+    * a string, an integer or an element id is attached as it is - none of them carries a unit;
+    * a double is attached only when the reader reported the SI unit it converts to, and then
+      the unit is part of the key (`WALL_BASE_OFFSET_m`). A Revit double is stored in the
+      file's internal unit and the reader reports no unit for most of them; a number attached
+      without its unit is a number someone will read as millimetres, so those are counted under
+      `not_attached` instead of guessed at.
+    """
+    rows = named_by_file = built_in = named_from_table = 0
+    by_kind: dict = {}
+    built_in_ids: dict = {}
+    attached: dict = {}
+    not_attached = {"no_value": 0, "double_without_a_unit": 0}
+    for element in elements:
+        here = element.get("parameters") or []
+        resolved = {}
+        for row in here:
+            if row.get("kind") == "built_in" and revit_parameters.name_of(row.get("parameter_id")):
+                resolved[row.get("parameter_id")] = row.get("value")
+        found = {}
+        for row in here:
+            rows += 1
+            kind = row.get("kind") or "unknown"
+            by_kind[kind] = by_kind.get(kind, 0) + 1
+            name = row.get("name")
+            parameter_id = row.get("parameter_id")
+            if name:
+                named_by_file += 1
+            elif kind == "built_in":
+                built_in += 1
+                entry = built_in_ids.setdefault(parameter_id, {"rows": 0, "classes": set(),
+                                                               "storage_types": set(), "twin_rows": 0,
+                                                               "twin_names": set()})
+                entry["rows"] += 1
+                entry["classes"].add(element.get("class_name") or "")
+                entry["storage_types"].add(row.get("storage_type") or "")
+                name = revit_parameters.name_of(parameter_id)
+                if name:
+                    named_from_table += 1
+                else:
+                    # The id is not published. Its value is still not lost when this element
+                    # carries the same value under a parameter that has a name - counted, and
+                    # never turned into a name of its own.
+                    twins = [revit_parameters.name_of(other) for other, value in resolved.items()
+                             if other != parameter_id and value == row.get("value")
+                             and value not in (None, "")]
+                    if twins:
+                        entry["twin_rows"] += 1
+                        entry["twin_names"].update(twins)
+            if not name:
+                continue
+            value = row.get("value")
+            if value in (None, ""):
+                not_attached["no_value"] += 1
+                continue
+            if row.get("storage_type") == "Double":
+                unit, si_value = row.get("si_unit"), row.get("si_value")
+                if not unit or si_value is None:
+                    not_attached["double_without_a_unit"] += 1
+                    continue
+                found[f"{name}_{unit}"] = si_value
+            else:
+                found[name] = value
+        if found:
+            attached[str(element.get("id"))] = found
+    unresolved = []
+    for parameter_id, entry in sorted(built_in_ids.items(), key=lambda kv: -kv[1]["rows"]):
+        if revit_parameters.name_of(parameter_id):
+            continue
+        names = sorted(entry["twin_names"])
+        unresolved.append({
+            "parameter_id": parameter_id,
+            "rows": entry["rows"],
+            "classes": sorted(c for c in entry["classes"] if c),
+            "storage_types": sorted(s for s in entry["storage_types"] if s),
+            "rows_whose_value_the_same_element_carries_under_a_named_parameter": entry["twin_rows"],
+            "named_parameter_with_the_same_value": names[0] if len(names) == 1 else None,
+        })
+    coverage = {
+        "rows": rows,
+        "rows_named_by_the_file": named_by_file,
+        "rows_built_in": built_in,
+        "rows_named_from_the_table": named_from_table,
+        "rows_built_in_without_a_name": built_in - named_from_table,
+        "rows_with_no_name": rows - named_by_file - named_from_table,
+        "built_in_ids": len(built_in_ids),
+        "built_in_ids_named_from_the_table": len(built_in_ids) - len(unresolved),
+        "built_in_ids_not_in_the_table": unresolved,
+        "attached_rows": sum(len(values) for values in attached.values()),
+        "attached_elements": len(attached),
+        "not_attached": not_attached,
+        "by_kind": dict(sorted(by_kind.items())),
+        "table": revit_parameters.describe(),
+        "note": ("rows is every parameter row the reader decoded, and each one is counted once: "
+                 "attached_rows (a name and a value), not_attached.no_value (the file stores no "
+                 "value), not_attached.double_without_a_unit (a double whose unit the reader did "
+                 "not report), or rows_with_no_name (a built-in id Autodesk does not publish). "
+                 "A parameter key that carries a quantity carries its unit: WALL_BASE_OFFSET_m is "
+                 "metres because the reader reported the SI unit it converted to"),
+    }
+    return attached, coverage
 
 
 def _memory_report(stages: dict, machine_mb: int = 4096, reserve_mb: int = 1024) -> dict:
@@ -421,16 +546,22 @@ def _box_geometry(row: dict):
 def read(path: Path, phase=None, stage: str = "all") -> dict:
     started = time.time()
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    # The reader is a compiled wheel that ships inside this package (`_vendor/wheels`): a
+    # machine with no network has no other way to get it. Where it came from is recorded,
+    # because "the bundled wheel" and "whatever was installed here" are different readers.
     try:
-        import rvt
-    except Exception as exc:  # the wheel is not in this payload
+        rvt, origin = load_rvt()
+    except (RvtWheelMissing, RvtWheelCorrupt) as exc:
         return {"exit_code": EXIT_MISSING, "file": path.name, "sha256": digest,
-                "reason": f"the .rvt reader is not installed in this build: {type(exc).__name__}: {exc}"}
+                "reason": f"the .rvt reader is not usable in this build: {exc}"}
 
     warnings.simplefilter("ignore")
     record = {"exit_code": EXIT_READ, "file": path.name, "sha256": digest,
               "reader": {"name": "rvt", "version": getattr(rvt, "__version__", ""),
-                         "licence": "Apache-2.0", "project": "https://github.com/DrunkOnJava/rvt-rs"}}
+                         "licence": "Apache-2.0", "project": "https://github.com/DrunkOnJava/rvt-rs",
+                         "source": origin.get("source"), "wheel": origin.get("filename"),
+                         "wheel_sha256": origin.get("sha256"),
+                         "unpacked_to": origin.get("unpacked_to")}}
     timings, peaks = {}, {}
     try:
         opened = time.time()
@@ -474,6 +605,11 @@ def read(path: Path, phase=None, stage: str = "all") -> dict:
             timings["total"] = round(time.time() - started, 2)
             manifest["timings"] = timings
             return record
+        # The parameters each element carries, as the reader decoded them: the names come from
+        # the file and from Autodesk's published enumeration, never from a guess.
+        parameters_at = time.time()
+        decoded_elements = handle.decoded_elements()
+        timings["decoded_elements"] = round(time.time() - parameters_at, 2)
         exported = time.time()
         ifc_text = handle.write_ifc(phase=phase)
         timings["ifc_export"] = round(time.time() - exported, 2)
@@ -754,15 +890,30 @@ def read(path: Path, phase=None, stage: str = "all") -> dict:
     # is only visible to the model, which holds the wall list; it is counted there, with its own
     # reason, and the two are added up under `doors_and_windows_without_a_usable_host`. Naming
     # this one "without a usable host" would have been a claim wider than its count.
+    # Every parameter row, named where it can be named, attached where it carries its own unit.
+    parameter_map, parameter_coverage = _parameters(decoded_elements)
+    for element in elements:
+        found = parameter_map.get(str(element.get("id")))
+        if found:
+            element["parameters"] = found
+
     no_host_named = 0
     for element in elements:
         if element.get("category") not in ("door", "window"):
             continue
         if not (element.get("host") or element.get("ifc_host")):
             no_host_named += 1
-    unsupported, covered = _covered_features(diagnostics.get("unsupported_features") or [],
-                                             walls_without_a_plan_axis=walls_without_axis,
-                                             doors_and_windows_with_no_host_named=no_host_named)
+    unsupported, covered = _covered_features(
+        diagnostics.get("unsupported_features") or [],
+        walls_without_a_plan_axis=walls_without_axis,
+        doors_and_windows_with_no_host_named=no_host_named,
+        parameters_built_in_rows_without_a_name=parameter_coverage["rows_built_in_without_a_name"],
+        parameters_built_in_rows_without_a_name_text=(
+            f"{parameter_coverage['rows_built_in_without_a_name']} built-in parameter rows on "
+            f"{len(parameter_coverage['built_in_ids_not_in_the_table'])} id(s) Autodesk does not "
+            f"publish, each listed in coverage.parameters.built_in_ids_not_in_the_table with its "
+            f"rows, its classes and the rows whose value the same element carries under a named "
+            f"parameter"))
     decoded = diagnostics.get("decoded", {}) if isinstance(diagnostics, dict) else {}
     exported = diagnostics.get("exported", {}) if isinstance(diagnostics, dict) else {}
     coverage = diagnostics.get("source_coverage", {}) if isinstance(diagnostics, dict) else {}
@@ -868,6 +1019,7 @@ def read(path: Path, phase=None, stage: str = "all") -> dict:
         "by_ifc_type": exported.get("by_ifc_type") or {},
         "decoded_class_counts": class_counts,
         "geometry_failures": dict(sorted(geometry_failures.items(), key=lambda kv: -kv[1])),
+        "parameters": parameter_coverage,
         "unsupported_features": unsupported, "covered_features": covered,
         "skipped": diagnostics.get("skipped") or [],
         "warnings": diagnostics.get("warnings") or [],

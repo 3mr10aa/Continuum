@@ -101,6 +101,73 @@ class OpeningTests(unittest.TestCase):
             self.assertIsNotNone(row["openings"]["windows"])
 
 
+class ParameterTests(unittest.TestCase):
+    """A parameter row is counted once, and an id Autodesk does not publish is named by id.
+
+    The record used to carry `partial_revit_element_parameters` as a bare word in
+    `unsupported_features`. These tests hold the replacement to the same standard as every
+    other number here: the counts are the rows they came from, and the remainder is named.
+    """
+
+    def blocks(self):
+        for path in sorted(FOLDER.glob("*.json")):
+            row = json.loads(path.read_text(encoding="utf-8"))
+            yield path.name, row, row.get("parameters")
+
+    def test_every_record_carries_the_parameters_block(self):
+        for name, row, block in self.blocks():
+            self.assertIsInstance(block, dict, f"{name} has no parameters block")
+            for field in ("rows", "rows_named_by_the_file", "rows_built_in",
+                          "rows_named_from_the_table", "rows_with_no_name", "rows_built_in_without_a_name",
+                          "built_in_ids", "built_in_ids_named_from_the_table", "built_in_ids_not_in_the_table",
+                          "attached_rows", "attached_elements", "not_attached", "table"):
+                self.assertIn(field, block, f"{name}: parameters.{field}")
+
+    def test_every_row_is_counted_exactly_once(self):
+        for name, row, block in self.blocks():
+            counted = (block["attached_rows"] + block["not_attached"]["no_value"]
+                       + block["not_attached"]["double_without_a_unit"] + block["rows_with_no_name"])
+            self.assertEqual(block["rows"], counted, f"{name}: rows do not add up to the counts beside them")
+            self.assertEqual(block["rows_named_by_the_file"] + block["rows_named_from_the_table"]
+                             + block["rows_with_no_name"], block["rows"],
+                             f"{name}: a row has two names or none")
+
+    def test_the_nameless_rows_are_the_ids_autodesk_does_not_publish(self):
+        for name, row, block in self.blocks():
+            listed = sum(entry["rows"] for entry in block["built_in_ids_not_in_the_table"])
+            self.assertEqual(block["rows_with_no_name"], listed,
+                             f"{name}: rows with no name must be the rows of the listed ids")
+            self.assertEqual(block["built_in_ids"] - block["built_in_ids_named_from_the_table"],
+                             len(block["built_in_ids_not_in_the_table"]),
+                             f"{name}: every id without a name must be listed")
+
+    def test_an_unpublished_id_is_not_given_a_name_by_the_code(self):
+        from continuum_mcp.programs.unified import revit_parameters
+        for name, row, block in self.blocks():
+            for entry in block["built_in_ids_not_in_the_table"]:
+                self.assertIsNone(revit_parameters.name_of(entry["parameter_id"]),
+                                  f"{name}: {entry['parameter_id']} is listed as unpublished but has a name")
+                self.assertIn("rows_whose_value_the_same_element_carries_under_a_named_parameter", entry)
+
+    def test_the_table_that_named_the_parameters_is_the_table_in_the_tree(self):
+        from continuum_mcp.programs.unified import revit_parameters
+        table = revit_parameters.table()
+        for name, row, block in self.blocks():
+            self.assertEqual(block["table"]["sha256"], table["sha256"], f"{name}: a different table")
+            self.assertEqual(block["table"]["members"], table["members"], f"{name}: a different member count")
+
+    def test_the_feature_is_no_longer_a_bare_word_in_unsupported_features(self):
+        for name, row, block in self.blocks():
+            self.assertNotIn("partial_revit_element_parameters", row.get("unsupported_features") or [],
+                             f"{name}: the feature is still listed as unsupported")
+            entry = [c for c in row.get("covered_features") or []
+                     if c.get("feature") == "partial_revit_element_parameters"]
+            self.assertTrue(entry, f"{name}: the feature is neither unsupported nor covered")
+            self.assertIn(str(block["rows_with_no_name"]), entry[0]["remainder"],
+                          f"{name}: the remainder must carry the count it was counted from")
+            self.assertIn("coverage.parameters.built_in_ids_not_in_the_table", entry[0]["remainder"])
+
+
 class CountPairTests(unittest.TestCase):
     """Two questions, two pairs of names - and a row count is never an element count."""
 

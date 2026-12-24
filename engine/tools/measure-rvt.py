@@ -91,6 +91,7 @@ def measure(path: Path) -> dict:
         "table_rows_decoded": coverage.get("table_rows_decoded"),
         "table_rows_total": coverage.get("table_rows_total"),
         "table_rows_note": coverage.get("table_rows_note"),
+        "parameters": coverage.get("parameters"),
         "unsupported_features": coverage.get("unsupported_features"),
         "covered_features": coverage.get("covered_features"),
         "model": _model_block(model),

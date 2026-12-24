@@ -18,6 +18,7 @@ native/internal-notes/
 shell/target/
 engine/data/
 engine/.venv/
+engine/build/
 
 # installer payload and output: built by .github/workflows/build-windows.yml, never committed
 out/

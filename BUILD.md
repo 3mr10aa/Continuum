@@ -14,7 +14,8 @@ and the whisper-rs-sys size asserts fail).
 3. Assemble the app folder:
    - `shell/continuum-shell.exe` <- the exe just built
    - `py/` <- embeddable Python 3.12.10 win-amd64 with `engine/requirements-lock-win.txt`
-     installed into `py/Lib/site-packages`, and `py/python312._pth` rewritten to:
+     installed into `py/Lib/site-packages` (the `.rvt` reader is not in that lock: it travels
+     inside `continuum_mcp/_vendor/wheels/`), and `py/python312._pth` rewritten to:
      ```
      python312.zip
      .
@@ -47,6 +48,7 @@ then unpack each wheel into `py/Lib/site-packages`.
 | `py/Lib/site-packages/pywin32-win.pth` | Puts `win32` and `win32/lib` on sys.path. |
 | `py/Lib/site-packages/jwt/` (pyjwt 2.15.1) | `mcp/client/auth/extensions/client_credentials.py` does `import jwt`. |
 | `engine/requirements-lock-win.txt` | The lock, with `; sys_platform == "win32"` markers for pywin32 and pyjwt. A Linux-generated lock cannot see them. |
+| `engine/continuum_mcp/_vendor/wheels/rvt-0.30.0-cp38-abi3-win_amd64.whl` | The `.rvt` reader, shipped inside the engine rather than installed: it is a compiled extension, and the machine that reads a Revit file may have no network. `continuum_mcp/_vendor/revit_wheel.py` verifies it against `WHEELS.json` and unpacks it into `%LOCALAPPDATA%\Continuum\vendor\rvt\` on first use. It is in the tree, so step 3 copies it with the engine; the lock does not install it. |
 
 ## The launcher's runtime self-check
 

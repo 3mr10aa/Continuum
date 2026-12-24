@@ -18,11 +18,11 @@
  "geometry_share_of_read": 0.941728,
  "bounding_boxes": 0,
  "no_shape": 0,
- "ifc_seconds": 2.21,
- "total_seconds": 16.44,
+ "ifc_seconds": 1.98,
+ "total_seconds": 17.01,
  "gate": "drawn",
  "headline": "racadvanced2026.rvt (Revit 2026): 5527 elements, 5527 with their own geometry (100%); 0 drawn from their bounding box. 40 more are hosts whose geometry is in the parts they aggregate. Counted: building elements only - element types, views, sheets, levels, grids, dimensions, annotations, tags and materials are not in this number.",
- "ifc_sha256": "0d173514eab1440151694ae04b96569e8e9c99fc0dac82f4d74e46b572a416d6",
+ "ifc_sha256": "76c87e56c70783498ac20ea3175c3be7976f4d0048446bcd9df17637fb777739",
  "drawn_share": 1.0,
  "with_real": 5527,
  "with_box": 0,
@@ -50,11 +50,93 @@
   },
   "doors_and_windows_without_a_usable_host_source": "the model's unhosted list, which is what the plan skips: a door or window that names no host wall, or one whose host wall carries no plan box, so its offset along the wall cannot be measured. The reader's doors_and_windows_with_no_host_named is the first cause alone, and is not added to this number twice"
  },
+ "parameters": {
+  "rows": 61542,
+  "rows_named_by_the_file": 2116,
+  "rows_built_in": 59426,
+  "rows_named_from_the_table": 58998,
+  "rows_built_in_without_a_name": 428,
+  "rows_with_no_name": 428,
+  "built_in_ids": 60,
+  "built_in_ids_named_from_the_table": 56,
+  "built_in_ids_not_in_the_table": [
+   {
+    "parameter_id": -1001111,
+    "rows": 180,
+    "classes": [
+     "CurtainWall",
+     "Wall"
+    ],
+    "storage_types": [
+     "Double"
+    ],
+    "rows_whose_value_the_same_element_carries_under_a_named_parameter": 180,
+    "named_parameter_with_the_same_value": null
+   },
+   {
+    "parameter_id": -1001101,
+    "rows": 180,
+    "classes": [
+     "CurtainWall",
+     "Wall"
+    ],
+    "storage_types": [
+     "Double"
+    ],
+    "rows_whose_value_the_same_element_carries_under_a_named_parameter": 3,
+    "named_parameter_with_the_same_value": "WALL_USER_HEIGHT_PARAM"
+   },
+   {
+    "parameter_id": -1001116,
+    "rows": 34,
+    "classes": [
+     "CurtainWall"
+    ],
+    "storage_types": [
+     "Double"
+    ],
+    "rows_whose_value_the_same_element_carries_under_a_named_parameter": 13,
+    "named_parameter_with_the_same_value": null
+   },
+   {
+    "parameter_id": -1001115,
+    "rows": 34,
+    "classes": [
+     "CurtainWall"
+    ],
+    "storage_types": [
+     "Double"
+    ],
+    "rows_whose_value_the_same_element_carries_under_a_named_parameter": 12,
+    "named_parameter_with_the_same_value": null
+   }
+  ],
+  "attached_rows": 58487,
+  "attached_elements": 5779,
+  "not_attached": {
+   "no_value": 1146,
+   "double_without_a_unit": 1481
+  },
+  "by_kind": {
+   "built_in": 59426,
+   "family": 2092,
+   "project": 24
+  },
+  "table": {
+   "source": "https://help.autodesk.com/cloudhelp/2026/ENU/Revit-API-MainReference/files/html/fb011c91-be7e-f737-28c7-3f1e1917a0e0.htm",
+   "api_version": "26.4.0.0",
+   "members": 3700,
+   "sha256": "c85d1294b9807a3c9bb9e90efece38e76c7cc66cc8e8e391b8dab538c3310ba9",
+   "ids_with_two_published_names": 24,
+   "generated_by": "tools/revit-builtin-parameters.py",
+   "missing": null
+  },
+  "note": "rows is every parameter row the reader decoded, and each one is counted once: attached_rows (a name and a value), not_attached.no_value (the file stores no value), not_attached.double_without_a_unit (a double whose unit the reader did not report), or rows_with_no_name (a built-in id Autodesk does not publish). A parameter key that carries a quantity carries its unit: WALL_BASE_OFFSET_m is metres because the reader reported the SI unit it converted to"
+ },
  "unsupported_features": [
   "partial_element_geometry",
   "revit_compound_assemblies_and_walltype_widths",
-  "floor_slab_extrusion_thickness",
-  "partial_revit_element_parameters"
+  "floor_slab_extrusion_thickness"
  ],
  "covered_features": [
   {
@@ -70,6 +152,12 @@
    "remainder": "0 walls without a plan axis",
    "note": "removed from unsupported_features because this build does it; the part that is still not done is named in remainder, with its count",
    "remainder_source": "the model's own wall list"
+  },
+  {
+   "feature": "partial_revit_element_parameters",
+   "covered_by": "every parameter row the reader decodes is named: the file names its own, and a built-in id is named from the table generated from Autodesk's published BuiltInParameter enumeration (coverage.parameters.table)",
+   "remainder": "428 built-in parameter rows on 4 id(s) Autodesk does not publish, each listed in coverage.parameters.built_in_ids_not_in_the_table with its rows, its classes and the rows whose value the same element carries under a named parameter",
+   "note": "removed from unsupported_features because this build does it; the part that is still not done is named in remainder, with its count"
   }
  ],
  "model": {
@@ -163,8 +251,7 @@
   "unsupported_features": [
    "partial_element_geometry",
    "revit_compound_assemblies_and_walltype_widths",
-   "floor_slab_extrusion_thickness",
-   "partial_revit_element_parameters"
+   "floor_slab_extrusion_thickness"
   ],
   "levels_source": "the IFC storeys the export wrote",
   "elements_without_geometry": 0,

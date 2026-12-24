@@ -45,6 +45,44 @@ def _sum_openings(records: list) -> dict:
     return totals
 
 
+def _sum_parameters(records: list) -> dict:
+    """The parameter rows across the files, summed from each file's own counts.
+
+    Every number here is a sum of a number in a record: the totals say how many parameter rows
+    these files carried, how many got a name, and how many did not, with the ids that did not.
+    """
+    # The per-file distinct-id counts are not summed: 61 distinct ids in one file and 58 in
+    # another are not 119 ids, they may be the same ids. Only the ids the table does not
+    # publish are listed by id, so the union of those is a real count.
+    totals = {"files_with_a_parameters_block": 0, "rows": 0, "rows_named_by_the_file": 0,
+              "rows_built_in": 0, "rows_named_from_the_table": 0, "rows_with_no_name": 0,
+              "attached_rows": 0, "not_attached": {}}
+    unresolved = {}
+    for row in records:
+        block = row.get("parameters") or {}
+        if not block:
+            continue
+        totals["files_with_a_parameters_block"] += 1
+        for key in ("rows", "rows_named_by_the_file", "rows_built_in", "rows_named_from_the_table",
+                    "rows_with_no_name", "attached_rows"):
+            totals[key] += block.get(key) or 0
+        for reason, count in (block.get("not_attached") or {}).items():
+            totals["not_attached"][reason] = totals["not_attached"].get(reason, 0) + count
+        for entry in block.get("built_in_ids_not_in_the_table") or []:
+            seen = unresolved.setdefault(entry["parameter_id"], {"rows": 0, "files": []})
+            seen["rows"] += entry.get("rows") or 0
+            seen["files"].append(row.get("file"))
+    totals["distinct_built_in_ids_not_in_the_table"] = len(unresolved)
+    totals["built_in_ids_not_in_the_table"] = [
+        {"parameter_id": key, "rows": value["rows"], "files": value["files"]}
+        for key, value in sorted(unresolved.items(), key=lambda kv: -kv[1]["rows"])]
+    totals["note"] = ("rows is the sum of each record's own rows; a row is counted once in that "
+                      "record, so the sum is a count of rows and not of distinct parameters. The "
+                      "per-file distinct-id counts are not summed for the same reason, and the ids "
+                      "Autodesk does not publish are counted as a union because each is listed by id")
+    return totals
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--records", required=True, help="folder of <file>.json from measure-rvt.py --out")
@@ -104,6 +142,7 @@ def main(argv=None) -> int:
             "with_box": data.get("bounding_boxes"),
             "with_parts": data.get("with_parts"),
             "openings": data.get("openings"),
+            "parameters": data.get("parameters"),
             "unsupported_features": data.get("unsupported_features"),
             "covered_features": data.get("covered_features"),
             "model": data.get("model"),
@@ -133,6 +172,7 @@ def main(argv=None) -> int:
         },
         "totals": {"files": len(records), "drawn": len(drawn), "refused": len(refused),
                    "openings": _sum_openings(records),
+                   "parameters": _sum_parameters(records),
                    "no_verdict": len(undecided), "memory_bound_reached": len(bound),
                    "drawn_share": round(len(drawn) / len(records), 4),
                    "note": ("no_verdict means the read did not finish (killed, timed out, or the "

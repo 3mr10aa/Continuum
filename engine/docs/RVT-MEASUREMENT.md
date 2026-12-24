@@ -132,3 +132,43 @@ The fields are now named for their denominators:
 `ifc_solids + ifc_spaces = elements_in_ifc` is asserted in the tests, so the spaces cannot
 go missing from the arithmetic again. A room is a volume, not a solid, which is why it is out
 of the first denominator - and why leaving it out of the sentence was the mistake.
+
+## Parameters: what `partial_revit_element_parameters` was, and what it is now
+
+The coverage record carried that identifier in `unsupported_features` on all seven files: a
+built-in parameter arrives from the reader as an integer id and no name, because the name of a
+built-in parameter lives in Revit and not in the file. A word in a list is not a measurement, so
+the read now names them and counts what it cannot name.
+
+The names come from Autodesk's published `BuiltInParameter` enumeration, read by
+`tools/revit-builtin-parameters.py` into `data/revit_builtin_parameters.json` (api 26.4.0.0,
+3700 members, fingerprint in every record's
+`coverage.parameters.table`). Over the seven files:
+
+| what | rows |
+| --- | --- |
+| parameter rows decoded | 236,709 |
+| named by the file itself | 47,592 |
+| built-in rows | 189,117 |
+| of those, named from the published table | 187,885 |
+| with no name (ids Autodesk does not publish) | 1,232 |
+| attached to an element (a name and a value) | 187,371 |
+| not attached: the file stores no value | 7,395 |
+| not attached: a double whose unit the reader did not report | 40,711 |
+
+The remainder is 1,232 rows on 4 ids:
+`-1001111` (530 rows). `-1001101` (530 rows). `-1001115` (90 rows). `-1001116` (82 rows). 
+
+Those are Revit's internal wall parameters. Autodesk publishes no name for them, and this build
+does not invent one: each record lists the id with its rows, its classes and how many of those
+rows carry the same value under a parameter that does have a name. On `-1001111` that is every
+row, so the value is not lost - it is readable under `WALL_BASE_OFFSET` on the same element.
+
+A double is attached only when the reader reported the SI unit it converted to, and then the
+unit is part of the key (`WALL_BASE_OFFSET_m`). 40,711 double rows carry no reported unit; attaching them as
+bare numbers would be attaching millimetres that are really feet.
+
+    cd engine
+    python3 tools/measure-rvt.py /path/to/the/revit/files --out /tmp/rvt-records
+    python3 tools/rvt-coverage.py --records /tmp/rvt-records --out docs/rvt-coverage.json
+    python3 tools/rvt-contract.py

@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from continuum_mcp.core_geometry import read_drawing  # noqa: E402
+from continuum_mcp.programs.unified import revit_parameters  # noqa: E402
 from continuum_mcp.programs.unified.rvt_model import GEOMETRY_THRESHOLD  # noqa: E402
 
 DOCS = ROOT / "docs"
@@ -137,7 +138,56 @@ def render(rows: list, par: dict) -> str:
     w("| per-category counts | `coverage.by_category`, `by_discipline`, `by_ifc_type` |")
     w("| real geometry against boxes | `coverage.elements_with_real_geometry`, `.elements_with_bounding_box_only`, `.elements_without_geometry` |")
     w("| what could not be reached | `coverage.geometry_failures` (sentences), `coverage.skipped` (reason, count, classes, sample names), `coverage.unsupported_features` (identifiers) |")
-    w("| the reader and its licence | `reader.name`, `.version`, `.licence`, `.project` |")
+    w("| the reader and its licence | `reader.name`, `.version`, `.licence`, `.project`, `.source` (bundled wheel or installed package), `.wheel`, `.wheel_sha256` |")
+    w("| the parameters and their names | `coverage.parameters.*` |")
+    w("")
+    w("## 6. Parameters: a name on every row the file or Autodesk names")
+    w("")
+    w("A `.rvt` element table stores a parameter's value and, for a built-in parameter, its")
+    w("integer id. The name of a built-in parameter lives in Revit, not in the file, so the reader")
+    w("reports the id and no name - the gap the coverage record used to carry as the bare word")
+    w("`partial_revit_element_parameters`. The names now come from")
+    w("`data/revit_builtin_parameters.json`, written by `tools/revit-builtin-parameters.py` from")
+    w("Autodesk's published `BuiltInParameter` enumeration:")
+    w("")
+    table = revit_parameters.table()
+    w("| source | api version | members | sha256 of the table |")
+    w("|---|---|---|---|")
+    w(f"| {table.get('source')} | {table.get('api_version')} | {table.get('members')} | `{table.get('sha256')}` |")
+    w("")
+    w("| file | rows | named by the file | built-in | named from the table | no name | attached | doubles with no unit |")
+    w("|---|---|---|---|---|---|---|---|")
+    for r in rows:
+        p = r.get("parameters") or {}
+        w(f"| {r['file']} | {p.get('rows')} | {p.get('rows_named_by_the_file')} | {p.get('rows_built_in')} | "
+          f"{p.get('rows_named_from_the_table')} | {p.get('rows_with_no_name')} | {p.get('attached_rows')} | "
+          f"{(p.get('not_attached') or {}).get('double_without_a_unit')} |")
+    w("")
+    w("Every row is counted once: a row is attached (a name and a value), or it stores no value,")
+    w("or it is a double whose unit the reader did not report, or it is a built-in id Autodesk does")
+    w("not publish. The last of those is the remainder, and it is named by id:")
+    w("")
+    unnamed = {}
+    for r in rows:
+        for entry in (r.get("parameters") or {}).get("built_in_ids_not_in_the_table") or []:
+            unnamed.setdefault(entry["parameter_id"], 0)
+            unnamed[entry["parameter_id"]] += entry.get("rows") or 0
+    w("| id | rows, summed over the files | what the files show |")
+    w("|---|---|---|")
+    for parameter_id, count in sorted(unnamed.items(), key=lambda kv: -kv[1]):
+        classes, twins = set(), 0
+        for r in rows:
+            for entry in (r.get("parameters") or {}).get("built_in_ids_not_in_the_table") or []:
+                if entry["parameter_id"] == parameter_id:
+                    classes.update(entry.get("classes") or [])
+                    twins += entry.get("rows_whose_value_the_same_element_carries_under_a_named_parameter") or 0
+        w(f"| `{parameter_id}` | {count} | on {', '.join(sorted(classes)) or 'no class'}; {twins} of those rows "
+          f"carry the same value under a parameter that has a name |")
+    w("")
+    w("Those ids are Revit's own internal parameters: they are in the files, and Autodesk's")
+    w("published enumeration has no name for them. This build does not invent one - the id, its")
+    w("rows and its classes are what a person gets, and the value is still readable on the same")
+    w("element when a named parameter carries it.")
     w("")
     return "\n".join(out) + "\n"
 

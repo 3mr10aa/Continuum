@@ -21,11 +21,15 @@ RECORDS = ROOT / "docs" / "rvt-coverage"
 SAMPLE = Path("/workspace/rvt-samples/rac2014.rvt")
 
 
-def _rows(text, header_first_cell):
-    """The markdown table whose header starts with this cell, as dicts."""
+def _rows(text, header_first_cell, index=0):
+    """The `index`-th markdown table whose header starts with this cell, as dicts."""
     lines = text.splitlines()
+    seen = 0
     for i, line in enumerate(lines):
         if line.startswith("|") and line.split("|")[1].strip() == header_first_cell:
+            if seen < index:
+                seen += 1
+                continue
             head = [c.strip() for c in line.strip().strip("|").split("|")]
             body = []
             for row in lines[i + 2:]:
@@ -86,6 +90,53 @@ class ContractPageTests(unittest.TestCase):
                              f"{record['file']}: one name is back for two counts")
             self.assertLessEqual(record["table_rows_decoded"], record["table_rows_total"],
                                  f"{record['file']}: more rows decoded than the table has")
+
+
+class ParameterPageTests(unittest.TestCase):
+    """The page's parameter numbers are the records' numbers, and the remainder is by id."""
+
+    @classmethod
+    def setUpClass(cls):
+        if not PAGE.exists():
+            raise unittest.SkipTest(f"{PAGE} is missing: run python3 tools/rvt-contract.py")
+        cls.text = PAGE.read_text(encoding="utf-8")
+        cls.records = [json.loads(p.read_text(encoding="utf-8"))
+                       for p in sorted(RECORDS.glob("*.json"))]
+
+    def test_the_page_has_a_parameters_table_with_one_row_per_file(self):
+        rows = _rows(self.text, "file", index=1)
+        self.assertEqual(len(rows), len(self.records))
+
+    def test_every_parameter_number_in_the_page_is_the_record_s(self):
+        rows = {r["file"]: r for r in _rows(self.text, "file", index=1)}
+        for record in self.records:
+            row = rows[record["file"]]
+            block = record["parameters"]
+            for column, field in (("rows", "rows"), ("named by the file", "rows_named_by_the_file"),
+                                  ("built-in", "rows_built_in"), ("named from the table", "rows_named_from_the_table"),
+                                  ("no name", "rows_with_no_name"), ("attached", "attached_rows")):
+                self.assertEqual(int(row[column]), block[field],
+                                 f"{record['file']}: {column} in the page is not parameters.{field}")
+            self.assertEqual(int(row["doubles with no unit"]),
+                             block["not_attached"]["double_without_a_unit"], record["file"])
+
+    def test_the_page_names_the_table_that_named_the_parameters(self):
+        from continuum_mcp.programs.unified import revit_parameters
+        table = revit_parameters.table()
+        self.assertIn(table["sha256"], self.text)
+        self.assertIn(str(table["members"]), self.text)
+        self.assertIn(str(table["api_version"]), self.text)
+
+    def test_the_page_lists_every_unpublished_id_with_its_rows(self):
+        rows = {row["id"].strip("`"): row for row in _rows(self.text, "id")}
+        summed = {}
+        for record in self.records:
+            for entry in record["parameters"]["built_in_ids_not_in_the_table"]:
+                summed[entry["parameter_id"]] = summed.get(entry["parameter_id"], 0) + entry["rows"]
+        self.assertEqual({int(k) for k in rows}, set(summed))
+        for parameter_id, count in summed.items():
+            self.assertEqual(int(rows[str(parameter_id)]["rows, summed over the files"]), count,
+                             f"{parameter_id}: the page's rows are not the records' rows")
 
 
 if __name__ == "__main__":

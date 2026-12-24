@@ -78,5 +78,45 @@ the panel shows, naming the counts it was decided from:
 | per-category counts | `coverage.by_category`, `by_discipline`, `by_ifc_type` |
 | real geometry against boxes | `coverage.elements_with_real_geometry`, `.elements_with_bounding_box_only`, `.elements_without_geometry` |
 | what could not be reached | `coverage.geometry_failures` (sentences), `coverage.skipped` (reason, count, classes, sample names), `coverage.unsupported_features` (identifiers) |
-| the reader and its licence | `reader.name`, `.version`, `.licence`, `.project` |
+| the reader and its licence | `reader.name`, `.version`, `.licence`, `.project`, `.source` (bundled wheel or installed package), `.wheel`, `.wheel_sha256` |
+| the parameters and their names | `coverage.parameters.*` |
+
+## 6. Parameters: a name on every row the file or Autodesk names
+
+A `.rvt` element table stores a parameter's value and, for a built-in parameter, its
+integer id. The name of a built-in parameter lives in Revit, not in the file, so the reader
+reports the id and no name - the gap the coverage record used to carry as the bare word
+`partial_revit_element_parameters`. The names now come from
+`data/revit_builtin_parameters.json`, written by `tools/revit-builtin-parameters.py` from
+Autodesk's published `BuiltInParameter` enumeration:
+
+| source | api version | members | sha256 of the table |
+|---|---|---|---|
+| https://help.autodesk.com/cloudhelp/2026/ENU/Revit-API-MainReference/files/html/fb011c91-be7e-f737-28c7-3f1e1917a0e0.htm | 26.4.0.0 | 3700 | `c85d1294b9807a3c9bb9e90efece38e76c7cc66cc8e8e391b8dab538c3310ba9` |
+
+| file | rows | named by the file | built-in | named from the table | no name | attached | doubles with no unit |
+|---|---|---|---|---|---|---|---|
+| rac2014.rvt | 8127 | 1282 | 6845 | 6715 | 130 | 6358 | 1059 |
+| rac2026.rvt | 8663 | 1248 | 7415 | 7287 | 128 | 6816 | 638 |
+| rac_forge.rvt | 8555 | 1248 | 7307 | 7179 | 128 | 6261 | 1085 |
+| racadvanced2026.rvt | 61542 | 2116 | 59426 | 58998 | 428 | 58487 | 1481 |
+| rmebasic2026.rvt | 120359 | 34946 | 85413 | 85025 | 388 | 83682 | 34755 |
+| rst2026.rvt | 11032 | 3949 | 7083 | 7065 | 18 | 9279 | 1098 |
+| rstadvanced2026.rvt | 18431 | 2803 | 15628 | 15616 | 12 | 16488 | 595 |
+
+Every row is counted once: a row is attached (a name and a value), or it stores no value,
+or it is a double whose unit the reader did not report, or it is a built-in id Autodesk does
+not publish. The last of those is the remainder, and it is named by id:
+
+| id | rows, summed over the files | what the files show |
+|---|---|---|
+| `-1001111` | 530 | on CurtainWall, Wall; 530 of those rows carry the same value under a parameter that has a name |
+| `-1001101` | 530 | on CurtainWall, Wall; 31 of those rows carry the same value under a parameter that has a name |
+| `-1001115` | 90 | on CurtainWall, Wall; 32 of those rows carry the same value under a parameter that has a name |
+| `-1001116` | 82 | on CurtainWall, Wall; 32 of those rows carry the same value under a parameter that has a name |
+
+Those ids are Revit's own internal parameters: they are in the files, and Autodesk's
+published enumeration has no name for them. This build does not invent one - the id, its
+rows and its classes are what a person gets, and the value is still readable on the same
+element when a named parameter carries it.
 

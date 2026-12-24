@@ -144,7 +144,12 @@ def model_from_reading(reading: dict) -> dict:
                   "footprint": geometry.get("footprint") or [],
                   "geometry": {"source": geometry.get("source"), "method": geometry.get("method"),
                                "triangles": geometry.get("triangles")},
-                  "discipline": DISCIPLINE.get(category, "X")}
+                  "discipline": DISCIPLINE.get(category, "X"),
+                  # Every parameter row that has a name and a value in its own unit, keyed by the
+                  # name (see rvt_worker._parameters for what is left out and why). Empty is a
+                  # real answer: the file carried no parameter for this element that this build
+                  # could name.
+                  "parameters": element.get("parameters") or {}}
 
         if category == "wall" and box:
             start, end = _start_end(element)

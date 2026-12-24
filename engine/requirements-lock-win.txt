@@ -116,4 +116,9 @@ isodate==0.7.2
 pyparsing==3.3.4
 numpy==2.2.1
 
-rvt==0.30.0                 # compiled: cp38-abi3 win_amd64 wheel (abi3 covers cp312); the .rvt reader
+# rvt==0.30.0 is deliberately NOT installed here. The .rvt reader is carried inside the
+# package as a wheel (`continuum_mcp/_vendor/wheels/`, recorded in WHEELS.json with its
+# sha256) and imported by `continuum_mcp/_vendor/revit_wheel.py`. A lock line is an
+# instruction to pip and pip needs a network; the machine that has to read a Revit file may
+# have none. The version above is the one WHEELS.json records, and
+# `tests/test_vendored_rvt.py` fails when the two disagree.
