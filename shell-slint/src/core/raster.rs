@@ -262,8 +262,55 @@ const C_HELPER: [f32; 3] = [0.52, 0.60, 0.70];
 /// of the building is an axis, not a wall, and the person looking has to be able to tell.
 const HELPER_LAYERS: &[&str] = &["a_bu_steel_hb"];
 
+/// Liang-Barsky: the part of a segment that lies inside the frame. A drawing is clipped to the
+/// page it is drawn on - the shape that reaches past the edge is cut at the edge and counted,
+/// never allowed to stretch the box the page is scaled to.
+fn clip_segment(a: [f32; 3], b: [f32; 3], w: f32, h: f32) -> Option<([f32; 3], [f32; 3])> {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let (mut t0, mut t1) = (0.0f32, 1.0f32);
+    for (p, q) in [(-dx, a[0]), (dx, w - a[0]), (-dy, a[1]), (dy, h - a[1])] {
+        if p.abs() < 1e-6 {
+            if q < 0.0 {
+                return None;
+            }
+        } else {
+            let r = q / p;
+            if p < 0.0 {
+                if r > t1 { return None; }
+                if r > t0 { t0 = r; }
+            } else {
+                if r < t0 { return None; }
+                if r < t1 { t1 = r; }
+            }
+        }
+    }
+    let at = |t: f32| [a[0] + dx * t, a[1] + dy * t, 0.0];
+    Some((at(t0), at(t1)))
+}
+
 fn is_helper_layer(layer: &str) -> bool {
     layer.starts_with("__hilf") || HELPER_LAYERS.contains(&layer)
+}
+
+/// The two scales a page draws at, in logical pixels per millimetre of each space: the model's
+/// own millimetre, and a paper millimetre on the sheet. They are not the same length, and a page
+/// that gives them one number draws a 2,438 mm sheet 18 pixels wide in the middle of a 116,300 mm
+/// plan. Returns (model, paper, the sheet's own width in paper millimetres).
+fn space_scales(args: &PlanArgs, v: &View2, ss: usize) -> (f32, f32, f32) {
+    let model = v.s / ss as f32;
+    let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    for s in args.sheet.iter().filter(|s| s.space == "paper") {
+        for p in &s.pts {
+            x0 = x0.min(p[0]); y0 = y0.min(p[1]);
+            x1 = x1.max(p[0]); y1 = y1.max(p[1]);
+        }
+    }
+    if x0 > x1 {
+        return (model, model, 0.0);
+    }
+    let paper_mm = (x1 - x0).max(y1 - y0).max(1.0);
+    let canvas = (v.w / ss as f32).min(v.h / ss as f32);
+    (model, canvas * 0.99 / paper_mm, paper_mm)
 }
 
 struct View2 {
@@ -342,7 +389,7 @@ fn point_in(poly: &[[f32; 2]], p: [f32; 2]) -> bool {
 /// The drawing's own primitives, in one pass: a line is a line, a closed polyline its outline,
 /// and the colour is the file's own. One batch, never a call per element.
 fn draw_sheet(
-    buf: &mut Buf,
+    mut buf: &mut Buf,
     v: &View2,
     args: &PlanArgs,
     ss: usize,
@@ -361,8 +408,22 @@ fn draw_sheet(
     // and in the log, so "thin line across the plan" always has a name.
     let mut helper_slot = 0usize;
     let mut helpers: Vec<String> = Vec::new();
+    // Every word this pass met, with the height the file states and the pixels it comes out at,
+    // so the count is a distribution and not a single number that can be argued with.
+    let mut word_px: Vec<f32> = Vec::new();
+    let mut word_mm: Vec<f32> = Vec::new();
+    let mut paper_skipped = 0usize;
+    let mut clipped_shapes = 0usize;
     for s in args.sheet.iter().filter(|s| s.rank >= from_rank && s.rank <= to_rank) {
         seen += 1;
+        // Two spaces, two scales, two views. A sheet is not part of the model: a 2,438 mm sheet
+        // drawn inside a 93,040 mm building is a blob in the middle of the frame, and that blob
+        // was the white band. The paper's own view does not exist yet, so its elements are not
+        // drawn here - and they are counted and named, never quietly dropped.
+        if s.space == "paper" {
+            paper_skipped += 1;
+            continue;
+        }
         if s.pts.len() == 1 {
             // A word: drawn where the file puts it. Every word on the sheet is written -
             // a drawing that states 560 numbers has 560 numbers, and dropping the last
@@ -372,7 +433,11 @@ fn draw_sheet(
             // smallest a person reads.
             if !s.label.is_empty() && s.height > 0.0 {
                 let p = v.to(s.pts[0]);
-                let px = s.height * v.s / ss as f32;
+                // A word is measured in the space it lives in: a paper millimetre and a model
+                // millimetre are different lengths on the page.
+                let (s_model, s_paper, _) = space_scales(args, v, ss);
+                let own = if s.space == "paper" { s_paper } else { s_model };
+                let px = s.height * own;
                 // A word smaller than three and a half pixels is a smudge; at that size the
                 // page still writes it, at the smallest size it can be read, because the words
                 // on a sheet are what the sheet says.
@@ -391,6 +456,8 @@ fn draw_sheet(
                     // at this scale is not drawn larger to fit - it is counted, and it comes back
                     // when the person zooms, because the judgement is made per frame on the scale
                     // this frame is drawn at.
+                    word_px.push(px);
+                    word_mm.push(s.height);
                     let size = px;
                     if !args.text_real && px < TEXT_READABLE_PX {
                         text_counts.1 += 1;
@@ -446,14 +513,33 @@ fn draw_sheet(
             by_role * lw
         };
         let alpha = if helper { 0.80 } else if to_rank < 5 { 0.95 } else { 1.0 };
+        // Clipped to the page: a shape that reaches past the edge is cut at the edge and counted
+        // once, so the picture is the frame's and the log says how many shapes the frame cut.
+        let mut was_clipped = false;
+        let mut seg = |bb: &mut Buf, a: [f32; 3], b: [f32; 3], was_clipped: &mut bool| {
+            match clip_segment(a, b, v.w, v.h) {
+                Some((ca, cb)) => {
+                    if (ca[0] - a[0]).abs() > 0.01 || (ca[1] - a[1]).abs() > 0.01
+                        || (cb[0] - b[0]).abs() > 0.01 || (cb[1] - b[1]).abs() > 0.01
+                    {
+                        *was_clipped = true;
+                    }
+                    bb.line(ca, cb, ink, w, alpha);
+                }
+                None => *was_clipped = true,
+            }
+        };
         if s.closed && pts.len() > 2 {
             for i in 0..pts.len() {
-                buf.line(pts[i], pts[(i + 1) % pts.len()], ink, w, alpha);
+                seg(&mut buf, pts[i], pts[(i + 1) % pts.len()], &mut was_clipped);
             }
         } else {
             for pair in pts.windows(2) {
-                buf.line(pair[0], pair[1], ink, w, alpha);
+                seg(&mut buf, pair[0], pair[1], &mut was_clipped);
             }
+        }
+        if was_clipped {
+            clipped_shapes += 1;
         }
         if helper {
             let n = pts.len() as f32;
@@ -473,6 +559,35 @@ fn draw_sheet(
             helper_slot += 1;
             helpers.push(format!("{named} ({})", s.layer));
         }
+    }
+    if std::env::var("PROTO_GATE_COUNTERS").is_ok() && clipped_shapes > 0 {
+        eprintln!("clipped_shapes: {} (cut at the frame edge, not allowed to stretch it)", clipped_shapes);
+    }
+    if std::env::var("PROTO_GATE_COUNTERS").is_ok() && paper_skipped > 0 {
+        eprintln!("paper_elements_not_drawn: {} (sheet view not built yet)", paper_skipped);
+    }
+    if std::env::var("PROTO_GATE_COUNTERS").is_ok() && !word_px.is_empty() {
+        let (s_model, s_paper, paper_mm) = space_scales(args, v, ss);
+        eprintln!("space_scales: model={:.6} px/mm paper={:.6} px/mm paper_mm={:.1} canvas={:.0}x{:.0}",
+                  s_model, s_paper, paper_mm, v.w / ss as f32, v.h / ss as f32);
+        let mut px = word_px.clone();
+        px.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        let mut mm = word_mm.clone();
+        mm.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        let at = |v: &Vec<f32>, q: f32| -> f32 {
+            if v.is_empty() { return 0.0; }
+            let i = ((v.len() as f32 - 1.0) * q).round() as usize;
+            v[i.min(v.len() - 1)]
+        };
+        eprintln!(
+            "text_px_histogram: min={:.2} p50={:.2} p90={:.2} max={:.2} n={}",
+            px[0], at(&px, 0.5), at(&px, 0.9), px[px.len() - 1], px.len()
+        );
+        eprintln!(
+            "text_height_mm:    min={:.1} p50={:.1} max={:.1} n={}",
+            mm[0], at(&mm, 0.5), mm[mm.len() - 1], mm.len()
+        );
+        eprintln!("text_scale_used:   s={:.6} ss={} (px = height * s / ss)", v.s, ss);
     }
     if std::env::var("PROTO_GATE_COUNTERS").is_ok() && !helpers.is_empty() {
         eprintln!("helper: {} marks on helper layers, drawn thin and named: {}", helpers.len(), helpers.join(", "));
@@ -534,6 +649,101 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
             cx - half, cy - half, cx + half, cy + half,
             args.span, args.zoom, v.s / ss as f32
         );
+    }
+    // Where the walls land in the frame, in logical pixels, and whether they fit: a square
+    // building has to come out square, and a number on a page is not a measurement. The plan's
+    // walls are the drawing's subject, so they are what these four lines measure.
+    if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+        let (mut wx0, mut wy0, mut wx1, mut wy1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+        for sh in args.shapes.iter().filter(|sh| matches!(sh.kind, PlanKind::Wall)) {
+            for pt in &sh.points {
+                let q = v.to(*pt);
+                wx0 = wx0.min(q[0] / ss as f32);
+                wy0 = wy0.min(q[1] / ss as f32);
+                wx1 = wx1.max(q[0] / ss as f32);
+                wy1 = wy1.max(q[1] / ss as f32);
+            }
+        }
+        let (fw, fh) = (w as f32 / ss as f32, h as f32 / ss as f32);
+        if wx0 <= wx1 {
+            let (ww, wh) = (wx1 - wx0, wy1 - wy0);
+            eprintln!("frame_rect: x=0 y=0 w={fw:.0} h={fh:.0}");
+            // The box the page scales to is the model's walls and a quarter: that is what
+            // "walls_bbox" means, and a square building comes out square in it. The shapes the
+            // page draws are a different question, and they get their own line.
+            let c0 = v.to([args.center[0] - args.extents[0] / 2.0, args.center[1] - args.extents[1] / 2.0]);
+            let c1 = v.to([args.center[0] + args.extents[0] / 2.0, args.center[1] + args.extents[1] / 2.0]);
+            let (bx0, by1) = (c0[0] / ss as f32, c0[1] / ss as f32);
+            let (bx1, by0) = (c1[0] / ss as f32, c1[1] / ss as f32);
+            eprintln!("walls_bbox: x={bx0:.1} y={by0:.1} w={:.1} h={:.1} (the model's walls x 1.25, in px)",
+                      bx1 - bx0, by1 - by0);
+            eprintln!("drawn_walls_bbox: x={wx0:.1} y={wy0:.1} w={ww:.1} h={wh:.1} (the plan's wall shapes, in px)");
+            eprintln!(
+                "walls_inside_frame: {} (left {bx0:.1} right {:.1} top {by0:.1} bottom {:.1})",
+                if bx0 >= 0.0 && by0 >= 0.0 && bx1 <= fw && by1 <= fh { "yes" } else { "no" },
+                fw - bx1, fh - by1
+            );
+            eprintln!(
+                "drawn_walls_inside_frame: {} (left {wx0:.1} right {:.1} top {wy0:.1} bottom {:.1})",
+                if wx0 >= 0.0 && wy0 >= 0.0 && wx1 <= fw && wy1 <= fh { "yes" } else { "no" },
+                fw - wx1, fh - wy1
+            );
+            eprintln!("aspect: {:.4} (walls_bbox w / h; drawn walls are {:.4})",
+                      if by1 - by0 > 0.0 { (bx1 - bx0) / (by1 - by0) } else { 0.0 },
+                      if wh > 0.0 { ww / wh } else { 0.0 });
+            // Which wall shape is outside the model's wall box, by name: a box that does not
+            // hold the shapes it scales is a box measured from something else.
+            let mut out: Vec<(String, f32, f32, f32, f32)> = Vec::new();
+            for sh in args.shapes.iter().filter(|sh| matches!(sh.kind, PlanKind::Wall)) {
+                let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+                for pt in &sh.points {
+                    x0 = x0.min(pt[0]); y0 = y0.min(pt[1]);
+                    x1 = x1.max(pt[0]); y1 = y1.max(pt[1]);
+                }
+                if x0 < -46520.0 || y0 < -46520.0 || x1 > 46520.0 || y1 > 46520.0 {
+                    out.push((sh.id.clone(), x0, y0, x1, y1));
+                }
+            }
+            // The numbers in the drawing's own millimetres: what the walls reach, what the box
+            // allows, and by how much the tallest shape goes past the top - with the names of
+            // the three that go furthest. A number without the thing that produced it is a
+            // number nobody can act on.
+            let (mut mx0, mut my0, mut mx1, mut my1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+            let mut by_top: Vec<(String, String, f32)> = Vec::new();
+            for sh in args.shapes.iter().filter(|sh| matches!(sh.kind, PlanKind::Wall)) {
+                let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+                for pt in &sh.points {
+                    x0 = x0.min(pt[0]); y0 = y0.min(pt[1]);
+                    x1 = x1.max(pt[0]); y1 = y1.max(pt[1]);
+                }
+                if x0 <= x1 {
+                    mx0 = mx0.min(x0); my0 = my0.min(y0);
+                    mx1 = mx1.max(x1); my1 = my1.max(y1);
+                    by_top.push((sh.id.clone(), sh.label.clone(), y1));
+                }
+            }
+            let bx0 = args.center[0] - args.extents[0] / 2.0;
+            let by0 = args.center[1] - args.extents[1] / 2.0;
+            let bx1 = args.center[0] + args.extents[0] / 2.0;
+            let by1 = args.center[1] + args.extents[1] / 2.0;
+            eprintln!("drawn_walls_mm: x=[{mx0:.0}..{mx1:.0}] y=[{my0:.0}..{my1:.0}]");
+            eprintln!("box_mm:         x=[{bx0:.0}..{bx1:.0}] y=[{by0:.0}..{by1:.0}]");
+            eprintln!("top_overflow_mm: {:.0} (drawn y_max {my1:.0} - box y_max {by1:.0})", my1 - by1);
+            by_top.sort_by(|a, b| b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal));
+            for (id, label, y) in by_top.iter().take(3) {
+                eprintln!("  top_overflow_by: {id} (label {label:?}) y_max={y:.0}");
+            }
+            eprintln!("wall_shapes_outside_the_model_box: {} of {}", out.len(),
+                      args.shapes.iter().filter(|sh| matches!(sh.kind, PlanKind::Wall)).count());
+            for (id, x0, y0, x1, y1) in out.iter().take(12) {
+                eprintln!("  outside wall shape {id} = ({x0:.0},{y0:.0})..({x1:.0},{y1:.0})");
+            }
+        } else {
+            eprintln!("frame_rect: x=0 y=0 w={fw:.0} h={fh:.0}");
+            eprintln!("walls_bbox: <no wall shape in the plan: {} plan shapes>", args.shapes.len());
+            eprintln!("walls_inside_frame: no (there are no walls to place)");
+            eprintln!("aspect: 0.0000 (walls_w / walls_h)");
+        }
     }
     let mut labels: Vec<Label> = Vec::new();
     // How many numbers the page left out at this zoom because their line is under six
@@ -729,8 +939,12 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
             if pts.len() < 3 {
                 continue;
             }
+            // A shape that does not close into a face is a face's line, not a face: filling a
+            // curved wall's ring draws a disc where the drawing has a 400 mm band.
             let fill = if kind == PlanKind::Wall { 0.546 } else { 0.70 };
-            buf.fill_poly(&pts, C_WALL, fill * k);
+            if s.closed {
+                buf.fill_poly(&pts, C_WALL, fill * k);
+            }
             buf.outline(&pts, C_EDGE, lw, 0.95);
         }
     }
@@ -740,6 +954,7 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
     // dimensions and the words the drawing is read for.
     draw_sheet(&mut buf, &v, args, ss, 5, 8, &mut labels, &mut text_counts);
     if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+        eprintln!("text_drawn: {} of {} model words (paper words are in the sheet view, not here)", text_counts.0, text_counts.0 + text_counts.1);
         eprintln!("text_too_small_at_this_scale: {} (drawn {} of {} at this frame's scale)",
                   text_counts.1, text_counts.0, text_counts.0 + text_counts.1);
     }

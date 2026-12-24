@@ -338,6 +338,7 @@ impl Core {
                 height: 0.0,
                 layer: String::new(),
                 id: String::new(),
+                space: "model".to_string(),
             });
             self.sheet.push(geom::SheetShape {
                 pts: vec![mid],
@@ -349,6 +350,7 @@ impl Core {
                 height: 420.0,
                 layer: String::new(),
                 id: String::new(),
+                space: "model".to_string(),
             });
         }
         self.dims_drawn = self
@@ -422,9 +424,29 @@ impl Core {
         self.profile = false;
         self.clock = false;
         self.details = false;
-        self.status = format!(
-            "{} حائط · {} فتحة · {} عمود · {} كمرة · {} سلم · {} أساس · {} غرفة",
-            model.walls.len(),
+        // A zero on the screen is explained before it is counted: a read another recogniser
+        // made and the gate refused is the difference between an empty drawing and a defect.
+        if let Some((who, walls, why)) = &model.recogniser_rejected {
+            self.status = format!("{walls} حيطة قُرأت من {who} وماتتبنّتش: {why} · ");
+        } else {
+            self.status = String::new();
+        }
+        // The curved walls are walls. The header counts them in and says how many of the
+        // number are curved, because "187 walls" over a drawing with a curved wall in it is a
+        // number that leaves out one of the things on the page.
+        let curved_n = model.curved_walls.len();
+        // What the page draws, not what the file holds: 73 of 109 openings reach the plan and
+        // the other 36 are named on the counters. A header saying "109" over a drawing with 73
+        // doors in it sends the reader looking for 36 doors that are not there.
+        let drawn_openings = self
+            .plan
+            .iter()
+            .filter(|s| matches!(s.kind, geom::PlanKind::Door | geom::PlanKind::Window))
+            .count();
+        self.status += &format!(
+            "{} حائط{} · {drawn_openings} من {} فتحة · {} عمود · {} كمرة · {} سلم · {} أساس · {} غرفة",
+            model.walls.len() + curved_n,
+            if curved_n > 0 { format!(" (منهم {curved_n} قوس)") } else { String::new() },
             model.openings.len(),
             model.columns.len(),
             model.beams.len(),
@@ -432,6 +454,13 @@ impl Core {
             model.foundations.len(),
             model.rooms.len()
         );
+        #[cfg(feature = "frames")]
+        if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+            match &model.recogniser_rejected {
+                Some((who, walls, why)) => eprintln!("recogniser_rejected: walls={walls} recogniser={who} reason={why}"),
+                None => eprintln!("recogniser_rejected: none"),
+            }
+        }
         self.verify_errors = 0;
         self.verify_warnings = 0;
         self.no_solid = no_solid;

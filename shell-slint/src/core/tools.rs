@@ -924,6 +924,7 @@ mod tests {
             super::super::geom::PlanShape {
                 kind: super::super::geom::PlanKind::Wall,
                 points: vec![[1000.0, 1000.0], [2000.0, 1000.0], [2000.0, 1500.0], [1000.0, 1500.0]],
+                closed: true,
                 id: "w1".into(),
                 label: String::new(),
                 step: 0.0,
@@ -931,6 +932,7 @@ mod tests {
             super::super::geom::PlanShape {
                 kind: super::super::geom::PlanKind::Wall,
                 points: vec![[-3000.0, -3000.0], [3000.0, 3000.0]],
+                closed: true,
                 id: "w2".into(),
                 label: String::new(),
                 step: 0.0,

@@ -8315,17 +8315,24 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
     let mut status = c.status.clone();
     if !c.mode_3d {
         let words = c.text_readable + c.text_real;
+        // The strip's own numbers, in the log, on the frame they belong to: a number on screen
+        // and a number in the log have to come from the same count, and the only way to know is
+        // to print both from the place that writes the sentence.
+        #[cfg(feature = "frames")]
+        if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+            eprintln!("strip_words: {words} (drawn {}, too_small {})", c.text_readable, c.text_real);
+        }
         if words > 0 {
             status = format!(
                 "{} · {}",
                 status,
                 trf(
                     format!(
-                        "{words} نص: {} مرسوم بمقاسهم الحقيقي، {} صغير على المقياس ده (زوّم عشان تقراه)",
+                        "{words} كلمة: {} ظاهرة ({} محتاجة عرض الشيت — أصغر من إن تتقري على المقياس ده)",
                         c.text_readable, c.text_real
                     ),
                     format!(
-                        "{words} words: {} drawn at file size, {} too small at this scale (zoom to read)",
+                        "{words} words: {} shown ({} need the sheet view - too small to read at this scale)",
                         c.text_readable, c.text_real
                     )
                 )
@@ -8998,13 +9005,186 @@ fn plan_box_fit(c: &mut core::Core) {
     // a building that fills 80% of the page is a number that can be predicted.
     let mut min = [f32::INFINITY, f32::INFINITY];
     let mut max = [f32::NEG_INFINITY, f32::NEG_INFINITY];
-    if let Some(model) = &c.model {
-        for w in &model.walls {
-            for p in [w.start, w.end] {
-                min[0] = min[0].min(p[0]);
-                min[1] = min[1].min(p[1]);
-                max[0] = max[0].max(p[0]);
-                max[1] = max[1].max(p[1]);
+    // A model can hold more than one drawing, and one view shows one of them. The walls are
+    // connected in two dimensions: a coarse grid whose cell is a twentieth of the drawing, and
+    // every wall marks the cells it passes through. A wall that runs round a void keeps it
+    // inside the same piece, and a drawing 27 metres above the plan is a piece of its own -
+    // which is exactly what a gap along one axis could not tell apart.
+    {
+        let walls: Vec<([f32; 4], String)> = c
+            .plan
+            .iter()
+            .filter(|s| matches!(s.kind, core::geom::PlanKind::Wall))
+            .filter_map(|s| {
+                let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+                for p in &s.points {
+                    x0 = x0.min(p[0]); y0 = y0.min(p[1]);
+                    x1 = x1.max(p[0]); y1 = y1.max(p[1]);
+                }
+                (x0 <= x1).then(|| ([x0, y0, x1, y1], s.id.clone()))
+            })
+            .collect();
+        // The drawing's own size, not the longest single wall: the grid is a twentieth of the
+        // whole thing, so two wall faces a few metres apart fall in the same piece.
+        let (mut gx0, mut gy0, mut gx1, mut gy1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+        for (b, _) in walls.iter() {
+            gx0 = gx0.min(b[0]); gy0 = gy0.min(b[1]);
+            gx1 = gx1.max(b[2]); gy1 = gy1.max(b[3]);
+        }
+        let span_all = if gx0 <= gx1 { (gx1 - gx0).max(gy1 - gy0) } else { 0.0 };
+        if !walls.is_empty() && span_all > 0.0 {
+            let cell = span_all * 0.05;
+            let cell_of = |p: [f32; 2]| ((p[0] / cell).floor() as i64, (p[1] / cell).floor() as i64);
+            // Which shapes touch each cell: a wall marks the cells its own line passes through,
+            // sampled at half a cell so a diagonal cannot slip between two cells.
+            let mut cells: std::collections::HashMap<(i64, i64), Vec<usize>> = std::collections::HashMap::new();
+            for (i, s) in c.plan.iter().enumerate().filter(|(_, s)| matches!(s.kind, core::geom::PlanKind::Wall)) {
+                if s.points.len() == 1 {
+                    cells.entry(cell_of(s.points[0])).or_default().push(i);
+                    continue;
+                }
+                for pair in s.points.windows(2) {
+                    let (a, b) = (pair[0], pair[1]);
+                    let len = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt();
+                    let steps = ((len / (cell * 0.5)).ceil() as usize).max(1);
+                    for k in 0..=steps {
+                        let t = k as f32 / steps as f32;
+                        let p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+                        cells.entry(cell_of(p)).or_default().push(i);
+                    }
+                }
+            }
+            // Connected cells, eight ways round, are one piece of the drawing.
+            let mut seen: std::collections::HashSet<(i64, i64)> = std::collections::HashSet::new();
+            let mut pieces: Vec<Vec<usize>> = Vec::new();
+            for start in cells.keys().copied().collect::<Vec<_>>() {
+                if seen.contains(&start) {
+                    continue;
+                }
+                let mut stack = vec![start];
+                seen.insert(start);
+                let mut piece: std::collections::HashSet<usize> = std::collections::HashSet::new();
+                while let Some(cellxy) = stack.pop() {
+                    if let Some(shapes) = cells.get(&cellxy) {
+                        piece.extend(shapes.iter().copied());
+                    }
+                    for dx in -1..=1 {
+                        for dy in -1..=1 {
+                            let n = (cellxy.0 + dx, cellxy.1 + dy);
+                            if cells.contains_key(&n) && seen.insert(n) {
+                                stack.push(n);
+                            }
+                        }
+                    }
+                }
+                if !piece.is_empty() {
+                    pieces.push(piece.into_iter().collect());
+                }
+            }
+            // What the three tall walls are, by name: the shape's own points and the record's
+            // own axis. A shape that reaches 27 m above its record is either a stray vertex or
+            // a wall with the wrong name, and the two are fixed in different places.
+            #[cfg(feature = "frames")]
+            if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+                for id in ["W180", "W178", "W183"] {
+                    if let Some(sh) = c.plan.iter().find(|s| s.id == id) {
+                        let n = sh.points.len();
+                        let first: Vec<_> = sh.points.iter().take(5).collect();
+                        let last: Vec<_> = sh.points.iter().skip(n.saturating_sub(5)).collect();
+                        eprintln!("wall {id}: shape points={n} first={first:?} last={last:?}");
+                        if let Some(m) = &c.model {
+                            if let Some(w) = m.walls.iter().find(|w| w.id == id) {
+                                eprintln!("wall {id}: record axis=({:.0},{:.0})..({:.0},{:.0})",
+                                          w.start[0], w.start[1], w.end[0], w.end[1]);
+                            } else {
+                                eprintln!("wall {id}: no record with this id in the model");
+                            }
+                        }
+                    } else {
+                        eprintln!("wall {id}: no shape with this id in the plan");
+                    }
+                }
+            }
+            pieces.sort_by(|a, b| b.len().cmp(&a.len()));
+            if let Some(plan_piece) = pieces.first().cloned() {
+                let bbox_of = |piece: &Vec<usize>| {
+                    let mut b = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+                    for i in piece {
+                        let w = walls.iter().find(|_| true).map(|_| ()).map(|_| i).unwrap();
+                        let _ = w;
+                        let sh = &c.plan[*i];
+                        for p in &sh.points {
+                            b[0] = b[0].min(p[0]); b[1] = b[1].min(p[1]);
+                            b[2] = b[2].max(p[0]); b[3] = b[3].max(p[1]);
+                        }
+                    }
+                    b
+                };
+                let plan_box = bbox_of(&plan_piece);
+                let mut other_views: Vec<(usize, [f32; 4], f32)> = Vec::new();
+                let mut detail_groups: Vec<(usize, [f32; 4])> = Vec::new();
+                for piece in pieces.iter().skip(1) {
+                    let b = bbox_of(piece);
+                    // Near the plan's box is a detail of it; far from it is another drawing.
+                    let gap_y = (b[1] - plan_box[3]).max(plan_box[1] - b[3]);
+                    let gap_x = (b[0] - plan_box[2]).max(plan_box[0] - b[2]);
+                    if gap_y > cell || gap_x > cell {
+                        other_views.push((piece.len(), b, gap_y));
+                    } else {
+                        detail_groups.push((piece.len(), b));
+                    }
+                }
+                #[cfg(feature = "frames")]
+                if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+                    eprintln!("grid_mm: {cell:.0} (5% of {span_all:.0}) · components: {}", pieces.len());
+                    eprintln!(
+                        "views: 1 plan (walls={}, y=[{:.0}..{:.0}]) · {} other (walls={}, y=[{:.0}..{:.0}], {:.0} mm above) · {} detail groups (walls={})",
+                        plan_piece.len(), plan_box[1], plan_box[3],
+                        other_views.len(),
+                        other_views.iter().map(|o| o.0).sum::<usize>(),
+                        other_views.iter().map(|o| o.1[1]).fold(f32::MAX, f32::min),
+                        other_views.iter().map(|o| o.1[3]).fold(f32::MIN, f32::max),
+                        other_views.iter().map(|o| o.2).fold(0.0f32, f32::max),
+                        detail_groups.len(),
+                        detail_groups.iter().map(|o| o.0).sum::<usize>(),
+                    );
+                    for (n, b, d) in other_views.iter() {
+                        eprintln!("  other view: walls={n} box=({:.0},{:.0})..({:.0},{:.0}) {d:.0} mm from the plan", b[0], b[1], b[2], b[3]);
+                    }
+                }
+                let plan_ids: std::collections::HashSet<String> =
+                    plan_piece.iter().map(|i| c.plan[*i].id.clone()).collect();
+                c.plan.retain(|s| {
+                    !matches!(s.kind, core::geom::PlanKind::Wall) || plan_ids.contains(&s.id)
+                });
+                min = [plan_box[0], plan_box[1]];
+                max = [plan_box[2], plan_box[3]];
+            }
+        }
+    }
+    // How many shapes and how many records carry one wall's name, and where each of them
+    // actually is: a shape built from a record cannot reach past that record.
+    #[cfg(feature = "frames")]
+    if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+        for id in ["W183", "W180", "W178"] {
+            let shapes: Vec<_> = c.plan.iter().filter(|s| s.id == id).collect();
+            eprintln!("diag {id}: plan shapes={}", shapes.len());
+            for sh in shapes.iter() {
+                let (mut y0, mut y1) = (f32::MAX, f32::MIN);
+                let (mut x0, mut x1) = (f32::MAX, f32::MIN);
+                for p in &sh.points {
+                    x0 = x0.min(p[0]); x1 = x1.max(p[0]);
+                    y0 = y0.min(p[1]); y1 = y1.max(p[1]);
+                }
+                eprintln!("diag {id}:   kind={:?} x=[{x0:.0}..{x1:.0}] y=[{y0:.0}..{y1:.0}]", sh.kind);
+            }
+            if let Some(m) = &c.model {
+                let recs: Vec<_> = m.walls.iter().filter(|w| w.id == id).collect();
+                eprintln!("diag {id}: model records={}", recs.len());
+                for w in recs.iter() {
+                    eprintln!("diag {id}:   axis=({:.0},{:.0})..({:.0},{:.0}) t={:.0}",
+                              w.start[0], w.start[1], w.end[0], w.end[1], w.thickness);
+                }
             }
         }
     }
@@ -9118,6 +9298,34 @@ fn core_open(ui: slint::Weak<AppWindow>, st: std::sync::Arc<std::sync::Mutex<cor
         c.note = tr("بفتح الرسمة…", "Opening the drawing…").to_string();
         c.note_detail = String::new();
         core_apply(&ui, &mut c);
+    }
+    // A model saved as JSON opens from the file itself, without asking the engine: a model
+    // the person has is a drawing they can look at, and the page must not depend on a route
+    // that may hold a different build than the file was written by.
+    if path.to_ascii_lowercase().ends_with(".json") {
+        let answer = match std::fs::read_to_string(&path) {
+            Ok(text) => match serde_json::from_str::<serde_json::Value>(&text) {
+                // A saved model is the model itself; the page's own answer wraps it under
+                // `model`. Both open, and neither is guessed at: a file with a `model` key is
+                // an answer already, and one without it is a model.
+                Ok(v) => {
+                    let answer = if v.get("model").is_some() {
+                        v
+                    } else {
+                        serde_json::json!({ "model": v })
+                    };
+                    Ok((200, Some(answer)))
+                }
+                Err(e) => Err(format!("the file is not JSON: {e}")),
+            },
+            Err(e) => Err(format!("the file could not be read: {e}")),
+        };
+        let ui_now = ui.clone();
+        let st_now = st.clone();
+        let _ = slint::invoke_from_event_loop(move || {
+            core_show_answer(ui_now, st_now, answer, std::time::Instant::now());
+        });
+        return;
     }
     // A drawing this machine has already read opens from that answer at once, and the route
     // is asked again behind it: the second visit is a picture, not a wait. A file that changed
@@ -9252,11 +9460,20 @@ fn core_open_set(
                     height: 0.0,
                     layer: item.get("lay").or_else(|| item.get("layer")).and_then(|x| x.as_str()).unwrap_or("0").to_string(),
                     id: item.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                    space: "model".to_string(),
                 });
             }
         }
     }
     let mut words = 0usize;
+    // Which name carried the word's height: the unit-bearing `height_mm`, the old bare
+    // `height`, or neither. A missing field is not a number, so nothing here falls back to a
+    // default: the word keeps height 0 and is counted, and the gate below refuses a file whose
+    // words all arrive without a height.
+    let mut height_mm_n = 0usize;
+    let mut height_old_n = 0usize;
+    let mut height_missing_n = 0usize;
+    let mut height_missing_ids: Vec<String> = Vec::new();
     if let Ok(list) = serde_json::from_str::<serde_json::Value>(&texts) {
         if let Some(items) = list.as_array() {
             for item in items {
@@ -9272,11 +9489,39 @@ fn core_open_set(
                     closed: false,
                     rank: 8,
                     label: said.to_string(),
-                    height: item.get("height").and_then(|x| x.as_f64()).unwrap_or(200.0) as f32,
+                    height: match item.get("height_mm").and_then(|x| x.as_f64()) {
+                        Some(h) => { height_mm_n += 1; h as f32 }
+                        None => match item.get("height").and_then(|x| x.as_f64()) {
+                            Some(h) => { height_old_n += 1; h as f32 }
+                            None => {
+                                // No height stated is not a height. A word drawn at an invented
+                                // size is a word the page made up, so it is named and left off
+                                // the page instead of being given a number nobody sent.
+                                height_missing_n += 1;
+                                if height_missing_ids.len() < 8 {
+                                    height_missing_ids.push(
+                                        item.get("id").and_then(|x| x.as_str()).unwrap_or("(no id)").to_string(),
+                                    );
+                                }
+                                continue;
+                            }
+                        },
+                    },
                     layer: item.get("lay").or_else(|| item.get("layer")).and_then(|x| x.as_str()).unwrap_or("0").to_string(),
                     id: item.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                    space: "model".to_string(),
                 });
             }
+        }
+    }
+    #[cfg(feature = "frames")]
+    if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+        eprintln!("texts_height_field: height_mm={height_mm_n} height_old={height_old_n} missing={height_missing_n} not_drawn={height_missing_n} of {words} words");
+        if !height_missing_ids.is_empty() {
+            eprintln!("texts_height_missing_ids: {}", height_missing_ids.join(","));
+        }
+        if words > 0 && height_mm_n == 0 && height_old_n == 0 {
+            eprintln!("GATE FAIL: {words} words arrived and not one carried a height (no `height_mm`, no `height`) - a field that is gone is not zero");
         }
     }
     // The solids arrive as one file of groups, one group per element, and each group's name
@@ -9347,6 +9592,7 @@ fn core_open_set(
             height: 0.0,
             layer: String::new(),
             id: String::new(),
+            space: "model".to_string(),
         });
     }
     // Six indices are one quad, which is the unit the solids are written in.
@@ -9478,7 +9724,10 @@ fn core_show_answer(
                                     if w <= 1.0 || h <= 1.0 {
                                         return None;
                                     }
-                                    let to_mm = l.get("coordinate_scale_to_mm").and_then(|x| x.as_f64()).unwrap_or(1.0) as f32;
+                                    // No stated scale means no mapping from this sheet to the
+                                    // model: a viewport placed at a guessed 1.0 would draw paper
+                                    // at a scale the file never gave.
+                                    let to_mm = l.get("coordinate_scale_to_mm").and_then(|x| x.as_f64())? as f32;
                                     let vps = l.get("viewports")?.as_array()?;
                                     let window = vps.iter().find_map(|vp| {
                                         let c = vp.get("paper_center_mm")?.as_array()?;
@@ -9713,6 +9962,7 @@ fn core_show_answer(
                                     // The primitive's own name in the file: `pid` on the engine's
                                     // item, `id` on the reader's line.
                                     id: item.get("pid").or_else(|| item.get("id")).and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                                    space: item.get("sp").and_then(|x| x.as_str()).unwrap_or("model").to_string(),
                                 });
                             }
                         }
@@ -9830,6 +10080,7 @@ fn core_show_answer(
                                     // The primitive's own name in the file: `pid` on the engine's
                                     // item, `id` on the reader's line.
                                     id: item.get("pid").or_else(|| item.get("id")).and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                                    space: item.get("sp").and_then(|x| x.as_str()).unwrap_or("model").to_string(),
                                 });
                             }
                             // The frame is the sheet's paper, not the windows drawn on it: the
@@ -10062,6 +10313,7 @@ fn core_show_answer(
                                 c.plan.push(core::geom::PlanShape {
                                     kind: core::geom::PlanKind::Annotation,
                                     points: shape_points,
+                                    closed: true,
                                     id: format!("ann-{n}"),
                                     label,
                                     step: 0.0,
@@ -10072,13 +10324,18 @@ fn core_show_answer(
                         // said. A number that looks measured and is a rule is the worst kind of
                         // wrong, so the page says which it is.
                         let units = v.get("unit_rule").cloned().unwrap_or(serde_json::Value::Null);
-                        let declared = units.get("declared").and_then(|x| x.as_bool()).unwrap_or(true);
+                        // Stated or not stated. A file that said nothing about its units did
+                        // not declare them, and a default of `true` here said it had.
+                        let declared = units.get("declared").and_then(|x| x.as_bool());
                         let rule = units.get("rule").and_then(|x| x.as_str()).unwrap_or("").to_string();
-                        let scale = units.get("scale_to_mm").and_then(|x| x.as_f64()).unwrap_or(1.0);
-                        let extent = units.get("extent_units").and_then(|x| x.as_f64()).unwrap_or(0.0);
-                        let as_mm = units.get("size_as_millimetres_m").and_then(|x| x.as_f64()).unwrap_or(0.0);
-                        let as_m = units.get("size_as_metres_m").and_then(|x| x.as_f64()).unwrap_or(0.0);
-                        if !declared {
+                        // Read as stated or not stated. A missing `scale_to_mm` is not 1.0 and a
+                        // missing size is not 0: both are numbers the file never sent, and a
+                        // number on this strip that the file never sent is a made-up measurement.
+                        let scale = units.get("scale_to_mm").and_then(|x| x.as_f64());
+                        let extent = units.get("extent_units").and_then(|x| x.as_f64());
+                        let as_mm = units.get("size_as_millimetres_m").and_then(|x| x.as_f64());
+                        let as_m = units.get("size_as_metres_m").and_then(|x| x.as_f64());
+                        if declared == Some(false) {
                             // The rule and the numbers it used, on the header: a size that came
                             // from a rule must never read as if the file had said it.
                             let num = |v: f64| {
@@ -10089,7 +10346,7 @@ fn core_show_answer(
                             c.status = format!(
                                 "{} · {}",
                                 c.status,
-                                if extent > 0.0 {
+                                if let (Some(extent), Some(as_mm), Some(as_m), Some(scale)) = (extent, as_mm, as_m, scale) {
                                     trf(format!("الرسمة مابلّغتش عن وحدتها، وهي {} وحدة عبر بعض: {} م لو قريت مليمتر و{} م لو قريت متر، فاتقريت {} — الوحدة مش من الملف",
                                                 num(extent), num(as_mm), num(as_m), if scale > 1.5 { "متر" } else { "مليمتر" }),
                                         format!("the drawing did not declare its units; it measures {} units across, {} m read as millimetres and {} m read as metres, so it was read as {} - the unit is not from the file",
@@ -10101,15 +10358,26 @@ fn core_show_answer(
                             );
                         }
                         #[cfg(feature = "frames")]
-                        println!("gate units: declared={declared} scale_to_mm={scale} extent={extent} as_mm_m={as_mm} as_m_m={as_m} rule=\"{rule}\"");
+                        {
+                            let said = |o: Option<f64>| match o {
+                                Some(v) => format!("{v}"),
+                                None => "(not stated)".to_string(),
+                            };
+                            let declared_said = match declared {
+                                Some(v) => format!("{v}"),
+                                None => "(not stated)".to_string(),
+                            };
+                            println!("gate units: declared={declared_said} scale_to_mm={} extent={} as_mm_m={} as_m_m={} rule=\"{rule}\"",
+                                said(scale), said(extent), said(as_mm), said(as_m));
+                        }
                         // The walls are plan lines: the height they were given is a rule, not
                         // something the drawing said. Said on the header, in the same place the
                         // unit rule is said, because a height nobody declared must not read as
                         // measured. The number and the fact that it is assumed travel together.
                         if let Some(h) = v.get("wall_height") {
-                            let value = h.get("value").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                            let value = h.get("value").and_then(|x| x.as_f64());
                             let assumed = h.get("assumed").and_then(|x| x.as_bool()).unwrap_or(false);
-                            if value > 0.0 {
+                            if let Some(value) = value.filter(|v| *v > 0.0) {
                                 let num = format!("{:.1}", value / 1000.0);
                                 c.status = if assumed {
                                     format!("{} · {}", c.status,
@@ -18201,6 +18469,20 @@ fn provider_models() -> Vec<ModelRow> {
                 }
                 let display = m.get("display").and_then(|x| x.as_str()).unwrap_or(id);
                 let mib = m.get("mib").and_then(|x| x.as_u64()).unwrap_or(0);
+            // The exact size the manifest pins, digit for digit, beside the rounded MiB: a
+            // download the person waits for is a byte count, and "378 MiB" is a rounding of it.
+            let bytes = m.get("bytes").and_then(|x| x.as_u64()).unwrap_or(0);
+            let bytes_txt = {
+                let digits = bytes.to_string();
+                let mut out = String::new();
+                for (i, ch) in digits.chars().enumerate() {
+                    if i > 0 && (digits.len() - i) % 3 == 0 {
+                        out.push(',');
+                    }
+                    out.push(ch);
+                }
+                out
+            };
                 let selected = m.get("selected").and_then(|x| x.as_bool()).unwrap_or(false);
                 // `downloaded` is what the engine's rows carry, and it is the engine's own
                 // disk check: the file exists in the models folder and its size is the pinned
@@ -18422,6 +18704,20 @@ fn local_tiers() -> (Vec<TierRow>, String) {
             let tier_en = m.get("tier_en").and_then(|x| x.as_str()).unwrap_or("");
             let display = m.get("display").and_then(|x| x.as_str()).unwrap_or("");
             let mib = m.get("mib").and_then(|x| x.as_u64()).unwrap_or(0);
+            // The exact size the manifest pins, digit for digit, beside the rounded MiB: a
+            // download the person waits for is a byte count, and "378 MiB" is a rounding of it.
+            let bytes = m.get("bytes").and_then(|x| x.as_u64()).unwrap_or(0);
+            let bytes_txt = {
+                let digits = bytes.to_string();
+                let mut out = String::new();
+                for (i, ch) in digits.chars().enumerate() {
+                    if i > 0 && (digits.len() - i) % 3 == 0 {
+                        out.push(',');
+                    }
+                    out.push(ch);
+                }
+                out
+            };
             let selected = m.get("selected").and_then(|x| x.as_bool()).unwrap_or(false);
             let (ar, en) = if selected { ("مختار", "Selected") } else { ("اختار", "Select") };
             // The three facts that decide whether the model is usable, from the numbers the
@@ -18436,15 +18732,26 @@ fn local_tiers() -> (Vec<TierRow>, String) {
             let arabic = measured.and_then(|x| x.get("arabic_quality_5"))
                 .and_then(|x| x.as_f64()).unwrap_or(0.0);
             let facts = if tok > 0.0 && ram > 0 {
-                trf(format!("{tok:.1} توكن/ث على كور واحد · {ram} ميجا رام · عربي {arabic:.1} من ٥"),
-                    format!("{tok:.1} tok/s on one core · {ram} MiB RAM · Arabic {arabic:.1} of 5"))
+                // The RAM figure is the session's worst case, and it is named as one: a
+                // number that says "RAM" reads as an average, and a choice about whether a
+                // model fits on a machine has to be made on the worst case.
+                trf(format!("{tok:.1} توكن/ث على كور واحد · أقصى رام {ram} ميجا · عربي {arabic:.1} من ٥"),
+                    format!("{tok:.1} tok/s on one core · peak RAM {ram} MiB · Arabic {arabic:.1} of 5"))
             } else {
                 tr("مفيش قياس على الجهاز ده لسه", "not measured on this machine yet")
             };
             rows.push(TierRow {
                 id: id.into(),
                 label: format!("{} · {}", tr(tier_ar, tier_en), display).into(),
-                size: trf(format!("{mib} ميجا"), format!("{mib} MiB")).into(),
+                size: if bytes > 0 {
+                    trf(
+                        format!("{bytes_txt} بايت · {mib} ميجا"),
+                        format!("{bytes_txt} bytes · {mib} MiB"),
+                    )
+                    .into()
+                } else {
+                    trf(format!("{mib} ميجا"), format!("{mib} MiB")).into()
+                },
                 facts: facts.into(),
                 action: tr(ar, en).into(),
                 selected,
@@ -18557,6 +18864,7 @@ mod core_zoom_tests {
             crate::core::geom::PlanShape {
                 kind: crate::core::geom::PlanKind::Wall,
                 points: square(-46520.0, -46520.0, 46520.0, 46520.0),
+                closed: true,
                 id: "W1".into(),
                 label: String::new(),
                 step: 0.0,
@@ -18564,6 +18872,7 @@ mod core_zoom_tests {
             crate::core::geom::PlanShape {
                 kind: crate::core::geom::PlanKind::Column,
                 points: square(-40000.0, -40000.0, -39500.0, -39500.0),
+                closed: true,
                 id: "C1".into(),
                 label: String::new(),
                 step: 0.0,
@@ -18571,6 +18880,7 @@ mod core_zoom_tests {
             crate::core::geom::PlanShape {
                 kind: crate::core::geom::PlanKind::Column,
                 points: square(-39000.0, -40000.0, -38500.0, -39500.0),
+                closed: true,
                 id: "C2".into(),
                 label: String::new(),
                 step: 0.0,

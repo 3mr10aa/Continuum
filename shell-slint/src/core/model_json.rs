@@ -38,20 +38,35 @@ pub fn parse(v: &Value) -> Result<Model, String> {
     // The engine's own model is continuum/model-1. canonical-bim/1 is the store
     // contract's name and used to be this file's too; it is still read so an old
     // project opens, but it is never written back.
-    if schema != "continuum/model-1" && schema != "canonical-bim/1" {
-        return Err(format!("schema غير معروف: {}", if schema.is_empty() { "?" } else { &schema }));
+    // A file that states no schema has not claimed one, so it is not refused: the reader's own
+    // saved model carries its shape in its fields, and a file the person has is a drawing they
+    // can open. A file that states a schema this build does not know is refused by name - that
+    // one did claim something, and guessing at it would draw a shape nobody wrote.
+    if !schema.is_empty() && schema != "continuum/model-1" && schema != "canonical-bim/1" {
+        return Err(format!("schema غير معروف: {schema}"));
     }
     let mut m = Model {
         schema,
         units: s(v, "units"),
         ..Default::default()
     };
+    // A fallback that was refused is a fact about the read, not an internal detail: the page
+    // said "no walls" over a file another recogniser called 93 walls.
+    if let Some(r) = v.get("recogniser_rejected").filter(|x| !x.is_null()) {
+        let who = r.get("recogniser").and_then(|x| x.as_str()).unwrap_or("");
+        let walls = r.get("walls").and_then(|x| x.as_u64()).unwrap_or(0) as usize;
+        let why = r.get("reason").and_then(|x| x.as_str()).unwrap_or("");
+        m.recogniser_rejected = Some((who.to_string(), walls, why.to_string()));
+    }
     if let Some(levels) = v.get("levels").and_then(|x| x.as_array()) {
         for l in levels {
             m.levels.push(Level {
                 id: s(l, "id"),
                 name: s(l, "name"),
-                elevation: f(l, "elevation", 0.0),
+                // The unit is in the name: the old `elevation` was metres and said nothing, so
+                // it is read under its new name and the old one only as a fallback for files
+                // written before the rename.
+                elevation: f(l, "elevation_mm", f(l, "elevation", 0.0)),
             });
         }
     }
@@ -105,8 +120,14 @@ pub fn parse(v: &Value) -> Result<Model, String> {
     if let Some(list) = curved_list {
         for c in &list {
             m.curved_walls.push(CurvedWall {
+                id: s(c, "id"),
                 center: pair(c, "center"),
                 radius: f(c, "radius", 0.0),
+                // The two faces the file states: a ring drawn as one circle is a line where the
+                // drawing has a 400 mm wall.
+                r_inner: f(c, "r_inner", 0.0),
+                r_outer: f(c, "r_outer", 0.0),
+                thickness: f(c, "thickness", 0.0),
                 layer: s(c, "layer"),
             });
         }
@@ -117,7 +138,15 @@ pub fn parse(v: &Value) -> Result<Model, String> {
                 id: s(o, "id"),
                 kind: s(o, "kind"),
                 host: s(o, "host"),
+                // The station along the wall, not the wall's fixed coordinate: the reader
+                // writes `station_mm` for the distance along the wall and `offset` for the
+                // axis the wall sits on, and reading the axis as a distance drew a 15,600 mm
+                // wall 38,425 mm long on 26-3.
                 offset: f(o, "offset", 0.0),
+                // The station, and only the station. `offset` is the wall's fixed coordinate
+                // and is not a substitute: an opening with no station is counted, not moved.
+                station_mm: o.get("station_mm").and_then(|x| x.as_f64()).map(|v| v as f32),
+                host_type: s(o, "host_type"),
                 width: f(o, "width", 900.0),
                 height: f(o, "height", 2100.0),
                 sill: f(o, "sill", 0.0),
