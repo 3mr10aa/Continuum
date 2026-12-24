@@ -49,8 +49,10 @@ def measure(path: Path) -> dict:
     try:
         reading = read_rvt(str(path))
     except RvtReadError as exc:
+        # A read that did not finish has no verdict: a percentage taken from a read that
+        # was killed is a number about the machine, not about the file.
         return {"file": path.name, "sha256": digest, "error": str(exc),
-                "exit_code": getattr(exc, "exit_code", None)}
+                "gate": "no_verdict", "exit_code": getattr(exc, "exit_code", None)}
     coverage = (reading.get("manifest") or {}).get("coverage") or {}
     timings = (reading.get("manifest") or {}).get("timings") or {}
     model = model_from_reading(reading)

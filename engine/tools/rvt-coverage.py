@@ -65,7 +65,7 @@ def main(argv=None) -> int:
             "no_shape": data.get("no_shape"),
             "ifc_seconds": data.get("ifc_seconds"),
             "total_seconds": data.get("total_seconds"),
-            "gate": data.get("gate") or ("refused" if data.get("error") else None),
+            "gate": data.get("gate") or ("no_verdict" if data.get("error") else None),
             "headline": data.get("headline") or data.get("error"),
             "cause": cause,
         })
@@ -74,7 +74,8 @@ def main(argv=None) -> int:
         return 2
 
     drawn = [r for r in records if r["gate"] == "drawn"]
-    refused = [r for r in records if r["gate"] != "drawn"]
+    refused = [r for r in records if r["gate"] == "element-data-only"]
+    undecided = [r for r in records if r["gate"] not in ("drawn", "element-data-only")]
     summary = {
         "schema": "continuum/rvt-coverage/1",
         "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -85,14 +86,19 @@ def main(argv=None) -> int:
                                 "panel says the file has element data but no drawable geometry"),
         },
         "totals": {"files": len(records), "drawn": len(drawn), "refused": len(refused),
-                   "drawn_share": round(len(drawn) / len(records), 4)},
+                   "no_verdict": len(undecided),
+                   "drawn_share": round(len(drawn) / len(records), 4),
+                   "note": ("no_verdict means the read did not finish (killed, timed out, or the "
+                            "reader is not installed); it has no percentage because a percentage "
+                            "from a read that did not finish is a number about the machine")},
         "files": records,
     }
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(summary, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
-    print(f"{out}: {len(records)} files, {len(drawn)} drawn, {len(refused)} refused "
-          f"({summary['totals']['drawn_share']:.0%} drawn at a {args.threshold:.0%} threshold)")
+    print(f"{out}: {len(records)} files, {len(drawn)} drawn, {len(refused)} refused, "
+          f"{len(undecided)} no verdict ({summary['totals']['drawn_share']:.0%} drawn at a "
+          f"{args.threshold:.0%} threshold)")
     for row in records:
         share = row["geometry_share_of_ifc"]
         print(f"  {row['file']:<22} v{row['revit_version']}  "

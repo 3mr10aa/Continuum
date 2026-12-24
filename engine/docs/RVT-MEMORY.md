@@ -1,7 +1,11 @@
 # The .rvt read, and where its memory goes
 
 Measured on `rmebasic2026.rvt` (Revit 2026, 31 MB file, 157,835,336-byte IFC export),
-24 December 2026, peak RSS per stage:
+24 December 2026, peak RSS per stage. The machine this ran on: **MemTotal 2,040,788 kB
+(1.95 GB), 1 CPU** - which is why a read that peaks at 1,436 MB is killed on some runs and
+not others: it is 74% of the whole machine in one process, and anything else that allocates
+decides the outcome. That is the diagnosis behind `signal 9`, and it is a fact about this
+container, not about the file.
 
     python start                     9 MB
     import rvt                      11 MB

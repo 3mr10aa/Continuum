@@ -132,8 +132,15 @@ def read_revit(path: Path) -> dict:
     try:
         reading = read_rvt(str(path))
     except RvtReadError as exc:
-        code = "rvt_reader_missing" if getattr(exc, "exit_code", 2) == 4 else "rvt_read_failed"
-        raise GeometryRefused(code, str(exc))
+        text = str(exc)
+        if getattr(exc, "exit_code", 2) == 4:
+            code = "rvt_reader_missing"
+        elif "killed by the operating system" in text or "did not finish" in text:
+            # No verdict: the file was not read, so there is nothing to be right or wrong about.
+            code = "rvt_no_verdict"
+        else:
+            code = "rvt_read_failed"
+        raise GeometryRefused(code, text)
     model = model_from_reading(reading)
     manifest = reading.get("manifest") or {}
     gate = assess(manifest)
