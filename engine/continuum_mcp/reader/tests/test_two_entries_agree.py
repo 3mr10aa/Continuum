@@ -25,6 +25,8 @@ MODEL_ONLY = {
     "walls_including_curved", "openings_inside_wall_body",
     "openings_station_beyond_body", "openings_station_beyond_body_ids",
     "openings_hosted_on_facade", "openings_host_missing", "openings_with_no_host",
+    "walls_from_a_derived_band", "walls_from_the_fallback_band", "layers_seen",
+    "walls_refused_from_the_fallback_band",
 }
 
 

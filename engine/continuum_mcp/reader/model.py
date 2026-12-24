@@ -726,6 +726,7 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
     # (The count of openings with no host at all is `openings_with_no_host`, set with the other
     # four places an opening can be. This one was a second name for the same number.)
 
+    counts["walls_refused_from_the_fallback_band"] = 0
     # A model with hundreds of walls and not one opening, room or dimension is not a building:
     # it is a table, a grid, or a hatch turned into lines. R13 (a LibreDWG sample) read 603 walls
     # from 1,547 primitives and nothing else - the thickness band found a real range in the
@@ -742,12 +743,28 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
             "detail": (f"{counts['walls_before_refusal']} walls, 0 openings and 0 rooms from "
                        f"{counts.get('prims_total')} primitives: a drawing of a building has "
                        f"openings or rooms; a table, a grid or a hatch has neither")}
+        # The walls the fallback guessed at, kept as a number so the refusal says what it
+        # refused rather than leaving a silent zero.
+        _band_layers_refused = set((plan.get("counts") or {}).get("thickness_bands") or {})
+        counts["walls_refused_from_the_fallback_band"] = sum(
+            1 for wall in walls if wall.get("layer") not in _band_layers_refused)
         walls = []
         plates = []
         drawing.notes.append(
             f"{counts['walls_before_refusal']} walls were read and refused: no opening, room or "
             f"dimension anywhere in the file")
 
+    # Where the walls came from, named: a layer that derived a thickness from its own faces, or
+    # the conservative fixed band the reader falls back to. On 26-3, 16 walls come from the one
+    # layer that derives a band and 171 from two that do not - so the fallback is load-bearing
+    # for a real drawing, and a rule that refused it outright would leave 16 walls of 187.
+    _band_layers = set((plan.get("counts") or {}).get("thickness_bands") or {})
+    counts["walls_from_a_derived_band"] = sum(1 for wall in walls
+                                              if wall.get("layer") in _band_layers)
+    counts["walls_from_the_fallback_band"] = sum(1 for wall in walls
+                                                 if wall.get("layer") not in _band_layers)
+    counts["layers_seen"] = sorted({prim.get("layer") for prim in drawing.prims
+                                    if prim.get("layer")})
     heights = _heights(texts)
     model = {
         "schema": SCHEMA,

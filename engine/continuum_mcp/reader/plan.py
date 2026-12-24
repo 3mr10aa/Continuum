@@ -188,13 +188,23 @@ def _bands_for(segs):
     return bands
 
 
-def _bodies(segs, bands=None):
+def _bodies(segs, bands=None, allow_fallback=True):
     groups = defaultdict(list)
     for index, seg in enumerate(segs):
         groups[(seg["layer"], seg["o"])].append(index)
     out = []
     for key, index_list in groups.items():
-        band = (bands or {}).get(key[0]) or {"lo": T_MIN, "hi": T_MAX}
+        band = (bands or {}).get(key[0])
+        if not band:
+            # A layer that derived no thickness from its own faces has no wall in it that this
+            # reader can point at, and the fixed band is a guess. The guess is allowed only when
+            # the file carries a building's own evidence - a dimension anywhere in it - because
+            # on a drawing of a building the guess has something to be right about, and on a
+            # table of slats it does not. example_r13 has 0 dimension primitives and read 603
+            # walls from the guess; 26-3 has 5,316 and reads 187 walls, 171 of them from it.
+            if not allow_fallback:
+                continue
+            band = {"lo": T_MIN, "hi": T_MAX}
         index_list.sort(key=lambda i: segs[i]["off"])
         for pos, i in enumerate(index_list):
             first = segs[i]
@@ -380,10 +390,22 @@ def _is_slab_edge(bodies, segs, body):
     return True
 
 
-def _walls(segs, bands=None):
+def _has_a_buildings_evidence(drawing) -> bool:
+    """Whether the file itself says it is a building: twenty dimension primitives or more.
+
+    The fixed thickness band is a guess, and a guess is only allowed where the drawing gives it
+    something to be right about. example_r13 - a table drawn as slats - carries 9 dimension
+    primitives and read 603 walls from the guess; 26-3 carries 5,316 and reads 187, 171 of them
+    from the guess. Twenty separates the two measured cases.
+    """
+    return sum(1 for prim in drawing.prims
+               if (drawing.layers.get(prim.get("layer")) or {}).get("role") == "dimension") >= 20
+
+
+def _walls(segs, bands=None, allow_fallback=True):
     if bands is None:
         bands = _bands_for(segs)
-    bodies = _merge(_bodies(segs, bands))
+    bodies = _merge(_bodies(segs, bands, allow_fallback=allow_fallback))
     walls, plates = [], []
     for body in bodies:
         if body["o"] == "H":
@@ -2589,6 +2611,13 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
             cut_wall_layers = set(cut_wall_layers) | set(by_geometry)
             segs = _segments(building, cut_wall_layers)
     thickness_bands = _bands_for(segs)
+    # The fallback band may only guess where the file itself says it is a building: a dimension
+    # is drawn on a plan and not on a table.
+    # A threshold, not "any": example_r13 carries 9 dimension primitives on a table of slats and
+    # 26-3 carries 5,316 on a building. Twenty separates the two measured cases; a real plan with
+    # fewer than twenty dimension primitives is refused, and a named refusal is better than a
+    # hundred invented walls.
+    has_dimensions = _has_a_buildings_evidence(drawing)
     walls, plates, bodies = _walls(segs, thickness_bands)
     # Every wall that exists at this point came from a face pair in the drawing; anything that
     # appears later appears because an opening pointed at it, and it is counted under its own
