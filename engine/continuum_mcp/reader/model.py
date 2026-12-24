@@ -1060,6 +1060,11 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         # page said "no walls" over a file another recogniser called five walls, and the
         # reason belongs where a person can read it.
         "recogniser_rejected": plan.get("recogniser_rejected"),
+        # A wall outside the drawing's own stated extent, counted and named, or null with the
+        # reason when the file states no extent. Carried into the model here because the model is
+        # assembled from named keys, not from the plan dict: written into the plan alone it was
+        # never in the answer at all.
+        "walls_outside_header_extent": plan.get("walls_outside_header_extent"),
         "layers_used": plan.get("layers_used") or {},
         # A zero is not an answer. Each one carries the line that says what was looked at.
         "zero_notes": _zero_notes(drawing, plan, counts, heights),
