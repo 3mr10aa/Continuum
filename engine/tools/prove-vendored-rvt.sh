@@ -38,7 +38,9 @@ if ! command -v unshare >/dev/null 2>&1 || ! unshare -rn true 2>/dev/null; then
 fi
 
 WORK=$(mktemp -d)
-trap 'rm -rf "$WORK"' EXIT
+# The build writes `build/` beside the package; it is this script's output, not the tree's,
+# so it goes with the rest of the work directory.
+trap 'rm -rf "$WORK"; rm -rf "$ROOT/build"' EXIT
 DIST="$WORK/dist"
 VENV="$WORK/venv"
 CACHE="$WORK/cache"

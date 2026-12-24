@@ -153,12 +153,14 @@ continuum_mcp/programs/unified/index.py
 continuum_mcp/programs/unified/model.py
 continuum_mcp/programs/unified/pdf_reader.py
 continuum_mcp/programs/unified/report.py
+continuum_mcp/programs/unified/revit_parameters.py
 continuum_mcp/programs/unified/rvt_model.py
 continuum_mcp/programs/unified/rvt_reader.py
 continuum_mcp/programs/unified/rvt_worker.py
 continuum_mcp/programs/unified/server.py
 continuum_mcp/programs/unified/step_geometry.py
 continuum_mcp/programs/unified/version.py
+continuum_mcp/programs/unified/data/revit_builtin_parameters.json
 continuum_mcp/programs/unified/examples/__init__.py
 continuum_mcp/programs/unified/examples/benchmark.py
 continuum_mcp/programs/unified/examples/make_sample.py
@@ -251,6 +253,7 @@ tests/test_refusals_name_a_cause.py
 tests/test_registry_single_build.py
 tests/test_repeated_span_cut.py
 tests/test_repetition_stop.py
+tests/test_revit_parameters.py
 tests/test_run_approval.py
 tests/test_runs_route.py
 tests/test_rvt_contract.py

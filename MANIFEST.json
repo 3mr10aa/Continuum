@@ -1,8 +1,8 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-24T15:25Z",
- "file_count": 1344,
+ "generated_at": "2026-12-24T15:27Z",
+ "file_count": 1345,
  "files": [
   {
    "path": ".github/scripts/about_shot.py",
@@ -1892,8 +1892,8 @@
   },
   {
    "path": "engine/continuum_unified_mcp.egg-info/SOURCES.txt",
-   "bytes": 10266,
-   "sha256": "4ca8258e6b9182997bfae02bfa293a6d58538e6ef7df36cf55cbe1648778ede6",
+   "bytes": 10414,
+   "sha256": "16a0447c6ab9dffd0e951356a58ade075504c0297b97d61f7b59da81b456ff25",
    "state": "unclassified"
   },
   {
@@ -1970,8 +1970,8 @@
   },
   {
    "path": "engine/docs/RVT-VENDOR-PROOF.md",
-   "bytes": 9077,
-   "sha256": "3bfe924e7b0568b96857d662248a059767ac227dcbd4b76d2ad1e39f79f1f2bf",
+   "bytes": 9794,
+   "sha256": "fa2684b855f2bc0c12cbe18c84dee62b864cb9579b0f9b333ac6fac35a68e9bb",
    "state": "unclassified"
   },
   {
@@ -2684,8 +2684,8 @@
   },
   {
    "path": "engine/tools/prove-vendored-rvt.sh",
-   "bytes": 7165,
-   "sha256": "500716a52f45ef93533752d4b983ce35f937019ba6dff52db2222529ed2e2644",
+   "bytes": 7329,
+   "sha256": "c86c0fcab2ccc16c790aedd2392594a0bc764331fea2c70c55fcf8dcb47769c9",
    "state": "unclassified"
   },
   {
@@ -2722,6 +2722,12 @@
    "path": "engine/tools/vendor-rvt-wheel.py",
    "bytes": 5487,
    "sha256": "65d815ffff156a291e45143e7447afa37d92be8ddd668d1adc8465672abbff0f",
+   "state": "unclassified"
+  },
+  {
+   "path": "engine/tools/write-vendor-proof.py",
+   "bytes": 7184,
+   "sha256": "4aeb3bb4a3ad7dc7cceea17246b9b74902adc30724b3824d22ed68fcd7fa10c7",
    "state": "unclassified"
   },
   {
@@ -8541,6 +8547,7 @@
   "engine/tools/rvt-contract.py",
   "engine/tools/rvt-coverage.py",
   "engine/tools/vendor-rvt-wheel.py",
+  "engine/tools/write-vendor-proof.py",
   "engine/version.txt",
   "installer/close-app.ps1",
   "installer/continuum.iss",
