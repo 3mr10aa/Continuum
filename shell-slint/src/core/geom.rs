@@ -100,6 +100,12 @@ pub struct Opening {
     pub width: f32,
     pub height: f32,
     pub sill: f32,
+    /// Where the opening sits on the plan, as the reader states it. Without this the shell cannot
+    /// tell a station measured from the wall's start from one measured from its end: both produce
+    /// a centre inside the wall's length, so the convention is unjudgeable. With it, the
+    /// convention is the one whose predicted centre lands nearest this point, and the error is a
+    /// number in millimetres rather than a choice.
+    pub center: Option<[f32; 2]>,
 }
 
 #[derive(Debug, Clone, Default)]

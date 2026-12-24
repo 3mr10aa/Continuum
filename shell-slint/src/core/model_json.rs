@@ -150,6 +150,14 @@ pub fn parse(v: &Value) -> Result<Model, String> {
                 width: f(o, "width", 900.0),
                 height: f(o, "height", 2100.0),
                 sill: f(o, "sill", 0.0),
+                // Only if the file states it. A defaulted [0,0] would be a point at the drawing's
+                // origin pretending to be the opening's own position.
+                center: o.get("center").and_then(|x| x.as_array()).filter(|a| a.len() >= 2).map(|a| {
+                    [
+                        a[0].as_f64().unwrap_or(0.0) as f32,
+                        a[1].as_f64().unwrap_or(0.0) as f32,
+                    ]
+                }),
             });
         }
     }
