@@ -80,7 +80,7 @@ pub fn parse(v: &Value) -> Result<Model, String> {
                 start: pair(w, "start"),
                 end: pair(w, "end"),
                 thickness: f(w, "thickness", 200.0),
-                height: f(w, "height", 3000.0),
+                height: f(w, "height_mm", f(w, "height", 3000.0)),
             });
         }
     }
@@ -97,7 +97,7 @@ pub fn parse(v: &Value) -> Result<Model, String> {
                 start: pair(fa, "start"),
                 end: pair(fa, "end"),
                 thickness: f(fa, "thickness", 200.0),
-                height: f(fa, "height", 3000.0),
+                height: f(fa, "height_mm", f(fa, "height", 3000.0)),
                 layer: s(fa, "layer"),
             });
         }
@@ -122,7 +122,7 @@ pub fn parse(v: &Value) -> Result<Model, String> {
                 host: s(o, "host"),
                 offset: f(o, "offset", 0.0),
                 width: f(o, "width", 900.0),
-                height: f(o, "height", 2100.0),
+                height: f(o, "height_mm", f(o, "height", 2100.0)),
                 sill: f(o, "sill", 0.0),
             });
         }
@@ -135,7 +135,7 @@ pub fn parse(v: &Value) -> Result<Model, String> {
                 center: pair(c, "center"),
                 width: f(c, "width", 300.0),
                 depth: f(c, "depth", 300.0),
-                height: f(c, "height", 3000.0),
+                height: f(c, "height_mm", f(c, "height", 3000.0)),
             });
         }
     }
