@@ -9,6 +9,7 @@ Two halves, and they are named differently on purpose:
   a skip is not a pass, and the report must not read it as one.
 """
 import importlib.util
+import json
 import math
 import os
 from pathlib import Path
@@ -164,11 +165,23 @@ def test_a_block_is_expanded_at_its_own_scale_and_rotation(synthetic):
 
 @pytest.mark.skipif(not DRAWING.exists(), reason=f"the 26-3 drawing is not on this machine ({DRAWING})")
 def test_the_26_3_numbers_the_acceptance_report_quotes():
+    """Two different extents, and the number has to say which one it is.
+
+    The header's own extent is the drawing: EXTMIN/EXTMAX = -65.9..65.9 x -75.7..75.7
+    metres, a 131.8 x 151.4 m building. The geometry after block expansion reaches 1.8 km
+    out, because blocks sit at their own absolute coordinates - so the whole-file length
+    below is the file's linework including those placements, not the building's size.
+    """
     out = load().main(str(DRAWING))
     assert out["insunits"] == 6 and out["unit_mm"] == 1000.0
     assert out["segments_total"] == 19905
+    # whole file, block placements included: NOT the building's extent
     assert out["length_total_mm"] == pytest.approx(40509703.3, abs=1.0)
     assert out["per_layer"]["a_bu_drywall_s"]["segments"] == 972
+    # the drawing's own extent, from the header, in millimetres
+    exmin, exmax = out["header"]["extmin"], out["header"]["extmax"]
+    assert round((exmax[0] - exmin[0]) * 1000, 1) == pytest.approx(131822.6, abs=1.0)
+    assert round((exmax[1] - exmin[1]) * 1000, 1) == pytest.approx(151448.8, abs=1.0)
 
 
 @pytest.mark.skipif(not DRAWING.exists(), reason=f"the 26-3 drawing is not on this machine ({DRAWING})")
@@ -182,3 +195,38 @@ def test_the_unit_is_decided_from_the_header_and_the_dimensions_not_from_a_guess
     out = load().main(str(DRAWING))
     assert out["header"]["insunits"] == 6 and out["header"]["measurement"] == 1
     assert out["unit_from"] == "declared"
+
+
+def test_a_wall_outside_the_files_own_extent_is_counted_and_named(tmp_path):
+    """The region comes from the file, so a stale header would clip real walls in silence.
+
+    One wall sits inside the extent and one outside it: the counter must be 1 and the wall
+    must be named, because a coverage figure that quietly loses a wall is worse than no figure.
+    """
+    spec = importlib.util.spec_from_file_location(
+        "compare_six", HERE / "tools" / "reference" / "compare_six.py")
+    compare = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(compare)
+
+    measure = tmp_path / "measure.json"
+    measure.write_text(json.dumps({"walls": [
+        {"id": "W1", "layer": "L", "start": [0.0, 0.0], "end": [1000.0, 0.0],
+         "face_left": [[0.0, 100.0], [1000.0, 100.0]], "thickness": 200.0},
+        {"id": "W2", "layer": "L", "start": [50000.0, 50000.0], "end": [51000.0, 50000.0],
+         "face_left": [[50000.0, 50100.0], [51000.0, 50100.0]], "thickness": 200.0},
+    ]}))
+    segs = tmp_path / "segs.json"
+    segs.write_text(json.dumps({"segments": [
+        ["L", 0.0, 100.0, 1000.0, 100.0],
+        ["L", 50000.0, 50100.0, 51000.0, 50100.0],
+    ]}))
+
+    import io
+    from contextlib import redirect_stdout
+    buf = io.StringIO()
+    with redirect_stdout(buf):
+        compare.main(str(measure), str(segs), [0.0, 0.0, 10000.0, 10000.0])
+    out = json.loads(buf.getvalue())
+    assert out["region_from"] == "header EXTMIN/EXTMAX"
+    assert out["walls_outside_header_extent"]["count"] == 1
+    assert out["walls_outside_header_extent"]["walls"][0]["id"] == "W2"

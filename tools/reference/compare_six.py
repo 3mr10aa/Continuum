@@ -22,19 +22,42 @@ def point_seg_dist(p, s):
     return math.dist(p, (x1 + t * dx, y1 + t * dy))
 
 
-def main(measure, segs_path):
+def main(measure, segs_path, extent=None):
+    """extent: the region to compare in, given independently of our walls.
+
+    It is (minx, miny, maxx, maxy) in millimetres and must come from the file - the header's
+    EXTMIN/EXTMAX - not from our walls. A region taken from our walls would cut the reference
+    at our own boundary and inflate the coverage, because nothing we did not already cover
+    would be counted.
+    """
     d = json.load(open(measure))
     walls = d["walls"]
     layers = {w.get("layer") for w in walls}
     segs = [s for s in load_segments(segs_path) if s[0] in layers]
 
-    # the building's own region: the walls' extent, so the sheet frame far away is not compared
-    xs = [p[0] for w in walls for p in (w["start"], w["end"])]
-    ys = [p[1] for w in walls for p in (w["start"], w["end"])]
-    box = (min(xs) - 2000, min(ys) - 2000, max(xs) + 2000, max(ys) + 2000)
+    if extent is not None:
+        box = tuple(float(v) for v in extent)
+        box_from = "header EXTMIN/EXTMAX"
+    else:
+        xs = [p[0] for w in walls for p in (w["start"], w["end"])]
+        ys = [p[1] for w in walls for p in (w["start"], w["end"])]
+        box = (min(xs) - 2000, min(ys) - 2000, max(xs) + 2000, max(ys) + 2000)
+        box_from = "our walls +/- 2000 mm (NOT independent)"
     inside = [s for s in segs
               if box[0] <= s[1] <= box[2] and box[1] <= s[2] <= box[3]
               and box[0] <= s[3] <= box[2] and box[1] <= s[4] <= box[3]]
+
+    # A stale header clips real walls: the region comes from the file, so a wall outside it is
+    # named rather than dropped. Without this counter the coverage would fall and say nothing.
+    outside = []
+    if extent is not None:
+        for w in walls:
+            for p in (tuple(w["start"]), tuple(w["end"])):
+                if not (box[0] <= p[0] <= box[2] and box[1] <= p[1] <= box[3]):
+                    outside.append({"id": w["id"], "layer": w.get("layer"),
+                                    "start": [round(v, 1) for v in w["start"]],
+                                    "end": [round(v, 1) for v in w["end"]]})
+                    break
 
     rows = []
     for w in walls:
@@ -92,6 +115,8 @@ def main(measure, segs_path):
         "walls": len(walls),
         "layers": sorted(layers),
         "tolerance_mm": TOL_MM,
+        "region_mm": [round(v, 1) for v in box],
+        "region_from": box_from,
         "our_axis_length_mm": round(our_len, 1),
         "reference_length_mm": round(ref_len, 1),
         "length_delta_pct": round((our_len - ref_len) / ref_len * 100, 2) if ref_len else None,
@@ -100,10 +125,19 @@ def main(measure, segs_path):
         "reference_covered_by_our_walls_pct": round(covered / ref_len * 100, 2) if ref_len else None,
         "hausdorff_faces_mm": {"min": fh[0], "median": fh[len(fh) // 2], "p90": fh[int(len(fh) * 0.9)],
                                "max": fh[-1], "walls_measured": len(fh)} if fh else None,
+        "walls_outside_header_extent": {
+            "count": len(outside),
+            "walls": outside[:20],
+            "note": ("a wall outside the file's own EXTMIN/EXTMAX means the header is older than "
+                     "the geometry; the region then clips it, so it is counted and named here"),
+        } if extent is not None else {"count": None, "note": "no independent extent was given"},
         "worst": sorted(have, key=lambda r: -r["hausdorff_mm"])[:5],
     }
     print(json.dumps(out, ensure_ascii=False, indent=1))
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], sys.argv[2])
+    extent = None
+    if len(sys.argv) > 3:
+        extent = [float(v) for v in sys.argv[3].split(",")]
+    main(sys.argv[1], sys.argv[2], extent)
