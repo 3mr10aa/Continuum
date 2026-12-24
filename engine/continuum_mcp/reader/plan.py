@@ -2259,9 +2259,12 @@ def _fills(drawing, walls, plates, columns, slabs):
         return [element for _area, element in found]
 
     def take(element, pid):
-        owned = element.setdefault("prims", [])
-        if pid not in owned:
-            owned.append(pid)
+        # A hatch line is the fill's, not the wall's. It goes to the element's `hatch_prims` and
+        # never into `prims`: `prims` is the element's own geometry, and a face measured over a
+        # list that carries a fill's lines is a face that runs to the edge of the hatch. On 26-3
+        # that is W020, whose face read 6,722.9 mm off hatch line P00284 (x 18,440 -> 19,022.9)
+        # instead of 6,140 mm off the line the wall is drawn with. The fill still names the
+        # element it fills; the element no longer carries the fill's lines.
         hatched = element.setdefault("hatch_prims", [])
         if pid not in hatched:
             hatched.append(pid)
