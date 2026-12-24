@@ -1,0 +1,73 @@
+"""The two geom.rs files must not drift apart field by field, and the gap must only shrink.
+
+`shell-slint/src/core/geom.rs` is the crate CI compiles and the app ships. `shell/src/geom.rs`
+(proto-iced) is a second geometry module in the same repository, and nothing builds it: on 24
+December `Opening` there had been missing `station_mm` and `host_type` for a day, and the only
+reason anyone found out was that the live crate's own tests failed to compile.
+
+So this check holds the known gaps in a list, and fails on any gap that is not in it - and on any
+listed gap that has closed, so the list can only get shorter. A struct that gains a field in the
+live crate and not in the other is a named failure with the file and the field, in seconds,
+instead of a build that dies ten minutes later somewhere else.
+
+Usage: python3 .github/scripts/struct_parity.py [repo-root]
+"""
+from __future__ import annotations
+
+import os
+import re
+import sys
+
+LIVE = "shell-slint/src/core/geom.rs"
+OTHER = "shell/src/geom.rs"
+
+# What is known to be missing in the module nothing compiles, with the date it was recorded.
+# Adding a line here is a decision; the check refuses anything it was not told about.
+KNOWN = {
+    ("Model", "curved_walls"), ("Model", "facades"), ("Model", "pairing"),
+    ("Model", "recogniser_rejected"), ("Model", "storeys"),
+    ("Opening", "by"), ("Opening", "distance"), ("Opening", "host_type"),
+    ("Opening", "station_mm"),
+    ("PlanShape", "closed"),
+    ("Scene", "pushed"), ("Scene", "quad_face"), ("Scene", "quad_ids"),
+    ("Scene", "refusals"), ("Scene", "regions"), ("Scene", "warnings"),
+}
+
+
+def structs(path):
+    text = open(path, encoding="utf-8", errors="replace").read()
+    found = {}
+    for match in re.finditer(r"pub struct (\w+)\s*\{([^}]*)\}", text, re.S):
+        found[match.group(1)] = set(f.group(1) for f in re.finditer(r"(?:pub\s+)?(\w+)\s*:", match.group(2)))
+    return found
+
+
+def main():
+    root = sys.argv[1] if len(sys.argv) > 1 else "."
+    live_path, other_path = os.path.join(root, LIVE), os.path.join(root, OTHER)
+    for path in (live_path, other_path):
+        if not os.path.exists(path):
+            print(f"STRUCT PARITY: {path} is named here and is not in the tree", file=sys.stderr)
+            return 1
+    live, other = structs(live_path), structs(other_path)
+    problems = []
+    seen = set()
+    for name in sorted(set(live) & set(other)):
+        for field in sorted(live[name] - other[name]):
+            seen.add((name, field))
+            if (name, field) not in KNOWN:
+                problems.append(f"{name}.{field} is in {LIVE} and not in {OTHER}: "
+                                f"the live struct gained a field the other one does not have")
+    for name, field in sorted(KNOWN - seen):
+        problems.append(f"{name}.{field} is listed as a known gap and is no longer one: "
+                        f"remove the line, the list only gets shorter")
+    for line in problems:
+        print(f"STRUCT PARITY FAILED: {line}", file=sys.stderr)
+    if problems:
+        return 1
+    print(f"struct parity: {len(seen)} known gap(s) between {LIVE} and {OTHER}, none new")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

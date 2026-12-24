@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-24T12:04Z",
+ "generated_at": "2026-12-24T12:08Z",
  "root": "continuum",
  "excludes": [
   "MANIFEST.json",
@@ -12,7 +12,7 @@
   "native/revit-appbundle/Contents/*.dll"
  ],
  "file_count": 1487,
- "total_bytes": 30837583,
+ "total_bytes": 30838964,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -147,8 +147,8 @@
   },
   {
    "path": ".github/scripts/cargo-check.sh",
-   "bytes": 1154,
-   "sha256": "550c7d2719535b6bc2c0d2e5f463097a1e1c89ea5f58ad3a6687fd57121ef9c3"
+   "bytes": 1584,
+   "sha256": "d15624955c9794a7691143556b00099f6fd3317175c39872499904d86be03394"
   },
   {
    "path": ".github/scripts/chain_proof.py",
@@ -227,8 +227,8 @@
   },
   {
    "path": ".github/scripts/premerge.sh",
-   "bytes": 2705,
-   "sha256": "9da778c3247d1510a2ba372c777ce1cb30f08272868dce296e65111b38f7622c"
+   "bytes": 3396,
+   "sha256": "1fcb1cd9fa1af1afc7d2131233c5e27507609f79e96240e6949e2160b166de62"
   },
   {
    "path": ".github/scripts/product_questions.py",
@@ -6707,8 +6707,8 @@
   },
   {
    "path": "shell-slint/src/core/geom.rs",
-   "bytes": 106536,
-   "sha256": "c23b509242a343d5b1e80615b7caf99c517daad1027a689bd2bd21573da0b51f"
+   "bytes": 106796,
+   "sha256": "b037b16a2e1162181823f56c8e7b9f1d7e32dd3957c309774871128027cf2dc2"
   },
   {
    "path": "shell-slint/src/core/mod.rs",

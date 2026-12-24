@@ -12,6 +12,15 @@
 # build would have missed it.
 set -o pipefail
 
+# Before the compile: the two geometry modules must not drift field by field. It takes a second
+# and it names the struct and the field, where the compiler names only the initializer that broke.
+parity() {
+  if ! python3 "$(dirname "$0")/struct_parity.py" "$(dirname "$0")/../.."; then
+    echo "the two geom.rs files disagree; a struct gained a field the other one does not have."
+    return 1
+  fi
+}
+
 check() {
   local log
   log=$(mktemp)
@@ -25,5 +34,6 @@ check() {
   return 1
 }
 
-check
+parity || exit 1
+check || exit 1
 check --features frames
