@@ -28,7 +28,18 @@ The counters must be present, must not be all zero, and must agree with the pict
 directions: a frame with many shapes whose counters say zero fails, and so does a frame whose
 counters count something the picture does not show. A frame the app printed no counters for
 fails as "the app printed no counters" rather than passing quietly.
+
+Except where the drawing's own manifest entry says there is nothing to count. A drawing of a
+table has no walls, so a frame of it draws the table and its counters say zero - and on 24
+December the screen gate failed eight such frames with "the frame shows 239 shapes and the
+counters say zero", which is the file being read correctly. So the rule is read per case, from
+the same place the drawing gate reads it (`drawing_gate.expectation`): for a no-walls case the
+frame must show a drawing, and zero counters is the expected answer rather than a failure. Every
+line says which rule it applied, so a frame judged by the default can be told apart from one
+judged by its own entry.
 """
+import json
+import os as _os_for_manifest
 import os
 import re
 import sys
@@ -96,6 +107,39 @@ def counters_for(frame):
             if line.strip().startswith("gate counters:"):
                 return line.strip()
     return None
+
+
+def expectation_for(frame, manifest_path):
+    """What the manifest says the drawing in this frame contains, and where it said it.
+
+    The frame names the case when it can: `gate-R14-example_r14.png` carries the file's stem, and
+    the installed frame carries a `.case` sidecar written by installed_shot.py. A frame nobody can
+    name keeps the default rule, and says so.
+    """
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from drawing_gate import Failure, expectation
+    except Exception as error:  # noqa: BLE001 - the reason is the answer
+        return "the default rule", {"walls": "above_zero"}, f"the gate's rule could not be read: {error}"
+    stem = frame[:-4] if frame.lower().endswith(".png") else frame
+    sidecar = stem + ".case"
+    named = ""
+    if os.path.exists(sidecar):
+        named = open(sidecar, encoding="utf-8", errors="replace").read().strip()
+    base = os.path.basename(named) if named else os.path.basename(frame)
+    try:
+        manifest = json.load(open(manifest_path, encoding="utf-8"))
+    except Exception as error:  # noqa: BLE001
+        return "the default rule", {"walls": "above_zero"}, f"no manifest at {manifest_path}: {error}"
+    for case in manifest.get("cases") or []:
+        leaf = os.path.basename(str(case.get("file") or case.get("path") or ""))
+        if leaf and (leaf == base or os.path.splitext(leaf)[0] in base):
+            try:
+                name, rule = expectation(case)
+                return name, rule, ""
+            except Failure as failure:
+                return "the default rule", {"walls": "above_zero"}, str(failure)
+    return "the default rule", {"walls": "above_zero"}, f"{base} is not a case in {manifest_path}"
 
 
 def plan_for(frame):
@@ -195,6 +239,11 @@ def main():
     if len(sys.argv) < 3:
         print("error: frame_gate.py <baseline.png> <case.png>...", file=sys.stderr)
         return 2
+    global manifest_path
+    manifest_path = os.path.join("ci", "drawings", "manifest.json")
+    for arg in sys.argv[1:]:
+        if arg.startswith("--manifest="):
+            manifest_path = arg.split("=", 1)[1]
     baseline = canvas(sys.argv[1])
     baseline_counters = counters_for(sys.argv[1])
     baseline_problem = ""
@@ -213,7 +262,7 @@ def main():
           f"{'PASS' if not baseline_problem else 'FAIL: ' + baseline_problem}")
 
     failed = []
-    for path in sys.argv[2:]:
+    for path in [p for p in sys.argv[2:] if not p.startswith("--")]:
         reasons = []
         mask, size = differing(baseline, canvas(path))
         width, height = size
@@ -228,6 +277,12 @@ def main():
         line = counters_for(path)
         values = parse_counters(line) if line else None
         total = sum(values.values()) if values else None
+        rule_name, rule, rule_note = expectation_for(path, manifest_path)
+        no_walls = str(rule.get("walls")) == "zero"
+        if rule_note:
+            print(f"    rule: {rule_name} ({rule_note})")
+        else:
+            print(f"    rule: {rule_name}")
         if line is None:
             reasons.append("the app printed no counters")
             counters_shown = "none"
@@ -241,12 +296,19 @@ def main():
                                f"{MIN_COVERAGE * 100:.1f}%)")
             if shapes < MIN_SHAPES:
                 reasons.append(f"frame shows no drawing (shapes {shapes} under {MIN_SHAPES})")
-            if total == 0:
-                reasons.append("counters are all zero")
-            if shapes >= MIN_SHAPES and total == 0:
-                reasons.append(f"the frame shows {shapes} shapes and the counters say zero")
-            if total > 0 and shapes < MIN_SHAPES:
-                reasons.append(f"the counters say {total} and the frame shows {shapes} shape(s)")
+            if no_walls:
+                # The manifest says this file has no walls: the frame must show the drawing, and
+                # zero counters is the answer the file earns, not a failure.
+                if total > 0:
+                    reasons.append(f"the counters say {total} on a file the manifest declares has "
+                                   f"none: the model invented elements for a table")
+            else:
+                if total == 0:
+                    reasons.append("counters are all zero")
+                if shapes >= MIN_SHAPES and total == 0:
+                    reasons.append(f"the frame shows {shapes} shapes and the counters say zero")
+                if total > 0 and shapes < MIN_SHAPES:
+                    reasons.append(f"the counters say {total} and the frame shows {shapes} shape(s)")
 
         print(f"  frame {path}: coverage {coverage * 100:.2f}%, shapes {shapes}, "
               f"counters={counters_shown} -> "
