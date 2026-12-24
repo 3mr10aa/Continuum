@@ -541,24 +541,61 @@ function Reopen-InstalledVersion {
   }
 }
 
+function Test-ManifestExempt([string]$rel) {
+  # What the setup writes, what the app writes, and what Inno generates are not the payload, so
+  # the folder is not held to them. The list is by path on purpose: a rule that exempts "any
+  # file that looks like a log" would exempt a payload file someone renamed.
+  if ($rel -eq 'install-complete.txt' -or $rel -eq 'install-incomplete.txt' -or $rel -eq 'payload-manifest.txt') { return $true }
+  if ($rel -match '(^|\\)unins[0-9]*\.(dat|exe)$') { return $true }
+  if ($rel -like '*.log') { return $true }
+  # The person's own folders. Nothing in them was installed, and the app writes there every day.
+  if ($rel -match '^(data|workspace)(\\|$)') { return $true }
+  # Derived bytecode: Python writes it from the .py beside it and rewrites it when the source's
+  # timestamp changes. See the note in Test-InstallManifest.
+  if ($rel -match '(^|\\)__pycache__(\\|$)') { return $true }
+  if ($rel -like '*.pyc') { return $true }
+  return $false
+}
+
 function Test-InstallManifest([string]$Root) {
   $manifest = Join-Path $Root 'payload-manifest.txt'
-  $out = [pscustomobject]@{ Ok = $false; Bad = 0; Missing = 0; Names = @(); Why = '' }
+  $out = [pscustomobject]@{ Ok = $false; Bad = 0; Missing = 0; Extra = 0; Names = @(); Why = '' }
   if (-not (Test-Path -LiteralPath $manifest)) { $out.Why = 'the folder carries no payload-manifest.txt'; return $out }
   $bad = 0
   $missing = 0
+  $extra = 0
   $names = @()
-  foreach ($line in @(Get-Content -LiteralPath $manifest -ErrorAction SilentlyContinue)) {
-    if ($line.Length -lt 67) { continue }
+  $all = @(Get-Content -LiteralPath $manifest -ErrorAction SilentlyContinue)
+  # A manifest with no lines used to pass: the loop never ran, $bad stayed 0, and the folder was
+  # reported as matching a payload it had not described at all. An empty manifest is not a
+  # folder that matches - it is a folder nothing can be said about.
+  if ($all.Count -eq 0) {
+    $out.Why = 'the manifest lists 0 files, so there is nothing to check the folder against'
+    return $out
+  }
+  # The declared count is the manifest's own first line. A manifest that carries one is held to
+  # it: the number of lines it actually lists has to be that number, so a file truncated in the
+  # middle is not read as a smaller payload that happens to be complete.
+  $declared = -1
+  $first = 0
+  if ($all[0] -match '^count=([0-9]+)$') { $declared = [int]$Matches[1]; $first = 1 }
+  $listed = @{}
+  $seen = 0
+  for ($i = $first; $i -lt $all.Count; $i++) {
+    $line = $all[$i]
+    if ($line.Length -eq 0) { continue }
+    if ($line.Length -lt 67) {
+      # A line nobody can read used to be skipped without a word. It is a line the build did not
+      # write, and the number of them is part of what makes the folder checkable.
+      $bad = $bad + 1
+      if ($names.Count -lt 6) { $names += "line $($i + 1) is not a manifest line" }
+      continue
+    }
     $want = $line.Substring(0, 64).ToLower()
     $rel = $line.Substring(66)
-    # Python writes the .pyc files under __pycache__ itself, from the .py beside them, and it
-    # rewrites them when the timestamps in their header stop matching the source. A manifest
-    # written by a build that still listed them would therefore refuse a whole install the
-    # moment the app had run once - which is what run 50779665270 saw, four files "(differs)".
-    # Derived bytecode is not something the setup installed, so it is not something to hold
-    # the folder to.
     if ($rel -match '(^|\\)__pycache__(\\|$)' -or $rel -like '*.pyc') { continue }
+    $listed[$rel] = $true
+    $seen = $seen + 1
     $full = Join-Path $Root $rel
     # -LiteralPath, not -Path: a payload file really is named '[Content_Types].xml' (python-docx
     # ships one), and PowerShell reads the brackets in a plain -Path as a wildcard, finds nothing,
@@ -577,8 +614,26 @@ function Test-InstallManifest([string]$Root) {
       if ($names.Count -lt 6) { $names += "$rel (differs)" }
     }
   }
+  if ($declared -ge 0 -and $declared -ne $seen) {
+    $bad = $bad + 1
+    if ($names.Count -lt 6) { $names += "the manifest declares $declared files and lists $seen" }
+  }
+  # The other direction. The check used to ask only "is every file the manifest lists there?",
+  # so a file on disk that the payload never carried was invisible to it: a stale file from an
+  # older build, or one someone put there, passed as part of the install.
+  $rootPath = (Resolve-Path -LiteralPath $Root).Path.TrimEnd('\')
+  foreach ($f in @(Get-ChildItem -LiteralPath $Root -Recurse -File -Force -ErrorAction SilentlyContinue)) {
+    $rel = $f.FullName.Substring($rootPath.Length).TrimStart('\')
+    if (Test-ManifestExempt $rel) { continue }
+    if (-not $listed.ContainsKey($rel)) {
+      $extra = $extra + 1
+      $bad = $bad + 1
+      if ($names.Count -lt 6) { $names += "$rel (not in the payload)" }
+    }
+  }
   $out.Bad = $bad
   $out.Missing = $missing
+  $out.Extra = $extra
   $out.Names = $names
   $out.Ok = ($bad -eq 0)
   return $out

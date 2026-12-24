@@ -1,8 +1,8 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-23T08:59Z",
- "file_count": 1473,
+ "generated_at": "2026-12-24T08:08Z",
+ "file_count": 1475,
  "files": [
   {
    "path": ".github/scripts/about_shot.py",
@@ -84,8 +84,8 @@
   },
   {
    "path": ".github/scripts/folder-check-proof.ps1",
-   "bytes": 4948,
-   "sha256": "aa3a2cfd16f39a98890b295d0d8618cbe58477547879a9c74601aa0e8a44f1fb",
+   "bytes": 7561,
+   "sha256": "ec4ceb72b95ce10fe48a1c85362e7c8ade09746b03e65991da4769fe68396a13",
    "state": "unclassified"
   },
   {
@@ -1146,8 +1146,8 @@
   },
   {
    "path": "engine/continuum_mcp/http_api.py",
-   "bytes": 220064,
-   "sha256": "f721ada0c39f7f3b75113e5a05f7b0e43f810125baa368305941b1627227b125",
+   "bytes": 222923,
+   "sha256": "fa0990caa0ee039e73dc51bac7b2319a17a2506ca691da8c11d14243dd2d2e0c",
    "state": "unclassified"
   },
   {
@@ -1164,8 +1164,8 @@
   },
   {
    "path": "engine/continuum_mcp/keyless.py",
-   "bytes": 4222,
-   "sha256": "6db3b88798f801306394738e0065ce3a1150811241e7e430749e64d6b84f9804",
+   "bytes": 7585,
+   "sha256": "fc2e5b93f140e20fff6f7037aed286e62930de69b79c376758c7c8ee94c5bf40",
    "state": "unclassified"
   },
   {
@@ -1932,20 +1932,20 @@
   },
   {
    "path": "engine/continuum_mcp/reader/hatch.py",
-   "bytes": 9207,
-   "sha256": "070d60e6f2c5727f34c863e1aacd2c99c11aadee905e9290af711d5c5eaf92d1",
+   "bytes": 10506,
+   "sha256": "cc6242e7a13b068c917ccca623bde2dc4c9c91a7e33c4c958375a597e3bf37b2",
    "state": "unclassified"
   },
   {
    "path": "engine/continuum_mcp/reader/model.py",
-   "bytes": 47171,
-   "sha256": "ae555a29a50fb906e4fdb09c23ade994e6de6ff9b589eccc6866e7ce3b108807",
+   "bytes": 48106,
+   "sha256": "d69ec2552e445c5fdf8616844c399e47ab45b8daf90213692b00d0beeac5654c",
    "state": "unclassified"
   },
   {
    "path": "engine/continuum_mcp/reader/plan.py",
-   "bytes": 139741,
-   "sha256": "bc32eee1a11e5cb0a56cbd9d7c8413d6987699de36264fa11e2d924bf1758eff",
+   "bytes": 145027,
+   "sha256": "3c6a15809552de0f8162198438157b1bfd241a6685f8b5d06e359ff0e55ad50c",
    "state": "unclassified"
   },
   {
@@ -2010,8 +2010,8 @@
   },
   {
    "path": "engine/continuum_mcp/reader/tests/test_reader.py",
-   "bytes": 34622,
-   "sha256": "8d844bb7b830c7edc1e5e382d6464be3b38c9b6ac602e6124ee6b6cf7d30e5be",
+   "bytes": 38996,
+   "sha256": "7a1a2a8c24ac768ba70fd2c1233dac1e67423da7f127fae3ab7df0cbea4d4027",
    "state": "unclassified"
   },
   {
@@ -2484,8 +2484,8 @@
   },
   {
    "path": "engine/tests/conftest.py",
-   "bytes": 3209,
-   "sha256": "023b4d89bf897a43e7c75c951eb706a2346b3f3f6aa2e29b8b26f8563390dc36",
+   "bytes": 3442,
+   "sha256": "00a20eb8bf71f073c9e7babf22c3b74464e20e3529b69705e3112cbdebcd077b",
    "state": "unclassified"
   },
   {
@@ -2843,6 +2843,12 @@
    "state": "unclassified"
   },
   {
+   "path": "engine/tests/test_keyless.py",
+   "bytes": 7588,
+   "sha256": "da568aef13d8c5344e2625190b61f2b62826abff23a2c2f8821dbf44716586e9",
+   "state": "unclassified"
+  },
+  {
    "path": "engine/tests/test_local_agent.py",
    "bytes": 1957,
    "sha256": "0ade42ed98d7742f564b8e46c8a5964bbb68709b534a15286542ecc333ab6823",
@@ -3162,8 +3168,8 @@
   },
   {
    "path": "installer/continuum.iss",
-   "bytes": 23636,
-   "sha256": "43322b8af45551f31dac5746c7543738e63bc6138d729cf86a9d3a4d89e40d2f",
+   "bytes": 25897,
+   "sha256": "8110dd2e340cdea460431a171575aab505203acff57f334de9f49296d7c6d146",
    "state": "unclassified"
   },
   {
@@ -3738,8 +3744,8 @@
   },
   {
    "path": "package/update.ps1",
-   "bytes": 47794,
-   "sha256": "8062fa3f75f3b578e48c83cfec7b2d34545513468bdad6dd7de2ff1e5f47ba4d",
+   "bytes": 50483,
+   "sha256": "753699d6aa0852208bd8348fa0fb0d2a3605d67de1e84a0f50c53cd163be1c0f",
    "state": "unclassified"
   },
   {
@@ -3847,13 +3853,13 @@
   {
    "path": "shell-slint/Cargo.lock",
    "bytes": 150167,
-   "sha256": "a16786e042a476dad90e303fc64f0e17a18f99bf017b04c28b7c4fcf172d2ce5",
+   "sha256": "793d8c9ba84301056382c004944de45fda8f106815637a1d1a61063203d04865",
    "state": "unclassified"
   },
   {
    "path": "shell-slint/Cargo.toml",
-   "bytes": 1792,
-   "sha256": "6e18dc093e1d90f315777edf9512f2007f5d1a5345929d9994706ddec9c0d796",
+   "bytes": 2007,
+   "sha256": "c885a2c3dbba4cad1d9cd2997dd90c099e761c7d4947f2cae9e8a749d5b3e797",
    "state": "unclassified"
   },
   {
@@ -7836,8 +7842,8 @@
   },
   {
    "path": "shell-slint/src/core/mod.rs",
-   "bytes": 76027,
-   "sha256": "3ae54f71169ccd6d3ea48cbbda22896d44ae95d2ed2ec8133815758f97d9f61b",
+   "bytes": 75950,
+   "sha256": "6d7db42d43df1947fdc54f471f348b09b800c002124e382a4b3340d0f3f71fe6",
    "state": "unclassified"
   },
   {
@@ -7848,14 +7854,14 @@
   },
   {
    "path": "shell-slint/src/core/raster.rs",
-   "bytes": 48059,
-   "sha256": "6676ec73d2acda4ffaadfe5ecc9fa81c16229b66c82f0a05dfeaa401d34e2de6",
+   "bytes": 41863,
+   "sha256": "c03a2b8edfdde3960aef5ae4c654c5d7657492036e2422580d59cf203f99acb0",
    "state": "unclassified"
   },
   {
    "path": "shell-slint/src/core/tools.rs",
-   "bytes": 41285,
-   "sha256": "da10fac67540fc6b56069acd660029ad1a778cc59016bc6548227a68e95adc45",
+   "bytes": 39769,
+   "sha256": "0ce5b6ff4479e63ddf73949e4428f41e8dbb9b5236e1f6d0f95da17e72c539f3",
    "state": "unclassified"
   },
   {
@@ -7865,9 +7871,15 @@
    "state": "unclassified"
   },
   {
+   "path": "shell-slint/src/lib.rs",
+   "bytes": 1040087,
+   "sha256": "99a1cb3961b18960dd79ab2bdc4027f617818f0b45a938507e13353fac654904",
+   "state": "unclassified"
+  },
+  {
    "path": "shell-slint/src/main.rs",
-   "bytes": 1029811,
-   "sha256": "b30cfbe0cf676be7ff5cae3722b1ac2a01d5f8ee92d846e3d967db386b66ee1b",
+   "bytes": 428,
+   "sha256": "f584116e0205d553947bf99a8a378e67d5e5977ef3d389f461d5a2dae048a51c",
    "state": "unclassified"
   },
   {
@@ -9317,6 +9329,7 @@
   "engine/tests/test_intent_open_drawing.py",
   "engine/tests/test_intent_read_is_reported.py",
   "engine/tests/test_key_lifecycle.py",
+  "engine/tests/test_keyless.py",
   "engine/tests/test_local_agent.py",
   "engine/tests/test_local_dirs.py",
   "engine/tests/test_local_review.py",
@@ -10154,6 +10167,7 @@
   "shell-slint/src/core/raster.rs",
   "shell-slint/src/core/tools.rs",
   "shell-slint/src/files.rs",
+  "shell-slint/src/lib.rs",
   "shell-slint/src/main.rs",
   "shell-slint/src/md.rs",
   "shell/.gitattributes",

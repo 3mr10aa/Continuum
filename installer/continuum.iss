@@ -316,6 +316,8 @@ var
   VerifyFailed: Boolean;
   VerifyReport: String;
   VerifyBad: Integer;
+  VerifySeen: Integer;
+  VerifyDeclared: Integer;
 
 function GetCustomSetupExitCode: Integer;
 begin
@@ -334,6 +336,8 @@ begin
   VerifyFailed := False;
   VerifyReport := '';
   VerifyBad := 0;
+  VerifySeen := 0;
+  VerifyDeclared := -1;
   shown := 0;
   ExtractTemporaryFile('payload-manifest.txt');
   if not LoadStringsFromFile(ExpandConstant('{tmp}\payload-manifest.txt'), lines) then
@@ -342,10 +346,49 @@ begin
     VerifyReport := 'قائمة ملفات النسخة مش موجودة جوه المشبّك، فمش ممكن نتأكد إن التسطيب كامل.';
     exit;
   end;
+  // A manifest with no lines used to pass: the loop never ran, VerifyBad stayed 0, VerifyFailed
+  // stayed False, and the setup wrote install-complete.txt over a folder it had never checked.
+  // An empty manifest is not a folder that matches - it is a folder nothing can be said about.
+  if GetArrayLength(lines) = 0 then
+  begin
+    VerifyFailed := True;
+    VerifyReport := 'قائمة ملفات النسخة فيها 0 ملف، فمش ممكن نتأكد إن التسطيب كامل.';
+    exit;
+  end;
+  // The declared count is the manifest's own first line. A manifest that carries one is held to
+  // it, so a manifest cut off in the middle is not read as a smaller payload that happens to be
+  // complete. Manifests written before this line existed carry none, and are checked as before.
+  if Length(lines[0]) > 6 then
+    if Copy(lines[0], 1, 6) = 'count=' then
+    begin
+      VerifyDeclared := StrToIntDef(Copy(lines[0], 7, Length(lines[0]) - 6), -2);
+      if VerifyDeclared < 0 then
+      begin
+        VerifyFailed := True;
+        VerifyReport := 'أول سطر في قائمة الملفات بيقول عدّ مش رقم: ' + lines[0];
+        exit;
+      end;
+    end;
   for i := 0 to GetArrayLength(lines) - 1 do
   begin
-    if Length(lines[i]) < 67 then
+    if (VerifyDeclared >= 0) and (i = 0) then
       continue;
+    if Length(lines[i]) = 0 then
+      continue;
+    if Length(lines[i]) < 67 then
+    begin
+      // A line nobody can read used to be skipped without a word. A manifest carrying a line the
+      // build did not write is not a manifest that says what was installed, and the line number
+      // is what lets the next run find it.
+      VerifyBad := VerifyBad + 1;
+      if shown < 8 then
+      begin
+        VerifyReport := VerifyReport + '  السطر ' + IntToStr(i + 1) + ' مش سطر في قائمة الملفات' + #13#10;
+        shown := shown + 1;
+      end;
+      continue;
+    end;
+    VerifySeen := VerifySeen + 1;
     want := Copy(lines[i], 1, 64);
     rel := Copy(lines[i], 67, Length(lines[i]) - 65);
     full := ExpandConstant('{app}\') + rel;
@@ -369,6 +412,13 @@ begin
         shown := shown + 1;
       end;
     end;
+  end;
+  if (VerifyDeclared >= 0) and (VerifyDeclared <> VerifySeen) then
+  begin
+    VerifyBad := VerifyBad + 1;
+    if shown < 8 then
+      VerifyReport := VerifyReport + '  القائمة بتقول ' + IntToStr(VerifyDeclared) +
+                      ' ملف والسطور اللي فيها ' + IntToStr(VerifySeen) + #13#10;
   end;
   if VerifyBad > 0 then
   begin
