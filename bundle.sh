@@ -35,7 +35,20 @@ if [ -n "$BUNDLE_REQUIRE_ANCESTOR" ]; then
     echo "ancestor $BUNDLE_REQUIRE_ANCESTOR is in this history"
 fi
 
-if pgrep -x git >/dev/null 2>&1; then
+# A zombie is not a git process: it is dead and waiting to be reaped, and it cannot write to
+# the object store. It is excluded by state, because a dead process blocked this archive once
+# and the guard is meant to stop live writers, not names in a process table.
+live_git() {
+    for pid in $(pgrep -x git 2>/dev/null); do
+        state=$(ps -o stat= -p "$pid" 2>/dev/null | cut -c1)
+        if [ -n "$state" ] && [ "$state" != "Z" ]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+if live_git; then
     echo "refused: another git process is running; a bundle written beside it is not reviewable" >&2
     exit 3
 fi
