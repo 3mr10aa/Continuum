@@ -47,13 +47,17 @@
    "sha256_expected": null
   },
   {
-   "file": "museum-1-ascii-81b8247a.dxf",
-   "hash_ok": null,
+   "classified": 49,
+   "elements": 49,
+   "file": "museum-1-ascii-801b6999.dxf",
+   "hash_ok": true,
    "name": "museum",
-   "outcome": "missing",
-   "reason": "not there: /workspace/continuum-drawings/museum-1-ascii-81b8247a.dxf",
-   "sha256_actual": null,
-   "sha256_expected": null
+   "outcome": "read",
+   "reason": "",
+   "sha256_actual": "801b6999e37831c6b67df66e4dfd1afaf07705b1f476a4010486d5d08ed94872",
+   "sha256_expected": "801b6999e37831c6b67df66e4dfd1afaf07705b1f476a4010486d5d08ed94872",
+   "unclassified": 0,
+   "unclassified_layers": 11
   },
   {
    "classified": 49,
@@ -84,16 +88,39 @@
  ],
  "form": "drawing suite results",
  "machine": "modal",
- "measured_at": "2026-12-24T15:15:07Z",
- "measured_tree": "a4e827799173cab6ea66522c09f816b30918cfef",
+ "measured_at": "2026-12-24T15:26:40Z",
+ "measured_tree": "71ee5f7f007e60b5db315418fd56518cad2fd421",
  "suite": {
   "exit": 0,
   "failed": 0,
-  "output_tail": "s.s.ss......s...............................                             [100%]\n=========================== short test summary info ============================\nSKIPPED [2] continuum_mcp/reader/tests/conftest.py:80: the corpus is not declared: set HOLDOUT_DIR to the holdout folder (ci/drawings/corpus.json)\nSKIPPED [2] continuum_mcp/reader/tests/conftest.py:80: the FLOOR drawing is not there (/workspace/continuum-drawings/FLOOR-835be3c5.dxf)\nSKIPPED [1] continuum_mcp/reader/tests/conftest.py:80: the museum drawing is not there (/workspace/continuum-drawings/museum-1-ascii-81b8247a.dxf)\n39 passed, 5 skipped, 83 deselected in 99.01s (0:01:39)",
-  "passed": 39,
-  "skipped": 5,
-  "summary": "39 passed, 5 skipped, 83 deselected in 99.01s (0:01:39)",
+  "passed": 40,
+  "runs": [
+   {
+    "exit": 0,
+    "failed": 0,
+    "file": "test_reader.py",
+    "passed": 14,
+    "skipped": 1,
+    "summary": "14 passed, 1 skipped, 23 deselected in 37.28s",
+    "xfailed": 0
+   },
+   {
+    "exit": 0,
+    "failed": 0,
+    "file": "the rest of the reader tests",
+    "passed": 26,
+    "skipped": 3,
+    "summary": "26 passed, 3 skipped, 60 deselected in 62.37s (0:01:02)",
+    "xfailed": 0
+   }
+  ],
+  "skipped": 4,
+  "summary": "test_reader.py: 14 passed, 1 skipped, 23 deselected in 37.28s; the rest of the reader tests: 26 passed, 3 skipped, 60 deselected in 62.37s (0:01:02)",
   "xfailed": 0
  },
+ "suite_logs": [
+  "/tmp/suiteA.json",
+  "/tmp/suiteB.json"
+ ],
  "why": "The reader's drawing tests skip on a machine without the drawings, and the CI has none of them. This file is the evidence that they ran somewhere, on a named tree, over a named corpus. ci/bundle.sh refuses a bundle that does not carry it."
 }
