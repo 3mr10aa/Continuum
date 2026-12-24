@@ -40,3 +40,20 @@ def test_the_ring_closes_on_the_stated_size():
 
 def test_a_picture_is_still_a_picture():
     assert detect("ارسم صورة قطة") is None
+
+
+def test_a_tool_name_is_a_preference_resolved_against_the_registry():
+    """A name written in this file is not a fact about the registry.
+
+    Measured on 24 December: intent.py named "core_geometry", the registry has
+    "geometry_to_model", and a build the person had already confirmed died on unknown_tool.
+    """
+    from continuum_mcp.agent.intent import resolve_tool
+
+    assert resolve_tool("build", "file", ["geometry_to_model", "dwg.inspect"]) == "geometry_to_model"
+    # the same verb under its other name is still found
+    assert resolve_tool("build", "file", ["core_geometry"]) == "core_geometry"
+    # neither name present: refused here, before anything is called
+    assert resolve_tool("build", "file", ["dwg.inspect", "products"]) is None
+    assert resolve_tool("build", "words", ["draw.rectangle"]) == "draw.rectangle"
+    assert resolve_tool("build", "words", ["solid_extrude"]) is None

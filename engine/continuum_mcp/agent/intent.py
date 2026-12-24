@@ -282,7 +282,7 @@ def detect(message: str, *, attachment_path: str = "", open_drawing: str = "") -
         for intent, patterns in _VERBS:
             if intent == "build" and any(re.search(p, lowered if p.isascii() else text) for p in patterns):
                 return {"intent": "build", "kind": "ask", "path": "", "open_drawing": False,
-                        "tool": "core_geometry", "writes": True, "arguments": {},
+                        "tool": "geometry_to_model", "writes": True, "arguments": {},
                         "question": "ارسم موديل من أنهي رسمة؟ ابعت الرسمة مع الرسالة، أو افتحها في النواة."}
         return None
     for intent, patterns in _VERBS:
@@ -293,10 +293,11 @@ def detect(message: str, *, attachment_path: str = "", open_drawing: str = "") -
         if any(re.search(p, lowered if p.isascii() else text) for p in patterns):
             spec = _TOOLS[intent]
             args = _arguments(intent, path)
-            # The run log names the route that ran. A build goes through the Core page's own
-            # reader, not through geometry_to_model, and a log line that says otherwise is a
-            # number nobody can check against what happened.
-            tool = "core_geometry" if intent == "build" else spec["tool"]
+            # The run log names the route that ran, and the name has to be one that exists: this
+            # said "core_geometry", a tool the registry does not have, so a confirmed build died
+            # on unknown_tool after the person had already said «نفّذ». A build turns the
+            # drawing's entities into a canonical model through geometry_to_model.
+            tool = "geometry_to_model" if intent == "build" else spec["tool"]
             return {"intent": intent, "tool": tool,
                     # A build is a write and it is gated as one: it puts a model on the Core
                     # page from a drawing the person named, and the person says «نفّذ» before it
@@ -336,6 +337,30 @@ def _is_drawing(path: str) -> bool:
     return str(path or "").lower().endswith(_DRAWING_EXTENSIONS)
 
 
+# The tools a plan may run, in the order they are preferred. A name written here is a
+# preference, not a fact: it is resolved against the registry that will execute it, so a tool
+# renamed in the registry is found by its next name, and a tool that is gone is refused by name
+# before anything is called. Measured on 24 December: this file named "core_geometry", a tool the
+# registry does not have, and a build the person had already confirmed died on unknown_tool.
+_TOOL_CANDIDATES = {
+    "build": ("geometry_to_model", "core_geometry"),
+    "inspect": ("dwg.inspect",),
+    "verify": ("model_verify",),
+    "export": ("model_to_dxf",),
+    "words": ("draw.rectangle",),
+}
+
+
+def resolve_tool(intent: str, kind: str, names) -> str | None:
+    """The tool this plan will actually run, or None when the registry has none of them."""
+    wanted = _TOOL_CANDIDATES.get(kind if kind == "words" else intent, ())
+    have = set(names or ())
+    for name in wanted:
+        if name in have:
+            return name
+    return None
+
+
 def _arguments(intent: str, path: str) -> dict:
     if intent == "inspect":
         return {"dwg_path": path}
@@ -371,6 +396,15 @@ def run(app, plan: dict, *, session_id: str = "") -> dict:
     # person says «نفّذ». Running read_drawing here from one sentence skipped the gate the ticket
     # work exists to keep - a build is a write, and a write runs on a yes.
     registry = app.chat_tools()
+    # The plan names a preference; the registry decides. A name that is not there is refused
+    # here, with the names that are, rather than at the call with a stack of internals.
+    resolved = resolve_tool(str(plan.get("intent") or ""), str(plan.get("kind") or ""),
+                            registry.names())
+    if resolved is None:
+        return {"handled": True, "asked": False, "result": {"error": "unknown_tool"},
+                "said": (f"مفيش أداة اسمها «{plan.get('tool')}» في البرنامج، فمفيش حاجة اتنفّذت. "
+                         f"اللي موجود: {', '.join(sorted(registry.names()))}.")}
+    plan = dict(plan, tool=resolved)
     # A rectangle stated in words writes nothing of the person's: it lands in the application's
     # own session model, which is a draft, so it runs on the message that asked for it. A build
     # from a drawing still asks, because that one writes the person's file.
