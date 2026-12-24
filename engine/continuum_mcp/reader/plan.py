@@ -2585,6 +2585,10 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
             cut_wall_layers = set(cut_wall_layers) | set(by_geometry)
             segs = _segments(building, cut_wall_layers)
     walls, plates, bodies = _walls(segs)
+    # Every wall that exists at this point came from a face pair in the drawing; anything that
+    # appears later appears because an opening pointed at it, and it is counted under its own
+    # name rather than folded into the number of drawn walls.
+    walls_from_face_pairs = {wall["id"] for wall in walls}
     axis_walls = []
     if not walls:
         # No face pair anywhere: this drawing writes each wall as one line. The lines are taken
@@ -2806,6 +2810,31 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         ux, uy = (wx2 - wx1) / span, (wy2 - wy1) / span
         ax, ay = opening.get("axis_point") or (0.0, 0.0)
         opening["station_mm"] = round((ax - wx1) * ux + (ay - wy1) * uy, 1)
+    # A body that hosts an opening contains it. The body is the overlap of two faces and the
+    # opening is measured on the longer one, so 53 of 71 hosted openings sat outside the body
+    # they were attached to. The body is extended to cover its own openings - never shortened -
+    # and every body that moved is named.
+    walls_extended_for_openings = []
+    for opening in openings:
+        wall = wall_by_id.get(opening.get("host"))
+        if wall is None or not wall.get("start") or not wall.get("end"):
+            continue
+        (wx1, wy1), (wx2, wy2) = wall["start"], wall["end"]
+        span = math.hypot(wx2 - wx1, wy2 - wy1) or 1.0
+        ux, uy = (wx2 - wx1) / span, (wy2 - wy1) / span
+        station = opening.get("station_mm")
+        if station is None:
+            continue
+        half = (opening.get("width") or 0.0) / 2.0
+        low, high = station - half, station + half
+        if low >= -0.5 and high <= span + 0.5:
+            continue
+        new_low, new_high = min(0.0, low), max(span, high)
+        wall["start"] = [round(wx1 + ux * new_low, 1), round(wy1 + uy * new_low, 1)]
+        wall["end"] = [round(wx1 + ux * new_high, 1), round(wy1 + uy * new_high, 1)]
+        wall["length"] = round(new_high - new_low, 1)
+        if wall["id"] not in walls_extended_for_openings:
+            walls_extended_for_openings.append(wall["id"])
     curtain = _curtain_segments(building)
     for leaf in opening_leaves:
         if (leaf.get("kind") or "").lower() != "window":
@@ -2960,7 +2989,16 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
                                   for _sid in (opening.get("symbol") or [])),
         "suspects": len(suspects),
         "slabs": len(slabs),
-        "walls": len(walls),
+        # `walls` counts the walls the drawing drew. A wall that exists only because an opening
+        # pointed at it is counted under its own name - 26-3 has two, W015 and W040, and they
+        # were dead references before the bodies were extended to cover their own openings.
+        "walls": len(walls) - len([wall for wall in walls
+                                   if wall["id"] not in walls_from_face_pairs]),
+        # The walls that exist because a body was extended to cover its own openings: the
+        # drawing has them, and before the extension their openings pointed at nothing.
+        "walls_added_by_opening_extension": sorted(wall["id"] for wall in walls
+                                                   if wall["id"] not in walls_from_face_pairs),
+        "walls_extended_for_openings": len(walls_extended_for_openings),
         # A curved wall is a wall. It is counted apart because its geometry is a ring with two
         # radii, not a pair of straight faces, and folding it in silently would change what every
         # wall count in the project means. The total travels beside it so nobody adds them up in

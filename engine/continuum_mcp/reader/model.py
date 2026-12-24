@@ -672,6 +672,19 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
     # A curved wall is a wall: 26-3 has 185 straight walls and one curved one, and a reader that
     # prints `walls: 185` alone says a wall is missing. Both numbers are on the page, named.
     counts["walls_including_curved"] = len(walls) + len(plan.get("curved_walls") or [])
+    # An opening is inside the wall it is hosted on, or it is not - and both numbers are on the
+    # page. A page that draws a wall solid through its own door says nothing about why.
+    _wall_span = {wall["id"]: (wall.get("length") or 0.0) for wall in walls}
+    _inside, _outside = [], []
+    for opening in openings:
+        host = opening.get("host")
+        if host not in _wall_span or opening.get("station_mm") is None:
+            continue
+        station = opening["station_mm"]
+        (_inside if -0.5 <= station <= _wall_span[host] + 0.5 else _outside).append(opening["id"])
+    counts["openings_inside_own_wall"] = len(_inside)
+    counts["openings_outside_own_wall"] = len(_outside)
+    counts["openings_outside_own_wall_ids"] = _outside
     counts["openings"] = len(openings)
     counts["doors"] = sum(1 for o in openings if o["kind"] == "door")
     counts["windows"] = sum(1 for o in openings if o["kind"] == "window")
