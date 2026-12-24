@@ -365,6 +365,19 @@ def check_manifest(root, entries):
 
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
+    # Two jobs, two flags, and a bare call is neither. It used to write SHA256SUMS.* and leave
+    # MANIFEST.json as it was while printing a file count that read like success - and that is
+    # exactly how a commit shipped a manifest missing three new files and carrying five stale
+    # hashes until premerge refused it (d6e8d4f75). A tool that reports a number for work it
+    # did not do is worse than a tool that stops.
+    if not ({"--manifest", "--check-manifest", "--sums"} & set(argv)):
+        sys.stderr.write(
+            "refusing to run with no flag: a bare call writes SHA256SUMS.* and leaves "
+            "MANIFEST.json untouched, so the number it prints is not the work it did.\n"
+            "  python3 native/tools/make-manifest.py --manifest        # write MANIFEST.json\n"
+            "  python3 native/tools/make-manifest.py --sums            # write SHA256SUMS.*\n"
+            "  python3 native/tools/make-manifest.py --check-manifest  # compare, write nothing\n")
+        return 2
     root = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
     entries = collect(root)
     if "--manifest" in argv or "--check-manifest" in argv:
