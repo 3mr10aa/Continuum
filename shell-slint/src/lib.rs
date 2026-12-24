@@ -9265,6 +9265,13 @@ fn core_open_set(
         }
     }
     let mut words = 0usize;
+    // Which name carried the word's height: the unit-bearing `height_mm`, the old bare
+    // `height`, or neither. A missing field is not a number, so nothing here falls back to a
+    // default: the word keeps height 0 and is counted, and the gate below refuses a file whose
+    // words all arrive without a height.
+    let mut height_mm_n = 0usize;
+    let mut height_old_n = 0usize;
+    let mut height_missing_n = 0usize;
     if let Ok(list) = serde_json::from_str::<serde_json::Value>(&texts) {
         if let Some(items) = list.as_array() {
             for item in items {
@@ -9280,12 +9287,25 @@ fn core_open_set(
                     closed: false,
                     rank: 8,
                     label: said.to_string(),
-                    height: item.get("height").and_then(|x| x.as_f64()).unwrap_or(200.0) as f32,
+                    height: match item.get("height_mm").and_then(|x| x.as_f64()) {
+                        Some(h) => { height_mm_n += 1; h as f32 }
+                        None => match item.get("height").and_then(|x| x.as_f64()) {
+                            Some(h) => { height_old_n += 1; h as f32 }
+                            None => { height_missing_n += 1; 0.0 }
+                        },
+                    },
                     layer: item.get("lay").or_else(|| item.get("layer")).and_then(|x| x.as_str()).unwrap_or("0").to_string(),
                     id: item.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string(),
                     space: "model".to_string(),
                 });
             }
+        }
+    }
+    #[cfg(feature = "frames")]
+    if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+        eprintln!("texts_height_field: height_mm={height_mm_n} height_old={height_old_n} missing={height_missing_n}");
+        if words > 0 && height_mm_n == 0 && height_old_n == 0 {
+            eprintln!("GATE FAIL: {words} words arrived and not one carried a height (no `height_mm`, no `height`) - a field that is gone is not zero");
         }
     }
     // The solids arrive as one file of groups, one group per element, and each group's name

@@ -51,7 +51,10 @@ pub fn parse(v: &Value) -> Result<Model, String> {
             m.levels.push(Level {
                 id: s(l, "id"),
                 name: s(l, "name"),
-                elevation: f(l, "elevation", 0.0),
+                // The unit is in the name: the old `elevation` was metres and said nothing, so
+                // it is read under its new name and the old one only as a fallback for files
+                // written before the rename.
+                elevation: f(l, "elevation_mm", f(l, "elevation", 0.0)),
             });
         }
     }
