@@ -1449,7 +1449,11 @@ def _openings_from_gaps(walls, symbols, min_width=100.0, max_width=4000.0):
             openings.append({
                 "kind": kind, "width": round(gap, 1),
                 "center": [round(centre[0], 1), round(centre[1], 1)],
-                "axis_point": [round(centre[0], 1), round(centre[1], 1)],
+                # The gap's midpoint is between the two walls, not on the axis of the one that
+                # hosts it: the point on the axis is the midpoint of the gap along the wall, at
+                # the host's own offset.
+                "axis_point": ([round((b1 + a2) / 2.0, 1), round(off1, 1)] if orientation == "H"
+                               else [round(off1, 1), round((b1 + a2) / 2.0, 1)]),
                 "host": first.get("id") or second.get("id"),
                 "host_type": "wall",
                 "inside_wall": True,
@@ -1536,10 +1540,18 @@ def _openings_from_gaps(walls, symbols, min_width=100.0, max_width=4000.0):
                 "kind": (symbol.get("kind") or "opening").lower(),
                 "width": round(symbol.get("width") or 0.0, 1),
                 "center": [round(centre[0], 1), round(centre[1], 1)],
-                "axis_point": [round(centre[0], 1), round(centre[1], 1)],
+                # The point ON the wall's axis, not the symbol's centre: a door leaf's centre
+                # sits half a leaf inside the room, so a field named axis_point that held it was
+                # 160 to 2,000 mm off the wall it named. `center` stays as it is - the shell
+                # draws the leaf with it.
+                "axis_point": ([round(along, 1), round(axis, 1)] if horizontal
+                               else [round(axis, 1), round(along, 1)]),
                 "host": wall.get("id"), "host_type": "wall", "inside_wall": True,
                 "station_mm": round(along, 1), "axis_coordinate_mm": round(axis, 1),
-                "lateral_mm": round(nearest_across, 1),
+                # Signed, from the wall's axis: positive on the left of start->end, zero when
+                # the symbol's centre is on the axis. It used to be the nearest distance from
+                # any point of the symbol, which read 1,430 mm on a 600 mm wall.
+                "lateral_mm": round(across - axis, 1),
                 "source": "symbol_in_wall", "certainty": "observed",
                 "layer": symbol.get("layer") or "", "prims": symbol.get("prims") or [],
                 "symbol": [symbol.get("id")], "gap_between": None,
