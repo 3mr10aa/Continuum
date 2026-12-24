@@ -293,6 +293,10 @@ def run_with_tools(call_model, registry: ToolRegistry, messages: list[dict], *,
 # rather than a slice of the registry so the set can shrink to two without touching the loop,
 # the executor or the route.
 CHAT_TOOL_ALLOW = (
+    # A rectangle stated in words is drawn by this one: no kernel, no thickness, no file of the
+    # person's touched. It is the only tool on any of the 107 that draws a shape from a size the
+    # sentence gives, and its absence is what sent a model looking for "example.dwg".
+    "draw.rectangle",
     "dwg.inspect",      # what is open: layers and curve counts, read through the drawing server
     # model.build IS on the surface, and it is a write behind the approval gate. It was taken off
     # once, because on a machine without Revit it refuses itself and a build needs a plan. Amr's
