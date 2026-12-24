@@ -977,7 +977,16 @@ def binary_to_ascii(data: bytes) -> str:
     position = len(BINARY_DXF_SENTINEL)
     code_size = 1
     if head > 0:
-        if data[head - 2:head] == b"\x00\x00":
+        # Which width the codes are written in is decided by what follows the first record's
+        # string, not by what precedes the code: the sentinel itself ends with 0x00, so a
+        # one-byte stream has 00 00 there too and every narrow file was read as a wide one -
+        # the drawing then came back with no entities at all. After the NUL that ends
+        # "SECTION", a wide stream puts the next code's second byte, and that byte is 0x00
+        # because no code in a section boundary is above 255.
+        string_end = data.find(b"\x00", head)
+        wide = (string_end > 0 and string_end + 2 < len(data)
+                and data[string_end + 1] != 0x00 and data[string_end + 2] == 0x00)
+        if wide:
             code_size = 2
             position = head - 2
         else:
