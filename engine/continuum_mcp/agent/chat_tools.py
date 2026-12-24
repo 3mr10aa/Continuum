@@ -375,7 +375,23 @@ def chat_registry(base: ToolRegistry | None = None, *,
                                      input_schema=_s["parameters"]))
             continue
         try:
-            picked.register(full.get(name))
+            spec = full.get(name)
+            if spec.permission != "read":
+                # A mutating tool may ask before it writes, and asking is two arguments: the
+                # ticket it handed out and the answers to it. They were missing from every
+                # drawing tool's schema, so the second call was refused with
+                # "Unknown tool argument: answers" - a question the person had already answered
+                # could never be answered at all.
+                schema = json.loads(json.dumps(spec.input_schema or {"type": "object"}))
+                props = schema.setdefault("properties", {})
+                props.setdefault("ticket", {"type": "string",
+                                            "description": "the ticket a needs_answers reply gave"})
+                props.setdefault("answers", {"type": "object",
+                                             "description": "answers to that ticket's questions, by id"})
+                spec = ToolSpec(name=spec.name, handler=spec.handler, permission=spec.permission,
+                                requires_approval=spec.requires_approval,
+                                description=spec.description, input_schema=schema)
+            picked.register(spec)
         except Exception:
             # A tool the drawing server did not offer this build is left out rather than
             # failing the request; chat_tool_names() reports what was actually offered.
@@ -542,6 +558,18 @@ def registry_with_drawing(base: ToolRegistry | None = None) -> ToolRegistry:
             logging.getLogger("continuum.tools").warning(
                 "drawing tool %s has no declared class (fell back to %s)", name, where)
         writes = kind != "read"
+        if writes:
+            # A mutating tool may ask before it writes, and the question protocol is two
+            # arguments: the ticket it handed out and the answers to it. They were missing from
+            # every drawing tool's schema, so the second call was refused with
+            # "Unknown tool argument: answers" and a question the person had already answered
+            # could never be answered at all.
+            schema = json.loads(json.dumps(schema))
+            props = schema.setdefault("properties", {})
+            props.setdefault("ticket", {"type": "string",
+                                        "description": "the ticket a needs_answers reply gave"})
+            props.setdefault("answers", {"type": "object",
+                                         "description": "answers to that ticket's questions, by id"})
         registry.register(ToolSpec(name=name,
                                    handler=(lambda n: lambda **kw: call_drawing_tool(n, kw))(name),
                                    permission="write" if writes else "read",

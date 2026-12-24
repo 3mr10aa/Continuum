@@ -121,7 +121,12 @@ def dispatch(name: str, arguments: dict, *, ticket: str = "", answers: dict | No
     collector = _collector
     spec = spec_of(name)
     kind = AUTODESK_TOOLS[name]
-    arguments = {key: value for key, value in arguments.items() if value is not None}
+    # `ticket` and `answers` are the envelope of the question, not part of what is being asked
+    # about: leaving them in made the second call ask a question about the ticket and the
+    # answers themselves, so answering produced more questions and the call never ran.
+    protocol = {"ticket", "answers"}
+    arguments = {key: value for key, value in arguments.items()
+                 if value is not None and key not in protocol}
     missing = [field for field in (spec.get("inputSchema") or {}).get("required", [])
                if field not in arguments]
     if missing:
