@@ -63,6 +63,65 @@ def decode_keyboard(text: str) -> str:
     return "".join(out)
 
 
+# The words that name a scale, after the keyboard decode: 08-.dwg writes "مقياس الرسم" with an
+# Arabic keyboard on an English layout, so the file carries "lrdhS HgvsL" and only the decode
+# reads it. Latin words are matched in any case.
+_SCALE_WORDS = re.compile(r"مقياس|SCALE|PLOTSCALE|ESC\.", re.IGNORECASE)
+_NUMBER = re.compile(r"\d{1,4}")
+
+
+def _scale_pairs(texts: list, frame_layers: set) -> list:
+    """A scale written as two numbers on one line beside the words that name it.
+
+    08-.dwg writes "1" and "100" as separate texts, twice, under "مقياس الرسم". As free text the
+    pair is invisible and the field said the sheet has no scale. As a pair it is one scale, and
+    the conditions are what keep a dimension, a sheet number or two unrelated notes from being
+    read as one: both numbers on the frame layer, on one line, close together, forming a ratio a
+    sheet can carry, and near the words that say it is a scale.
+    """
+    labels = []
+    for prim in texts:
+        if _SCALE_WORDS.search(decode_keyboard((prim.get("text") or "").strip())):
+            point = prim.get("insertion_pt") or (prim.get("pts") or [None])[0]
+            if point:
+                labels.append(point)
+    if not labels:
+        return []
+    numbers = []
+    for prim in texts:
+        raw = (prim.get("text") or "").strip()
+        if prim.get("layer") not in frame_layers or not _NUMBER.fullmatch(raw):
+            continue
+        point = prim.get("insertion_pt") or (prim.get("pts") or [None])[0]
+        if not point:
+            continue
+        height = prim.get("height") or prim.get("height_mm") or 1.0
+        numbers.append({"text": raw, "value": int(raw), "point": point, "height": height,
+                        "layer": prim.get("layer")})
+    out = []
+    for i, first in enumerate(numbers):
+        for second in numbers[i + 1:]:
+            height = max(first["height"], second["height"]) or 1.0
+            dy = abs(first["point"][1] - second["point"][1])
+            gap = abs(first["point"][0] - second["point"][0])
+            if dy > 0.5 * height or gap > 8.0 * height:
+                continue
+            low, high = sorted((first["value"], second["value"]))
+            if low < 1 or high > 5000 or low > 100 or high % low:
+                continue
+            middle = ((first["point"][0] + second["point"][0]) / 2.0,
+                      (first["point"][1] + second["point"][1]) / 2.0)
+            near = min(max(abs(label[0] - middle[0]), abs(label[1] - middle[1]))
+                       for label in labels)
+            if near > 20.0 * height:
+                continue
+            out.append({"text": f"{first['text']} {second['text']}",
+                        "scale": f"1:{high // low}", "layer": first["layer"],
+                        "inside_frame": True, "written_as": "two adjacent numbers",
+                        "label_distance_mm": round(near, 1)})
+    return out
+
+
 def _sheet_size(width_mm: float, height_mm: float) -> str:
     short, long_ = sorted((width_mm, height_mm))
     for name, w, h in _SHEETS:
@@ -110,6 +169,10 @@ def identity(drawing) -> dict:
                       and frame_box[1] - 1 <= point[1] <= frame_box[3] + 1)
         candidates.append({"text": prim["text"].strip(), "scale": f"1:{match.group(1)}",
                            "layer": prim.get("layer"), "inside_frame": inside})
+    # A scale is also written as two numbers on one line - "1" then "100" beside the words that
+    # name it - which is how 08-.dwg writes its scale, twice. The pair is a candidate beside the
+    # one-line scale, so two different pairs are still two answers.
+    candidates.extend(_scale_pairs(texts, frame_layers))
     inside_candidates = [c for c in candidates if c["inside_frame"] is not False] or candidates
     # A text that IS a scale ("1:125") outranks one that mentions one in a sentence.
     exact = [c for c in inside_candidates if re.fullmatch(r"1\s*[:/]\s*\d{1,4}", c["text"])]
@@ -124,8 +187,11 @@ def identity(drawing) -> dict:
         scale = inside_candidates[0]["scale"]
     elif len(_distinct) > 1:
         ambiguous = True
+    # The witness travels with the answer: what the file wrote, where it wrote it, whether that
+    # was inside the frame, and whether it was one text or two numbers beside the scale's words.
     scale_source = ({"text": inside_candidates[0]["text"], "layer": inside_candidates[0]["layer"],
                      "inside_frame": inside_candidates[0]["inside_frame"],
+                     "written_as": inside_candidates[0].get("written_as", "one text"),
                      "candidates": len(inside_candidates)}
                     if inside_candidates else None)
 
