@@ -548,10 +548,10 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
               "source": {"layer": w["layer"], "form": w["form"]}}
              for w in plan["walls"]]
     # A record's span and the span of the lines it was read from are two numbers, and on 26-3
-    # the record is shorter than its own face on 105 of 185 walls: _cap_length ends a body
-    # where a perpendicular line closes it, while the primitive keeps the whole line it came
-    # from. Neither number is dropped - `span_mm` is the body, `face_span_mm` is the line, and
-    # whoever draws the wall is told which one the record measured.
+    # the record is shorter than its own line on 101 of 185 walls: the body takes one face's
+    # extent - the shorter of the two - while the other face of the same wall runs past it
+    # (W180: faces 3,525 and 7,200, body 3,525). Neither number is dropped - `span_mm` is the
+    # body, `face_span_mm` is the longest line it was read from.
     _prims_by_id = {prim.get("id"): prim for prim in drawing.prims if prim.get("id")}
     for wall in walls:
         wall["span_mm"] = round(wall.get("length") or 0.0, 1)

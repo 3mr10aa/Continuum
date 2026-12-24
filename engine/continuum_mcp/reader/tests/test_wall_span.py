@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """A wall record carries the span it was measured at, and the span of the line it came from.
 
-`_cap_length` ends a wall body where a perpendicular line closes it. The primitive the body was
-read from keeps the whole line, which runs past that closing line at a junction. On 26-3 the two
-numbers disagree by more than 100 mm on 106 of 185 walls, and by more than half on 54 of them.
+A wall body takes one face's extent - the shorter of the two - while the other face of the same
+wall runs past it. On 26-3 the two numbers disagree by more than 100 mm on 101 of 185 walls, and
+by more than half on 54 of them. (An earlier note blamed `_cap_length` for this: that function is
+defined in plan.py and never called, so it cuts nothing.)
 
 Neither number is dropped. `span_mm` is the body the record measured; `face_span_mm` is the line
 it was read from. W183 is closed at both ends and the two agree exactly; W180 is closed at one end
@@ -51,7 +52,7 @@ def test_every_wall_carries_both_spans(model):
 
 
 def test_span_short_of_face_is_the_body_cut_at_a_junction(model):
-    """101 of 185: _cap_length ends the body where a perpendicular closes it, the line runs on."""
+    """101 of 185: the body took the shorter face, and the longer face of the same wall runs on."""
     walls = model["walls"]
     assert len(walls) == 185
     shorter = [wall for wall in walls if wall["face_span_mm"] > wall["span_mm"] + 100.0]
