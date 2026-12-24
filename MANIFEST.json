@@ -138,8 +138,8 @@
   },
   {
    "path": ".github/scripts/premerge.sh",
-   "bytes": 3966,
-   "sha256": "6539703028fc51fde23e1d412c0e7bafe60600ebc1c9edab4c063acc16b53530",
+   "bytes": 4387,
+   "sha256": "9dede2b2702ec6eb7625f3f2bf7e330eebe88f6b7e627ee3b6d992ba4a5c02ea",
    "state": "unclassified"
   },
   {
@@ -228,8 +228,8 @@
   },
   {
    "path": ".github/workflows/build-windows.yml",
-   "bytes": 498267,
-   "sha256": "1f4056bd2ac892f07b21e5b7ed72d78fc4ef1fdcae1743caa95e4528a1aaac99",
+   "bytes": 498646,
+   "sha256": "9ee5c6a042899837716a1f9a4540d11c08d9cfa3966bf49909362676db980e97",
    "state": "unclassified"
   },
   {

@@ -15,6 +15,14 @@ fail=0
 skipped=0
 say() { printf '%s\n' "$*"; }
 
+# This script now runs in CI as well as on a laptop, and the word that skips the compile is a
+# laptop word: the check job has a toolchain, so nothing there may be skipped. A gate that
+# skips itself in the one place it runs is the gate that never ran.
+if [ "${CI:-}" = "true" ] && [ "${CARGO_CHECK:-}" = "skip" ]; then
+  say "FAIL: CARGO_CHECK=skip in CI - this job has cargo, so there is nothing to skip."
+  fail=1
+fi
+
 # 1. One product carries one version: the three files the build compares.
 slint=$(grep -m1 '^version' shell-slint/Cargo.toml 2>/dev/null | sed 's/.*"\(.*\)".*/\1/')
 shell=$(grep -m1 '^version' shell/Cargo.toml 2>/dev/null | sed 's/.*"\(.*\)".*/\1/')
