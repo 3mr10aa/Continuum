@@ -458,6 +458,12 @@ class _Expander:
         self.ignored = {}
         self.read_by_kind = {}
         self.hatch_counts = {"boundaries": 0, "lines_generated": 0, "capped": 0}
+        # The boundary of every hatch, kept as a region rather than only as the lines its pattern
+        # puts inside it. The lines are the pattern; the boundary is the area the drawing fills,
+        # and that area is the only thing that can say which element the fill belongs to. It is
+        # not emitted as a primitive: the sheet draws the pattern, and a boundary drawn on top
+        # of it would be a line the drawing does not have.
+        self.hatch_regions = []
         self._extents = {}
         self.max_depth = 0          # how deep block references were expanded
         self.expanded = 0           # block references expanded
@@ -715,22 +721,42 @@ class _Expander:
             # 10/20 is the hatch's elevation point, not a vertex, and is skipped.
             loops = [[_apply(transform, point) for point in loop]
                      for loop in self._inline_loop(r) if len(loop) >= 3]
+        # The hatch's own name for itself. A record with no handle still has to own its fill:
+        # a line with no owner is a line no element can ever claim, and 56 of them on 26-3 were
+        # exactly that - hatches written without a handle, whose lines and whose region were
+        # both left nameless and could not be matched to each other.
+        owner_key = r.first(5, "") or f"hatch@{len(self.hatch_regions) + 1}"
         base = {"layer": _layer_of(r, layer), "closed": True,
                 "handle": r.first(5, "") or "", "parent": parent,
                 "pattern": info["name"], "solid": info["solid"],
-                "pattern_scale": info["scale"], "pattern_angle": info["angle_deg"]}
+                "pattern_scale": info["scale"], "pattern_angle": info["angle_deg"],
+                "hatch_owner": owner_key}
         self.read_by_kind["HATCH"] = self.read_by_kind.get("HATCH", 0) + 1
         self.hatch_counts["boundaries"] += len(loops)
+        lines = []
         if not info["solid"] and loops:
             lines = hatch_module.generate(loops, info["pattern_lines"], info["scale"],
                                           info["angle_deg"], info["double"])
             for index, segment in enumerate(lines):
                 self.emit({**base, "type": "hatch_line", "closed": False,
                            "pts": [tuple(segment[0]), tuple(segment[1])],
+                           # The hatch that generated this line. It is the one owner the file
+                           # states: the pattern was computed from this boundary, so a line is
+                           # inside this area and no other without a single geometric test.
+                           "hatch": base.get("hatch_owner") or base["handle"],
                            "handle": f"{base['handle']}/h{index}"})
             self.hatch_counts["lines_generated"] += len(lines)
-            if lines:
-                return
+        # The region itself, kept whether or not the pattern produced lines: a solid fill emits
+        # a poly below, a patterned one used to emit nothing but its lines, and the area - the
+        # only thing that can say what the fill belongs to - was thrown away.
+        self.hatch_regions.append({
+            "handle": owner_key, "layer": base["layer"], "parent": parent,
+            "space": "paper" if layer == "paper" else "model",
+            "loops": [list(loop) for loop in loops],
+            "pattern": info["name"], "solid": bool(info["solid"]),
+            "lines": len(lines) if not info["solid"] else 0})
+        if lines:
+            return
         for index, loop in enumerate(loops):
             self.emit({**base, "type": "poly", "pts": loop, "fill": bool(info["solid"]),
                        "handle": f"{base['handle']}/b{index}"})
@@ -1368,7 +1394,22 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
             "layouts": read_layouts,
             "hatch": {"boundaries": expander.hatch_counts["boundaries"],
                       "lines_generated": expander.hatch_counts["lines_generated"],
-                      "hatches_capped": expander.hatch_counts["capped"]},
+                      "hatches_capped": expander.hatch_counts.get("capped", 0),
+                      # The fills that are on the printed sheet, not in the building: counted
+                      # here because the model's own primitive list drops paper space, and a
+                      # total that leaves them out does not reconcile with the file.
+                      "lines_on_sheet": sum(1 for e in expander.out
+                                            if e.get("type") == "hatch_line"
+                                            and (e.get("space") or "") == "paper"),
+                      # The area under every pattern, in the drawing's own units, one record per
+                      # hatch: the only thing that can say which element a fill belongs to.
+                      "regions": [{"handle": r["handle"], "layer": r["layer"],
+                                   "space": r["space"], "pattern": r["pattern"],
+                                   "solid": r["solid"], "lines": r["lines"],
+                                   "loops": [[(p[0] * (paper_scale if r["space"] == "paper" else scale),
+                                               p[1] * (paper_scale if r["space"] == "paper" else scale))
+                                              for p in loop] for loop in r["loops"]]}
+                                  for r in expander.hatch_regions]},
             "unused_block_records": dict(sorted(unused_blocks.items(), key=lambda kv: -kv[1])),
             # A DWG is decoded by dwg2dxf first, so these are the converter's records, not the
             # DWG container's: the container declares no per-type count of its own.

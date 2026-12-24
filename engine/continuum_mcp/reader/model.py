@@ -540,7 +540,13 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
               "form": w["form"], "path": w.get("path") or [w["start"], w["end"]],
               "length": w.get("length") or math.hypot(w["end"][0] - w["start"][0],
                                                       w["end"][1] - w["start"][1]),
-              "prims": w.get("prims") or [], "certainty": "observed",
+              "prims": w.get("prims") or [],
+              # The fill primitives this wall is measured against, and whether it has any: a
+              # wall you cannot tell a hatched one from is a wall whose material is unknown.
+              # They are in `prims` too - this is the same fact under its own name, so a page
+              # can say "hatched" without knowing how a wall's primitives are numbered.
+              "hatch_prims": w.get("hatch_prims") or [],
+              "hatched": bool(w.get("hatch_prims")), "certainty": "observed",
               "source": {"layer": w["layer"], "form": w["form"]}}
              for w in plan["walls"]]
     openings = [{"id": f"{'D' if o['kind'] == 'door' else 'O'}{index:03d}",
@@ -563,6 +569,7 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                  "source": {"layer": o["layer"], "symbol": o.get("symbol")}}
                 for index, o in enumerate(plan["openings"], start=1)]
     columns = [{"id": f"C{index:03d}", "level": "L1", "center": c["center"],
+                "hatch_prims": c.get("hatch_prims") or [],
                 "width": c["width"], "depth": c["depth"], "height": wall_height,
                 "block": c["block"], "layer": c["layer"], "prims": c.get("prims") or [],
                "certainty": "observed"}
@@ -573,6 +580,7 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
               for index, s in enumerate(plan["stairs"], start=1)]
 
     plates = [{"id": p["id"], "kind": p.get("kind", "slab_edge"), "prims": p.get("prims") or [],
+               "hatch_prims": p.get("hatch_prims") or [],
                "certainty": "observed",
                "start": p["start"],
                "end": p["end"], "thickness": p["thickness"], "length": p["length"],
