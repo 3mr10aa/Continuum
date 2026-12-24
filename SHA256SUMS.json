@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-24T15:07Z",
+ "generated_at": "2026-12-24T15:12Z",
  "root": "continuum",
  "excludes": [
   "MANIFEST.json",
@@ -11,7 +11,7 @@
   "native/*/obj/",
   "native/revit-appbundle/Contents/*.dll"
  ],
- "total_bytes": 31104416,
+ "total_bytes": 31110190,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -476,8 +476,8 @@
   },
   {
    "path": "ci/bundle.sh",
-   "bytes": 6330,
-   "sha256": "82331a8d32f75964349befe19431a675baf654eef563c341661c0a6043df459c"
+   "bytes": 6299,
+   "sha256": "d11d03c74a1155066c17b68390078bc345ac1f8fbfcde36d99110e3af7123a19"
   },
   {
    "path": "ci/check_locks.py",
@@ -486,8 +486,13 @@
   },
   {
    "path": "ci/drawing-results.py",
-   "bytes": 11038,
-   "sha256": "a406155731c0f194433bdb163d1ccf642ffe99cdd7acbe3565746b6004d8d97b"
+   "bytes": 14333,
+   "sha256": "662ceebe230b35a886fda4bc25c0ab707e4761565725c4cd9ab835ae8755cdfa"
+  },
+  {
+   "path": "ci/drawings/corpus.json",
+   "bytes": 1675,
+   "sha256": "f98da9122fbb738d1b6cd9d87295f7e062c38e585b8556d1f28e53b0b5b9ae90"
   },
   {
    "path": "ci/drawings/empty.dxf",
@@ -1816,8 +1821,8 @@
   },
   {
    "path": "engine/continuum_mcp/reader/tests/conftest.py",
-   "bytes": 2843,
-   "sha256": "4f816b0f41f4e91e2f0e1ce4bf618733ce374bafaad42471174c609e9d44ffa5"
+   "bytes": 3521,
+   "sha256": "e05e7ee3b3d051aa65f09f689d8b09ff1681d68b7ca77241b45a073b2d7b647f"
   },
   {
    "path": "engine/continuum_mcp/reader/tests/data/README.md",
@@ -1856,8 +1861,8 @@
   },
   {
    "path": "engine/continuum_mcp/reader/tests/test_holdout.py",
-   "bytes": 2204,
-   "sha256": "b0e1581224770251d4581901b31656770ed3218f195e2d932a94778d245cca38"
+   "bytes": 2361,
+   "sha256": "47a337204813fb9db00e2b90772c6243424432216345c0bbe1ad0e4dff35f86f"
   },
   {
    "path": "engine/continuum_mcp/reader/tests/test_ifc_units.py",
