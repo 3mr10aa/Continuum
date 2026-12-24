@@ -183,7 +183,14 @@ def measure(name, entry, path, root_env):
     for entry in (model.get("unclassified_layers") or []):
         if declared.get(entry.get("layer")):
             excluded += entry.get("primitives") or 0
-    unread = None if unmodelled is None else unmodelled - excluded
+    # Two numbers, two names, because one field named "unread" that meant "not in a body" let a
+    # reader take 51,998 from this file and 0 from the ledger inside the same object. The gate's
+    # number is primitives_not_in_a_body. "Unread" means one thing only: the ledger says no rule
+    # read that primitive, and that number is read out of the ledger here, not computed again.
+    not_in_a_body = None if unmodelled is None else unmodelled - excluded
+    ledger = model.get("ledger") or {}
+    unread_by_ledger = sum(int(entry.get("unread") or 0)
+                           for entry in (ledger.get("types") or {}).values())
     row.update({"outcome": "read", "reason": "", "elements": len(elements),
                 "classified": classified, "unclassified": len(elements) - classified,
                 "categories": dict(sorted(collections.Counter(
@@ -191,9 +198,12 @@ def measure(name, entry, path, root_env):
                 "primitives": counts.get("primitives"),
                 "modelled": counts.get("modelled"),
                 "unmodelled": counts.get("unmodelled"),
-                "primitives_unread": unread,
+                "primitives_not_in_a_body": not_in_a_body,
+                "primitives_unread": unread_by_ledger,
+                "primitives_unread_source": "ledger.types[].unread",
+                "records_unread_by_type": ledger.get("unread_types") or {},
                 "primitives_on_layers_with_no_role": no_role,
-                "primitives_unread_on_layers_that_name_a_role":
+                "primitives_not_in_a_body_on_layers_that_name_a_role":
                     None if unmodelled is None else unmodelled - no_role,
                 "primitives_excluded_by_declared_reason": excluded,
                 "exclusions_declared": len(declared),
@@ -243,14 +253,14 @@ def write(args):
         if row["outcome"] != "read":
             print("  %-14s %-8s %s" % (row["name"], row["outcome"], row.get("reason")))
             continue
-        print("  %-14s read     UNREAD %s of %s primitives (%s on layers that name a role, %s on "
-              "layers with no role, %s excluded by a declared reason) | %s bodies %s | layers with "
+        print("  %-14s read     %s of %s primitives are in no body (%s on layers that name a role, %s on "
+              "layers with no role, %s excluded by a declared reason) | %s bodies %s | unread by the ledger %s | layers with "
               "geometry and no body: %s"
-              % (row["name"], row.get("primitives_unread"), row.get("primitives"),
-                 row.get("primitives_unread_on_layers_that_name_a_role"),
+              % (row["name"], row.get("primitives_not_in_a_body"), row.get("primitives"),
+                 row.get("primitives_not_in_a_body_on_layers_that_name_a_role"),
                  row.get("primitives_on_layers_with_no_role"),
                  row.get("primitives_excluded_by_declared_reason"),
-                 row.get("elements"), row.get("categories"),
+                 row.get("elements"), row.get("categories"), row.get("primitives_unread"),
                  ", ".join(row.get("layers_without_a_body_names") or []) or "none"))
     return 0
 
