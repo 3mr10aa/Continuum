@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-24T12:51Z",
+ "generated_at": "2026-12-24T13:21Z",
  "root": "continuum",
  "excludes": [
   "MANIFEST.json",
@@ -12,7 +12,7 @@
   "native/revit-appbundle/Contents/*.dll"
  ],
  "file_count": 1489,
- "total_bytes": 30855057,
+ "total_bytes": 30857596,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -142,8 +142,8 @@
   },
   {
    "path": ".github/scripts/attachment_proof.py",
-   "bytes": 20906,
-   "sha256": "e6f1519cd52d89de9262c7007f04ef549e71513c8a008f1b37ffe93f720edea7"
+   "bytes": 23445,
+   "sha256": "66c784572da1a7e3ecd2a45106d458aad91e2f33b4cda75700c4a07b22a29fae"
   },
   {
    "path": ".github/scripts/cargo-check.sh",
