@@ -163,7 +163,13 @@ def _coverage_verdict(drawing, walls, openings, columns, stairs, rooms, slabs) -
             # body that names them owns them.
             carried.update(item.get("symbol") or [])
             carried.update(item.get("leaves") or [])
-    missing = [prim for prim in drawing.prims if prim.get("id") not in carried]
+    # The sheet is not the building, and the two counts must not be read as one: paper-space
+    # primitives are the sheet's own linework, they are named here, and they are not part of the
+    # model-space total the ledger divides. On 26-3 that was 22,910 against 20,549 - the same file
+    # counted twice under one name.
+    paper = [prim for prim in drawing.prims if prim.get("space") == "paper"]
+    model_space = [prim for prim in drawing.prims if prim.get("space") != "paper"]
+    missing = [prim for prim in model_space if prim.get("id") not in carried]
     by_layer = defaultdict(lambda: defaultdict(int))
     for prim in missing:
         by_layer[prim.get("layer") or ""][prim.get("type") or "unknown"] += 1
@@ -171,8 +177,9 @@ def _coverage_verdict(drawing, walls, openings, columns, stairs, rooms, slabs) -
                "types": dict(sorted(kinds.items(), key=lambda kv: -kv[1]))}
               for name, kinds in by_layer.items()]
     layers.sort(key=lambda row: -row["primitives"])
-    total = len(drawing.prims)
-    return {"primitives": total, "in_a_body": total - len(missing), "not_in_a_body": len(missing),
+    total = len(model_space)
+    return {"primitives": total, "scope": "model space", "paper_space_primitives": len(paper),
+            "in_a_body": total - len(missing), "not_in_a_body": len(missing),
             "complete": not missing,
             "reason": None if not missing else
                       (f"{len(missing)} of {total} primitives are on no body the model carries; "
