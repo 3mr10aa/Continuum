@@ -5708,7 +5708,7 @@ jobs:
               sha256       = $gotSha
               bytes        = $bytes
               routes       = @('page','tool')
-              why          = "his own drawing, held in $repo and never in this one: both routes must draw it - the page route answers with walls and the frame is the proof that it drew, and the tool route must decode it into elements that carry a footprint. A tool route that fails on his file fails this step; it is not a line to walk past"
+              why          = "a plan with walls - his own drawing, held in $repo and never in this one: both routes must draw it, the page route must answer with walls and the frame is the proof that it drew, and the tool route must decode it into elements that carry a footprint. A tool route that fails on his file fails this step; it is not a line to walk past"
             }
             $manifestPath = Join-Path $env:RUNNER_TEMP 'gate-manifest.json'
             ($manifest | ConvertTo-Json -Depth 8) | Set-Content -Path $manifestPath -Encoding utf8
