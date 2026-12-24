@@ -2242,13 +2242,27 @@ class _Scaled:
     building. Read as drawn, its walls are 2.5 mm thick, which is below anything a wall can be,
     and the file reads as having no walls at all. Scaling is applied to the geometry only, once,
     and the factor is reported with the evidence that chose it.
+
+    Paper space is not scaled. A sheet laid out at 1:100 is drawn at the size it is printed: its
+    title block is 851 mm wide because the paper is 851 mm wide, not because the building is
+    85,100 mm wide. Multiplying the sheet by the plot scale turns an 851 mm title into an 85 m
+    one, and every number measured off the sheet - a room area read from a printed plan among
+    them - comes out wrong by the factor squared. Model space is the only thing the factor is
+    about.
     """
 
     def __init__(self, drawing, factor: float):
         self._drawing = drawing
         self.factor = factor
         prims = []
+        self.paper_prims_left_alone = 0
         for prim in drawing.prims:
+            if prim.get("space") == "paper":
+                # The sheet is at print size already. It travels unchanged, and it is counted so
+                # a page can say how much of this drawing the scale did not touch.
+                self.paper_prims_left_alone += 1
+                prims.append(dict(prim))
+                continue
             big = dict(prim)
             big["pts"] = [[p[0] * factor, p[1] * factor] + list(p[2:]) for p in (prim.get("pts") or ())]
             for key in ("center", "insertion_pt", "align_pt", "dim_line"):
