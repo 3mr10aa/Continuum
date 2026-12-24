@@ -468,13 +468,21 @@ def registry_with_platform(base: ToolRegistry | None = None) -> ToolRegistry:
         from .tool_classes import declared
         permission, where = declared(name)
         if where == "undeclared":
-            # Said out loud, in the log, rather than assumed read: a tool nobody has classed is
-            # the shape of the bug that let model.build run without approval.
+            # Said out loud, in the log and in the run's own record, rather than assumed read: a
+            # tool nobody has classed is the shape of the bug that let model.build run without
+            # approval. The safe default is still the default - it just stops being silent.
             logging.getLogger("continuum.tools").warning(
                 "undeclared tool class: %s - classed %s, which asks for approval", name, permission)
+            try:
+                runlog = getattr(server_module, "app_run_log", None)
+                if runlog is not None:
+                    runlog.append({"event": "unclassified_tool_treated_as_write", "tool": name,
+                                   "class": permission})
+            except Exception:  # noqa: BLE001 - a log that cannot be reached changes nothing
+                pass
         registry.register(ToolSpec(
             name=name, handler=handler, permission=permission,
-            requires_approval=permission != "read",
+            requires_approval=permission not in ("read", "session"),
             description=str(getattr(tool, "description", "") or name)[:400],
             input_schema=getattr(tool, "parameters", None)
             or {"type": "object", "properties": {}}))

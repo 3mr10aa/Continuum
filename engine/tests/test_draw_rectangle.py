@@ -48,3 +48,31 @@ def test_a_side_of_zero_is_refused_by_name():
 def test_it_is_on_the_chat_surface():
     from continuum_mcp.agent.chat_tools import CHAT_TOOL_ALLOW
     assert "draw.rectangle" in CHAT_TOOL_ALLOW
+
+
+def test_a_session_tool_writes_the_model_and_touches_none_of_the_persons_files():
+    """The class `session` is a promise: the draft is the application's, not the person's.
+
+    Checked on the file itself - sha256 and mtime of a person's file before and after - rather
+    than on what the code says it will do.
+    """
+    import hashlib
+    import os
+    from pathlib import Path
+
+    from continuum_mcp.agent.tool_classes import SESSION, declared
+
+    assert declared("draw.rectangle") == (SESSION, "declared")
+
+    person_file = Path("/downloads/26-3-fb5024a9.dxf")
+    before = (hashlib.sha256(person_file.read_bytes()).hexdigest(), person_file.stat().st_mtime_ns)
+
+    got = json.loads(_tool().fn(width_mm=6000, height_mm=4000, at_mm=[0, 0], unit="m", said="6x4 m"))
+
+    after = (hashlib.sha256(person_file.read_bytes()).hexdigest(), person_file.stat().st_mtime_ns)
+    assert before == after, "the person's file changed"
+
+    written = Path(got["path"]).resolve()
+    session_dir = Path(__file__).resolve().parent.parent / "data" / "session-models"
+    assert written.parent == session_dir.resolve(), written
+    assert os.path.isfile(written)
