@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-24T15:27Z",
+ "generated_at": "2026-12-24T15:30Z",
  "root": "continuum",
  "excludes": [
   "MANIFEST.json",
@@ -11,7 +11,7 @@
   "native/*/obj/",
   "native/revit-appbundle/Contents/*.dll"
  ],
- "total_bytes": 31113211,
+ "total_bytes": 31117797,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -483,6 +483,11 @@
    "path": "ci/check_locks.py",
    "bytes": 3400,
    "sha256": "00821d39fc1a978f097ce1b2f4f702bd91e8803dd395e39923adff4d508fbd4f"
+  },
+  {
+   "path": "ci/convert-corpus-dwg.py",
+   "bytes": 4586,
+   "sha256": "f14840f320c351ccd35291a38b72d5b2eac55581b7d6493f9ec39942d346f5c7"
   },
   {
    "path": "ci/drawing-results.py",

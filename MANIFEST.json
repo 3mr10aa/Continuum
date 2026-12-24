@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-24T15:27Z",
+ "generated_at": "2026-12-24T15:30Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -439,6 +439,12 @@
    "path": "ci/check_locks.py",
    "bytes": 3400,
    "sha256": "00821d39fc1a978f097ce1b2f4f702bd91e8803dd395e39923adff4d508fbd4f",
+   "state": "unclassified"
+  },
+  {
+   "path": "ci/convert-corpus-dwg.py",
+   "bytes": 4586,
+   "sha256": "f14840f320c351ccd35291a38b72d5b2eac55581b7d6493f9ec39942d346f5c7",
    "state": "unclassified"
   },
   {
@@ -9162,6 +9168,7 @@
   "bridge/mass-report/mass_report.md",
   "ci/bundle.sh",
   "ci/check_locks.py",
+  "ci/convert-corpus-dwg.py",
   "ci/drawing-results.py",
   "ci/drawings/corpus.json",
   "ci/drawings/empty.dxf",
