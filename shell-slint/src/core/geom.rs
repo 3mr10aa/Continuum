@@ -201,6 +201,10 @@ pub struct ElementRec {
 
 #[derive(Debug, Clone, Default)]
 pub struct Model {
+    /// A read the page must not report as "nothing": another recogniser found walls in this
+    /// file and they were not adopted. The reason travels with the count, so a zero on the
+    /// screen always has its explanation beside it.
+    pub recogniser_rejected: Option<(String, usize, String)>,
     pub elements: Vec<ElementRec>,
     pub schema: String,
     pub units: String,

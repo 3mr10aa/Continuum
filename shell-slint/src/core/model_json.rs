@@ -38,14 +38,26 @@ pub fn parse(v: &Value) -> Result<Model, String> {
     // The engine's own model is continuum/model-1. canonical-bim/1 is the store
     // contract's name and used to be this file's too; it is still read so an old
     // project opens, but it is never written back.
-    if schema != "continuum/model-1" && schema != "canonical-bim/1" {
-        return Err(format!("schema غير معروف: {}", if schema.is_empty() { "?" } else { &schema }));
+    // A file that states no schema has not claimed one, so it is not refused: the reader's own
+    // saved model carries its shape in its fields, and a file the person has is a drawing they
+    // can open. A file that states a schema this build does not know is refused by name - that
+    // one did claim something, and guessing at it would draw a shape nobody wrote.
+    if !schema.is_empty() && schema != "continuum/model-1" && schema != "canonical-bim/1" {
+        return Err(format!("schema غير معروف: {schema}"));
     }
     let mut m = Model {
         schema,
         units: s(v, "units"),
         ..Default::default()
     };
+    // A fallback that was refused is a fact about the read, not an internal detail: the page
+    // said "no walls" over a file another recogniser called 93 walls.
+    if let Some(r) = v.get("recogniser_rejected").filter(|x| !x.is_null()) {
+        let who = r.get("recogniser").and_then(|x| x.as_str()).unwrap_or("");
+        let walls = r.get("walls").and_then(|x| x.as_u64()).unwrap_or(0) as usize;
+        let why = r.get("reason").and_then(|x| x.as_str()).unwrap_or("");
+        m.recogniser_rejected = Some((who.to_string(), walls, why.to_string()));
+    }
     if let Some(levels) = v.get("levels").and_then(|x| x.as_array()) {
         for l in levels {
             m.levels.push(Level {

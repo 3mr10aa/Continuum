@@ -424,7 +424,14 @@ impl Core {
         self.profile = false;
         self.clock = false;
         self.details = false;
-        self.status = format!(
+        // A zero on the screen is explained before it is counted: a read another recogniser
+        // made and the gate refused is the difference between an empty drawing and a defect.
+        if let Some((who, walls, why)) = &model.recogniser_rejected {
+            self.status = format!("{walls} حيطة قُرأت من {who} وماتتبنّتش: {why} · ");
+        } else {
+            self.status = String::new();
+        }
+        self.status += &format!(
             "{} حائط · {} فتحة · {} عمود · {} كمرة · {} سلم · {} أساس · {} غرفة",
             model.walls.len(),
             model.openings.len(),
@@ -434,6 +441,13 @@ impl Core {
             model.foundations.len(),
             model.rooms.len()
         );
+        #[cfg(feature = "frames")]
+        if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+            match &model.recogniser_rejected {
+                Some((who, walls, why)) => eprintln!("recogniser_rejected: walls={walls} recogniser={who} reason={why}"),
+                None => eprintln!("recogniser_rejected: none"),
+            }
+        }
         self.verify_errors = 0;
         self.verify_warnings = 0;
         self.no_solid = no_solid;

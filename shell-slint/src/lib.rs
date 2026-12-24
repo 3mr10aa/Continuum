@@ -9299,6 +9299,34 @@ fn core_open(ui: slint::Weak<AppWindow>, st: std::sync::Arc<std::sync::Mutex<cor
         c.note_detail = String::new();
         core_apply(&ui, &mut c);
     }
+    // A model saved as JSON opens from the file itself, without asking the engine: a model
+    // the person has is a drawing they can look at, and the page must not depend on a route
+    // that may hold a different build than the file was written by.
+    if path.to_ascii_lowercase().ends_with(".json") {
+        let answer = match std::fs::read_to_string(&path) {
+            Ok(text) => match serde_json::from_str::<serde_json::Value>(&text) {
+                // A saved model is the model itself; the page's own answer wraps it under
+                // `model`. Both open, and neither is guessed at: a file with a `model` key is
+                // an answer already, and one without it is a model.
+                Ok(v) => {
+                    let answer = if v.get("model").is_some() {
+                        v
+                    } else {
+                        serde_json::json!({ "model": v })
+                    };
+                    Ok((200, Some(answer)))
+                }
+                Err(e) => Err(format!("the file is not JSON: {e}")),
+            },
+            Err(e) => Err(format!("the file could not be read: {e}")),
+        };
+        let ui_now = ui.clone();
+        let st_now = st.clone();
+        let _ = slint::invoke_from_event_loop(move || {
+            core_show_answer(ui_now, st_now, answer, std::time::Instant::now());
+        });
+        return;
+    }
     // A drawing this machine has already read opens from that answer at once, and the route
     // is asked again behind it: the second visit is a picture, not a wait. A file that changed
     // has a different key, so an edited drawing never opens from the old one.
@@ -9445,6 +9473,7 @@ fn core_open_set(
     let mut height_mm_n = 0usize;
     let mut height_old_n = 0usize;
     let mut height_missing_n = 0usize;
+    let mut height_missing_ids: Vec<String> = Vec::new();
     if let Ok(list) = serde_json::from_str::<serde_json::Value>(&texts) {
         if let Some(items) = list.as_array() {
             for item in items {
@@ -9464,7 +9493,18 @@ fn core_open_set(
                         Some(h) => { height_mm_n += 1; h as f32 }
                         None => match item.get("height").and_then(|x| x.as_f64()) {
                             Some(h) => { height_old_n += 1; h as f32 }
-                            None => { height_missing_n += 1; 0.0 }
+                            None => {
+                                // No height stated is not a height. A word drawn at an invented
+                                // size is a word the page made up, so it is named and left off
+                                // the page instead of being given a number nobody sent.
+                                height_missing_n += 1;
+                                if height_missing_ids.len() < 8 {
+                                    height_missing_ids.push(
+                                        item.get("id").and_then(|x| x.as_str()).unwrap_or("(no id)").to_string(),
+                                    );
+                                }
+                                continue;
+                            }
                         },
                     },
                     layer: item.get("lay").or_else(|| item.get("layer")).and_then(|x| x.as_str()).unwrap_or("0").to_string(),
@@ -9476,7 +9516,10 @@ fn core_open_set(
     }
     #[cfg(feature = "frames")]
     if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
-        eprintln!("texts_height_field: height_mm={height_mm_n} height_old={height_old_n} missing={height_missing_n}");
+        eprintln!("texts_height_field: height_mm={height_mm_n} height_old={height_old_n} missing={height_missing_n} not_drawn={height_missing_n} of {words} words");
+        if !height_missing_ids.is_empty() {
+            eprintln!("texts_height_missing_ids: {}", height_missing_ids.join(","));
+        }
         if words > 0 && height_mm_n == 0 && height_old_n == 0 {
             eprintln!("GATE FAIL: {words} words arrived and not one carried a height (no `height_mm`, no `height`) - a field that is gone is not zero");
         }
@@ -9681,7 +9724,10 @@ fn core_show_answer(
                                     if w <= 1.0 || h <= 1.0 {
                                         return None;
                                     }
-                                    let to_mm = l.get("coordinate_scale_to_mm").and_then(|x| x.as_f64()).unwrap_or(1.0) as f32;
+                                    // No stated scale means no mapping from this sheet to the
+                                    // model: a viewport placed at a guessed 1.0 would draw paper
+                                    // at a scale the file never gave.
+                                    let to_mm = l.get("coordinate_scale_to_mm").and_then(|x| x.as_f64())? as f32;
                                     let vps = l.get("viewports")?.as_array()?;
                                     let window = vps.iter().find_map(|vp| {
                                         let c = vp.get("paper_center_mm")?.as_array()?;
@@ -10280,10 +10326,13 @@ fn core_show_answer(
                         let units = v.get("unit_rule").cloned().unwrap_or(serde_json::Value::Null);
                         let declared = units.get("declared").and_then(|x| x.as_bool()).unwrap_or(true);
                         let rule = units.get("rule").and_then(|x| x.as_str()).unwrap_or("").to_string();
-                        let scale = units.get("scale_to_mm").and_then(|x| x.as_f64()).unwrap_or(1.0);
-                        let extent = units.get("extent_units").and_then(|x| x.as_f64()).unwrap_or(0.0);
-                        let as_mm = units.get("size_as_millimetres_m").and_then(|x| x.as_f64()).unwrap_or(0.0);
-                        let as_m = units.get("size_as_metres_m").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                        // Read as stated or not stated. A missing `scale_to_mm` is not 1.0 and a
+                        // missing size is not 0: both are numbers the file never sent, and a
+                        // number on this strip that the file never sent is a made-up measurement.
+                        let scale = units.get("scale_to_mm").and_then(|x| x.as_f64());
+                        let extent = units.get("extent_units").and_then(|x| x.as_f64());
+                        let as_mm = units.get("size_as_millimetres_m").and_then(|x| x.as_f64());
+                        let as_m = units.get("size_as_metres_m").and_then(|x| x.as_f64());
                         if !declared {
                             // The rule and the numbers it used, on the header: a size that came
                             // from a rule must never read as if the file had said it.
@@ -10295,7 +10344,7 @@ fn core_show_answer(
                             c.status = format!(
                                 "{} · {}",
                                 c.status,
-                                if extent > 0.0 {
+                                if let (Some(extent), Some(as_mm), Some(as_m), Some(scale)) = (extent, as_mm, as_m, scale) {
                                     trf(format!("الرسمة مابلّغتش عن وحدتها، وهي {} وحدة عبر بعض: {} م لو قريت مليمتر و{} م لو قريت متر، فاتقريت {} — الوحدة مش من الملف",
                                                 num(extent), num(as_mm), num(as_m), if scale > 1.5 { "متر" } else { "مليمتر" }),
                                         format!("the drawing did not declare its units; it measures {} units across, {} m read as millimetres and {} m read as metres, so it was read as {} - the unit is not from the file",
@@ -10307,15 +10356,22 @@ fn core_show_answer(
                             );
                         }
                         #[cfg(feature = "frames")]
-                        println!("gate units: declared={declared} scale_to_mm={scale} extent={extent} as_mm_m={as_mm} as_m_m={as_m} rule=\"{rule}\"");
+                        {
+                            let said = |o: Option<f64>| match o {
+                                Some(v) => format!("{v}"),
+                                None => "(not stated)".to_string(),
+                            };
+                            println!("gate units: declared={declared} scale_to_mm={} extent={} as_mm_m={} as_m_m={} rule=\"{rule}\"",
+                                said(scale), said(extent), said(as_mm), said(as_m));
+                        }
                         // The walls are plan lines: the height they were given is a rule, not
                         // something the drawing said. Said on the header, in the same place the
                         // unit rule is said, because a height nobody declared must not read as
                         // measured. The number and the fact that it is assumed travel together.
                         if let Some(h) = v.get("wall_height") {
-                            let value = h.get("value").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                            let value = h.get("value").and_then(|x| x.as_f64());
                             let assumed = h.get("assumed").and_then(|x| x.as_bool()).unwrap_or(false);
-                            if value > 0.0 {
+                            if let Some(value) = value.filter(|v| *v > 0.0) {
                                 let num = format!("{:.1}", value / 1000.0);
                                 c.status = if assumed {
                                     format!("{} · {}", c.status,
