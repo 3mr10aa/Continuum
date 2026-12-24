@@ -990,6 +990,10 @@ mod fit_tests {
             pan: [0.0, 0.0],
             hover: None,
             details: 0.0,
+            // The text size does not enter this test: it asks where the box lands, and the
+            // only thing the flag changes is the smallest size a label may be drawn at. False
+            // is the page's own default for a drawing whose text is not in real units.
+            text_real: false,
         };
         let (w, h) = (687.0f32, 876.0f32);
         let v = View2::new(&args, w, h);
