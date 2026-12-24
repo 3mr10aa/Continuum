@@ -153,3 +153,34 @@ unmodified:
    branch. llamafile is Apache-2.0; lytenyte's core is Apache-2.0 and only its PRO packages are commercial. Corrected.
 3. LibreDWG's use in the drawing lane was an open question. It was resolved clean: no .wasm, no tarball, no manifest
    entry, nothing in the tree or the installer, a downloaded tool run outside the tree with the network unshared.
+
+## H. Sweep 24 December 2026: candidates read, nothing taken
+
+Read through the GitHub API on 24 December 2026; the "last push" and star columns are that day's values and will drift. No code
+was copied from any row here. The decision column is the only thing that governs: `code reused` only where a row above already
+ships it, `idea credited` where the idea is ours to write from scratch, `not used` otherwise. A project with no licence row has no
+licence to read, so nothing may be taken from it at all, not even an idea attributed to it.
+
+| # | Project | Licence as read | Last push | Stars | What it is | Decision |
+|---|---------|-----------------|-----------|-------|------------|----------|
+| H1 | mozman/ezdxf | MIT | 2026-12-24 | 1,600 | Python DXF reader/writer; DWG only through ODA's own converter | not used |
+| H2 | LibreCAD/libdxfrw | GPL-2.0-or-later | 2026-12-22 | 297 | C++17 DXF and DWG, ships `dwg2dxf`, keeps a raw carrier for what it cannot decode | **idea credited**: a record the reader does not understand is kept raw and counted, never dropped. No code taken |
+| H3 | mozman/dxfgrabber | none stated, repository archived | 2020-01-01 | 71 | Its own README: "Outdated DXF reader, please switch to ezdxf (UNMAINTAINED)" | not used |
+| H4 | gdsestimating/dxf-parser | MIT | 2024-06-20 | 565 | JavaScript DXF parser | not used |
+| H5 | art-programmer/FloorplanTransformation | MIT | 2022-06-21 | 694 | Raster-to-Vector (ICCV 2017): image to wall graph | not used: raster input, our drawings arrive as vector |
+| H6 | pjm4github/FloorPlanner | MIT | 2026-12-21 | 6 | PyQt6 floor-plan editor with walls, doors, windows and room detection | not used |
+| H7 | aec-platform/roomgraph | MIT | 2026-08-10 | 4 | Vector floor-plan PDF to rooms, openings and an adjacency graph | not used: PDF input |
+| H8 | pimenoffd/floor-plan-vectorizer | **none stated** | 2025-12-18 | 3 | Deep-learning vectoriser for plan images | nothing may be taken |
+| H9 | Uvi-labs/DrawLift | **none stated** | 2026-11-16 | 1 | PDF drawings to editable 2D | nothing may be taken |
+| H10 | jesusbill/ifc2ca | LGPL-3.0 | 2026-12-20 | 14 | IFC to Code_Aster | not used |
+| H11 | mlaura1996/OpenBIMtoFEM | MIT | 2025-01-17 | 17 | IFC to FEM in an open stack | not used |
+| H12 | brunopostle/ifc_structural_mechanics | GPL-3.0 | 2026-12-24 | 3 | IFC structural analysis through Gmsh and CalculiX | not used |
+| H13 | idaholab/bim2fem | LGPL-3.0 | 2026-06-18 | 2 | BIM models to FEM | not used |
+| H14 | Son012375/opensees-kds-bim-pipeline | MIT | 2026-07-02 | 2 | IFC to loads to OpenSeesPy | not used |
+| H15 | brunozilli/structDXF | GPL-3.0 | 2026-07-01 | 2 | DXF to a PyNite 2D frame with Eurocode checks: the only candidate that starts from our own input | not used |
+| H16 | BsmYksln/CAD2Sees | AGPL-3.0 | 2026-02-13 | 11 | CAD to reinforcement analysis | not used: AGPL-3.0 cannot enter a GPL-3.0 work |
+| H17 | veselovich/EZstruct | GPL-3.0 | 2024-07-10 | 5 | Static calculator reading CAD files | not used |
+| H18 | ogunc/opensees-studio | AGPL-3.0 | 2026-12-22 | 13 | OpenSees with a GUI | not used: AGPL-3.0 cannot enter a GPL-3.0 work |
+
+The three rows that matter to the work in hand are H2 (the raw carrier), H1 (the only candidate that reads DXF natively, MIT, and
+its audit model) and H15 (the only DXF-first structural converter). All three are recorded as ideas; none of their code is in this tree.
