@@ -81,6 +81,18 @@ class OpeningTests(unittest.TestCase):
             self.assertLessEqual(o["host_sources_disagree"], o["with_a_host"])
             self.assertEqual(o["ifc_rel_voids"] - o["ifc_rel_fills"], o["openings_without_a_filling"])
 
+    def test_a_zero_is_explained_by_the_counts_it_was_counted_from(self):
+        for path in sorted(FOLDER.glob("*.json")):
+            row = json.loads(path.read_text(encoding="utf-8"))
+            o = row["openings"]
+            self.assertEqual(o["ifc_door_products"], o["doors"],
+                             f"{path.name}: doors counted here must be the IfcDoor products seen")
+            self.assertEqual(o["ifc_window_products"], o["windows"],
+                             f"{path.name}: windows counted here must be the IfcWindow products seen")
+            for kind in ("doors", "windows"):
+                if o[kind] == 0:
+                    self.assertTrue(o[f"{kind}_zero_because"], f"{path.name}: a zero with no reason")
+
     def test_a_door_or_window_without_a_type_is_named_not_guessed(self):
         for path in sorted(FOLDER.glob("*.json")):
             row = json.loads(path.read_text(encoding="utf-8"))

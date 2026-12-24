@@ -484,6 +484,7 @@ def read(path: Path, phase=None, stage: str = "all") -> dict:
     # bounded, so this is where the file's memory is spent - one element at a time - and
     # the bound is checked as it goes instead of being discovered by the operating system.
     shapes, geometry_failures, ifc_names, in_parts = {}, {}, {}, {}
+    ifc_doors_seen = ifc_windows_seen = 0
     parts_of = _parts(reader)
     fills, voids = _openings(reader)
     product_kinds = set(PRODUCTS)
@@ -494,6 +495,10 @@ def read(path: Path, phase=None, stage: str = "all") -> dict:
     rss_peak = rss_start
     for ref_id, kind, args in reader.iter_of_kinds(product_kinds):
         products += 1
+        if kind == "IFCDOOR":
+            ifc_doors_seen += 1
+        elif kind == "IFCWINDOW":
+            ifc_windows_seen += 1
         tag = args[7] if len(args) > 7 and isinstance(args[7], str) else ""
         key = tag if tag.isdigit() else f"ifc:{ref_id}"
         ifc_names[key] = {"ref": ref_id,
@@ -750,6 +755,15 @@ def read(path: Path, phase=None, stage: str = "all") -> dict:
             "host_sources_agree": host_agrees, "host_sources_disagree": host_disagrees,
             "ifc_rel_voids": len(voids), "ifc_rel_fills": len(fills),
             "openings_without_a_filling": max(0, len(voids) - len(fills)),
+            "ifc_door_products": ifc_doors_seen, "ifc_window_products": ifc_windows_seen,
+            # A zero is a claim: it says the file has none, not that none were found. Both
+            # sides are counted, so the zero can be read against what it was counted from.
+            "doors_zero_because": (None if doors else
+                                   f"the export contains {ifc_doors_seen} IfcDoor products and the "
+                                   f"element table names none"),
+            "windows_zero_because": (None if windows else
+                                     f"the export contains {ifc_windows_seen} IfcWindow products and no "
+                                     f"element in the table is named as one"),
             "note": ("a door does not name its wall: the export says it through IfcRelVoidsElement "
                      "(the opening voids the wall) and IfcRelFillsElement (the door fills the opening). "
                      "The element table's own host_revit_element_id is compared against that chain, and "
