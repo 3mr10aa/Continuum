@@ -2678,7 +2678,11 @@ def _level_annotations(drawing) -> list:
             value = sign * float(f"{match.group(2)}.{match.group(3)}")
             # One line can state two elevations - "+-0.000 = +9.00 above sea level" - and
             # taking the first and dropping the second loses the level the line is about.
-            marks.append({"text": text[:80], "elevation": round(value, 3),
+            # A level annotation states its elevation in metres ("+7.660") and every other
+            # length in this reader is in millimetres. A field called `elevation` holding
+            # 7.66 where the drawing meant 7660 is the field that put a 7.66 m building on the
+            # page: the name now says the unit and the number is the unit it says.
+            marks.append({"text": text[:80], "elevation_mm": round(value * 1000.0, 1),
                           "at": [round(pts[0][0], 1), round(pts[0][1], 1)],
                           "layer": prim.get("layer"), "space": prim.get("space") or "model",
                           "id": prim.get("id"), "of": len(found), "index": index + 1})
@@ -3101,14 +3105,14 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
     rooms = _rooms_bound_by(rooms, walls)
     grid = _grid(drawing, axis_layers)
     level_annotations = _level_annotations(drawing)
-    storeys = sorted({m["elevation"] for m in level_annotations})
+    storeys = sorted({m["elevation_mm"] for m in level_annotations})
     # The sheet keeps its own copy of the elevations, as it keeps its own copy of the grid: a
     # storey written on the printed sheet is the sheet's, and counting it as a storey of the
     # building would count the same level twice.
     sheet_prims = getattr(drawing, "sheet_prims", ()) or ()
     paper_marks = _level_annotations(type("S", (), {"prims": sheet_prims})())
     level_annotations_on_paper = len(paper_marks)
-    storeys_on_paper = sorted({m["elevation"] for m in paper_marks})
+    storeys_on_paper = sorted({m["elevation_mm"] for m in paper_marks})
     dimensions, dimension_chains = _dimensions(drawing)
     dimension_ids = {prim_id for dimension in dimensions for prim_id in dimension["prims"]}
     for prim in drawing.prims:
