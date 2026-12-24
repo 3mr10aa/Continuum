@@ -43,7 +43,10 @@ DRAWING = Path("/downloads/26-3-fb5024a9.dxf")
 # A curved wall is one wall with two faces: 26-3's two rings at r=12900 and r=13300 are 400 mm
 # apart, and counting them as two walls is how the previous line said 187 while the drawing has
 # 186. `walls_total` is the number to compare with a person's own wall count.
-INTERNAL_BASELINE = {"walls": 185, "curved_walls": 1, "walls_total": 186,
+# 24 Dec: `walls` 185 -> 187 and `walls_total` 186 -> 188 when the wall bodies were extended to
+# cover their own openings. The two that appeared are W015 and W040: both are drawn walls with a
+# face pair, and before the extension the openings hosted on them pointed at ids no wall carried.
+INTERNAL_BASELINE = {"walls": 187, "curved_walls": 1, "walls_total": 188,
                      "doors": 77, "windows": 32, "openings": 109, "symbols_placed": 119,
                      "columns": 99, "stairs": 4, "plates": 20}
 # Amr's own reading of 26-3, from /downloads/openings-877f75fc.csv and his reference render.

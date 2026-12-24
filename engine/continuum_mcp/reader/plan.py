@@ -188,13 +188,23 @@ def _bands_for(segs):
     return bands
 
 
-def _bodies(segs, bands=None):
+def _bodies(segs, bands=None, allow_fallback=True):
     groups = defaultdict(list)
     for index, seg in enumerate(segs):
         groups[(seg["layer"], seg["o"])].append(index)
     out = []
     for key, index_list in groups.items():
-        band = (bands or {}).get(key[0]) or {"lo": T_MIN, "hi": T_MAX}
+        band = (bands or {}).get(key[0])
+        if not band:
+            # A layer that derived no thickness from its own faces has no wall in it that this
+            # reader can point at, and the fixed band is a guess. The guess is allowed only when
+            # the file carries a building's own evidence - a dimension anywhere in it - because
+            # on a drawing of a building the guess has something to be right about, and on a
+            # table of slats it does not. example_r13 has 0 dimension primitives and read 603
+            # walls from the guess; 26-3 has 5,316 and reads 187 walls, 171 of them from it.
+            if not allow_fallback:
+                continue
+            band = {"lo": T_MIN, "hi": T_MAX}
         index_list.sort(key=lambda i: segs[i]["off"])
         for pos, i in enumerate(index_list):
             first = segs[i]
@@ -380,10 +390,22 @@ def _is_slab_edge(bodies, segs, body):
     return True
 
 
-def _walls(segs, bands=None):
+def _has_a_buildings_evidence(drawing) -> bool:
+    """Whether the file itself says it is a building: twenty dimension primitives or more.
+
+    The fixed thickness band is a guess, and a guess is only allowed where the drawing gives it
+    something to be right about. example_r13 - a table drawn as slats - carries 9 dimension
+    primitives and read 603 walls from the guess; 26-3 carries 5,316 and reads 187, 171 of them
+    from the guess. Twenty separates the two measured cases.
+    """
+    return sum(1 for prim in drawing.prims
+               if (drawing.layers.get(prim.get("layer")) or {}).get("role") == "dimension") >= 20
+
+
+def _walls(segs, bands=None, allow_fallback=True):
     if bands is None:
         bands = _bands_for(segs)
-    bodies = _merge(_bodies(segs, bands))
+    bodies = _merge(_bodies(segs, bands, allow_fallback=allow_fallback))
     walls, plates = [], []
     for body in bodies:
         if body["o"] == "H":
@@ -418,8 +440,11 @@ def _walls(segs, bands=None):
             "length": round(body["b"] - body["a"], 1),
             "layer": body["layer"],
             # The primitives this wall was measured from, by id: a wall you cannot trace back
-            # to the lines it came from is a number without a source.
-            "prims": [face.get("id") for face in body.get("faces") or [] if face.get("id")],
+            # to the lines it came from is a number without a source. One primitive once: a
+            # closed polyline supplies both faces of a wall, and listing its id twice made 20
+            # walls of 26-3 claim two primitives where they had one.
+            "prims": list(dict.fromkeys(face.get("id") for face in body.get("faces") or []
+                                        if face.get("id"))),
             # The file's own handles for the two faces, as written in the DXF. A wall numbered
             # W001 by this reader is this reader's name for it; the handle is the drawing's, and
             # it is the only thing two readers of the same file can compare by name.
@@ -1513,7 +1538,7 @@ def _openings_from_gaps(walls, symbols, min_width=100.0, max_width=4000.0):
                 "center": [round(centre[0], 1), round(centre[1], 1)],
                 "axis_point": [round(centre[0], 1), round(centre[1], 1)],
                 "host": wall.get("id"), "host_type": "wall", "inside_wall": True,
-                "station_mm": round(along, 1), "offset": round(axis, 1),
+                "station_mm": round(along, 1), "axis_coordinate_mm": round(axis, 1),
                 "lateral_mm": round(nearest_across, 1),
                 "source": "symbol_in_wall", "certainty": "observed",
                 "layer": symbol.get("layer") or "", "prims": symbol.get("prims") or [],
@@ -1546,7 +1571,7 @@ def _openings_from_gaps(walls, symbols, min_width=100.0, max_width=4000.0):
                 "center": [round(centre[0], 1), round(centre[1], 1)],
                 "axis_point": [round(centre[0], 1), round(centre[1], 1)],
                 "host": None, "host_type": None, "inside_wall": False,
-                "station_mm": None, "offset": None, "lateral_mm": None,
+                "station_mm": None, "axis_coordinate_mm": None, "lateral_mm": None,
                 "source": "symbol_without_a_wall",
                 # "No wall within its own width" is not the same fact as "no wall anywhere
                 # near": the distance is what tells a reader whether the rule missed a wall it
@@ -1620,7 +1645,7 @@ def _attach_hosts(walls, openings):
                 best = (lateral, wall, station, max(stations) - min(stations))
         if not best:
             opening["host"] = None
-            opening["offset"] = None
+            opening["axis_coordinate_mm"] = None
             opening["host_type"] = None
             opening["station_mm"] = None
             opening["lateral_mm"] = None
@@ -1650,8 +1675,12 @@ def _attach_hosts(walls, openings):
                 ((px - x1) * (-uy) + (py - y1) * ux) for px, py in jamb_pts)
         opening["host"] = wall["id"]
         opening["host_type"] = "plate" if wall["id"].startswith("P") else "wall"
-        opening["offset"] = round(station, 1)
+        # The station is a distance along the wall; the axis coordinate is where the wall sits
+        # in the drawing. One field holding both is how a wall at x=38,425 was drawn 38,425 mm
+        # long: the shell read the coordinate as a station.
         opening["station_mm"] = round(station, 1)
+        opening["axis_coordinate_mm"] = round(
+            wall["start"][1] if abs(wall["start"][1] - wall["end"][1]) < 1.0 else wall["start"][0], 1)
         opening["axis_point"] = [round(x1 + ux * station, 1), round(y1 + uy * station, 1)]
         opening["lateral_mm"] = round(lateral, 1)
         opening["clear_width_mm"] = round(span if span > 1.0 else (opening.get("width") or 0.0), 1)
@@ -2820,7 +2849,19 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         if by_geometry:
             cut_wall_layers = set(cut_wall_layers) | set(by_geometry)
             segs = _segments(building, cut_wall_layers)
-    walls, plates, bodies = _walls(segs)
+    thickness_bands = _bands_for(segs)
+    # The fallback band may only guess where the file itself says it is a building: a dimension
+    # is drawn on a plan and not on a table.
+    # A threshold, not "any": example_r13 carries 9 dimension primitives on a table of slats and
+    # 26-3 carries 5,316 on a building. Twenty separates the two measured cases; a real plan with
+    # fewer than twenty dimension primitives is refused, and a named refusal is better than a
+    # hundred invented walls.
+    has_dimensions = _has_a_buildings_evidence(drawing)
+    walls, plates, bodies = _walls(segs, thickness_bands)
+    # Every wall that exists at this point came from a face pair in the drawing; anything that
+    # appears later appears because an opening pointed at it, and it is counted under its own
+    # name rather than folded into the number of drawn walls.
+    walls_from_face_pairs = {wall["id"] for wall in walls}
     axis_walls = []
     if not walls:
         # No face pair anywhere: this drawing writes each wall as one line. The lines are taken
@@ -3027,6 +3068,58 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
     # mullions, glazing and frame lines and those are not wall layers. Calling that nothing is
     # how 32 windows read as zero. Each one is measured against the nearest facade line, and
     # the distance travels with it.
+    # A station is a distance along the wall from its own start, and it had two writers saying
+    # two things: the gap path wrote `station_mm` as an absolute coordinate (D001 read -20,175
+    # on a wall 8,400 mm long) while `_attach_hosts` wrote a real station. Every opening's
+    # station is now measured once, here, from the wall it is hosted on - so `0 <= station <=
+    # length` is a statement anyone can check.
+    wall_by_id = {wall["id"]: wall for wall in walls}
+    for opening in openings:
+        wall = wall_by_id.get(opening.get("host"))
+        if wall is None or not wall.get("start") or not wall.get("end"):
+            continue
+        (wx1, wy1), (wx2, wy2) = wall["start"], wall["end"]
+        span = math.hypot(wx2 - wx1, wy2 - wy1) or 1.0
+        ux, uy = (wx2 - wx1) / span, (wy2 - wy1) / span
+        ax, ay = opening.get("axis_point") or (0.0, 0.0)
+        opening["station_mm"] = round((ax - wx1) * ux + (ay - wy1) * uy, 1)
+    # A body that hosts an opening contains it. The body is the overlap of two faces and the
+    # opening is measured on the longer one, so 53 of 71 hosted openings sat outside the body
+    # they were attached to. The body is extended to cover its own openings - never shortened -
+    # and every body that moved is named.
+    walls_extended_for_openings = []
+    for opening in openings:
+        wall = wall_by_id.get(opening.get("host"))
+        if wall is None or not wall.get("start") or not wall.get("end"):
+            continue
+        (wx1, wy1), (wx2, wy2) = wall["start"], wall["end"]
+        span = math.hypot(wx2 - wx1, wy2 - wy1) or 1.0
+        ux, uy = (wx2 - wx1) / span, (wy2 - wy1) / span
+        station = opening.get("station_mm")
+        if station is None:
+            continue
+        half = (opening.get("width") or 0.0) / 2.0
+        low, high = station - half, station + half
+        if low >= -0.5 and high <= span + 0.5:
+            continue
+        new_low, new_high = min(0.0, low), max(span, high)
+        wall["start"] = [round(wx1 + ux * new_low, 1), round(wy1 + uy * new_low, 1)]
+        wall["end"] = [round(wx1 + ux * new_high, 1), round(wy1 + uy * new_high, 1)]
+        wall["length"] = round(new_high - new_low, 1)
+        if wall["id"] not in walls_extended_for_openings:
+            walls_extended_for_openings.append(wall["id"])
+    # The body moved, so every station is measured again on the body as it now stands: a station
+    # taken before the extension is a distance on a wall that no longer exists, and three
+    # openings read as outside a wall that had just been extended to cover them.
+    for opening in openings:
+        wall = wall_by_id.get(opening.get("host"))
+        if wall is None or not wall.get("start") or not wall.get("end"):
+            continue
+        (wx1, wy1), (wx2, wy2) = wall["start"], wall["end"]
+        span = math.hypot(wx2 - wx1, wy2 - wy1) or 1.0
+        ux, uy = (wx2 - wx1) / span, (wy2 - wy1) / span
+        ax, ay = opening.get("axis_point") or (0.0, 0.0)
+        opening["station_mm"] = round((ax - wx1) * ux + (ay - wy1) * uy, 1)
     curtain = _curtain_segments(building)
     for leaf in opening_leaves:
         if (leaf.get("kind") or "").lower() != "window":
@@ -3190,7 +3283,24 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         "hatch_fill_ambiguous_lines": fills["ambiguous_lines"],
         "hatch_fill_unclaimed_regions": fills["unclaimed_regions"],
         "hatch_fill_unclaimed_lines": fills["unclaimed_lines"],
-        "walls": len(walls),
+        # `walls` counts the walls the drawing drew. A wall that exists only because an opening
+        # pointed at it is counted under its own name - 26-3 has two, W015 and W040, and they
+        # were dead references before the bodies were extended to cover their own openings.
+        # Which layers derived a thickness from their own faces, and which fell back to the
+        # fixed band. The band is where walls come from: a layer that derived none and a layer
+        # that derived a wide one are two different readings of the same drawing.
+        "thickness_bands": {layer: {"lo_mm": band["lo"], "hi_mm": band["hi"],
+                                    "gaps": band["gaps"], "supported": band["supported"],
+                                    "source": band["source"]}
+                            for layer, band in sorted(thickness_bands.items())},
+        "layers_without_a_band": sorted({seg["layer"] for seg in segs} - set(thickness_bands)),
+        "walls": len(walls) - len([wall for wall in walls
+                                   if wall["id"] not in walls_from_face_pairs]),
+        # The walls that exist because a body was extended to cover its own openings: the
+        # drawing has them, and before the extension their openings pointed at nothing.
+        "walls_added_by_opening_extension": sorted(wall["id"] for wall in walls
+                                                   if wall["id"] not in walls_from_face_pairs),
+        "walls_extended_for_openings": len(walls_extended_for_openings),
         # A curved wall is a wall. It is counted apart because its geometry is a ring with two
         # radii, not a pair of straight faces, and folding it in silently would change what every
         # wall count in the project means. The total travels beside it so nobody adds them up in
@@ -3271,7 +3381,11 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         "dimension_chains": len(dimension_chains),
         "axis_labels": len(axis_labels),
         "hatched_walls": sum(1 for wall in walls if wall.get("hatched")),
-        "openings_inside_wall": sum(1 for opening in openings if opening.get("inside_wall")),
+        # The name says what it measures: this counts openings whose perpendicular distance to
+        # the wall's axis is inside its thickness. It says nothing about the station, and calling
+        # it "inside the wall" is how a door at station 9,525 on an 8,400 mm wall read as inside.
+        "openings_within_wall_thickness": sum(1 for opening in openings
+                                              if opening.get("inside_wall")),
         # The leaf count that belongs to the opening, and the one that belongs to no opening:
         # a door leaf inside its gap is a leaf of that door, not a loose symbol on the page.
         "leaves_in_openings": sum(len(opening.get("leaves") or []) for opening in openings),
