@@ -1,15 +1,15 @@
 {
  "schema": "continuum/rvt-coverage/1",
- "generated_at": "2026-12-24T11:26:03Z",
+ "generated_at": "2026-12-24T11:41:19Z",
  "gate": {
   "threshold": 0.9,
   "what_it_decides": "a read is drawn only when at least this share of its solid elements carry their own geometry rather than a bounding box; below it the Core panel says the file has element data but no drawable geometry"
  },
  "totals": {
   "files": 7,
-  "drawn": 5,
-  "refused": 2,
-  "drawn_share": 0.7143
+  "drawn": 6,
+  "refused": 1,
+  "drawn_share": 0.8571
  },
  "files": [
   {
@@ -25,9 +25,26 @@
    "bounding_boxes": 26,
    "no_shape": 3,
    "ifc_seconds": 0.2,
-   "total_seconds": 2.31,
+   "total_seconds": 1.19,
    "gate": "drawn",
-   "headline": "rac2014.rvt (Revit 2014): 463 elements, 434 with their own geometry (94%); 26 drawn from their bounding box, 3 with no shape. Counted: building elements only - element types, views, sheets, levels, grids, dimensions, annotations, tags and materials are not in this number."
+   "headline": "rac2014.rvt (Revit 2014): 463 elements, 434 with their own geometry (94%); 26 drawn from their bounding box, 3 with no shape. Counted: building elements only - element types, views, sheets, levels, grids, dimensions, annotations, tags and materials are not in this number.",
+   "cause": {
+    "geometry_failures": {
+     "the export wrote no body for this element": 30,
+     "the element carries neither a body nor a box": 17
+    },
+    "unsupported_features": [
+     "project_units_from_revit_bytes",
+     "partial_element_geometry",
+     "revit_compound_assemblies_and_walltype_widths",
+     "floor_slab_extrusion_thickness",
+     "door_window_host_wall_binding",
+     "schema_field_wall_instances"
+    ],
+    "levels_source": "the IFC storeys the export wrote",
+    "elements_without_geometry": 3,
+    "elements_with_bounding_box_only": 26
+   }
   },
   {
    "file": "rac2026.rvt",
@@ -41,10 +58,27 @@
    "geometry_share_of_read": 0.663566,
    "bounding_boxes": 16,
    "no_shape": 12,
-   "ifc_seconds": 1.02,
-   "total_seconds": 8.9,
+   "ifc_seconds": 1.01,
+   "total_seconds": 8.79,
    "gate": "drawn",
-   "headline": "rac2026.rvt (Revit 2026): 456 elements, 428 with their own geometry (94%); 16 drawn from their bounding box, 12 with no shape. Counted: building elements only - element types, views, sheets, levels, grids, dimensions, annotations, tags and materials are not in this number."
+   "headline": "rac2026.rvt (Revit 2026): 456 elements, 428 with their own geometry (94%); 16 drawn from their bounding box, 12 with no shape. Counted: building elements only - element types, views, sheets, levels, grids, dimensions, annotations, tags and materials are not in this number.",
+   "cause": {
+    "geometry_failures": {
+     "the export wrote no body for this element": 29,
+     "the element carries neither a body nor a box": 26
+    },
+    "unsupported_features": [
+     "partial_element_geometry",
+     "revit_compound_assemblies_and_walltype_widths",
+     "floor_slab_extrusion_thickness",
+     "door_window_host_wall_binding",
+     "schema_field_wall_instances",
+     "partial_revit_element_parameters"
+    ],
+    "levels_source": "the IFC storeys the export wrote",
+    "elements_without_geometry": 12,
+    "elements_with_bounding_box_only": 16
+   }
   },
   {
    "file": "rac_forge.rvt",
@@ -59,9 +93,26 @@
    "bounding_boxes": 26,
    "no_shape": 12,
    "ifc_seconds": 0.18,
-   "total_seconds": 1.53,
+   "total_seconds": 1.5,
    "gate": "drawn",
-   "headline": "rac_forge.rvt (Revit 2017): 456 elements, 418 with their own geometry (92%); 26 drawn from their bounding box, 12 with no shape. Counted: building elements only - element types, views, sheets, levels, grids, dimensions, annotations, tags and materials are not in this number."
+   "headline": "rac_forge.rvt (Revit 2017): 456 elements, 418 with their own geometry (92%); 26 drawn from their bounding box, 12 with no shape. Counted: building elements only - element types, views, sheets, levels, grids, dimensions, annotations, tags and materials are not in this number.",
+   "cause": {
+    "geometry_failures": {
+     "the export wrote no body for this element": 39,
+     "the element carries neither a body nor a box": 26
+    },
+    "unsupported_features": [
+     "project_units_from_revit_bytes",
+     "partial_element_geometry",
+     "revit_compound_assemblies_and_walltype_widths",
+     "floor_slab_extrusion_thickness",
+     "door_window_host_wall_binding",
+     "schema_field_wall_instances"
+    ],
+    "levels_source": "the IFC storeys the export wrote",
+    "elements_without_geometry": 12,
+    "elements_with_bounding_box_only": 26
+   }
   },
   {
    "file": "racadvanced2026.rvt",
@@ -70,15 +121,32 @@
    "revit_build": "20250227_1515(x64)",
    "elements_read": 5869,
    "elements_in_ifc": 5683,
-   "elements_with_geometry": 5520,
-   "geometry_share_of_ifc": 0.991557,
-   "geometry_share_of_read": 0.940535,
+   "elements_with_geometry": 5527,
+   "geometry_share_of_ifc": 0.992815,
+   "geometry_share_of_read": 0.941728,
    "bounding_boxes": 0,
-   "no_shape": 47,
-   "ifc_seconds": 2.15,
-   "total_seconds": 15.81,
+   "no_shape": 40,
+   "ifc_seconds": 2.28,
+   "total_seconds": 16.48,
    "gate": "drawn",
-   "headline": "racadvanced2026.rvt (Revit 2026): 5567 elements, 5520 with their own geometry (99%); 0 drawn from their bounding box, 47 with no shape. Counted: building elements only - element types, views, sheets, levels, grids, dimensions, annotations, tags and materials are not in this number."
+   "headline": "racadvanced2026.rvt (Revit 2026): 5567 elements, 5527 with their own geometry (99%); 0 drawn from their bounding box, 40 with no shape. Counted: building elements only - element types, views, sheets, levels, grids, dimensions, annotations, tags and materials are not in this number.",
+   "cause": {
+    "geometry_failures": {
+     "the element carries neither a body nor a box": 156,
+     "the export wrote no body for this element": 41
+    },
+    "unsupported_features": [
+     "partial_element_geometry",
+     "revit_compound_assemblies_and_walltype_widths",
+     "floor_slab_extrusion_thickness",
+     "door_window_host_wall_binding",
+     "schema_field_wall_instances",
+     "partial_revit_element_parameters"
+    ],
+    "levels_source": "the IFC storeys the export wrote",
+    "elements_without_geometry": 40,
+    "elements_with_bounding_box_only": 0
+   }
   },
   {
    "file": "rmebasic2026.rvt",
@@ -92,10 +160,25 @@
    "geometry_share_of_read": 0.697502,
    "bounding_boxes": 1799,
    "no_shape": 33,
-   "ifc_seconds": 4.35,
-   "total_seconds": 30.32,
+   "ifc_seconds": 4.19,
+   "total_seconds": 29.8,
    "gate": "element-data-only",
-   "headline": "rmebasic2026.rvt (Revit 2026): 6831 elements read, but only 4999 of them carry geometry that can be drawn (73%, below the 90% this build draws at); 1799 are bounding boxes and 33 have no shape at all. The elements are here; the drawing is not, because a building drawn from boxes looks right and is not. Counted: building elements only - element types, views, sheets, levels, grids, dimensions, annotations, tags and materials are not in this number."
+   "headline": "rmebasic2026.rvt (Revit 2026): 6831 elements read, but only 4999 of them carry geometry that can be drawn (73%, below the 90% this build draws at); 1799 are bounding boxes and 33 have no shape at all. The elements are here; the drawing is not, because a building drawn from boxes looks right and is not. Counted: building elements only - element types, views, sheets, levels, grids, dimensions, annotations, tags and materials are not in this number.",
+   "cause": {
+    "geometry_failures": {
+     "the element carries neither a body nor a box": 82,
+     "the export wrote no body for this element": 34
+    },
+    "unsupported_features": [
+     "partial_element_geometry",
+     "typed_door_window_discrimination_and_host_binding",
+     "schema_field_wall_instances",
+     "partial_revit_element_parameters"
+    ],
+    "levels_source": "the IFC storeys the export wrote",
+    "elements_without_geometry": 33,
+    "elements_with_bounding_box_only": 1799
+   }
   },
   {
    "file": "rst2026.rvt",
@@ -104,15 +187,32 @@
    "revit_build": "20250227_1515(x64)",
    "elements_read": 910,
    "elements_in_ifc": 817,
-   "elements_with_geometry": 404,
-   "geometry_share_of_ifc": 0.495098,
-   "geometry_share_of_read": 0.443956,
+   "elements_with_geometry": 799,
+   "geometry_share_of_ifc": 0.979167,
+   "geometry_share_of_read": 0.878022,
    "bounding_boxes": 0,
-   "no_shape": 412,
-   "ifc_seconds": 0.41,
-   "total_seconds": 3.12,
-   "gate": "element-data-only",
-   "headline": "rst2026.rvt (Revit 2026): 816 elements read, but only 404 of them carry geometry that can be drawn (50%, below the 90% this build draws at); 0 are bounding boxes and 412 have no shape at all. The elements are here; the drawing is not, because a building drawn from boxes looks right and is not. Counted: building elements only - element types, views, sheets, levels, grids, dimensions, annotations, tags and materials are not in this number."
+   "no_shape": 17,
+   "ifc_seconds": 0.4,
+   "total_seconds": 3.54,
+   "gate": "drawn",
+   "headline": "rst2026.rvt (Revit 2026): 816 elements, 799 with their own geometry (98%); 0 drawn from their bounding box, 17 with no shape. Counted: building elements only - element types, views, sheets, levels, grids, dimensions, annotations, tags and materials are not in this number.",
+   "cause": {
+    "geometry_failures": {
+     "the export wrote no body for this element": 19,
+     "the element carries neither a body nor a box": 18
+    },
+    "unsupported_features": [
+     "revit_levels_to_ifc_storeys",
+     "partial_element_geometry",
+     "revit_compound_assemblies_and_walltype_widths",
+     "floor_slab_extrusion_thickness",
+     "typed_door_window_discrimination_and_host_binding",
+     "schema_field_wall_instances"
+    ],
+    "levels_source": "none read: one level at 0 is assumed, and the drawing says so",
+    "elements_without_geometry": 17,
+    "elements_with_bounding_box_only": 0
+   }
   },
   {
    "file": "rstadvanced2026.rvt",
@@ -121,15 +221,32 @@
    "revit_build": "20250227_1515(x64)",
    "elements_read": 1144,
    "elements_in_ifc": 931,
-   "elements_with_geometry": 875,
-   "geometry_share_of_ifc": 0.93985,
-   "geometry_share_of_read": 0.76486,
+   "elements_with_geometry": 916,
+   "geometry_share_of_ifc": 0.983888,
+   "geometry_share_of_read": 0.800699,
    "bounding_boxes": 0,
-   "no_shape": 56,
-   "ifc_seconds": 1.02,
-   "total_seconds": 10.31,
+   "no_shape": 15,
+   "ifc_seconds": 0.96,
+   "total_seconds": 10.43,
    "gate": "drawn",
-   "headline": "rstadvanced2026.rvt (Revit 2026): 931 elements, 875 with their own geometry (94%); 0 drawn from their bounding box, 56 with no shape. Counted: building elements only - element types, views, sheets, levels, grids, dimensions, annotations, tags and materials are not in this number."
+   "headline": "rstadvanced2026.rvt (Revit 2026): 931 elements, 916 with their own geometry (98%); 0 drawn from their bounding box, 15 with no shape. Counted: building elements only - element types, views, sheets, levels, grids, dimensions, annotations, tags and materials are not in this number.",
+   "cause": {
+    "geometry_failures": {
+     "the export wrote no body for this element": 16,
+     "the element carries neither a body nor a box": 15
+    },
+    "unsupported_features": [
+     "partial_element_geometry",
+     "revit_compound_assemblies_and_walltype_widths",
+     "floor_slab_extrusion_thickness",
+     "typed_door_window_discrimination_and_host_binding",
+     "schema_field_wall_instances",
+     "partial_revit_element_parameters"
+    ],
+    "levels_source": "the IFC storeys the export wrote",
+    "elements_without_geometry": 15,
+    "elements_with_bounding_box_only": 0
+   }
   }
  ]
 }

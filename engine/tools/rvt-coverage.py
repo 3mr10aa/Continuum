@@ -36,6 +36,21 @@ def main(argv=None) -> int:
         data = json.loads(path.read_text(encoding="utf-8"))
         if "file" not in data:
             continue
+        # The reason behind the verdict, not only the verdict: the manifest beside the
+        # record names what the reader could not reach.
+        manifest_path = path.with_name(path.stem + ".manifest.json")
+        cause = None
+        if manifest_path.exists():
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            coverage = manifest.get("coverage") or {}
+            failures = coverage.get("geometry_failures") or {}
+            cause = {
+                "geometry_failures": dict(sorted(failures.items(), key=lambda kv: -kv[1])[:3]),
+                "unsupported_features": (coverage.get("unsupported_features") or [])[:6],
+                "levels_source": (manifest.get("levels") or {}).get("source"),
+                "elements_without_geometry": coverage.get("elements_without_geometry"),
+                "elements_with_bounding_box_only": coverage.get("elements_with_bounding_box_only"),
+            }
         records.append({
             "file": data.get("file"),
             "sha256": data.get("sha256"),
@@ -52,6 +67,7 @@ def main(argv=None) -> int:
             "total_seconds": data.get("total_seconds"),
             "gate": data.get("gate") or ("refused" if data.get("error") else None),
             "headline": data.get("headline") or data.get("error"),
+            "cause": cause,
         })
     if not records:
         print(f"no measurement records under {args.records}", file=sys.stderr)

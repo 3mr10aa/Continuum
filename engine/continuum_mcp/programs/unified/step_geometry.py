@@ -343,6 +343,10 @@ class Reader:
             return self._shells(args[0] if args else None)
         if kind == "IFCEXTRUDEDAREASOLID":
             return self._extrusion(args)
+        if kind == "IFCSWEPTDISKSOLID":
+            return _pair(self._swept_disk(args))
+        if kind == "IFCFIXEDREFERENCESWEPTAREASOLID":
+            return _pair(self._swept_fixed(args))
         if kind == "IFCBOUNDINGBOX":
             return self._bounding_box(args)
         return None, f"item {kind or 'unknown'}"
@@ -414,11 +418,24 @@ class Reader:
                 return []
             return [(centre[0] + radius * math.cos(2 * math.pi * i / 24),
                      centre[1] + radius * math.sin(2 * math.pi * i / 24)) for i in range(24)]
-        if self.kind(loop_ref) == "IFCINDEXEDPOLYCURVE" and args:
+        if kind == "IFCINDEXEDPOLYCURVE" and args:
             points = self._coordinates(args[0]) if self.is_ref(args[0]) else []
             index = args[1] if len(args) > 1 and isinstance(args[1], list) else None
             if index:
-                return [points[int(i) - 1] for i in index if isinstance(i, (int, float)) and 0 < int(i) <= len(points)]
+                # IFC4 writes the index as segment descriptors - ('IFCLINEINDEX', [[1, 2]]),
+                # ('IFCARCINDEX', [[2, 3, 4]]) - and a curve of one segment is still a curve.
+                flat = []
+                for entry in index:
+                    if isinstance(entry, list):
+                        for part in entry:
+                            if isinstance(part, list):
+                                flat.extend(int(i) for i in part if isinstance(i, (int, float)))
+                            elif isinstance(part, (int, float)):
+                                flat.append(int(part))
+                    elif isinstance(entry, (int, float)):
+                        flat.append(int(entry))
+                if flat:
+                    return [points[i - 1] for i in flat if 0 < i <= len(points)]
             return points
         return []
 
@@ -491,6 +508,16 @@ class Reader:
             r = float(args[3])
             points = [(r * math.cos(2 * math.pi * i / 24), r * math.sin(2 * math.pi * i / 24))
                       for i in range(24)]
+        elif kind == "IFCISHAPEPROFILEDEF":
+            # (ProfileType, Name, Position, OverallWidth, OverallDepth, WebThickness,
+            #  FlangeThickness, FilletRadius, FlangeEdgeRadius, FlangeSlope)
+            if len(args) < 7 or not all(isinstance(v, (int, float)) for v in args[3:7]):
+                return None, "I-shape profile with no dimensions"
+            width, depth, web, flange = (float(v) for v in args[3:7])
+            hw, hd, hw2, hf = width / 2.0, depth / 2.0, web / 2.0, flange
+            points = [(-hw, -hd), (hw, -hd), (hw, -hd + hf), (hw2, -hd + hf), (hw2, hd - hf),
+                      (hw, hd - hf), (hw, hd), (-hw, hd), (-hw, hd - hf), (-hw2, hd - hf),
+                      (-hw2, -hd + hf), (-hw, -hd + hf)]
         elif kind in ("IFCARBITRARYCLOSEDPROFILEDEF", "IFCARBITRARYPROFILEDEFWITHVOIDS"):
             curve = args[2] if len(args) > 2 else None
             loop = self._loop_points(curve) if self.is_ref(curve) else []
@@ -535,6 +562,57 @@ class Reader:
         return {"vertices": vertices, "triangles": triangles, "kind": "extrusion",
                 "method": "extruded profile"}, None
 
+    def _swept_disk(self, args):
+        """A circle swept along a curve - how a rebar bar is written.
+
+        (Directrix, Radius, InnerRadius, StartParam, EndParam). A hollow bar keeps only its
+        outer surface: the drawing wants where the bar is, not its wall.
+        """
+        if not args or not self.is_ref(args[0]):
+            return None, "swept disk with no directrix"
+        radius = float(args[1]) if len(args) > 1 and isinstance(args[1], (int, float)) else 0.0
+        if radius <= 0:
+            return None, "swept disk with no radius"
+        path = self._loop_points(args[0])
+        if len(path) < 2:
+            return None, "swept disk along a curve with fewer than two points"
+        return _tube(path, radius, "swept disk along " + (self.kind(args[0]) or "a curve").lower())
+
+    def _swept_fixed(self, args):
+        """(SweptArea, Position, Directrix, StartParam, EndParam, FixedReference).
+
+        The profile is swept along a curve; the plan result is the profile at the curve's
+        two ends, so it is built as the prism between them.
+        """
+        if len(args) < 3 or not self.is_ref(args[0]) or not self.is_ref(args[2]):
+            return None, "fixed-reference sweep with no profile or no directrix"
+        profile, why = self._profile(args[0])
+        if profile is None:
+            return None, why
+        path = self._loop_points(args[2])
+        if len(path) < 2:
+            return None, "fixed-reference sweep along a curve with fewer than two points"
+        start, end = path[0], path[-1]
+        position = self.axis_placement(args[1]) if self.is_ref(args[1]) else IDENTITY
+        direction = (end[0] - start[0], end[1] - start[1], end[2] - start[2])
+        length = math.sqrt(sum(v * v for v in direction))
+        if length < 1e-9:
+            return None, "fixed-reference sweep with no length"
+        bottom = [apply(position, (p[0], p[1], 0.0)) for p in profile]
+        top = [apply(position, (p[0] + direction[0], p[1] + direction[1], direction[2])) for p in profile]
+        n = len(profile)
+        vertices = bottom + top
+        triangles = []
+        for i in range(1, n - 1):
+            triangles.append((0, i + 1, i))
+            triangles.append((n, n + i, n + i + 1))
+        for i in range(n):
+            j = (i + 1) % n
+            triangles.append((i, j, n + j))
+            triangles.append((i, n + j, n + i))
+        return {"vertices": vertices, "triangles": triangles, "kind": "extrusion",
+                "method": "profile swept along a curve"}, None
+
     def _bounding_box(self, args):
         corner = self.point(args[0]) if args and self.is_ref(args[0]) else (0.0, 0.0, 0.0)
         x, y, z = (float(v) if isinstance(v, (int, float)) else 0.0 for v in (args[1:4] + [0.0, 0.0, 0.0])[:3])
@@ -546,6 +624,46 @@ class Reader:
                      (2, 3, 7), (2, 7, 6), (0, 2, 6), (0, 6, 4), (1, 5, 7), (1, 7, 3)]
         return {"vertices": vertices, "triangles": triangles, "kind": "box",
                 "method": "the export's own bounding box"}, None
+
+
+def _pair(result):
+    """A helper that returns a mesh or an (None, why) pair -> always the pair."""
+    if isinstance(result, tuple):
+        return result
+    return (result, None) if result else (None, "no geometry")
+
+
+def _tube(path, radius, method, segments: int = 8):
+    """A circle swept along a polyline -> a tube mesh."""
+    rings = []
+    for i, point in enumerate(path):
+        if i == 0:
+            tangent = _sub(path[1], path[0])
+        elif i == len(path) - 1:
+            tangent = _sub(path[-1], path[-2])
+        else:
+            tangent = _sub(path[i + 1], path[i - 1])
+        tangent = _norm(tangent)
+        helper = (0.0, 0.0, 1.0) if abs(tangent[2]) < 0.9 else (1.0, 0.0, 0.0)
+        u = _norm(_cross(tangent, helper))
+        v = _cross(tangent, u)
+        ring = []
+        for k in range(segments):
+            angle = 2 * math.pi * k / segments
+            ring.append((point[0] + radius * (u[0] * math.cos(angle) + v[0] * math.sin(angle)),
+                         point[1] + radius * (u[1] * math.cos(angle) + v[1] * math.sin(angle)),
+                         point[2] + radius * (u[2] * math.cos(angle) + v[2] * math.sin(angle))))
+        rings.append(ring)
+    vertices, triangles = [], []
+    for ring in rings:
+        vertices.extend(ring)
+    for i in range(len(rings) - 1):
+        base, nxt = i * segments, (i + 1) * segments
+        for k in range(segments):
+            j = (k + 1) % segments
+            triangles.append((base + k, base + j, nxt + j))
+            triangles.append((base + k, nxt + j, nxt + k))
+    return {"vertices": vertices, "triangles": triangles, "kind": "mesh", "method": method}
 
 
 # ------------------------------------------------------- shape -> plan footprint

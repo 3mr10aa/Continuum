@@ -37,16 +37,18 @@ both are printed.
 
     file                 sha256        revit    read  in ifc    geom   of ifc  of read   boxes   none   ifc s  total s  gate
     ------------------------------------------------------------------------------------------------------------------------
-    rac2014.rvt          09f357825aea   2014     635     477     434    91.0%    68.3%      26      3    0.29    1.76  drawn
-    rac2026.rvt          bc547fe94274   2026     645     470     428    91.1%    66.4%      16     12     1.4   13.19  drawn
-    rac_forge.rvt        a1d3d0775ae0   2017     628     470     418    88.9%    66.6%      26     12    0.29    2.28  drawn
-    racadvanced2026.rvt  f5fb37129bd1   2026    5869    5683    5520    99.2%    94.1%       0     47    2.95   23.55  drawn
-    rst2026.rvt          e7cf23a9627d   2026     910     817     404    49.5%    44.4%       0    412    0.58    4.43  element-data-only
-    rstadvanced2026.rvt  3033e3938636   2026    1144     931     875    94.0%    76.5%       0     56     1.3   15.46  drawn
+    rac2014.rvt          09f357825aea   2014     635     477     434    93.7%    68.3%      26      3    0.20    2.31  drawn
+    rac2026.rvt          bc547fe94274   2026     645     470     428    93.9%    66.4%      16     12    1.02    8.90  drawn
+    rac_forge.rvt        a1d3d0775ae0   2017     628     470     418    91.7%    66.6%      26     12    0.18    1.53  drawn
+    racadvanced2026.rvt  f5fb37129bd1   2026    5869    5683    5527    99.3%    94.2%       0     40    2.15   15.81  drawn
+    rmebasic2026.rvt     37127cf55f74   2026    7167    6994    4999    73.2%    69.7%    1799     33    4.35   29.80  element-data-only
+    rst2026.rvt          e7cf23a9627d   2026     910     817     799    97.9%    87.8%       0     17    0.41    3.54  drawn
+    rstadvanced2026.rvt  3033e3938636   2026    1144     931     916    98.4%    80.1%       0     15    1.02   10.31  drawn
 
 `rmebasic2026.rvt` (SHA-256 `37127cf55f7488f16124c6149c0d46e974faf64fe1a87d541149c8715f3ead94`,
-31 MB, Revit 2026) is **not** in the table because the reader process was killed by the
-operating system (signal 9) before it wrote a record: `rvt` alone peaks near 630 MB on that
+31 MB, Revit 2026) was killed by the operating system on 23 December and now reads in one
+process (29.80 s); it is refused by the gate, not by the reader. On 23 December it was killed
+by signal 9 before it wrote a record: `rvt` alone peaks near 630 MB on that
 file and the IFC export is 150 MB of text, which is more than this machine's process limit.
 The engine survives - the reader runs in its own process - and the read is refused with that
 sentence. A 31 MB MEP project is a normal project, so this is a defect, not a limit.
