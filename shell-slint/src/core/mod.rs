@@ -457,7 +457,7 @@ impl Core {
         // header keeps the first clause, which names the test that refused the read.
         let refusal = model.recogniser_rejected.as_ref().map(|(who, walls, why)| {
             let first = why.split(';').next().unwrap_or(why.as_str()).trim();
-            format!("{walls} حيطة مرشّحة من {who} اترفضت: {first}")
+            format!("{walls} حيطة مرشّحة من {who} اترفضت (مجموعة تانية، مش اللي في الموديل): {first}")
         });
         self.status = String::new();
         self.reason = String::new();
@@ -473,8 +473,12 @@ impl Core {
             .iter()
             .filter(|s| matches!(s.kind, geom::PlanKind::Door | geom::PlanKind::Window))
             .count();
+        // Every number names the set it counts, on the same line. Three different sets reach the
+        // header - what the model accepted, what the file declares, and what a second recogniser
+        // offered and this one refused - and a screen that prints 0 beside 2 beside 24 without
+        // saying which is which reads as a contradiction rather than as three answers.
         self.status += &format!(
-            "{} حائط{} · {drawn_openings} من {} فتحة · {} عمود · {} كمرة · {} سلم · {} أساس · {} غرفة",
+            "{} حائط{} في الموديل · {drawn_openings} من {} فتحة · {} عمود · {} كمرة · {} سلم · {} أساس · {} غرفة",
             model.walls.len() + curved_n,
             if curved_n > 0 { format!(" (منهم {curved_n} قوس)") } else { String::new() },
             model.openings.len(),

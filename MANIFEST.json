@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-24T18:08Z",
+ "generated_at": "2026-12-24T18:10Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -2195,8 +2195,8 @@
   },
   {
    "path": "engine/continuum_mcp/reader/tests/test_ledger_buckets_partition.py",
-   "bytes": 3440,
-   "sha256": "73ec1af6cbc0bb9100a5066687b84c621204f05fef167ae59cda5de7e9904250",
+   "bytes": 4930,
+   "sha256": "ed8a7790794ce52cfdd933719c4431daa519fbeddca0319802905e11c72ac8f0",
    "state": "unclassified"
   },
   {
@@ -3169,6 +3169,12 @@
    "path": "engine/tests/test_hatch_fills.py",
    "bytes": 4489,
    "sha256": "a8215656b157161a8f619226665c6fb4a0b9de14293351c301c907ed8d29fe1c",
+   "state": "unclassified"
+  },
+  {
+   "path": "engine/tests/test_header_names_its_sets.py",
+   "bytes": 1170,
+   "sha256": "66b233ff0e09b02ef840674917960d85734f01871160941db81418ccfa366183",
    "state": "unclassified"
   },
   {
@@ -8381,8 +8387,8 @@
   },
   {
    "path": "shell-slint/src/core/mod.rs",
-   "bytes": 79400,
-   "sha256": "671c585573a2696ac378d338d973cfd934f7e094bd2eddc35cdd60fb67b926a0",
+   "bytes": 79862,
+   "sha256": "98e7573ad202542c1e6807eef952bd30be49839ad808c4cd9988a00c3d597d51",
    "state": "unclassified"
   },
   {
@@ -9935,6 +9941,7 @@
   "engine/tests/test_geometry_route.py",
   "engine/tests/test_glossary_guard.py",
   "engine/tests/test_hatch_fills.py",
+  "engine/tests/test_header_names_its_sets.py",
   "engine/tests/test_http_api.py",
   "engine/tests/test_http_bounds.py",
   "engine/tests/test_http_contract_v2.py",

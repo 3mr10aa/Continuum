@@ -68,3 +68,28 @@ def test_the_hall_partitions(drawing_path):
 @pytest.mark.needs_drawing("26-3")
 def test_the_house_plan_partitions(drawing_path):
     assert_partitioned(build_model(drawing_path), "26-3")
+
+
+@pytest.mark.needs_drawing("26-3")
+def test_the_four_header_numbers_are_four_fields(drawing_path):
+    """Records, expanded records, primitives and drawn shapes are four numbers, not one.
+
+    On synthetic-plan-187 they all read 857, because that file has no block references: nothing
+    to expand, every primitive drawn. On a file with blocks they must separate, or the header is
+    one counter printed four times. 26-3 carries 1,549 INSERTs, so its 4,747 LINE records become
+    6,766 line primitives after expansion - if that ever collapses to one number, the header has
+    lost a field.
+    """
+    model = build_model(drawing_path)
+    meta = model.get("meta") or {}
+    expansion = meta.get("expansion") or {}
+    primitives = (model.get("counts") or {}).get("primitives")
+    records = sum((meta.get("file_types") or {}).values())
+    assert expansion.get("blocks_expanded"), "this drawing has no expanded blocks, so it cannot prove the fields separate"
+    assert records and primitives and records != primitives, (
+        f"records {records} and primitives {primitives} are equal on a drawing with blocks")
+    kinds = (model.get("ledger") or {}).get("types") or {}
+    lines = (kinds.get("line") or {}).get("read", 0) + (kinds.get("line") or {}).get("unread", 0)
+    assert lines > (meta.get("file_types") or {}).get("LINE", 0), (
+        "expansion no longer turns LINE records into more line primitives, so the header's "
+        "two columns would read the same number")
