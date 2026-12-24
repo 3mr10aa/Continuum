@@ -156,6 +156,77 @@ def _path_in(text: str) -> str:
     return bare.group(1) if bare else ""
 
 
+# A shape and a size, in the words people write them. The unit is not optional: "6x4" read as
+# millimetres is a thousand times smaller than "6x4 متر", and a drawing at the wrong scale looks
+# right on screen. A size with no unit is not read as millimetres - it is asked about.
+_SHAPES = (
+    ("rectangle", (r"\bمستطيل\b", r"\brectangle\b", r"\brect\b")),
+    ("square", (r"\bمربع\b", r"\bsquare\b")),
+    ("circle", (r"\bدايرة\b", r"\bدائرة\b", r"\bcircle\b")),
+    ("line", (r"\bخط\b", r"\bline\b")),
+)
+_UNIT_MM = (
+    ("متر", 1000.0), ("م", 1000.0), ("m", 1000.0),
+    ("سم", 10.0), ("cm", 10.0),
+    ("مم", 1.0), ("mm", 1.0),
+)
+_PAIR = re.compile(r"(\d+(?:[.,]\d+)?)\s*(?:x|×|\*)\s*(\d+(?:[.,]\d+)?)\s*(متر|مم|سم|cm|mm|m)?")
+_ONE = re.compile(r"(\d+(?:[.,]\d+)?)\s*(متر|مم|سم|cm|mm|m)")
+
+
+def _mm(value: str, unit: str) -> float:
+    for name, factor in _UNIT_MM:
+        if unit == name:
+            return float(value.replace(",", ".")) * factor
+    raise KeyError(unit)
+
+
+def _names_a_shape(text: str) -> bool:
+    return any(re.search(p, text.lower() if p.isascii() else str(text or ""))
+               for _name, patterns in _SHAPES for p in patterns)
+
+
+def stated_geometry(text: str) -> dict | None:
+    """The shape and the size a sentence states, in millimetres, or None.
+
+    The numbers that were read are returned beside the numbers that were computed: `said` is the
+    sentence's own words and `size_mm` is what they came to, so a misread of 6x4 m as 6x4 mm is
+    visible on the screen instead of being drawn silently at a thousandth of the size.
+    """
+    lowered = str(text or "").lower()
+    shape = None
+    for name, patterns in _SHAPES:
+        if any(re.search(p, lowered if p.isascii() else text) for p in patterns):
+            shape = name
+            break
+    if shape is None:
+        return None
+    pair = _PAIR.search(text)
+    if pair and pair.group(3):
+        a = _mm(pair.group(1), pair.group(3))
+        b = _mm(pair.group(2), pair.group(3))
+        said = f"{pair.group(1)}x{pair.group(2)} {pair.group(3)}"
+    else:
+        one = _ONE.search(text)
+        if one is None:
+            return None
+        a = b = _mm(one.group(1), one.group(2))
+        said = f"{one.group(1)} {one.group(2)}"
+    size = [round(a, 3), round(b, 3)]
+    return {"shape": shape, "size_mm": size, "said": said,
+            "said_mm": f"{size[0]:g} x {size[1]:g} mm"}
+
+
+def _ring(shape: str, size: list) -> list:
+    """The closed plan ring a stated size draws, in millimetres, from the origin."""
+    w, h = float(size[0]), float(size[1])
+    if shape in ("rectangle", "square"):
+        return [[0.0, 0.0], [w, 0.0], [w, h], [0.0, h], [0.0, 0.0]]
+    if shape == "line":
+        return [[0.0, 0.0], [w, 0.0]]
+    return []  # a circle is not a ring of points; it is refused rather than approximated
+
+
 def detect(message: str, *, attachment_path: str = "", open_drawing: str = "") -> dict | None:
     """The intent in one message, or None when it is not one of ours.
 
@@ -176,6 +247,22 @@ def detect(message: str, *, attachment_path: str = "", open_drawing: str = "") -
     # The drawing the Core page has open is the drawing the sentence is about when it names none
     # of its own: «ارسم موديل» on a screen showing a plan is that plan, and asking which one is a
     # question with one answer.
+    # A sentence that states its own shape and size is not asking which drawing: the geometry
+    # is in the words. The numbers are read here, in millimetres, and carried in the plan so the
+    # screen can show what was read before anything is drawn.
+    stated = stated_geometry(text)
+    if stated is None and _names_a_shape(text):
+        # A shape was named and a size was not read with a unit. Asking for the unit is the
+        # difference between 6x4 m and 6x4 mm - a thousand times, and both look like a rectangle.
+        return {"intent": "build", "kind": "ask", "path": "", "open_drawing": False,
+                "tool": "solid_extrude", "writes": True, "arguments": {},
+                "question": "المقاس كام، وبإيه؟ (مثال: 6x4 متر، أو 6000x4000 مم)"}
+    if stated is not None:
+        return {"intent": "build", "kind": "words", "path": "", "open_drawing": False,
+                "tool": "solid_extrude", "writes": True,
+                "geometry": stated, "ring": _ring(stated["shape"], stated["size_mm"]),
+                "arguments": {"points": _ring(stated["shape"], stated["size_mm"])},
+                "said_mm": stated["said_mm"]}
     from_open = False
     if not path and open_drawing:
         path = str(open_drawing)
