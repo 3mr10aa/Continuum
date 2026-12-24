@@ -210,8 +210,8 @@
  ],
  "form": "drawing suite results",
  "machine": "modal",
- "measured_at": "2026-12-24T15:31:51Z",
- "measured_tree": "0ff0bd61e1ff801a96e367e08c4c71d286c85d55",
+ "measured_at": "2026-12-24T15:40:20Z",
+ "measured_tree": "de5922c43bdd0c785da174feaf3a955c0db8fc91",
  "suite": {
   "exit": 0,
   "failed": 0,
@@ -223,7 +223,7 @@
     "file": "test_reader.py",
     "passed": 14,
     "skipped": 1,
-    "summary": "14 passed, 1 skipped, 23 deselected in 36.68s",
+    "summary": "14 passed, 1 skipped, 23 deselected in 43.01s",
     "xfailed": 0
    },
    {
@@ -232,12 +232,12 @@
     "file": "the rest of the reader tests",
     "passed": 26,
     "skipped": 3,
-    "summary": "26 passed, 3 skipped, 60 deselected in 59.56s",
+    "summary": "26 passed, 3 skipped, 60 deselected in 63.07s (0:01:03)",
     "xfailed": 0
    }
   ],
   "skipped": 4,
-  "summary": "test_reader.py: 14 passed, 1 skipped, 23 deselected in 36.68s; the rest of the reader tests: 26 passed, 3 skipped, 60 deselected in 59.56s",
+  "summary": "test_reader.py: 14 passed, 1 skipped, 23 deselected in 43.01s; the rest of the reader tests: 26 passed, 3 skipped, 60 deselected in 63.07s (0:01:03)",
   "xfailed": 0
  },
  "suite_logs": [
