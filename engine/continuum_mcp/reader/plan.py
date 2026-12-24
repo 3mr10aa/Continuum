@@ -2495,6 +2495,21 @@ def recognise(drawing, wall_height: float = 3000.0) -> dict:
     rules below read horizontal and vertical faces, so the angle is measured first and the
     whole pipeline runs on the turned geometry.
     """
+    # The sheet is not the building. A printed sheet carries its own copies of the plan, the
+    # grid and the elevations, and a reader that classifies them with the model's linework
+    # counts a slab printed on the sheet as a slab in the building, a sheet's grid as the
+    # building's grid, and a sheet's elevations as storeys. Model space is recognised; the
+    # sheet's primitives are kept on `sheet_prims` and counted, by name, in their own fields,
+    # and no primitive from paper space enters a geometric classification however it looks.
+    sheet = [p for p in drawing.prims if p.get("space") == "paper"]
+    if sheet and not getattr(drawing, "sheet_prims", None):
+        from .drawing import Drawing
+
+        model_space = Drawing(drawing.path,
+                              [p for p in drawing.prims if p.get("space") != "paper"],
+                              drawing.layers, drawing.meta, drawing.notes)
+        model_space.sheet_prims = sheet
+        drawing = model_space
     # A drawing laid out for a sheet is read at the size it represents, not at the size it is
     # drawn: the scale is found from the geometry first, because every number after it depends
     # on it, and the factor travels with the answer.
@@ -2994,6 +3009,9 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         # The building's elevations and the sheet's, apart: the drawing states its storeys in
         # its own words and the printed sheet keeps its own copy of them.
         "level_annotations": len(level_annotations),
+        # What the sheet carries, by name, so nothing on it is silently counted as the
+        # building and nothing on it is silently lost.
+        "sheet_only_primitives": len(sheet_prims),
         "level_annotations_on_paper": level_annotations_on_paper,
         "storeys": len(storeys),
         "storeys_on_paper": len(storeys_on_paper),
