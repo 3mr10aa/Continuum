@@ -149,6 +149,27 @@ def _origin_suspects(prims):
     return found
 
 
+def _reader_identity() -> dict:
+    """Which reader produced this model: the version, and the commit it was built from.
+
+    A number without the code that made it is not comparable with another number: the same file
+    read by two commits gives two counts, and nothing in the model said which one it was.
+    """
+    import os
+    import subprocess
+    from pathlib import Path
+    version = "1.0"
+    commit = os.environ.get("CONTINUUM_READER_COMMIT")
+    if not commit:
+        try:
+            commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"],
+                                    cwd=str(Path(__file__).resolve().parents[3]),
+                                    capture_output=True, text=True, timeout=2).stdout.strip() or None
+        except Exception:  # noqa: BLE001 - a missing git is not a reading failure
+            commit = None
+    return {"reader_version": version, "reader_commit": commit}
+
+
 def _coverage_verdict(drawing, walls, openings, columns, stairs, rooms, slabs) -> dict:
     """How much of the file reached a body, and what did not, by layer and by type.
 
@@ -1210,6 +1231,7 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         # reading, and it says so by name instead of presenting eleven bodies as the building.
         "coverage_verdict": _coverage_verdict(drawing, walls, openings, columns, stairs,
                                               plan["rooms"], plan.get("slabs") or []),
+        "reader": _reader_identity(),
         # Which layers the walls were read from, and whether the names or the geometry found
         # them: a layer named for walls that carries none is a fact the sheet has to show.
         "walls_by_geometry": plan.get("walls_by_geometry") or {},
