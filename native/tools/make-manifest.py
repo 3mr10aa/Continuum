@@ -213,16 +213,43 @@ def excluded(path):
     return path in ("native/revit-appbundle/Contents.sha256", "native/revit-appbundle/SHA256SUMS.txt")
 
 
+def blob_entries(root, paths):
+    """The bytes git stores for each path, hashed - not the bytes in the working tree.
+
+    A working-tree file is a checkout, and a checkout is not the content: core.autocrlf rewrites
+    line endings on Windows, .gitattributes can rewrite them anywhere, and a file somebody opened
+    and saved is not the file that was committed. A manifest that pins a working-tree hash pins
+    whatever the checkout did, and that is how the gate refused a drawing on 24 December 2026 for
+    a difference git made: 456ddd32 on the Windows runner against a050b988 where the file was
+    generated.
+
+    So the hash comes from the blob. `git cat-file --batch` answers every path in one process -
+    one subprocess per file over 1,400 files is a wait nobody would keep paying.
+    """
+    request = "".join(":" + path + "\n" for path in paths).encode()
+    completed = subprocess.run(["git", "-C", root, "cat-file", "--batch"],
+                               input=request, capture_output=True)
+    if completed.returncode != 0:
+        raise RuntimeError("git cat-file --batch failed: %s"
+                           % completed.stderr.decode("utf-8", "replace")[:300])
+    data, at, entries = completed.stdout, 0, []
+    for path in paths:
+        end = data.index(b"\n", at)
+        header = data[at:end].decode("utf-8", "replace").split()
+        at = end + 1
+        if len(header) < 3 or header[-1] == b"missing".decode():
+            raise RuntimeError("git has no blob for %s: %s" % (path, " ".join(header)))
+        size = int(header[2])
+        body = data[at:at + size]
+        at += size + 1  # the newline git writes after each body
+        entries.append({"path": path, "bytes": size,
+                        "sha256": hashlib.sha256(body).hexdigest()})
+    return entries
+
 def collect(root):
     tracked = tracked_paths(root)
     if tracked is not None:
-        entries = []
-        for path in tracked:
-            if excluded(path):
-                continue
-            with open(os.path.join(root, path), "rb") as handle:
-                data = handle.read()
-            entries.append({"path": path, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()})
+        entries = blob_entries(root, [path for path in tracked if not excluded(path)])
         entries.sort(key=lambda item: item["path"])
         return entries
     entries = []
@@ -306,14 +333,22 @@ def check_manifest(root, entries):
     # that touches any file, and a gate that is always red teaches people to skip it.
     # What this catches is the defect it exists for: a manifest that describes part of
     # the tree. File contents are SHA256SUMS' job, and that file is checked on its own.
+    # A hash in the manifest that is not the hash of the blob is a hash of a checkout: it was
+    # computed from a working-tree file, and the working tree is what git rewrites. It is refused
+    # rather than reported, because a manifest that describes something other than the content is
+    # worse than no manifest - the gate reads it and refuses a file that never changed.
     changed = [name for name in sorted(set(actual) & set(recorded))
                if actual[name]["sha256"] != recorded[name].get("sha256")]
+    if changed:
+        problems.append("%d file(s) hash differently from their blob, so the manifest was written "
+                        "from a working tree rather than from git: first %s"
+                        % (len(changed), ", ".join(changed[:5])))
     # Off by default, because a clean clone would print it on every run and a gate that
     # talks about work it does not gate teaches people to skim its output. Ask for it with
     # MANIFEST_REPORT_CHANGED=1 when you actually want the list.
-    if changed and os.environ.get("MANIFEST_REPORT_CHANGED"):
-        print("contents changed since the manifest was written (%d file(s)); hashes are "
-              "SHA256SUMS' job, not this check" % len(changed))
+    if changed:
+        print("contents changed since the manifest was written (%d file(s)): regenerate it, the "
+              "hash comes from the blob and not from the working tree" % len(changed))
     for line in problems[:20]:
         sys.stderr.write(line + "\n")
     if problems:
