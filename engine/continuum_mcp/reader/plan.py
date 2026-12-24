@@ -2791,6 +2791,21 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
     # mullions, glazing and frame lines and those are not wall layers. Calling that nothing is
     # how 32 windows read as zero. Each one is measured against the nearest facade line, and
     # the distance travels with it.
+    # A station is a distance along the wall from its own start, and it had two writers saying
+    # two things: the gap path wrote `station_mm` as an absolute coordinate (D001 read -20,175
+    # on a wall 8,400 mm long) while `_attach_hosts` wrote a real station. Every opening's
+    # station is now measured once, here, from the wall it is hosted on - so `0 <= station <=
+    # length` is a statement anyone can check.
+    wall_by_id = {wall["id"]: wall for wall in walls}
+    for opening in openings:
+        wall = wall_by_id.get(opening.get("host"))
+        if wall is None or not wall.get("start") or not wall.get("end"):
+            continue
+        (wx1, wy1), (wx2, wy2) = wall["start"], wall["end"]
+        span = math.hypot(wx2 - wx1, wy2 - wy1) or 1.0
+        ux, uy = (wx2 - wx1) / span, (wy2 - wy1) / span
+        ax, ay = opening.get("axis_point") or (0.0, 0.0)
+        opening["station_mm"] = round((ax - wx1) * ux + (ay - wy1) * uy, 1)
     curtain = _curtain_segments(building)
     for leaf in opening_leaves:
         if (leaf.get("kind") or "").lower() != "window":

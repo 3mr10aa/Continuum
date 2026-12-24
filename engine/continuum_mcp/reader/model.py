@@ -669,6 +669,9 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
     # form and shipped five in its count. A number on a page that disagrees with the model under
     # it is worse than no number.
     counts["walls"] = len(walls)
+    # A curved wall is a wall: 26-3 has 185 straight walls and one curved one, and a reader that
+    # prints `walls: 185` alone says a wall is missing. Both numbers are on the page, named.
+    counts["walls_including_curved"] = len(walls) + len(plan.get("curved_walls") or [])
     counts["openings"] = len(openings)
     counts["doors"] = sum(1 for o in openings if o["kind"] == "door")
     counts["windows"] = sum(1 for o in openings if o["kind"] == "window")
