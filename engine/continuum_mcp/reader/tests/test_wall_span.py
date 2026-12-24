@@ -71,4 +71,11 @@ def test_span_exceeds_face_is_not_the_same_defect_and_is_named_apart(model):
     by_id = {wall["id"]: wall for wall in walls}
     assert by_id["W022"]["span_mm"] == 13300.0
     assert by_id["W022"]["face_span_mm"] == 8400.0
-    assert by_id["W022"]["prims"].count("P04841") == 2
+    assert by_id["W022"]["prims"].count("P04841") == 1
+
+
+def test_no_wall_names_the_same_primitive_twice(model):
+    """20 walls of 26-3 listed one polyline twice, because it supplies both faces."""
+    repeated = {wall["id"]: wall["prims"] for wall in model["walls"]
+                if len(set(wall["prims"])) != len(wall["prims"])}
+    assert repeated == {}

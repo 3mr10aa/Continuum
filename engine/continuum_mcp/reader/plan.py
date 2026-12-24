@@ -418,8 +418,11 @@ def _walls(segs, bands=None):
             "length": round(body["b"] - body["a"], 1),
             "layer": body["layer"],
             # The primitives this wall was measured from, by id: a wall you cannot trace back
-            # to the lines it came from is a number without a source.
-            "prims": [face.get("id") for face in body.get("faces") or [] if face.get("id")],
+            # to the lines it came from is a number without a source. One primitive once: a
+            # closed polyline supplies both faces of a wall, and listing its id twice made 20
+            # walls of 26-3 claim two primitives where they had one.
+            "prims": list(dict.fromkeys(face.get("id") for face in body.get("faces") or []
+                                        if face.get("id"))),
             # The file's own handles for the two faces, as written in the DXF. A wall numbered
             # W001 by this reader is this reader's name for it; the handle is the drawing's, and
             # it is the only thing two readers of the same file can compare by name.
