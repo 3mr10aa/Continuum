@@ -788,6 +788,12 @@ jobs:
           } else {
             "providers: the engine's table is well formed and matches the retired copy" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           }
+          # The step's own exit code is what the runner reads, and $LASTEXITCODE is still the
+          # python call's (2 for drift). Removing this line made the whole windows job red at
+          # this step for a table the script had just called well formed (run 51625335006), and
+          # 14 steps behind it failed for the abort rather than for their own reasons. Only the
+          # throw above decides failure here.
+          exit 0
 
       - name: Rust toolchain (MSVC host target)
         uses: dtolnay/rust-toolchain@stable
