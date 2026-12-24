@@ -708,10 +708,15 @@ def _from_dxf(path: Path) -> Drawing:
         notes.append(f"the header declares {units['declared_mm']:g} mm per unit and the walls "
                      f"measure another unit ({implied or 'none'}); the file's unit is unresolved "
                      "and its lengths are not measurements")
+    # What the sheet says it is, before anything geometric is read off it.
+    from .identity import identity as _sheet_identity
+
+    _identity = _sheet_identity(Drawing(path, prims, layers, {}, []))
     meta = {"suffix": path.suffix.lower(), "insunits": read["insunits"],
             "declared_unit": declared_unit, "bbox_in_declared_unit": bbox_in_declared_unit,
             "extent_from_header": extent_from_header, "extent_from_geometry": extent_from_geometry,
             "extmin": _emin, "extmax": _emax,
+            "identity": _identity,
             "extent_disagreement": extent_disagreement,
             "plausibility": plausibility,
             "units": "mm", "scale_mm": units["applied_mm"],
