@@ -452,8 +452,8 @@ fn wall_pieces(wall: &Wall, base: f32, openings: &[Opening]) -> Vec<(f32, f32, f
             fits[0].0
         };
         if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
-            eprintln!("opening_station: {} host={} bucket={bucket} fits={} raw={raw:.0} len={lenw:.0}",
-                      o.id, wall.id, fits.len());
+            eprintln!("opening_station: {} host={} bucket={bucket} fits={} raw={raw:.0} len={lenw:.0} w={:.0} h={:.0} sill={:.0} t={:.0}",
+                      o.id, wall.id, fits.len(), o.width, o.height, o.sill, wall.thickness);
         }
         if fits.is_empty() {
             continue; // named above, never cut, never clamped
