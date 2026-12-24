@@ -610,7 +610,7 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         if prim["type"] == "text":
             texts.append({"id": prim.get("id"), "text": prim.get("text") or "",
                           "at": [round(pts[0][0], 1), round(pts[0][1], 1)] if pts else None,
-                          "height": prim.get("height"), "rotation": prim.get("rotation"),
+                          "height_mm": prim.get("height"), "rotation_deg": prim.get("rotation"),
                           "layer": prim["layer"], "role": role,
                           # Which space the word belongs to, and which sheet: the page draws a
                           # sheet, and a word with no space on it is a word the page can only
