@@ -738,7 +738,7 @@ jobs:
           if (-not $hv.Success) { throw "shell/Cargo.toml has no [package] version" }
           $shellVer = $hv.Groups[1].Value
           if ($sv.Groups[1].Value -ne $ver) { throw "the two interfaces carry different versions: shell-slint/Cargo.toml=$($sv.Groups[1].Value) shell-slint build target=$ver" }
-          if ($shellVer -ne $ver) { throw "shell/Cargo.toml carries $shellVer and engine/version.txt carries $ver; one product carries one version" }
+          if ($shellVer -ne $ver) { throw "shell/Cargo.toml carries $shellVer and shell-slint/Cargo.toml carries $ver; one product carries one version" }
           Write-Host "versions agree: shell/Cargo.toml $shellVer, shell-slint/Cargo.toml $($sv.Groups[1].Value), engine/version.txt $ver"
           $sbin = [regex]::Match($slintCargo, '(?ms)^\[package\].*?^name\s*=\s*"([^"]+)"').Groups[1].Value
           "CONTINUUM_SLINT_BIN=$sbin" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
