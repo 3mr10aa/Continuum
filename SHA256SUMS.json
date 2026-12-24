@@ -11,7 +11,7 @@
   "native/*/obj/",
   "native/revit-appbundle/Contents/*.dll"
  ],
- "total_bytes": 40977398,
+ "total_bytes": 40977411,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -436,8 +436,8 @@
   },
   {
    "path": "REUSE.toml",
-   "bytes": 1411,
-   "sha256": "6027b27dcbfd55f0fee142d8e5787f6d9c63103564e1add71607bd3b72762abd"
+   "bytes": 1424,
+   "sha256": "b0b93f66a6ab309f65474e76a3a8ab457c44f3f998bb4b17662d256af35f30ae"
   },
   {
    "path": "SOURCE-MANIFEST.md",
