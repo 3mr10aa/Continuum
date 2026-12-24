@@ -1,3 +1,4 @@
+4d59f70185fca39f01f227088048d3e5cccd986946a347f3e5104a42abb83c3e  .gitattributes
 0b06282080d02d3b2d9ea62f0788b5313c50078f82b321ca76cf3f992f8ef03e  .github/scripts/about_shot.py
 3209b660c421a276d0f5c20cf50691510f4ab1344e8fac43df94e76d1a17f984  .github/scripts/app_prompt_spec.py
 3a30dca01c0c6c2471886c292bb8430ee78aeff0cdb2a61a80d570a960c8ceaf  .github/scripts/arena_frame_shot.py

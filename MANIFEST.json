@@ -1,8 +1,14 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-24T13:42Z",
+ "generated_at": "2026-12-24T14:12Z",
  "files": [
+  {
+   "path": ".gitattributes",
+   "bytes": 323,
+   "sha256": "4d59f70185fca39f01f227088048d3e5cccd986946a347f3e5104a42abb83c3e",
+   "state": "unclassified"
+  },
   {
    "path": ".github/scripts/about_shot.py",
    "bytes": 23998,
@@ -8957,6 +8963,7 @@
   }
  ],
  "unclassified": [
+  ".gitattributes",
   ".github/scripts/about_shot.py",
   ".github/scripts/app_prompt_spec.py",
   ".github/scripts/arena_frame_shot.py",
