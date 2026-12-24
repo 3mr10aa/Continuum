@@ -124,7 +124,10 @@ pub fn parse(v: &Value) -> Result<Model, String> {
                 // writes `station_mm` for the distance along the wall and `offset` for the
                 // axis the wall sits on, and reading the axis as a distance drew a 15,600 mm
                 // wall 38,425 mm long on 26-3.
-                offset: f(o, "station_mm", f(o, "offset", 0.0)),
+                offset: f(o, "offset", 0.0),
+                // The station, and only the station. `offset` is the wall's fixed coordinate
+                // and is not a substitute: an opening with no station is counted, not moved.
+                station_mm: o.get("station_mm").and_then(|x| x.as_f64()).map(|v| v as f32),
                 width: f(o, "width", 900.0),
                 height: f(o, "height", 2100.0),
                 sill: f(o, "sill", 0.0),

@@ -82,6 +82,11 @@ pub struct Opening {
     pub kind: String, // "door" | "window"
     pub host: String,
     pub offset: f32,
+    /// The distance along the wall where the opening starts, as the reader states it. `offset`
+    /// is the axis the wall sits on, not a distance: substituting one for the other drew a
+    /// 15,600 mm wall 38,425 mm long. Absent means the reader did not state a station, and an
+    /// opening with no station is not placed anywhere.
+    pub station_mm: Option<f32>,
     pub width: f32,
     pub height: f32,
     pub sill: f32,
@@ -1696,6 +1701,12 @@ pub fn build_plan(model: &Model, level: &str) -> Vec<PlanShape> {
         });
     }
     let level_walls: Vec<&Wall> = model.walls.iter().filter(|w| on_level(&w.level)).collect();
+    // The three numbers the plan is judged by, counted here where the plan is built: how many
+    // walls are drawn, how many openings are drawn, and how many are counted instead of placed.
+    let mut walls_drawn = 0usize;
+    let mut openings_drawn = 0usize;
+    let mut not_placed_missing = 0usize;
+    let mut not_placed_outside = 0usize;
     for w in &model.walls {
         if !on_level(&w.level) {
             continue;
@@ -1723,12 +1734,33 @@ pub fn build_plan(model: &Model, level: &str) -> Vec<PlanShape> {
             }
         }
 
-        // solid runs between openings at cut height
+        // solid runs between openings at cut height. An opening is placed by its station along
+        // the wall; one whose station the reader did not state, or which falls outside the
+        // wall's own body, is counted and left out - a wall drawn solid is a fact, an opening
+        // drawn in the wrong place is a lie about where the door is.
         let mut gaps: Vec<(f32, f32, PlanKind)> = Vec::new();
         for o in model.openings.iter().filter(|o| o.host == w.id) {
-            if o.sill < PLAN_CUT_HEIGHT {
-                gaps.push((o.offset, o.offset + o.width,
-                           if o.kind == "door" { PlanKind::Door } else { PlanKind::Window }));
+            if o.sill >= PLAN_CUT_HEIGHT {
+                continue;
+            }
+            match o.station_mm {
+                Some(st) if st >= -1.0 && st + o.width <= len + 1.0 => {
+                    openings_drawn += 1;
+                    gaps.push((st, st + o.width,
+                               if o.kind == "door" { PlanKind::Door } else { PlanKind::Window }));
+                }
+                Some(st) => {
+                    not_placed_outside += 1;
+                    if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+                        eprintln!("opening_outside_wall_body: {} on {} (station {:.0}, length {:.0})", o.id, w.id, st, len);
+                    }
+                }
+                None => {
+                    not_placed_missing += 1;
+                    if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+                        eprintln!("opening_without_station: {} on {}", o.id, w.id);
+                    }
+                }
             }
         }
         gaps.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
@@ -1765,14 +1797,22 @@ pub fn build_plan(model: &Model, level: &str) -> Vec<PlanShape> {
         let mut cursor = -ext_s;
         for (g0, g1, kind) in gaps {
             if g0 > cursor {
+                walls_drawn += 1;
                 out.push(PlanShape { kind: PlanKind::Wall, points: quad(w.start, w.end, ux, uy, nx, ny, cursor, g0), id: w.id.clone(), label: String::new(), step: 0.0 });
             }
             out.push(PlanShape { kind, points: quad(w.start, w.end, ux, uy, nx, ny, g0, g1), id: w.id.clone(), label: String::new(), step: 0.0 });
             cursor = cursor.max(g1);
         }
         if cursor < len + ext_e {
+            walls_drawn += 1;
             out.push(PlanShape { kind: PlanKind::Wall, points: quad(w.start, w.end, ux, uy, nx, ny, cursor, len + ext_e), id: w.id.clone(), label: String::new(), step: 0.0 });
         }
+    }
+    if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+        eprintln!(
+            "plan_summary: walls_drawn={walls_drawn} openings_drawn={openings_drawn} openings_not_placed={} (station missing: {not_placed_missing} · outside body: {not_placed_outside})",
+            not_placed_missing + not_placed_outside
+        );
     }
     // Stairs: the flight's own rectangle, cut at plan height, and the going so
     // the treads can be drawn. The model carries the riser and the rise; the
@@ -1894,7 +1934,7 @@ mod tests {
         for (id, s, e) in walls {
             m.walls.push(Wall { id: id.into(), level: "L1".into(), start: s, end: e, thickness: 200.0, height: 3000.0 });
         }
-        m.openings.push(Opening { id: "O1".into(), kind: "door".into(), host: "W1".into(), offset: 3000.0, width: 900.0, height: 2100.0, sill: 0.0 });
+        m.openings.push(Opening { id: "O1".into(), kind: "door".into(), host: "W1".into(), offset: 3000.0, station_mm: Some(3000.0), width: 900.0, height: 2100.0, sill: 0.0 });
         m.columns.push(Column { id: "C1".into(), level: "L1".into(), center: [400.0, 400.0], width: 300.0, depth: 300.0, height: 3000.0 });
         m
     }
@@ -1909,7 +1949,7 @@ mod tests {
         m.walls.push(Wall { id: "W3".into(), level: "L1".into(), start: [12000.0f32, 8000.0f32], end: [0.0f32, 8000.0f32], thickness: 200.0f32, height: 3000.0f32 });
         m.walls.push(Wall { id: "W4".into(), level: "L1".into(), start: [0.0f32, 8000.0f32], end: [0.0f32, 0.0f32], thickness: 200.0f32, height: 3000.0f32 });
         m.walls.push(Wall { id: "W5".into(), level: "L1".into(), start: [6000.0f32, 200.0f32], end: [6000.0f32, 7800.0f32], thickness: 200.0f32, height: 3000.0f32 });
-        m.openings.push(Opening { id: "O1".into(), kind: "door".into(), host: "W1".into(), offset: 3000.0f32, width: 900.0f32, height: 2100.0f32, sill: 0.0f32 });
+        m.openings.push(Opening { id: "O1".into(), kind: "door".into(), host: "W1".into(), offset: 3000.0f32, station_mm: Some(3000.0), width: 900.0f32, height: 2100.0f32, sill: 0.0f32 });
         m.openings.push(Opening { id: "O2".into(), kind: "door".into(), host: "W1".into(), offset: 9000.0f32, width: 900.0f32, height: 2100.0f32, sill: 0.0f32 });
         m.openings.push(Opening { id: "O3".into(), kind: "window".into(), host: "W3".into(), offset: 3000.0f32, width: 1350.0f32, height: 1200.0f32, sill: 900.0f32 });
         m.openings.push(Opening { id: "O4".into(), kind: "window".into(), host: "W3".into(), offset: 9000.0f32, width: 1350.0f32, height: 1200.0f32, sill: 900.0f32 });
