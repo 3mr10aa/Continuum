@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-24T12:01Z",
+ "generated_at": "2026-12-24T12:04Z",
  "root": "continuum",
  "excludes": [
   "MANIFEST.json",
@@ -12,7 +12,7 @@
   "native/revit-appbundle/Contents/*.dll"
  ],
  "file_count": 1487,
- "total_bytes": 32225941,
+ "total_bytes": 30837583,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -298,7 +298,7 @@
   {
    "path": ".github/workflows/build-windows.yml",
    "bytes": 498267,
-   "sha256": "0946216bc214e73e9c536e1bca40950c0ac00c193e225578f309ad55c69154b6"
+   "sha256": "1f4056bd2ac892f07b21e5b7ed72d78fc4ef1fdcae1743caa95e4528a1aaac99"
   },
   {
    "path": ".github/workflows/engine-tests.yml",
@@ -1747,8 +1747,8 @@
   },
   {
    "path": "engine/continuum_mcp/reader/model.py",
-   "bytes": 59511,
-   "sha256": "6f6535fe1b715b705c759634cf8b4c9ce88e4a06840ef2c1acbedec9d7c9c05c"
+   "bytes": 60490,
+   "sha256": "6f76616ae63c695c68bfd1a402dbc786c07b8e15620bc9438c02b307e749dd1e"
   },
   {
    "path": "engine/continuum_mcp/reader/plan.py",
@@ -1772,18 +1772,13 @@
   },
   {
    "path": "engine/continuum_mcp/reader/tests/conftest.py",
-   "bytes": 2742,
-   "sha256": "230a2a24e1c9e1b96faad39afa386a929988f2fec72df5c7af4832fe028baa2a"
+   "bytes": 2517,
+   "sha256": "6dea953ef480419ef1730c9a85cc6318a89b202f3fd91ca4e1008cb591c22fdc"
   },
   {
    "path": "engine/continuum_mcp/reader/tests/data/README.md",
-   "bytes": 1246,
-   "sha256": "7060cecdb9b33d409d22dcb5d8bd3387575534fb5ae9200bb92d87d9008c9370"
-  },
-  {
-   "path": "engine/continuum_mcp/reader/tests/data/example-r13.dxf",
-   "bytes": 1393351,
-   "sha256": "17f6f1371bb17df4f9e6834462d43ca540fad51e9a5f4730a7b94ebb5a5cf514"
+   "bytes": 1035,
+   "sha256": "732b272b708825ca4201419a4253b138fe2deada3f8a30d29c601028f9a7d59c"
   },
   {
    "path": "engine/continuum_mcp/reader/tests/data/glued-cells.dxf",
@@ -1804,6 +1799,11 @@
    "path": "engine/continuum_mcp/reader/tests/data/room-no-openings.dxf",
    "bytes": 55505,
    "sha256": "9274203bdbda8fdc35eceb554857903d3c756bfe051e8efa9bf1ab7a092b64de"
+  },
+  {
+   "path": "engine/continuum_mcp/reader/tests/lattice.py",
+   "bytes": 1557,
+   "sha256": "bf952a98f2baa31e7490e87b57423cdfed253cf54ee1706f7c42ad610605c78e"
   },
   {
    "path": "engine/continuum_mcp/reader/tests/test_converter_lookup.py",
@@ -1827,8 +1827,8 @@
   },
   {
    "path": "engine/continuum_mcp/reader/tests/test_refusal_without_openings.py",
-   "bytes": 2556,
-   "sha256": "53dfc1f994015110f10ebe58f2a0358a4d90a7915c55f13f6815583b6a2f8558"
+   "bytes": 2928,
+   "sha256": "d110b308d1d14dad34d2645888c39b09ec83208e6c31278219cc496e532b0b6e"
   },
   {
    "path": "engine/continuum_mcp/reader/tests/test_thickness_band.py",
@@ -1837,13 +1837,13 @@
   },
   {
    "path": "engine/continuum_mcp/reader/tests/test_two_entries_agree.py",
-   "bytes": 3094,
-   "sha256": "63c0f8553f2827d5e0b87ce7e6f057a2371f5a54d4ac08f3f7a3d996c6debb87"
+   "bytes": 3127,
+   "sha256": "44eafa590ffaf4d69b0d85a6626e4de1dd93621c273f3073d391538ee1c41175"
   },
   {
    "path": "engine/continuum_mcp/reader/tests/test_wall_span.py",
-   "bytes": 3359,
-   "sha256": "dda37d968060e77a2a83e6edd1ff5da806f78f8ea1192a5c8fa16b3dbf119ae4"
+   "bytes": 5847,
+   "sha256": "fe2e7fa6dbff607858b9c02b9bf92919d7cb1d841943ad3ca74c29a63b219119"
   },
   {
    "path": "engine/continuum_mcp/routing.py",

@@ -114,10 +114,16 @@ def test_a_hatch_line_is_not_a_face_and_is_counted_not_dropped():
 
 
 def test_w020_on_this_drawing_has_two_prims_and_a_6140_face(model):
-    """Measured from the input file, not from a reader: the two faces are 5,540 and 6,140."""
+    """Measured from the input file, not from a reader: the two faces are 5,540 and 6,140.
+
+    The primitive ids are not asserted, and that is the point: on the tree the fills work landed
+    on, the same two faces are numbered P15225 and P15224 instead of P10447 and P10446, because
+    the hatch primitives are in the drawing and shift the numbering. An id is a position in a
+    parse, not a fact about the wall; the facts are two faces, neither of them a fill, and 6,140.
+    """
     wall = _wall(model, "W020")
-    assert wall["prims"] == ["P10447", "P10446"]
+    assert len(wall["prims"]) == 2
     assert wall["span_mm"] == 6400.0
     assert wall["face_span_mm"] == 6140.0
-    assert wall["face_span_ignored_hatch_lines"] == 0
+    assert wall["face_span_ignored_hatch_lines"] == 0  # nothing to ignore: no fill in prims
     assert model["counts"]["face_span_ignored_hatch_lines"] == 0
