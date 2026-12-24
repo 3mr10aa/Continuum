@@ -64,7 +64,18 @@ SPEC_VERSION_LITERALS = {
 }
 
 SKIP_DIRS = {".git", "__pycache__", "build", "dist", ".venv", "node_modules", "data", "models"}
-SKIP_FILES = {"version.txt", "check-no-hardcoded-version.py"}
+SKIP_FILES = {
+    "version.txt",
+    "check-no-hardcoded-version.py",
+    # The vendored Revit wheel's own record: its filename, its sha256 and the version of the
+    # wheel - a third-party component's number, not the product's. The product's version is in
+    # version.txt and this file cannot be it. Left in, this guard fails the Windows job four
+    # minutes in, before anything is built (run 51616929191), and the four steps behind it fail
+    # for the abort rather than for their own reasons. The record is not unguarded: it and the
+    # wheel it names are held together by tests/test_vendored_rvt.py, which fails when the two
+    # disagree.
+    "WHEELS.json",
+}
 # A lock file pins versions by design; it is not a source of the product's own.
 LOCK_FILES = {"cargo.lock", "package-lock.json", "poetry.lock", "pipfile.lock", "uv.lock", "pnpm-lock.yaml"}
 TEXT_SUFFIXES = {".py", ".ps1", ".psm1", ".iss", ".toml", ".json", ".yaml", ".yml", ".cfg"}
