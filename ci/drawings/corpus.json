@@ -12,7 +12,8 @@
   {
    "name": "FLOOR",
    "file": "FLOOR-835be3c5.dxf",
-   "sha256": null
+   "sha256": null,
+   "note": "there is no DXF on Drive. FLOOR.DWG is there (sha256 f202c0772bff104f01feb92c672024106510c20c91a182e75bb52129ae5b5566), and the DXF this project held was derived from it; converting needs LibreDWG's dwg2dxf, which exists only in the Windows build. The reader refuses the DWG here by name: dwg_needs_converter."
   },
   {
    "name": "hall",
@@ -21,8 +22,9 @@
   },
   {
    "name": "museum",
-   "file": "museum-1-ascii-81b8247a.dxf",
-   "sha256": null
+   "file": "museum-1-ascii-801b6999.dxf",
+   "sha256": "801b6999e37831c6b67df66e4dfd1afaf07705b1f476a4010486d5d08ed94872",
+   "note": "converted from museum-1-binary-457d2bd8.dxf with ezdxf 1.4.5 on 24 December 2026: the original ascii DXF was not on Drive. It reads to the same model as the binary - 49 bodies, 12 walls, 32 doors, 5 windows."
   },
   {
    "name": "museum-binary",
