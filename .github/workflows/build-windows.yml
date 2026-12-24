@@ -788,6 +788,13 @@ jobs:
           } else {
             "providers: the engine's table is well formed and matches the retired copy" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           }
+          "CONTINUUM_VERSION=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          # The date this build is published as. Stamped into the payload in the same step that
+          # writes version.txt, so the number and the date cannot disagree; the About page shows
+          # it under "تاريخ النشر" and shows no row at all when it is absent.
+          "CONTINUUM_BUILD_DATE=$((Get-Date).ToUniversalTime().ToString('yyyy-MM-dd'))" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "CONTINUUM_PKGS=$($pkgs -join ',')" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "preflight: version=$ver binary=$bin packages=$($pkgs -join ',')"
           # The step's own exit code is what the runner reads, and $LASTEXITCODE is still the
           # python call's (2 for drift). Removing this line made the whole windows job red at
           # this step for a table the script had just called well formed (run 51625335006), and
