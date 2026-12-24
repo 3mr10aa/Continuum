@@ -420,11 +420,23 @@ fn wall_pieces(wall: &Wall, base: f32, openings: &[Opening]) -> Vec<(f32, f32, f
         let (uxw, uyw) = (dxw / lenw, dyw / lenw);
         let raw = o.station_mm.unwrap_or(o.offset);
         let start_on_axis = wall.start[0] * uxw + wall.start[1] * uyw;
-        let centre = if raw >= -1.0 && raw <= lenw + 1.0 {
-            raw
-        } else {
-            raw - start_on_axis
+        // Four buckets, counted, never guessed: a station that fits as a distance, one that fits
+        // as an absolute coordinate, one that fits as both, and one that fits as neither. The
+        // last two are named with their ids so the 47 that do not cut are a list, not a mystery.
+        let fits_distance = raw >= -1.0 && raw <= lenw + 1.0;
+        let abs_centre = raw - start_on_axis;
+        let fits_absolute = abs_centre >= -1.0 && abs_centre <= lenw + 1.0;
+        let bucket = match (fits_distance, fits_absolute) {
+            (true, false) => "distance",
+            (false, true) => "absolute",
+            (true, true) => "ambiguous",
+            (false, false) => "outside",
         };
+        let centre = if fits_distance { raw } else { abs_centre };
+        if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+            eprintln!("opening_station: {} host={} bucket={bucket} raw={raw:.0} len={lenw:.0} centre={centre:.0}",
+                      o.id, wall.id);
+        }
         let t0 = centre - o.width * 0.5;
         let t1 = centre + o.width * 0.5;
         let sill = o.sill;
