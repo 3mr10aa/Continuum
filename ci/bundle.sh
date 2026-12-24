@@ -70,6 +70,20 @@ if [ "$dirty" != "0" ]; then
   exit 8
 fi
 
+# Guard 5: the manifest is a number that describes the tree, so it is read out of the tree here
+# and not remembered from the last time somebody ran it. On 24 December a branch arrived with 26
+# files the manifest did not list, and the job that checks it went red on every push after that -
+# red not because the code was wrong but because regenerating the manifest was a step a person
+# had to remember. A bundle cannot be made from a tree whose manifest disagrees with it, and a
+# python that is missing refuses here instead of passing: a check that did not run is not a check.
+if ! python3 native/tools/make-manifest.py --check-manifest >/tmp/bundle-manifest.log 2>&1; then
+  echo "refusing to bundle: the manifest and the tree disagree" >&2
+  sed -n 1,20p /tmp/bundle-manifest.log >&2
+  echo "run: python3 native/tools/make-manifest.py --manifest && python3 native/tools/make-manifest.py --sums, then commit, then bundle" >&2
+  exit 9
+fi
+echo "manifest $(tail -1 /tmp/bundle-manifest.log)"
+
 rm -f "${prefix}.bundle" "${prefix}".bundle.part-*
 git bundle create "${prefix}.bundle" "$branch" >/tmp/bundle-create.log 2>&1 || {
   echo "git bundle create failed" >&2; sed -n 1,20p /tmp/bundle-create.log >&2; exit 5; }
