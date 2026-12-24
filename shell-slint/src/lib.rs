@@ -18407,6 +18407,20 @@ fn provider_models() -> Vec<ModelRow> {
                 }
                 let display = m.get("display").and_then(|x| x.as_str()).unwrap_or(id);
                 let mib = m.get("mib").and_then(|x| x.as_u64()).unwrap_or(0);
+            // The exact size the manifest pins, digit for digit, beside the rounded MiB: a
+            // download the person waits for is a byte count, and "378 MiB" is a rounding of it.
+            let bytes = m.get("bytes").and_then(|x| x.as_u64()).unwrap_or(0);
+            let bytes_txt = {
+                let digits = bytes.to_string();
+                let mut out = String::new();
+                for (i, ch) in digits.chars().enumerate() {
+                    if i > 0 && (digits.len() - i) % 3 == 0 {
+                        out.push(',');
+                    }
+                    out.push(ch);
+                }
+                out
+            };
                 let selected = m.get("selected").and_then(|x| x.as_bool()).unwrap_or(false);
                 // `downloaded` is what the engine's rows carry, and it is the engine's own
                 // disk check: the file exists in the models folder and its size is the pinned
@@ -18628,6 +18642,20 @@ fn local_tiers() -> (Vec<TierRow>, String) {
             let tier_en = m.get("tier_en").and_then(|x| x.as_str()).unwrap_or("");
             let display = m.get("display").and_then(|x| x.as_str()).unwrap_or("");
             let mib = m.get("mib").and_then(|x| x.as_u64()).unwrap_or(0);
+            // The exact size the manifest pins, digit for digit, beside the rounded MiB: a
+            // download the person waits for is a byte count, and "378 MiB" is a rounding of it.
+            let bytes = m.get("bytes").and_then(|x| x.as_u64()).unwrap_or(0);
+            let bytes_txt = {
+                let digits = bytes.to_string();
+                let mut out = String::new();
+                for (i, ch) in digits.chars().enumerate() {
+                    if i > 0 && (digits.len() - i) % 3 == 0 {
+                        out.push(',');
+                    }
+                    out.push(ch);
+                }
+                out
+            };
             let selected = m.get("selected").and_then(|x| x.as_bool()).unwrap_or(false);
             let (ar, en) = if selected { ("مختار", "Selected") } else { ("اختار", "Select") };
             // The three facts that decide whether the model is usable, from the numbers the
@@ -18650,7 +18678,15 @@ fn local_tiers() -> (Vec<TierRow>, String) {
             rows.push(TierRow {
                 id: id.into(),
                 label: format!("{} · {}", tr(tier_ar, tier_en), display).into(),
-                size: trf(format!("{mib} ميجا"), format!("{mib} MiB")).into(),
+                size: if bytes > 0 {
+                    trf(
+                        format!("{bytes_txt} بايت · {mib} ميجا"),
+                        format!("{bytes_txt} bytes · {mib} MiB"),
+                    )
+                    .into()
+                } else {
+                    trf(format!("{mib} ميجا"), format!("{mib} MiB")).into()
+                },
                 facts: facts.into(),
                 action: tr(ar, en).into(),
                 selected,
