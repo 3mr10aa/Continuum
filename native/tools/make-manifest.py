@@ -274,7 +274,12 @@ def write_manifest(root, entries):
         files.append(row)
     document = {"package": "continuum", "form": "repository tree",
                 "generated_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%MZ"),
-                "file_count": len(files), "files": files,
+                # No file_count here. A count stored beside the list it counts goes stale the
+                # moment a file is added, and a reader that trusts it reads a number that was
+                # true once - which is how a tree with 1491 files was described as 1489 and the
+                # gate refused it. The list is the count: len(files) is computed where it is
+                # needed, from the same list the check compares.
+                "files": files,
                 "unclassified": [row["path"] for row in files if row["state"] == "unclassified"]}
     with open(path, "w", encoding="utf-8") as handle:
         json.dump(document, handle, indent=1)
@@ -343,7 +348,9 @@ def main(argv=None):
         "generated_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%MZ"),
         "root": "continuum",
         "excludes": EXCLUDES,
-        "file_count": len(entries),
+        # The same rule as the tree manifest: the list is the count. total_bytes stays because
+        # it is a sum a reader can recompute from the same rows, and nothing compares it to a
+        # stored expectation.
         "total_bytes": sum(item["bytes"] for item in entries),
         "build_dependencies": BUILD_DEPENDENCIES,
         "reference_sets": REFERENCE_SETS,

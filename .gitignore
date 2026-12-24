@@ -43,3 +43,7 @@ package/server.py
 build-signing-key.pem
 installer/payload-manifest.txt
 shell-slint/off/
+
+# the gate manifest for a drawing that stays on this machine (ci/drawings/make_local_manifest.py)
+local.manifest.json
+ci/drawings/local.manifest.json
