@@ -2259,6 +2259,23 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      - name: The gate's own frames, uploaded even when the gate is red
+        # The picture is how a person sees whether the drawing is drawn, and a red gate is exactly
+        # when it is worth looking at. So this step does not depend on the gate passing, and it is
+        # not gated on inputs.frame: on 24 December the gate photographed example_r13.dwg in the
+        # installed app, printed INSTALLED FRAME PASSED, and a later step failed - and the one
+        # frame of that run was never uploaded, so the report had no picture in it at all.
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: gate-frames
+          path: |
+            out/gate-*.png
+            ${{ runner.temp }}/gate-report.json
+          if-no-files-found: warn
+          retention-days: 7
+
       - name: CHECK 3 and 4 - the engine answers, and the shell starts and stays up
         run: |
           $ErrorActionPreference = 'Stop'

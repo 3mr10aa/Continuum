@@ -24,11 +24,18 @@ class _NeedsFixture(Exception):
 def pytest_shim():
     """A pytest just big enough for the tests that use it, and no more.
 
-    The payload's python carries the engine's dependencies and not pytest, and one test in this file
-    uses pytest.skip to say it cannot run. Without a pytest that test dies on the import, and a run
-    cannot then tell "there is no pytest here" from "the drawing was not read" - which on 20
-    December turned a test with a real DWG waiting for it into a skip. The shim provides skip and
-    nothing else: it cannot make a test pass, only let it decline out loud with its reason.
+    The payload's python carries the engine's dependencies and not pytest, and the tests in this
+    repository import it: one to say pytest.skip and decline out loud, another to register an
+    autouse fixture. Without a stand-in both die on the import, and a run cannot tell "there is
+    no pytest here" from "the drawing was not read" - which on 20 December turned a test with a
+    real DWG waiting for it into a skip, and on 24 December turned an autouse fixture into an
+    AttributeError that failed the step while proving nothing.
+
+    So the stand-in provides `fixture` as well as `skip`. `fixture` returns the function
+    unchanged: this runner calls each `test_*` function itself and runs no fixtures, so a fixture
+    registered here is never invoked, and the file that declares one must also be able to run
+    without it - which is why the runner says CONTINUUM_PROOF_RUNNER in the environment before
+    importing. A stand-in cannot make a test pass; it can only stop the import from lying.
     """
     try:
         import pytest  # noqa: F401
@@ -44,10 +51,22 @@ def pytest_shim():
     def skip(reason=""):
         raise Skipped(reason)
 
+    def fixture(*decorator_args, **decorator_kwargs):  # noqa: ARG001 - the API is the argument list
+        """`@pytest.fixture`, and `@pytest.fixture(autouse=True)`: the function comes back as it is."""
+        if len(decorator_args) == 1 and callable(decorator_args[0]) and not decorator_kwargs:
+            return decorator_args[0]
+
+        def register(function):
+            return function
+
+        return register
+
     module.skip = skip
     module.Skipped = Skipped
+    module.fixture = fixture
+    module.__instinct_stand_in__ = True
     sys.modules["pytest"] = module
-    return "a stand-in that provides skip only (the payload has no pytest)"
+    return "a stand-in that provides skip and fixture (the payload has no pytest)"
 
 
 def load(path):
@@ -68,6 +87,9 @@ def main():
     args = parser.parse_args()
     label = args.label or os.path.basename(args.file)
     print(f"{label}: pytest is {pytest_shim()}")
+    # Said before the file is imported, because a file that registers an autouse fixture has to
+    # know whether a runner that never runs fixtures is the one running it.
+    os.environ["CONTINUUM_PROOF_RUNNER"] = "1"
     try:
         module = load(args.file)
     except Exception:  # noqa: BLE001 - the traceback is the answer

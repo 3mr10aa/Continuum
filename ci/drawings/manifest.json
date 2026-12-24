@@ -62,7 +62,7 @@
    "routes": [
     "page"
    ],
-   "why": "the converter and the page route on that format. The tool route is not asked of it: LibreDWG's example files are a drawing of a table - open line segments on layers called TAVOLO, no walls - so an element with a footprint cannot come out of it, and demanding one would be demanding that the reader invent walls"
+   "why": "the converter and the page route on that format. The tool route is not asked of it: LibreDWG's example files are a drawing of a table - open line segments on layers called TAVOLO, no walls - so an element with a footprint cannot come out of it, and demanding one would be demanding that the reader invent walls The previous green was a false green: the gate required walls from a file the manifest declares has none, and the reader supplied them by inventing them - 24 walls on example_r14.dwg on 22 December 2026, 0 on the same file on 24 December, when the reader stopped inventing. A wall here is now a failure that names the invention, and 0 walls with the table's primitives decoded is the pass."
   },
   {
    "acad_version": "R14",
@@ -73,7 +73,7 @@
    "routes": [
     "page"
    ],
-   "why": "the converter and the page route on that format. The tool route is not asked of it: LibreDWG's example files are a drawing of a table - open line segments on layers called TAVOLO, no walls - so an element with a footprint cannot come out of it, and demanding one would be demanding that the reader invent walls"
+   "why": "the converter and the page route on that format. The tool route is not asked of it: LibreDWG's example files are a drawing of a table - open line segments on layers called TAVOLO, no walls - so an element with a footprint cannot come out of it, and demanding one would be demanding that the reader invent walls The previous green was a false green: the gate required walls from a file the manifest declares has none, and the reader supplied them by inventing them - 24 walls on example_r14.dwg on 22 December 2026, 0 on the same file on 24 December, when the reader stopped inventing. A wall here is now a failure that names the invention, and 0 walls with the table's primitives decoded is the pass."
   },
   {
    "acad_version": "2000",
@@ -84,7 +84,7 @@
    "routes": [
     "page"
    ],
-   "why": "the converter and the page route on that format. The tool route is not asked of it: LibreDWG's example files are a drawing of a table - open line segments on layers called TAVOLO, no walls - so an element with a footprint cannot come out of it, and demanding one would be demanding that the reader invent walls"
+   "why": "the converter and the page route on that format. The tool route is not asked of it: LibreDWG's example files are a drawing of a table - open line segments on layers called TAVOLO, no walls - so an element with a footprint cannot come out of it, and demanding one would be demanding that the reader invent walls The previous green was a false green: the gate required walls from a file the manifest declares has none, and the reader supplied them by inventing them - 24 walls on example_r14.dwg on 22 December 2026, 0 on the same file on 24 December, when the reader stopped inventing. A wall here is now a failure that names the invention, and 0 walls with the table's primitives decoded is the pass."
   },
   {
    "acad_version": "2004",
@@ -95,7 +95,7 @@
    "routes": [
     "page"
    ],
-   "why": "the converter and the page route on that format. The tool route is not asked of it: LibreDWG's example files are a drawing of a table - open line segments on layers called TAVOLO, no walls - so an element with a footprint cannot come out of it, and demanding one would be demanding that the reader invent walls"
+   "why": "the converter and the page route on that format. The tool route is not asked of it: LibreDWG's example files are a drawing of a table - open line segments on layers called TAVOLO, no walls - so an element with a footprint cannot come out of it, and demanding one would be demanding that the reader invent walls The previous green was a false green: the gate required walls from a file the manifest declares has none, and the reader supplied them by inventing them - 24 walls on example_r14.dwg on 22 December 2026, 0 on the same file on 24 December, when the reader stopped inventing. A wall here is now a failure that names the invention, and 0 walls with the table's primitives decoded is the pass."
   },
   {
    "acad_version": "2007",
@@ -106,7 +106,7 @@
    "routes": [
     "page"
    ],
-   "why": "the converter and the page route on that format. The tool route is not asked of it: LibreDWG's example files are a drawing of a table - open line segments on layers called TAVOLO, no walls - so an element with a footprint cannot come out of it, and demanding one would be demanding that the reader invent walls"
+   "why": "the converter and the page route on that format. The tool route is not asked of it: LibreDWG's example files are a drawing of a table - open line segments on layers called TAVOLO, no walls - so an element with a footprint cannot come out of it, and demanding one would be demanding that the reader invent walls The previous green was a false green: the gate required walls from a file the manifest declares has none, and the reader supplied them by inventing them - 24 walls on example_r14.dwg on 22 December 2026, 0 on the same file on 24 December, when the reader stopped inventing. A wall here is now a failure that names the invention, and 0 walls with the table's primitives decoded is the pass."
   },
   {
    "acad_version": "2010",
@@ -117,7 +117,7 @@
    "routes": [
     "page"
    ],
-   "why": "the converter and the page route on that format. The tool route is not asked of it: LibreDWG's example files are a drawing of a table - open line segments on layers called TAVOLO, no walls - so an element with a footprint cannot come out of it, and demanding one would be demanding that the reader invent walls"
+   "why": "the converter and the page route on that format. The tool route is not asked of it: LibreDWG's example files are a drawing of a table - open line segments on layers called TAVOLO, no walls - so an element with a footprint cannot come out of it, and demanding one would be demanding that the reader invent walls The previous green was a false green: the gate required walls from a file the manifest declares has none, and the reader supplied them by inventing them - 24 walls on example_r14.dwg on 22 December 2026, 0 on the same file on 24 December, when the reader stopped inventing. A wall here is now a failure that names the invention, and 0 walls with the table's primitives decoded is the pass."
   },
   {
    "acad_version": "2013",
@@ -128,7 +128,7 @@
    "routes": [
     "page"
    ],
-   "why": "the converter and the page route on that format. The tool route is not asked of it: LibreDWG's example files are a drawing of a table - open line segments on layers called TAVOLO, no walls - so an element with a footprint cannot come out of it, and demanding one would be demanding that the reader invent walls"
+   "why": "the converter and the page route on that format. The tool route is not asked of it: LibreDWG's example files are a drawing of a table - open line segments on layers called TAVOLO, no walls - so an element with a footprint cannot come out of it, and demanding one would be demanding that the reader invent walls The previous green was a false green: the gate required walls from a file the manifest declares has none, and the reader supplied them by inventing them - 24 walls on example_r14.dwg on 22 December 2026, 0 on the same file on 24 December, when the reader stopped inventing. A wall here is now a failure that names the invention, and 0 walls with the table's primitives decoded is the pass."
   },
   {
    "acad_version": "2018",
@@ -139,7 +139,7 @@
    "routes": [
     "page"
    ],
-   "why": "the converter and the page route on that format. The tool route is not asked of it: LibreDWG's example files are a drawing of a table - open line segments on layers called TAVOLO, no walls - so an element with a footprint cannot come out of it, and demanding one would be demanding that the reader invent walls"
+   "why": "the converter and the page route on that format. The tool route is not asked of it: LibreDWG's example files are a drawing of a table - open line segments on layers called TAVOLO, no walls - so an element with a footprint cannot come out of it, and demanding one would be demanding that the reader invent walls The previous green was a false green: the gate required walls from a file the manifest declares has none, and the reader supplied them by inventing them - 24 walls on example_r14.dwg on 22 December 2026, 0 on the same file on 24 December, when the reader stopped inventing. A wall here is now a failure that names the invention, and 0 walls with the table's primitives decoded is the pass."
   },
   {
    "acad_version": "R12",

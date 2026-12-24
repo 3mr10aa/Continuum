@@ -36,6 +36,14 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+# The gate's rule, imported rather than copied: two copies of "what this file must show" is two
+# answers the day one of them is edited. `--manifest` replaces the path; MANIFEST[0] is a list so
+# a function can read it without declaring the module global everywhere.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from drawing_gate import Failure, expectation  # noqa: E402
+
+MANIFEST = [os.path.join("ci", "drawings", "manifest.json")]
+
 # A read that succeeded: the chosen route answered, or a fallback route did, or the drawing's
 # content is all inside block definitions - counted and not placed. blocks_only is a read, not
 # an empty file and not a no_geometry failure, so it is accepted here and asserted separately.
@@ -221,6 +229,30 @@ def start_stub():
                 raise Link("chat link: the stub model exited before it listened")
             time.sleep(0.1)
     raise Link(f"chat link: the stub model never listened on 127.0.0.1:{port}")
+
+
+def expectation_for(drawing):
+    """What the drawing's own manifest entry says it contains, and the rule that follows.
+
+    The rule lives in one place - `drawing_gate.expectation` - so the gate and this chain cannot
+    drift apart. A file the manifest does not name keeps the old requirement, and says so out
+    loud: a drawing with walls in it still has to draw them.
+    """
+    name = os.path.basename(drawing)
+    path = MANIFEST[0]
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            manifest = json.load(handle)
+    except Exception as error:  # noqa: BLE001 - the reason is the answer
+        return (f"no manifest at {path} ({type(error).__name__}: {error}), so the old rule applies",
+                {"walls": "above_zero"})
+    for case in manifest.get("cases") or []:
+        if os.path.basename(str(case.get("file") or case.get("path") or "")) == name:
+            try:
+                return expectation(case)
+            except Failure as failure:
+                return str(failure), {"walls": "above_zero"}
+    return (f"{name} is not in {path}, so the old rule applies", {"walls": "above_zero"})
 
 
 def run(session, drawing, model_base, model_name):
@@ -413,8 +445,25 @@ def run(session, drawing, model_base, model_name):
     if walls is None:
         raise Link(f"page link: the model carries no walls. Keys: "
                    f"{sorted((model or {}).keys()) if isinstance(model, dict) else type(model).__name__}")
+    # The same rule the drawing gate applies, from the same place: the file's own manifest entry
+    # says what it contains, and a table on a sheet has no walls to find. Asking it for walls got
+    # 24 of them on 22 December - invented out of the table's 24 solids - and a chain that calls
+    # that a pass is a chain that rewards the invention.
+    expect_name, expect = expectation_for(drawing)
+    primitives = int(counts.get("primitives") or 0)
+    if str(expect.get("walls")) == "zero":
+        if int(walls) > 0:
+            raise Link(f"page link: the reader invented a wall from a table - the manifest declares "
+                       f"this file has no walls and the page route answered {walls} (primitives "
+                       f"{primitives})")
+        if primitives <= 0:
+            raise Link(f"page link: read nothing - 0 walls as the manifest declares, and 0 "
+                       f"primitives decoded, so the file was not read at all")
+        print(f"  page     ok    route {page_route}, 0 walls as the manifest declares ({expect_name}), "
+              f"{primitives} primitives decoded")
+        return elements_n, geometry_n, 0
     if int(walls) <= 0 and not blocks_only:
-        raise Link(f"page link: the page route answered with {walls} walls")
+        raise Link(f"page link: the page route answered with {walls} walls ({expect_name})")
     if int(walls) <= 0 and blocks_only:
         # The tool route said the content sits inside block definitions, so nothing is placed
         # for the page to draw. The page is still asserted: it answered a model, on this file,
@@ -422,7 +471,7 @@ def run(session, drawing, model_base, model_name):
         print(f"  page     ok    route {page_route}, 0 walls - the file's content is inside blocks, "
               f"so nothing is placed to draw")
     else:
-        print(f"  page     ok    route {page_route}, {walls} walls")
+        print(f"  page     ok    route {page_route}, {walls} walls ({expect_name})")
     return elements_n, geometry_n, int(walls)
 
 
@@ -436,7 +485,10 @@ def main():
     parser.add_argument("--require-model", action="store_true",
                         help="refuse to fall back to the loopback stub: a caller that meant to test "
                              "a real model gets a refusal instead of a green chain on a stub")
+    parser.add_argument("--manifest", default=MANIFEST[0],
+                        help="the drawing manifest whose per-case why says what each file contains")
     args = parser.parse_args()
+    MANIFEST[0] = args.manifest
     if not args.session or not os.path.exists(args.session):
         print("CHAIN FAILED: chat link: no engine session was given, so no message can be sent",
               file=sys.stderr)
