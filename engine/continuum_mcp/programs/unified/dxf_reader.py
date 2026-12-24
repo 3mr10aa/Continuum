@@ -558,17 +558,6 @@ class _Expander:
                 self.unsupported[r.kind] = self.unsupported.get(r.kind, 0) + 1
                 self.unsupported_records.append({"kind": r.kind, "handle": r.first(5, "").strip()})
                 continue
-                e = self._block_layer(_primitive(r), layer)
-                if e is not None:
-                    e["space"] = "paper"
-                    # A record on the sheet is read like any other: the sheet's own text and the
-                    # legend's circles are part of the drawing, so they are counted as read.
-                    self.read_by_kind[r.kind] = self.read_by_kind.get(r.kind, 0) + 1
-                    self.emit(e)
-                    continue
-                self.unsupported[r.kind] = self.unsupported.get(r.kind, 0) + 1
-                self.unsupported_records.append({"kind": r.kind, "handle": r.first(5, "").strip()})
-                continue
             if r.kind == "HATCH":
                 self.hatch(r, transform, parent, layer)
                 continue
