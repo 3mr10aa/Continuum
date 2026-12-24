@@ -457,7 +457,12 @@ class _Expander:
         self.unsupported_records = []
         self.ignored = {}
         self.read_by_kind = {}
-        self.hatch_counts = {"boundaries": 0, "lines_generated": 0, "capped": 0}
+        # No `capped`: there is no budget, so a counter that could only ever read zero would be
+        # a reassurance that cannot fail. What is counted instead is what actually happened to
+        # every boundary - it drew its pattern, or it is a solid fill - and the two are checked
+        # against the total at the end of the read.
+        self.hatch_counts = {"boundaries": 0, "lines_generated": 0,
+                             "patterned": 0, "solid": 0}
         # The boundary of every hatch, kept as a region rather than only as the lines its pattern
         # puts inside it. The lines are the pattern; the boundary is the area the drawing fills,
         # and that area is the only thing that can say which element the fill belongs to. It is
@@ -734,7 +739,13 @@ class _Expander:
         self.read_by_kind["HATCH"] = self.read_by_kind.get("HATCH", 0) + 1
         self.hatch_counts["boundaries"] += len(loops)
         lines = []
-        if not info["solid"] and loops:
+        # Counted per boundary, which is a loop: one hatch record can carry several loops, and
+        # counting records against loops is the mismatch the invariant below caught on its first
+        # run - 254 boundaries against 258 records, a difference that was never four lost fills.
+        if info["solid"]:
+            self.hatch_counts["solid"] += len(loops)
+        elif loops:
+            self.hatch_counts["patterned"] += len(loops)
             lines = hatch_module.generate(loops, info["pattern_lines"], info["scale"],
                                           info["angle_deg"], info["double"])
             for index, segment in enumerate(lines):
@@ -1381,6 +1392,21 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
         for key in ("insertion_pt", "align_pt", "dim_line"):
             if key in e:
                 e[key] = [e[key][0] * factor, e[key][1] * factor]
+    # The invariant, checked rather than printed: every boundary the reader found either drew
+    # its pattern or is a solid fill. A boundary in neither is a fill that went missing, and the
+    # read refuses with the two numbers instead of handing back a model that quietly lost one.
+    counted_boundaries = expander.hatch_counts["patterned"] + expander.hatch_counts["solid"]
+    if counted_boundaries != expander.hatch_counts["boundaries"]:
+        # The reader's own refusal type, imported here because this module is loaded before the
+        # reader package is, and a refusal has to travel as a refusal.
+        from ...reader.drawing import Refusal
+        raise Refusal(
+            "hatch_boundaries_lost",
+            f"{expander.hatch_counts['boundaries']} hatch boundaries were read, and "
+            f"{expander.hatch_counts['patterned']} drew their pattern plus "
+            f"{expander.hatch_counts['solid']} solid fills make {counted_boundaries}: "
+            f"{expander.hatch_counts['boundaries'] - counted_boundaries} boundaries are "
+            "neither, so their fills are missing from the model")
     return {"file": path.name, "sha256": digest, "insunits": insunits, "binary": binary,
             "measurement": measurement, "units_assumed": assumed, "scale_mm": scale,
             "paper_scale_mm": paper_scale,
@@ -1394,7 +1420,11 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
             "layouts": read_layouts,
             "hatch": {"boundaries": expander.hatch_counts["boundaries"],
                       "lines_generated": expander.hatch_counts["lines_generated"],
-                      "hatches_capped": expander.hatch_counts.get("capped", 0),
+                      # Every boundary either drew its pattern or is a solid fill, and the
+                      # two are checked against the total below. A boundary that is neither is
+                      # a defect, not a number to print.
+                      "patterned": expander.hatch_counts["patterned"],
+                      "solid": expander.hatch_counts["solid"],
                       # The fills that are on the printed sheet, not in the building: counted
                       # here because the model's own primitive list drops paper space, and a
                       # total that leaves them out does not reconcile with the file.
