@@ -1,6 +1,6 @@
 [package]
 name = "continuum-ui"
-version = "0.6.1"
+version = "0.8.0"
 edition = "2021"
 
 # One library and a thin binary: the interface lives in the library, so the tests build it
