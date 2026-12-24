@@ -1478,10 +1478,19 @@ pub fn build_scene(model: &Model) -> Scene {
 
     #[cfg(feature = "frames")]
     if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+        // `closed_regions` used to be one number for two things: the faces the walls actually
+        // close, and the envelope the facades make when they close nothing. They are counted
+        // apart now, and every refusal says its code and its element, so a floor that is not
+        // built says why instead of reading as a level with no rooms.
+        let traced = s.regions.iter().filter(|r| r.source == "face_trace").count();
+        let envelope = s.regions.iter().filter(|r| r.source != "face_trace").count();
         eprintln!(
-            "scene3d: wall_records={} walls_boxed={} wall_boxes={} void_boxes={} closed_regions={} slab_quads={} openings_in_model={} openings_hosted_on_these_walls={} openings_cut={} wall_height_assumed={}x{}mm",
-            joined.len(), walls_with_boxes, wall_boxes, void_boxes, s.regions.len(), slab_quads,
+            "scene3d: wall_records={} walls_boxed={} wall_boxes={} void_boxes={} closed_regions={} floor_regions_traced={} envelope_regions={} slab_quads={} openings_in_model={} openings_hosted_on_these_walls={} openings_cut={} wall_height_assumed={}x{}mm",
+            joined.len(), walls_with_boxes, wall_boxes, void_boxes, s.regions.len(), traced, envelope, slab_quads,
             model.openings.len(), hosted_seen, void_boxes, assumed_heights, WALL_HEIGHT_ASSUMED_MM);
+        for r in &s.refusals {
+            eprintln!("refusal: {} {} {}", r.code, r.element, r.detail);
+        }
     }
 
 
