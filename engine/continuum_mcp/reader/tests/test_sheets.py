@@ -35,8 +35,8 @@ def test_two_frames_are_two_sheets_each_with_its_own_scale():
     first, second = read["sheets"]
     assert (first["frame"], first["scale"], second["frame"], second["scale"]) == \
         ("F1", "1:100", "F2", "1:200")
-    assert first["paper_mm"] == [710.0, 820.0], first
-    assert second["paper_mm"] == [355.0, 410.0], second
+    assert (first["paper_width_mm"], first["paper_height_mm"]) == (710.0, 820.0), first
+    assert (second["paper_width_mm"], second["paper_height_mm"]) == (355.0, 410.0), second
 
 
 def test_a_frame_with_no_scale_inside_it_says_so_and_inherits_nothing():
@@ -46,7 +46,7 @@ def test_a_frame_with_no_scale_inside_it_says_so_and_inherits_nothing():
     assert read["count"] == 1
     assert read["sheets"][0]["scale"] is None
     assert "no scale is written inside this frame" in read["sheets"][0]["scale_reason"]
-    assert read["sheets"][0]["paper_mm"] is None
+    assert read["sheets"][0]["paper_width_mm"] is None
 
 
 def test_no_frame_is_named_with_the_number_of_candidates_looked_at():
@@ -62,4 +62,5 @@ def test_a_paper_that_is_not_an_iso_size_is_not_given_an_iso_name():
                         {"type": "line", "layer": "WALL", "pts": [[500.0, 500.0], [4000.0, 500.0]]}])
     read = sheets(drawing)
     assert read["sheets"][0]["paper"] == "no_iso_match"
-    assert read["sheets"][0]["paper_mm"] == [710.0, 820.0]
+    assert (read["sheets"][0]["paper_width_mm"],
+            read["sheets"][0]["paper_height_mm"]) == (710.0, 820.0)
