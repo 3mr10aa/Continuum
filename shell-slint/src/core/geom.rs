@@ -71,8 +71,14 @@ pub struct Facade {
 /// plan that reads only straight faces has no atrium at all.
 #[derive(Debug, Clone, Default)]
 pub struct CurvedWall {
+    pub id: String,
     pub center: [f32; 2],
     pub radius: f32,
+    /// The two faces of the ring, so the plan draws a band and not a circle: 26-3 states
+    /// r 12,900 and 13,300 as one wall 400 mm thick.
+    pub r_inner: f32,
+    pub r_outer: f32,
+    pub thickness: f32,
     pub layer: String,
 }
 
@@ -1555,6 +1561,10 @@ pub enum PlanKind {
 pub struct PlanShape {
     pub kind: PlanKind,
     pub points: Vec<[f32; 2]>,
+    /// Whether the points close into a face. A straight wall is a closed quad and is filled;
+    /// a curved wall's two faces are open rings and are drawn as lines, because filling a ring
+    /// draws a disc where the drawing has a 400 mm band.
+    pub closed: bool,
     /// The element this shape belongs to, so a click can name what it hit.
     pub id: String,
     /// What the plan writes on the shape itself (a room's name and area).
@@ -1681,6 +1691,7 @@ pub fn build_plan(model: &Model, level: &str) -> Vec<PlanShape> {
         out.push(PlanShape {
             kind: PlanKind::Slab,
             points: vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]],
+                closed: true,
             id: String::from("slab"),
             label: String::new(),
             step: 0.0,
@@ -1695,6 +1706,7 @@ pub fn build_plan(model: &Model, level: &str) -> Vec<PlanShape> {
         out.push(PlanShape {
             kind: PlanKind::Room,
             points: r.boundary.clone(),
+                closed: true,
             id: r.id.clone(),
             label: format!("{} · {:.1} م²", if r.name.is_empty() { &r.number } else { &r.name }, a),
             step: 0.0,
@@ -1707,6 +1719,7 @@ pub fn build_plan(model: &Model, level: &str) -> Vec<PlanShape> {
     let mut openings_drawn = 0usize;
     let mut not_placed_missing = 0usize;
     let mut not_placed_outside = 0usize;
+    let mut openings_host_not_wall = 0usize;
     for w in &model.walls {
         if !on_level(&w.level) {
             continue;
@@ -1744,9 +1757,11 @@ pub fn build_plan(model: &Model, level: &str) -> Vec<PlanShape> {
                 continue;
             }
             match o.station_mm {
-                Some(st) if st >= -1.0 && st + o.width <= len + 1.0 => {
+                // The opening's own width has to lie inside the wall: a door half outside its
+                // wall is not a door in that wall.
+                Some(st) if st - o.width / 2.0 >= -1.0 && st + o.width / 2.0 <= len + 1.0 => {
                     openings_drawn += 1;
-                    gaps.push((st, st + o.width,
+                    gaps.push((st - o.width / 2.0, st + o.width / 2.0,
                                if o.kind == "door" { PlanKind::Door } else { PlanKind::Window }));
                 }
                 Some(st) => {
@@ -1798,20 +1813,69 @@ pub fn build_plan(model: &Model, level: &str) -> Vec<PlanShape> {
         for (g0, g1, kind) in gaps {
             if g0 > cursor {
                 walls_drawn += 1;
-                out.push(PlanShape { kind: PlanKind::Wall, points: quad(w.start, w.end, ux, uy, nx, ny, cursor, g0), id: w.id.clone(), label: String::new(), step: 0.0 });
+                out.push(PlanShape { kind: PlanKind::Wall, points: quad(w.start, w.end, ux, uy, nx, ny, cursor, g0), closed: true, id: w.id.clone(), label: String::new(), step: 0.0 });
             }
-            out.push(PlanShape { kind, points: quad(w.start, w.end, ux, uy, nx, ny, g0, g1), id: w.id.clone(), label: String::new(), step: 0.0 });
+            out.push(PlanShape { kind, points: quad(w.start, w.end, ux, uy, nx, ny, g0, g1), closed: true, id: w.id.clone(), label: String::new(), step: 0.0 });
             cursor = cursor.max(g1);
         }
         if cursor < len + ext_e {
             walls_drawn += 1;
-            out.push(PlanShape { kind: PlanKind::Wall, points: quad(w.start, w.end, ux, uy, nx, ny, cursor, len + ext_e), id: w.id.clone(), label: String::new(), step: 0.0 });
+            out.push(PlanShape { kind: PlanKind::Wall, points: quad(w.start, w.end, ux, uy, nx, ny, cursor, len + ext_e), closed: true, id: w.id.clone(), label: String::new(), step: 0.0 });
+        }
+    }
+    // The drawing's curved walls are walls too: a ring is drawn as the two faces the file
+    // states, and it counts as one wall. On 26-3 this is the 186th - without it the plan is a
+    // wall short and the comparison with his own drawing is wrong without anyone noticing.
+    let mut curved_drawn = 0usize;
+    for cw in &model.curved_walls {
+        let (ri, ro) = if cw.r_outer > cw.r_inner && cw.r_inner > 0.0 {
+            (cw.r_inner, cw.r_outer)
+        } else {
+            let half = cw.thickness.max(1.0) / 2.0;
+            (cw.radius - half, cw.radius + half)
+        };
+        let steps = ((ro * 6.283 / 250.0).ceil() as usize).clamp(24, 720);
+        for r in [ri, ro] {
+            let mut ring = Vec::with_capacity(steps);
+            for i in 0..steps {
+                let a = (i as f32) * std::f32::consts::TAU / steps as f32;
+                ring.push([cw.center[0] + r * a.cos(), cw.center[1] + r * a.sin()]);
+            }
+            out.push(PlanShape {
+                kind: PlanKind::Wall,
+                points: ring,
+                closed: false,
+                id: cw.id.clone(),
+                label: String::new(),
+                step: 0.0,
+            });
+        }
+        curved_drawn += 1;
+    }
+    {
+        // An opening hosted by something that is not a wall in this model - a curtain wall, a
+        // wall the reader did not place - is a reference, not a hole: counted, never placed.
+        let wall_ids: std::collections::HashSet<&str> = model
+            .walls
+            .iter()
+            .map(|w| w.id.as_str())
+            .chain(model.curved_walls.iter().map(|c| c.id.as_str()))
+            .collect();
+        for o in model.openings.iter() {
+            if !wall_ids.contains(o.host.as_str()) {
+                openings_host_not_wall += 1;
+                if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+                    eprintln!("opening_host_not_a_wall: {} host={}", o.id, o.host);
+                }
+            }
         }
     }
     if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+        let total = openings_drawn + not_placed_missing + not_placed_outside + openings_host_not_wall;
         eprintln!(
-            "plan_summary: walls_drawn={walls_drawn} openings_drawn={openings_drawn} openings_not_placed={} (station missing: {not_placed_missing} · outside body: {not_placed_outside})",
-            not_placed_missing + not_placed_outside
+            "plan_summary: walls_drawn={} (straight {walls_drawn} + curved {curved_drawn}) openings_total={total} openings_drawn={openings_drawn} openings_not_placed={} (station beyond body: {not_placed_outside} · no station: {not_placed_missing} · host is not a wall: {openings_host_not_wall})",
+            walls_drawn + curved_drawn,
+            not_placed_outside + not_placed_missing + openings_host_not_wall
         );
     }
     // Stairs: the flight's own rectangle, cut at plan height, and the going so
@@ -1825,6 +1889,7 @@ pub fn build_plan(model: &Model, level: &str) -> Vec<PlanShape> {
         out.push(PlanShape {
             kind: PlanKind::Stair,
             points: vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]],
+                closed: true,
             id: st.id.clone(),
             // A count of zero is not a count: the field may be absent in the model,
             // and a wrong number on a drawing is worse than no number.
@@ -1851,6 +1916,7 @@ pub fn build_plan(model: &Model, level: &str) -> Vec<PlanShape> {
         out.push(PlanShape {
             kind: PlanKind::Beam,
             points: quad(b.start, b.end, ux, uy, nx, ny, 0.0, len),
+                closed: true,
             id: b.id.clone(),
             label: String::new(),
             step: 0.0,
@@ -1864,6 +1930,7 @@ pub fn build_plan(model: &Model, level: &str) -> Vec<PlanShape> {
         out.push(PlanShape {
             kind: PlanKind::Foundation,
             points: vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]],
+                closed: true,
             id: f.id.clone(),
             label: String::new(),
             step: 0.0,
@@ -1879,6 +1946,7 @@ pub fn build_plan(model: &Model, level: &str) -> Vec<PlanShape> {
             id: c.id.clone(),
             label: String::new(),
             step: 0.0,
+            closed: true,
             kind: PlanKind::Column,
             points: vec![
                 [c.center[0] - hw, c.center[1] - hd],
@@ -2002,8 +2070,12 @@ mod tests {
             layer: "a_bu_glass_s".into(),
         });
         m.curved_walls.push(CurvedWall {
+            id: "WC1".into(),
             center: [6000.0, 4000.0],
             radius: 3000.0,
+            r_inner: 12900.0,
+            r_outer: 13300.0,
+            thickness: 400.0,
             layer: "a_bu_concrete_s".into(),
         });
         let s = build_scene(&m);

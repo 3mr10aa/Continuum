@@ -10267,6 +10267,7 @@ fn core_show_answer(
                                 c.plan.push(core::geom::PlanShape {
                                     kind: core::geom::PlanKind::Annotation,
                                     points: shape_points,
+                                    closed: true,
                                     id: format!("ann-{n}"),
                                     label,
                                     step: 0.0,
@@ -18762,6 +18763,7 @@ mod core_zoom_tests {
             crate::core::geom::PlanShape {
                 kind: crate::core::geom::PlanKind::Wall,
                 points: square(-46520.0, -46520.0, 46520.0, 46520.0),
+                closed: true,
                 id: "W1".into(),
                 label: String::new(),
                 step: 0.0,
@@ -18769,6 +18771,7 @@ mod core_zoom_tests {
             crate::core::geom::PlanShape {
                 kind: crate::core::geom::PlanKind::Column,
                 points: square(-40000.0, -40000.0, -39500.0, -39500.0),
+                closed: true,
                 id: "C1".into(),
                 label: String::new(),
                 step: 0.0,
@@ -18776,6 +18779,7 @@ mod core_zoom_tests {
             crate::core::geom::PlanShape {
                 kind: crate::core::geom::PlanKind::Column,
                 points: square(-39000.0, -40000.0, -38500.0, -39500.0),
+                closed: true,
                 id: "C2".into(),
                 label: String::new(),
                 step: 0.0,

@@ -108,8 +108,14 @@ pub fn parse(v: &Value) -> Result<Model, String> {
     if let Some(list) = curved_list {
         for c in &list {
             m.curved_walls.push(CurvedWall {
+                id: s(c, "id"),
                 center: pair(c, "center"),
                 radius: f(c, "radius", 0.0),
+                // The two faces the file states: a ring drawn as one circle is a line where the
+                // drawing has a 400 mm wall.
+                r_inner: f(c, "r_inner", 0.0),
+                r_outer: f(c, "r_outer", 0.0),
+                thickness: f(c, "thickness", 0.0),
                 layer: s(c, "layer"),
             });
         }

@@ -939,8 +939,12 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
             if pts.len() < 3 {
                 continue;
             }
+            // A shape that does not close into a face is a face's line, not a face: filling a
+            // curved wall's ring draws a disc where the drawing has a 400 mm band.
             let fill = if kind == PlanKind::Wall { 0.546 } else { 0.70 };
-            buf.fill_poly(&pts, C_WALL, fill * k);
+            if s.closed {
+                buf.fill_poly(&pts, C_WALL, fill * k);
+            }
             buf.outline(&pts, C_EDGE, lw, 0.95);
         }
     }
