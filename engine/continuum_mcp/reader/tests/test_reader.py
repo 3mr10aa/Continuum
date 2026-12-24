@@ -31,7 +31,21 @@ DRAWING = Path("/downloads/26-3-fb5024a9.dxf")
 # the plan's own `piers`, and Amr's own reading of the same file is 187 walls, so the two are two
 # apart rather than fourteen. The number changed because the definition changed, and the
 # definition is written next to it.
-INTERNAL_BASELINE = {"walls": 185, "doors": 12, "windows": 0, "columns": 99, "stairs": 4, "plates": 20}
+# The definition moved, not the number, and this line records which definition it moved to.
+# A door and a window are now read from the shape the drawing actually draws: a closed polyline
+# on the door layer is a door, and two identical sashes that are each other's nearest neighbour
+# are one window. On 26-3 that is 87 door symbols and 32 window symbols - Amr's own 87 and 32 -
+# where this reader previously read 12 doors and no windows at all, because it knew one way of
+# drawing a symbol and the drawing used another.
+# An opening is the place the wall is cut, and a double door is one opening with two leaves:
+# the 87 door symbols fill 77 door openings. So `openings` 109 is not 87 + 32, and
+# `symbols_placed` 119 is. Both numbers are here so neither can be read as the other.
+# A curved wall is one wall with two faces: 26-3's two rings at r=12900 and r=13300 are 400 mm
+# apart, and counting them as two walls is how the previous line said 187 while the drawing has
+# 186. `walls_total` is the number to compare with a person's own wall count.
+INTERNAL_BASELINE = {"walls": 185, "curved_walls": 1, "walls_total": 186,
+                     "doors": 77, "windows": 32, "openings": 109, "symbols_placed": 119,
+                     "columns": 99, "stairs": 4, "plates": 20}
 # Amr's own reading of 26-3, from /downloads/openings-877f75fc.csv and his reference render.
 AMR_READING = {"walls": 187, "openings": 119, "columns": 99, "stairs": 4}
 
@@ -45,6 +59,10 @@ def test_the_numbers_come_from_one_reading():
         assert counts[key] == expected, f"{key}: {counts[key]} != {expected}"
     assert counts["openings"] == (counts["doors"] + counts["windows"]
                                   + counts.get("openings_unclassified", 0))
+    # Every door and window symbol the drawing carries is placed in an opening, and a leaf is
+    # counted once: the two numbers that were 88 against 87 are now equal by construction.
+    assert counts["doors_unmatched"] == 0 and counts["windows_unmatched"] == 0
+    assert counts["door_leaves_placed"] == counts["door_symbols_placed"]
 
 
 @pytest.mark.needs_drawing("FLOOR")

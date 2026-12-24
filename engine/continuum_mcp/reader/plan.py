@@ -69,6 +69,9 @@ CLUSTER = 120.0      # mm: primitives closer than this belong to one symbol
 #: Primitives on a window layer whose extents are within this of each other are one
 #: symbol: a sash is drawn as its frame and its arc, and they touch.
 WINDOW_TOUCH = 50.0
+#: Two rings of one centre whose radii differ by no more than this are the two faces of one
+#: circular wall. 600 mm is the thickest wall the straight-wall rule accepts.
+CURVED_MAX_THICKNESS = 600.0
 #: How far apart two sashes of one window may stand, as a multiple of the sash's own size.
 WINDOW_PAIR_REACH = 10.0
 
@@ -853,7 +856,47 @@ def _curved(drawing, wall_layers):
             continue
         out.append({"center": [round(ring["centre"][0], 1), round(ring["centre"][1], 1)],
                     "radius": round(ring["r"], 1), "arcs": ring["arcs"], "layer": ring["layer"]})
-    return out
+    return _merge_curved_faces(out)
+
+
+def _merge_curved_faces(rings):
+    """Two rings of one centre are the two faces of one circular wall, not two walls.
+
+    A circular wall is drawn as an inner ring and an outer ring: same centre, same layer, the
+    same arcs, and radii that differ by the wall's own thickness. Counted apart it says the
+    building has two curved walls where it has one - 26-3 read 185 straight + 2 curved = 187,
+    which matched the drawing's own reading of 187 while both were counting faces. The merge is
+    written into the entry rather than done quietly: a merge nobody can see is a number nobody
+    can check.
+    """
+    by_centre = defaultdict(list)
+    for ring in rings:
+        by_centre[(tuple(ring["center"]), ring["layer"], ring["arcs"])].append(ring)
+    walls = []
+    for _key, group in sorted(by_centre.items(), key=lambda item: str(item[0])):
+        group.sort(key=lambda ring: ring["radius"])
+        index = 0
+        while index < len(group):
+            first = group[index]
+            second = group[index + 1] if index + 1 < len(group) else None
+            if second is not None and 0 < second["radius"] - first["radius"] <= CURVED_MAX_THICKNESS:
+                thickness = round(second["radius"] - first["radius"], 1)
+                walls.append({
+                    "center": first["center"],
+                    "radius": round((first["radius"] + second["radius"]) / 2.0, 1),
+                    "r_inner": first["radius"], "r_outer": second["radius"],
+                    "thickness": thickness, "arcs": first["arcs"], "layer": first["layer"],
+                    "faces": 2,
+                    "merged": (f"r{first['radius']} + r{second['radius']} -> one wall, "
+                               f"thickness {thickness}"),
+                })
+                index += 2
+            else:
+                walls.append({**first, "faces": 1})
+                index += 1
+    for number, wall in enumerate(walls, start=1):
+        wall["id"] = f"WC{number:02d}"
+    return walls
 
 
 # ------------------------------------------------------------------ rooms, grid, labels
@@ -2800,6 +2843,11 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         "suspects": len(suspects),
         "slabs": len(slabs),
         "walls": len(walls),
+        # A curved wall is a wall. It is counted apart because its geometry is a ring with two
+        # radii, not a pair of straight faces, and folding it in silently would change what every
+        # wall count in the project means. The total travels beside it so nobody adds them up in
+        # their head: 26-3 is 185 straight + 1 curved = 186.
+        "walls_total": len(walls) + len(curved),
         "piers": len(piers),
         "walls_axis_only": len(axis_walls),
         "plates": len(plates),
