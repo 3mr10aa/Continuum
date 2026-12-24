@@ -547,6 +547,24 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
               "prims": w.get("prims") or [], "certainty": "observed",
               "source": {"layer": w["layer"], "form": w["form"]}}
              for w in plan["walls"]]
+    # A record's span and the span of the lines it was read from are two numbers, and on 26-3
+    # the record is shorter than its own face on 105 of 185 walls: _cap_length ends a body
+    # where a perpendicular line closes it, while the primitive keeps the whole line it came
+    # from. Neither number is dropped - `span_mm` is the body, `face_span_mm` is the line, and
+    # whoever draws the wall is told which one the record measured.
+    _prims_by_id = {prim.get("id"): prim for prim in drawing.prims if prim.get("id")}
+    for wall in walls:
+        wall["span_mm"] = round(wall.get("length") or 0.0, 1)
+        (x1, y1), (x2, y2) = wall["start"], wall["end"]
+        dx, dy = x2 - x1, y2 - y1
+        axis_length = math.hypot(dx, dy) or 1.0
+        ux, uy = dx / axis_length, dy / axis_length
+        reach = []
+        for prim_id in wall.get("prims") or ():
+            prim = _prims_by_id.get(prim_id) or {}
+            for q in prim.get("pts") or ():
+                reach.append((q[0] - x1) * ux + (q[1] - y1) * uy)
+        wall["face_span_mm"] = round(max(reach) - min(reach), 1) if reach else wall["span_mm"]
     openings = [{"id": f"{'D' if o['kind'] == 'door' else 'O'}{index:03d}",
                  "kind": o["kind"], "host": o.get("host"), "offset": o.get("offset"),
                  "host_type": o.get("host_type"), "station_mm": o.get("station_mm"),
