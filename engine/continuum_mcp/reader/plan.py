@@ -2584,7 +2584,8 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         if by_geometry:
             cut_wall_layers = set(cut_wall_layers) | set(by_geometry)
             segs = _segments(building, cut_wall_layers)
-    walls, plates, bodies = _walls(segs)
+    thickness_bands = _bands_for(segs)
+    walls, plates, bodies = _walls(segs, thickness_bands)
     # Every wall that exists at this point came from a face pair in the drawing; anything that
     # appears later appears because an opening pointed at it, and it is counted under its own
     # name rather than folded into the number of drawn walls.
@@ -3004,6 +3005,14 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         # `walls` counts the walls the drawing drew. A wall that exists only because an opening
         # pointed at it is counted under its own name - 26-3 has two, W015 and W040, and they
         # were dead references before the bodies were extended to cover their own openings.
+        # Which layers derived a thickness from their own faces, and which fell back to the
+        # fixed band. The band is where walls come from: a layer that derived none and a layer
+        # that derived a wide one are two different readings of the same drawing.
+        "thickness_bands": {layer: {"lo_mm": band["lo"], "hi_mm": band["hi"],
+                                    "gaps": band["gaps"], "supported": band["supported"],
+                                    "source": band["source"]}
+                            for layer, band in sorted(thickness_bands.items())},
+        "layers_without_a_band": sorted({seg["layer"] for seg in segs} - set(thickness_bands)),
         "walls": len(walls) - len([wall for wall in walls
                                    if wall["id"] not in walls_from_face_pairs]),
         # The walls that exist because a body was extended to cover its own openings: the
