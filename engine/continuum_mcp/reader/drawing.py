@@ -589,6 +589,7 @@ def _from_dxf(path: Path) -> Drawing:
         plausibility = {"verdict": "plausible_for_a_building",
                         "reason": f"{_span:g} units across, read as {_unit}"}
     bbox_in_declared_unit = [_w, _h]
+    implied_sheet = None
     # Two extents, because they answer two questions. The header's is the drawing's size; the
     # primitives' is where the expanded blocks ended up. They are reported side by side and a
     # large disagreement is said out loud rather than averaged into one number.
@@ -712,11 +713,32 @@ def _from_dxf(path: Path) -> Drawing:
     from .identity import identity as _sheet_identity
 
     _identity = _sheet_identity(Drawing(path, prims, layers, {}, []))
+    # A third witness on the unit, and a free one: the scale the sheet states plus the drawing's
+    # own extent give the size of the paper it was printed on. 127.5 units at 1:125 is a sheet
+    # 1,020 mm wide if a unit is a metre, and 26 mm wide if it is an inch - and 26 mm is not a
+    # sheet. Nothing is assumed here; the arithmetic either lands on a paper size or it does not.
+    _scale_text = ((_identity).get("scale") or "")
+    _denominator = None
+    if ":" in _scale_text:
+        try:
+            _denominator = float(_scale_text.split(":", 1)[1])
+        except ValueError:
+            _denominator = None
+    implied_sheet = None
+    if _denominator and extent_from_header:
+        _paper = max(extent_from_header) * units["applied_mm"] / _denominator
+        if 150.0 <= _paper <= 1300.0:
+            _verdict = "a known sheet size"
+        elif _paper < 150.0:
+            _verdict = "smaller than any sheet: the unit cannot be what the file declares"
+        else:
+            _verdict = "larger than any sheet: the unit cannot be what the file declares"
+        implied_sheet = {"scale": _scale_text, "paper_mm": round(_paper, 1), "verdict": _verdict}
     meta = {"suffix": path.suffix.lower(), "insunits": read["insunits"],
             "declared_unit": declared_unit, "bbox_in_declared_unit": bbox_in_declared_unit,
             "extent_from_header": extent_from_header, "extent_from_geometry": extent_from_geometry,
             "extmin": _emin, "extmax": _emax,
-            "identity": _identity,
+            "identity": _identity, "implied_sheet": implied_sheet,
             "extent_disagreement": extent_disagreement,
             "plausibility": plausibility,
             "units": "mm", "scale_mm": units["applied_mm"],
