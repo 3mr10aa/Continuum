@@ -15,6 +15,7 @@
 //! a drawing, it does not yet own an editor, and a palette row that pretends otherwise
 //! is the "shape only" Amr refuses.
 
+use super::raster::View2;
 use super::Core;
 
 /// The eleven sections, in the order Amr asked for them.
@@ -783,19 +784,16 @@ impl Keys {
         let span_e = (hi[0] - lo[0]).max(hi[1] - lo[1]).max(1.0);
         let want = (c.plan_span / span_e) * 0.8;
         c.plan_zoom = want.clamp(0.2, 40.0);
-        // The plan's own scale, from the same two lines View2::new uses.
-        let fit: f32 = if c.sheet.is_empty() { 0.86 } else { 0.99 };
-        let base = if c.plan_extents[0] > 0.0 && c.plan_extents[1] > 0.0 {
-            (w * fit / c.plan_extents[0].max(1.0)).min(h * fit / c.plan_extents[1].max(1.0))
-        } else {
-            w.min(h) * 0.78 / c.plan_span.max(1.0)
-        };
-        let s = base * c.plan_zoom;
         let ce = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
-        c.pan = [
-            -(ce[0] - c.plan_center[0]) * s,
-            (ce[1] - c.plan_center[1]) * s,
-        ];
+        // The pan is the page transform's own answer, not a second copy of its scale. The copy
+        // that sat here said "the same two lines View2::new uses" and was one edit away from
+        // centring the page somewhere else while the test that copied the same lines stayed
+        // green: two owners of one arithmetic agree only until someone changes one of them.
+        let pan = {
+            let args = c.plan_args();
+            View2::new(&args, w, h).pan_to_centre(ce)
+        };
+        c.pan = pan;
         c.mode_3d = false;
         true
     }
@@ -803,6 +801,7 @@ impl Keys {
 
 #[cfg(test)]
 mod tests {
+    use super::super::raster::View2;
     use super::*;
 
     fn keys() -> Keys {
@@ -938,15 +937,22 @@ mod tests {
         ];
         c.picked = Some("w1".into());
         assert!(Keys::zoom_to_picked(&mut c));
-        // The element's centre is the page's centre: the transform's own arithmetic.
-        let fit: f32 = if c.sheet.is_empty() { 0.86 } else { 0.99 };
-        let base: f32 = (1000.0f32 * fit / 10000.0).min(700.0 * fit / 10000.0);
-        let s = base * c.plan_zoom;
-        let ce = [1500.0, 1250.0];
-        let sx = 1000.0 / 2.0 + c.pan[0] + (ce[0] - c.plan_center[0]) * s;
-        let sy = 700.0 / 2.0 + c.pan[1] - (ce[1] - c.plan_center[1]) * s;
-        assert!((sx - 500.0).abs() < 1.0, "x {sx}");
-        assert!((sy - 350.0).abs() < 1.0, "y {sy}");
+        // Where the page actually puts the pixels, asked of the page's own transform. This test
+        // used to recompute the scale itself, so it agreed with a copy of the arithmetic rather
+        // than with `View2`: the transform could have changed and this would have stayed green
+        // while the zoom moved. The page is built the way the frame builds it - the canvas at
+        // the samples per pixel, the answer read back at one pixel per sample.
+        let args = c.plan_args();
+        let ss = args.ss.max(1) as f32;
+        let v = View2::new(&args, 1000.0 * ss, 700.0 * ss);
+        let centre = v.to([1500.0, 1250.0]);
+        assert!((centre[0] / ss - 500.0).abs() < 0.5, "centre x {}", centre[0] / ss);
+        assert!((centre[1] / ss - 350.0).abs() < 0.5, "centre y {}", centre[1] / ss);
+        // A pinned pixel, on a box and a window written here rather than derived from the code
+        // under test: the element's corner at (1000, 1000) mm. It moves if the transform moves.
+        let corner = v.to([1000.0, 1000.0]);
+        assert!((corner[0] / ss - 259.2).abs() < 0.5, "corner x {}", corner[0] / ss);
+        assert!((corner[1] / ss - 470.4).abs() < 0.5, "corner y {}", corner[1] / ss);
         assert!(c.plan_zoom > 1.0, "the element has to fill the page: {}", c.plan_zoom);
     }
 

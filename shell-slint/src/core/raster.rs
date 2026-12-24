@@ -247,7 +247,10 @@ const C_WIN: [f32; 3] = [0.40, 0.62, 0.95];
 const C_STAIR: [f32; 3] = [0.45, 0.78, 0.95];
 const C_HIDDEN: [f32; 3] = [0.62, 0.66, 0.74];
 
-struct View2 {
+/// The page's own transform: the one arithmetic that turns a model point into a pixel and
+/// back. `new` is the only place the scale is computed, and `pan_to_centre` is the only place
+/// that answers where a point has to sit for the page to be centred on it.
+pub(crate) struct View2 {
     w: f32,
     h: f32,
     cx: f32,
@@ -257,7 +260,7 @@ struct View2 {
 }
 
 impl View2 {
-    fn new(args: &PlanArgs, w: f32, h: f32) -> Self {
+    pub(crate) fn new(args: &PlanArgs, w: f32, h: f32) -> Self {
         // A drawing gets a margin so it is not edge to edge. A sheet is a page: the paper is
         // the page, and the margin that suits a model leaves an A1 sheet at half the window.
         let fit = if args.sheet.is_empty() { 0.86 } else { 0.99 };
@@ -284,6 +287,13 @@ impl View2 {
             self.h / 2.0 + self.pan[1] - (p[1] - self.cy) * self.s,
             0.0,
         ]
+    }
+
+    /// The pan that puts this model point at the centre of the page. A caller that has to
+    /// centre the page on something asks this instead of computing the scale a second time:
+    /// a second copy is a second owner, and it stays green while the page moves.
+    pub(crate) fn pan_to_centre(&self, p: [f32; 2]) -> [f32; 2] {
+        [-(p[0] - self.cx) * self.s, (p[1] - self.cy) * self.s]
     }
 
     fn from(&self, x: f32, y: f32) -> [f32; 2] {
