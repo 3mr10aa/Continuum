@@ -983,7 +983,14 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                          "unresolved": bool((plan.get("plot_scale") or {}).get("units_unresolved")),
                          "declared_mm": (plan.get("plot_scale") or {}).get("units_declared_mm"),
                          "applied_mm": (plan.get("plot_scale") or {}).get("units_applied_mm"),
-                         "evidence": (drawing.meta.get("units_detail") or {}).get("evidence")},
+                         "evidence": (drawing.meta.get("units_detail") or {}).get("evidence"),
+                         # A count is a count in any unit; a length is not. When the unit is
+                         # unknown the numbers a person reads must not carry a unit nobody
+                         # chose - 12-.dwg read at 1 mm per unit is 0.19 m across and 193 m
+                         # across, and only one of those can be written down, so neither is.
+                         "unit_unknown": bool((drawing.meta.get("units_detail") or {}).get("unit_unknown")),
+                         "geometry_candidates": (drawing.meta.get("units_detail") or {}).get("geometry_candidates"),
+                         "choice_reason": (drawing.meta.get("units_detail") or {}).get("choice_reason")},
         "counts": counts,
         "ledger": plan["ledger"],
         "layers": {name: {"role": state.get("role"), "off": state.get("off", False),

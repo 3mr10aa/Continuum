@@ -71,3 +71,23 @@ def test_a_declared_unit_is_never_overruled_by_the_size(drawing_path):
     units = drawing.meta["units_detail"]
     assert units["source"] == "file_header"
     assert units["applied_mm"] == 1000.0
+
+
+def test_a_frame_with_an_unknown_unit_prints_no_measurement(tmp_path):
+    """A count is a count in any unit; a length is not, so the frame prints none of it.
+
+    12-.dwg read at 1 mm per unit is 0.19 m across, and 193 m across at 1000 mm per unit. Both
+    are a number on a page and only one can be written down, so the frame says unit_unknown and
+    carries no size, no thickness and no area - while the wall count stays a count.
+    """
+    path = _plan(tmp_path / "ambiguous-frame.dxf", 193.0, 77.0)
+    model = build_model(path, svg_path=str(tmp_path / "frame.svg"))
+    assert model["units_detail"]["unit_unknown"] is True
+    assert model["units_detail"]["geometry_candidates"] == ["foot", "metre"]
+    svg = (tmp_path / "frame.svg").read_text()
+    assert "size unit_unknown" in svg
+    assert "unit unknown ·" in svg
+    assert "no length, thickness or area on this frame is a measurement" in svg
+    # Not "0.19 x 0.08 m" and not "193.00 x 77.00 m": the size of the frame is not printed.
+    assert " x 0.08 m" not in svg and " x 77.00 m" not in svg
+    assert "units unknown" in svg
