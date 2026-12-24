@@ -47,6 +47,13 @@ fi
 # commented out.
 running=""
 for pid in $(pgrep -x git 2>/dev/null || true); do
+  # A zombie is not a git process: it is dead and waiting to be reaped, and it cannot write to
+  # the object store. It is excluded by state, because a dead process blocked this archive once
+  # and the guard is meant to stop live writers, not names in a process table.
+  state="$(ps -o stat= -p "$pid" 2>/dev/null | cut -c1)"
+  if [ -n "$state" ] && [ "$state" = "Z" ]; then
+    continue
+  fi
   cmd="$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null || true)"
   case "$cmd" in
     *" gc"*|*" repack"*|*" fetch"*|*" merge"*) running="$running $pid:$cmd" ;;
@@ -107,6 +114,12 @@ clone="$(mktemp -d)"
 trap 'rm -rf "$clone"' EXIT
 git clone -q -b "$(git rev-parse --abbrev-ref "$branch" 2>/dev/null || echo "$branch")" \
     "${prefix}.bundle" "$clone" 2>/dev/null || git clone -q "${prefix}.bundle" "$clone"
+if ! git -C "$clone" fsck --full --no-progress >/tmp/bundle-clone-fsck.log 2>&1; then
+  echo "refusing to send: the bundle does not fsck clean when it is cloned back" >&2
+  sed -n 1,20p /tmp/bundle-clone-fsck.log >&2
+  exit 11
+fi
+echo "clone fsck rc=0"
 got="$(git -C "$clone" rev-parse HEAD)"
 if [ "$got" != "$tip" ]; then
   echo "refusing to send: the bundle carries $got, not $tip" >&2
