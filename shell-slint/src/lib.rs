@@ -8328,11 +8328,11 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
                 status,
                 trf(
                     format!(
-                        "{words} نص: {} مرسوم بمقاسهم الحقيقي، {} صغير على المقياس ده (زوّم عشان تقراه)",
+                        "{words} كلمة: {} ظاهرة ({} محتاجة عرض الشيت — أصغر من إن تتقري على المقياس ده)",
                         c.text_readable, c.text_real
                     ),
                     format!(
-                        "{words} words: {} drawn at file size, {} too small at this scale (zoom to read)",
+                        "{words} words: {} shown ({} need the sheet view - too small to read at this scale)",
                         c.text_readable, c.text_real
                     )
                 )

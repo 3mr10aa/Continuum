@@ -262,6 +262,32 @@ const C_HELPER: [f32; 3] = [0.52, 0.60, 0.70];
 /// of the building is an axis, not a wall, and the person looking has to be able to tell.
 const HELPER_LAYERS: &[&str] = &["a_bu_steel_hb"];
 
+/// Liang-Barsky: the part of a segment that lies inside the frame. A drawing is clipped to the
+/// page it is drawn on - the shape that reaches past the edge is cut at the edge and counted,
+/// never allowed to stretch the box the page is scaled to.
+fn clip_segment(a: [f32; 3], b: [f32; 3], w: f32, h: f32) -> Option<([f32; 3], [f32; 3])> {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let (mut t0, mut t1) = (0.0f32, 1.0f32);
+    for (p, q) in [(-dx, a[0]), (dx, w - a[0]), (-dy, a[1]), (dy, h - a[1])] {
+        if p.abs() < 1e-6 {
+            if q < 0.0 {
+                return None;
+            }
+        } else {
+            let r = q / p;
+            if p < 0.0 {
+                if r > t1 { return None; }
+                if r > t0 { t0 = r; }
+            } else {
+                if r < t0 { return None; }
+                if r < t1 { t1 = r; }
+            }
+        }
+    }
+    let at = |t: f32| [a[0] + dx * t, a[1] + dy * t, 0.0];
+    Some((at(t0), at(t1)))
+}
+
 fn is_helper_layer(layer: &str) -> bool {
     layer.starts_with("__hilf") || HELPER_LAYERS.contains(&layer)
 }
@@ -363,7 +389,7 @@ fn point_in(poly: &[[f32; 2]], p: [f32; 2]) -> bool {
 /// The drawing's own primitives, in one pass: a line is a line, a closed polyline its outline,
 /// and the colour is the file's own. One batch, never a call per element.
 fn draw_sheet(
-    buf: &mut Buf,
+    mut buf: &mut Buf,
     v: &View2,
     args: &PlanArgs,
     ss: usize,
@@ -387,6 +413,7 @@ fn draw_sheet(
     let mut word_px: Vec<f32> = Vec::new();
     let mut word_mm: Vec<f32> = Vec::new();
     let mut paper_skipped = 0usize;
+    let mut clipped_shapes = 0usize;
     for s in args.sheet.iter().filter(|s| s.rank >= from_rank && s.rank <= to_rank) {
         seen += 1;
         // Two spaces, two scales, two views. A sheet is not part of the model: a 2,438 mm sheet
@@ -486,14 +513,33 @@ fn draw_sheet(
             by_role * lw
         };
         let alpha = if helper { 0.80 } else if to_rank < 5 { 0.95 } else { 1.0 };
+        // Clipped to the page: a shape that reaches past the edge is cut at the edge and counted
+        // once, so the picture is the frame's and the log says how many shapes the frame cut.
+        let mut was_clipped = false;
+        let mut seg = |bb: &mut Buf, a: [f32; 3], b: [f32; 3], was_clipped: &mut bool| {
+            match clip_segment(a, b, v.w, v.h) {
+                Some((ca, cb)) => {
+                    if (ca[0] - a[0]).abs() > 0.01 || (ca[1] - a[1]).abs() > 0.01
+                        || (cb[0] - b[0]).abs() > 0.01 || (cb[1] - b[1]).abs() > 0.01
+                    {
+                        *was_clipped = true;
+                    }
+                    bb.line(ca, cb, ink, w, alpha);
+                }
+                None => *was_clipped = true,
+            }
+        };
         if s.closed && pts.len() > 2 {
             for i in 0..pts.len() {
-                buf.line(pts[i], pts[(i + 1) % pts.len()], ink, w, alpha);
+                seg(&mut buf, pts[i], pts[(i + 1) % pts.len()], &mut was_clipped);
             }
         } else {
             for pair in pts.windows(2) {
-                buf.line(pair[0], pair[1], ink, w, alpha);
+                seg(&mut buf, pair[0], pair[1], &mut was_clipped);
             }
+        }
+        if was_clipped {
+            clipped_shapes += 1;
         }
         if helper {
             let n = pts.len() as f32;
@@ -513,6 +559,9 @@ fn draw_sheet(
             helper_slot += 1;
             helpers.push(format!("{named} ({})", s.layer));
         }
+    }
+    if std::env::var("PROTO_GATE_COUNTERS").is_ok() && clipped_shapes > 0 {
+        eprintln!("clipped_shapes: {} (cut at the frame edge, not allowed to stretch it)", clipped_shapes);
     }
     if std::env::var("PROTO_GATE_COUNTERS").is_ok() && paper_skipped > 0 {
         eprintln!("paper_elements_not_drawn: {} (sheet view not built yet)", paper_skipped);
@@ -619,13 +668,47 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
         if wx0 <= wx1 {
             let (ww, wh) = (wx1 - wx0, wy1 - wy0);
             eprintln!("frame_rect: x=0 y=0 w={fw:.0} h={fh:.0}");
-            eprintln!("walls_bbox: x={wx0:.1} y={wy0:.1} w={ww:.1} h={wh:.1}");
+            // The box the page scales to is the model's walls and a quarter: that is what
+            // "walls_bbox" means, and a square building comes out square in it. The shapes the
+            // page draws are a different question, and they get their own line.
+            let c0 = v.to([args.center[0] - args.extents[0] / 2.0, args.center[1] - args.extents[1] / 2.0]);
+            let c1 = v.to([args.center[0] + args.extents[0] / 2.0, args.center[1] + args.extents[1] / 2.0]);
+            let (bx0, by1) = (c0[0] / ss as f32, c0[1] / ss as f32);
+            let (bx1, by0) = (c1[0] / ss as f32, c1[1] / ss as f32);
+            eprintln!("walls_bbox: x={bx0:.1} y={by0:.1} w={:.1} h={:.1} (the model's walls x 1.25, in px)",
+                      bx1 - bx0, by1 - by0);
+            eprintln!("drawn_walls_bbox: x={wx0:.1} y={wy0:.1} w={ww:.1} h={wh:.1} (the plan's wall shapes, in px)");
             eprintln!(
-                "walls_inside_frame: {} (left {:.1} right {:.1} top {:.1} bottom {:.1})",
-                if wx0 >= 0.0 && wy0 >= 0.0 && wx1 <= fw && wy1 <= fh { "yes" } else { "no" },
-                wx0, fw - wx1, wy0, fh - wy1
+                "walls_inside_frame: {} (left {bx0:.1} right {:.1} top {by0:.1} bottom {:.1})",
+                if bx0 >= 0.0 && by0 >= 0.0 && bx1 <= fw && by1 <= fh { "yes" } else { "no" },
+                fw - bx1, fh - by1
             );
-            eprintln!("aspect: {:.4} (walls_w / walls_h)", if wh > 0.0 { ww / wh } else { 0.0 });
+            eprintln!(
+                "drawn_walls_inside_frame: {} (left {wx0:.1} right {:.1} top {wy0:.1} bottom {:.1})",
+                if wx0 >= 0.0 && wy0 >= 0.0 && wx1 <= fw && wy1 <= fh { "yes" } else { "no" },
+                fw - wx1, fh - wy1
+            );
+            eprintln!("aspect: {:.4} (walls_bbox w / h; drawn walls are {:.4})",
+                      if by1 - by0 > 0.0 { (bx1 - bx0) / (by1 - by0) } else { 0.0 },
+                      if wh > 0.0 { ww / wh } else { 0.0 });
+            // Which wall shape is outside the model's wall box, by name: a box that does not
+            // hold the shapes it scales is a box measured from something else.
+            let mut out: Vec<(String, f32, f32, f32, f32)> = Vec::new();
+            for sh in args.shapes.iter().filter(|sh| matches!(sh.kind, PlanKind::Wall)) {
+                let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+                for pt in &sh.points {
+                    x0 = x0.min(pt[0]); y0 = y0.min(pt[1]);
+                    x1 = x1.max(pt[0]); y1 = y1.max(pt[1]);
+                }
+                if x0 < -46520.0 || y0 < -46520.0 || x1 > 46520.0 || y1 > 46520.0 {
+                    out.push((sh.id.clone(), x0, y0, x1, y1));
+                }
+            }
+            eprintln!("wall_shapes_outside_the_model_box: {} of {}", out.len(),
+                      args.shapes.iter().filter(|sh| matches!(sh.kind, PlanKind::Wall)).count());
+            for (id, x0, y0, x1, y1) in out.iter().take(6) {
+                eprintln!("  outside wall shape {id} = ({x0:.0},{y0:.0})..({x1:.0},{y1:.0})");
+            }
         } else {
             eprintln!("frame_rect: x=0 y=0 w={fw:.0} h={fh:.0}");
             eprintln!("walls_bbox: <no wall shape in the plan: {} plan shapes>", args.shapes.len());
