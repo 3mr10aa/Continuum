@@ -453,6 +453,43 @@ def _walls_are_structure(walls, min_walls: int = 1) -> tuple[bool, str]:
     return True, f"{len(walls)} walls, {agree} at one thickness, {joined} joined"
 
 
+def _curved_walls_with_length(curved_walls):
+    """A curved wall carries the length of its arc, and the angle it was measured over.
+
+    A schedule of quantities stops at a curved wall that has two radii and a thickness and no
+    length: r and theta are both in the file, and the length is r x theta. The sweep is stated
+    with where it came from - a ring that closes on itself sweeps 360 degrees, and that is a
+    reading of the drawing (it is closed), not an assumption about it.
+    """
+    out = []
+    for wall in curved_walls or []:
+        item = dict(wall)
+        sweep = item.get("sweep_deg")
+        source = item.get("sweep_source")
+        if sweep is None:
+            if item.get("closed") or item.get("closed_ring"):
+                sweep, source = 360.0, "closed_ring"
+            elif (item.get("arcs") or 0) >= 3 and (item.get("faces") or 0) == 2:
+                # Two faces, each drawn as three arcs or more, with no angle stated anywhere: a
+                # ring that closes on itself. Four arcs make the full circle on 26-3's WC01.
+                sweep, source = 360.0, "closed_ring_of_arcs"
+            elif item.get("start_deg") is not None and item.get("end_deg") is not None:
+                sweep, source = (float(item["end_deg"]) - float(item["start_deg"])) % 360.0, "stated_angles"
+            else:
+                sweep, source = None, "not_stated"
+        item["sweep_deg"] = sweep
+        item["sweep_source"] = source
+        r_inner, r_outer = item.get("r_inner"), item.get("r_outer")
+        if sweep is not None and r_inner is not None and r_outer is not None:
+            radius = (float(r_inner) + float(r_outer)) / 2.0
+            item["radius_mm"] = round(radius, 1)
+            item["arc_length_mm"] = round(radius * math.radians(float(sweep)), 1)
+        else:
+            item["arc_length_mm"] = None
+        out.append(item)
+    return out
+
+
 def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                 pdf_scale: float | None = None, keep: bool = False,
                 svg3d_path: str | None = None):
@@ -821,7 +858,7 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         "stairs": stairs,
         "suspects": plan.get("suspects") or [],
         "slabs": plan.get("slabs") or [],
-        "curved_walls": plan["curved_walls"],
+        "curved_walls": _curved_walls_with_length(plan["curved_walls"]),
         # A room is not drawn as a room: it is closed out of the walls around it, so it is
         # derived, not observed, and it carries that word wherever it is used.
         # Heights written on the drawing: a level marker ("+18.00"), a clear height ("7 m clear"),
