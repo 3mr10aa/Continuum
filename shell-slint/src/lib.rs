@@ -8985,8 +8985,17 @@ fn clear_core_page(c: &mut core::Core) {
 /// title block sat in the middle of the frame. The plan is what the page shows, so the plan is
 /// what the page is scaled to: the box of `c.plan`, once, after the plan is final.
 fn plan_box_fit(c: &mut core::Core) {
-    // The walls' own box first: a wall is the drawing's subject, and it is what the note beside
-    // the page counts. Nothing else can be the scale while the walls are there.
+    // The page's box is the walls' box and a quarter more, and nothing else. A wall is the
+    // drawing's subject - it is what the note beside the page counts - so the page is scaled to
+    // the walls and a fixed margin, not to whatever else the file carries. The margin is 25% of
+    // the building on the whole, 12.5% on each side, which is where a dimension chain runs: on
+    // 26-3 the chains reach 12% past the walls and stay inside it.
+    //
+    // Nothing else joins the box, and no point extends it. A file can carry a helper polyline
+    // 131,780 mm across (`__hilf_allg-o2`, 1.42 times the building) and an axis marker planted
+    // 9.4 km away; both are drawn exactly where they are and neither moves the scale. A box
+    // that takes a union with the drawing's own ink is a box that changes with every file, and
+    // a building that fills 80% of the page is a number that can be predicted.
     let mut min = [f32::INFINITY, f32::INFINITY];
     let mut max = [f32::NEG_INFINITY, f32::NEG_INFINITY];
     if let Some(model) = &c.model {
@@ -8999,8 +9008,16 @@ fn plan_box_fit(c: &mut core::Core) {
             }
         }
     }
-    let walls_known = min[0].is_finite() && max[0].is_finite();
-    if !walls_known {
+    let walls_known = min[0].is_finite() && max[0].is_finite() && max[0] > min[0];
+    if walls_known {
+        let (w, h) = (max[0] - min[0], max[1] - min[1]);
+        let centre = [(min[0] + max[0]) / 2.0, (min[1] + max[1]) / 2.0];
+        c.plan_center = centre;
+        c.plan_extents = [w * 1.25, h * 1.25];
+        // The span is the box's longer side, not a number of its own: a span that can disagree
+        // with the box is how 344 and 117,520 came to sit in the same line.
+        c.plan_span = (w.max(h)) * 1.25;
+    } else {
         // No walls: the plan's own shapes are all there is to scale to.
         for shape in &c.plan {
             for p in &shape.points {
@@ -9013,43 +9030,31 @@ fn plan_box_fit(c: &mut core::Core) {
         if !min[0].is_finite() || !max[0].is_finite() {
             return;
         }
+        let (w, h) = ((max[0] - min[0]).max(1.0), (max[1] - min[1]).max(1.0));
+        c.plan_center = [(min[0] + max[0]) / 2.0, (min[1] + max[1]) / 2.0];
+        c.plan_extents = [w, h];
+        c.plan_span = w.max(h);
     }
-    let walls_box = (min, max);
-    // A dimension chain runs a little past the walls it measures, so the scale takes everything
-    // inside a quarter of the building's size beyond the walls - and nothing further. On 26-3
-    // that keeps 352 dimension texts and 132 defpoints, and drops an axis marker planted 9.4 km
-    // away: 101 times the building is not a part of it.
-    let pad = [(max[0] - min[0]) * 0.25, (max[1] - min[1]) * 0.25];
-    let limit = ([min[0] - pad[0], min[1] - pad[1]], [max[0] + pad[0], max[1] + pad[1]]);
-    let mut kept = 0usize;
+    // What the box leaves out, counted and left in place: a number nobody can see is a number
+    // nobody can act on.
+    let (bx0, by0) = (c.plan_center[0] - c.plan_extents[0] / 2.0,
+                      c.plan_center[1] - c.plan_extents[1] / 2.0);
+    let (bx1, by1) = (c.plan_center[0] + c.plan_extents[0] / 2.0,
+                      c.plan_center[1] + c.plan_extents[1] / 2.0);
     let mut outside = 0usize;
-    if walls_known {
-        for shape in &c.plan {
-            for p in &shape.points {
-                if p[0] < limit.0[0] || p[0] > limit.1[0] || p[1] < limit.0[1] || p[1] > limit.1[1] {
-                    outside += 1;
-                    continue;
-                }
-                kept += 1;
-                min[0] = min[0].min(p[0]);
-                min[1] = min[1].min(p[1]);
-                max[0] = max[0].max(p[0]);
-                max[1] = max[1].max(p[1]);
+    for shape in &c.plan {
+        for p in &shape.points {
+            if p[0] < bx0 || p[0] > bx1 || p[1] < by0 || p[1] > by1 {
+                outside += 1;
             }
         }
     }
-    let w = (max[0] - min[0]).max(1.0);
-    let h = (max[1] - min[1]).max(1.0);
-    c.plan_center = [(min[0] + max[0]) / 2.0, (min[1] + max[1]) / 2.0];
-    c.plan_extents = [w, h];
-    // The span is the box's longer side, not a number of its own: a span that can disagree with
-    // the box is how 344 and 117,520 came to sit in the same line.
-    c.plan_span = w.max(h);
     #[cfg(feature = "frames")]
     if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
-        println!("plan box fit: walls=({:.0},{:.0})..({:.0},{:.0}) kept={} outside={} box=({:.0},{:.0})..({:.0},{:.0}) span={:.0}",
-                 walls_box.0[0], walls_box.0[1], walls_box.1[0], walls_box.1[1],
-                 kept, outside, min[0], min[1], max[0], max[1], c.plan_span);
+        println!("fit: walls=({:.0},{:.0})..({:.0},{:.0}) extents=({:.0},{:.0}) center=({:.0},{:.0}) span={:.0} outside_points={} plan_zoom={:.3} pan=({:.1},{:.1})",
+                 min[0], min[1], max[0], max[1], c.plan_extents[0], c.plan_extents[1],
+                 c.plan_center[0], c.plan_center[1], c.plan_span, outside,
+                 c.plan_zoom, c.pan[0], c.pan[1]);
     }
 }
 

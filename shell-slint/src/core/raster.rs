@@ -268,6 +268,11 @@ impl View2 {
         } else {
             w.min(h) * 0.78 / args.span.max(1.0)
         };
+        if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+            eprintln!("view2: extents=({:.1},{:.1}) center=({:.1},{:.1}) canvas=({:.0},{:.0}) fit={:.2} sx={:.6} sy={:.6} base={:.6} zoom={:.3} s={:.6}",
+                      args.extents[0], args.extents[1], args.center[0], args.center[1],
+                      w, h, fit, sx, sy, base, args.zoom, base * args.zoom);
+        }
         Self {
             w,
             h,
