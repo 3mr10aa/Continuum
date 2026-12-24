@@ -121,19 +121,77 @@ def recognize(entities: list[dict], height=3000.0, t_min=50.0, t_max=600.0,
     return model
 
 
+def _pair_candidates(segs, t_max):
+    """For each segment, the segments that could possibly pair with it - and nothing else.
+
+    Every pair is tested against the same predicates as before; this only decides which pairs are
+    worth testing. A partner must lie within `t_max` of the segment's own line, so a partner whose
+    bounding box is farther than `t_max` from this segment's bounding box cannot qualify, and the
+    grid skips it. The candidates come back in index order, which is the order the original loop
+    visited them in, so the same partner wins a tie.
+    """
+    xs = [coord for a, b, _l in segs for coord in (a[0], b[0])]
+    ys = [coord for a, b, _l in segs for coord in (a[1], b[1])]
+    span = max(max(xs) - min(xs), max(ys) - min(ys)) if xs else 0.0
+    # A cell is one thickness band, so a partner within the band is in this cell or a neighbour.
+    # A drawing that spans a kilometre would need millions of cells at that size, and the grid
+    # would cost more memory than the pairs it saves: the cell grows until the grid is at most
+    # about a million cells. Growing the cell only puts more candidates in each one - the query
+    # box below still reaches exactly t_max, so the pairs are the same.
+    cell = max(float(t_max), 1.0, span / 1024.0)
+    grid = {}
+    long_ones = []
+    for j, (a, b, _layer) in enumerate(segs):
+        x0, x1 = sorted((a[0], b[0]))
+        y0, y1 = sorted((a[1], b[1]))
+        cx0, cx1 = int(math.floor(x0 / cell)), int(math.floor(x1 / cell))
+        cy0, cy1 = int(math.floor(y0 / cell)), int(math.floor(y1 / cell))
+        if (cx1 - cx0 + 1) * (cy1 - cy0 + 1) > 4096:
+            # A line thousands of cells long (a grid line across a 150 m sheet) would cost more to
+            # file than to scan: it goes in a list every segment checks.
+            long_ones.append(j)
+            continue
+        for cx in range(cx0, cx1 + 1):
+            for cy in range(cy0, cy1 + 1):
+                grid.setdefault((cx, cy), []).append(j)
+    boxes = []
+    for a, b, _layer in segs:
+        boxes.append((min(a[0], b[0]) - t_max, min(a[1], b[1]) - t_max,
+                      max(a[0], b[0]) + t_max, max(a[1], b[1]) + t_max))
+    for i, (x0, y0, x1, y1) in enumerate(boxes):
+        cx0, cx1 = int(math.floor(x0 / cell)), int(math.floor(x1 / cell))
+        cy0, cy1 = int(math.floor(y0 / cell)), int(math.floor(y1 / cell))
+        found = set(long_ones)
+        for cx in range(cx0, cx1 + 1):
+            for cy in range(cy0, cy1 + 1):
+                bucket = grid.get((cx, cy))
+                if bucket:
+                    found.update(bucket)
+        yield i, sorted(found)
+
+
 def _paired_walls(segs, height=3000.0, t_min=50.0, t_max=600.0):
     """The walls the parallel-pair rule finds in `segs` - one segment paired with its nearest
-    parallel partner that overlaps it. Split out so the two passes over the layers share it."""
+    parallel partner that overlaps it. Split out so the two passes over the layers share it.
+
+    The rule is unchanged; which pairs are tested is now chosen by a grid instead of by trying
+    every pair. 15-1 of Amr's drawings has 15,126 segments, and every pair is 228,795,876 tests
+    in Python: the file never came back. The grid gives the same answer, pair for pair.
+    """
     used, walls = set(), []
-    for i, (a1, b1, layer1) in enumerate(segs):
+    # The candidate lists are produced one segment at a time: holding every segment's list at
+    # once is what turned 15-1 into an out-of-memory kill instead of a slow answer.
+    for i, candidate_ids in _pair_candidates(segs, t_max):
+        a1, b1, layer1 = segs[i]
         if i in used:
             continue
         d1 = _sub(b1, a1); L1 = _len(d1); u = (d1[0] / L1, d1[1] / L1)
         n = (-u[1], u[0])
         best = None
-        for j, (a2, b2, _layer2) in enumerate(segs):
+        for j in candidate_ids:
             if j <= i or j in used:
                 continue
+            a2, b2, _layer2 = segs[j]
             d2 = _sub(b2, a2)
             if abs(abs(_dot(u, d2) / _len(d2)) - 1) > 1e-3:
                 continue
