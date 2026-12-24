@@ -96,6 +96,15 @@ def measure(name, path):
 
 
 def write(args):
+    dirty = [line for line in subprocess.run(["git", "-C", ROOT, "status", "--porcelain"],
+                                             capture_output=True, text=True).stdout.splitlines()
+             if OUT not in line]
+    if dirty:
+        sys.stderr.write("refusing to measure: the tree has uncommitted changes, so there is no "
+                         "commit these results would be about\n")
+        for line in dirty[:10]:
+            sys.stderr.write("  %s\n" % line)
+        return 1
     drawings = drawing_map()
     rows = [measure(name, drawings[name]) for name in sorted(drawings)]
     result = {
@@ -154,6 +163,11 @@ def check(args):
         problems.append("the suite run exited %s: %s" % (suite.get("exit"), suite.get("summary")))
     if suite.get("failed"):
         problems.append("%s test(s) failed: %s" % (suite.get("failed"), suite.get("summary")))
+    carried = subprocess.run(["git", "-C", ROOT, "cat-file", "-e", "%s:%s" % (expect, OUT)],
+                             capture_output=True).returncode == 0
+    if not carried:
+        problems.append("the commit being bundled (%s) does not carry %s: evidence on this disk "
+                        "and not in the bundle does not travel" % (expect[:9], OUT))
     if not suite.get("passed"):
         problems.append("the suite run reports no passing test: %s" % suite.get("summary"))
     rows = result.get("drawings") or []
