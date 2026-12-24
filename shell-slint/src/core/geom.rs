@@ -1737,14 +1737,25 @@ pub fn build_plan(model: &Model, level: &str) -> Vec<PlanShape> {
         // mm long with an opening at 38,425 - and drawing the wall out to that offset drew a
         // 38,425 mm face for a 15,600 mm wall, 22,825 mm of wall that the model does not have.
         // The wall is drawn to its own stated end, and an opening past that end is counted.
-        let mut past_end = 0usize;
         for (g0, g1, _) in gaps.iter() {
             if *g1 > len + 1.0 || *g0 > len + 1.0 {
-                past_end += 1;
+                if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+                    let over = g1.max(*g0) - len;
+                    let o = model
+                        .openings
+                        .iter()
+                        .filter(|o| o.host == w.id)
+                        .find(|o| (o.offset - g0).abs() < 0.5);
+                    eprintln!(
+                        "opening_outside_wall_body: {} on {} (station {:.0}, length {:.0}, over by {:.0})",
+                        o.map(|o| o.id.as_str()).unwrap_or("?"),
+                        w.id,
+                        g0,
+                        len,
+                        over
+                    );
+                }
             }
-        }
-        if past_end > 0 && std::env::var("PROTO_GATE_COUNTERS").is_ok() {
-            eprintln!("opening_past_wall_end: {past_end} on {} (length {:.0} mm)", w.id, len);
         }
         let gaps: Vec<(f32, f32, PlanKind)> = gaps
             .into_iter()

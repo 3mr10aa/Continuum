@@ -120,7 +120,11 @@ pub fn parse(v: &Value) -> Result<Model, String> {
                 id: s(o, "id"),
                 kind: s(o, "kind"),
                 host: s(o, "host"),
-                offset: f(o, "offset", 0.0),
+                // The station along the wall, not the wall's fixed coordinate: the reader
+                // writes `station_mm` for the distance along the wall and `offset` for the
+                // axis the wall sits on, and reading the axis as a distance drew a 15,600 mm
+                // wall 38,425 mm long on 26-3.
+                offset: f(o, "station_mm", f(o, "offset", 0.0)),
                 width: f(o, "width", 900.0),
                 height: f(o, "height", 2100.0),
                 sill: f(o, "sill", 0.0),
