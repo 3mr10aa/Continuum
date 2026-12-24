@@ -73,7 +73,12 @@ WINDOW_TOUCH = 50.0
 #: circular wall. 600 mm is the thickest wall the straight-wall rule accepts.
 CURVED_MAX_THICKNESS = 600.0
 #: How far apart two sashes of one window may stand, as a multiple of the sash's own size.
-WINDOW_PAIR_REACH = 10.0
+#: The two sashes of one window stand inside one opening and meet at its middle, so their
+#: centres are at most two sash-widths apart; the extra tenth is drawing slop. At 10 this
+#: paired two windows six metres apart into one 7,350 mm window, because a reach measured in
+#: the sash's own size with no ceiling reaches across a whole room. On 26-3 the paired sashes
+#: stand 1,400 mm apart against a 700 mm sash - exactly two sash-widths, and inside this bound.
+WINDOW_PAIR_REACH = 2.2
 
 _COLUMN_BLOCK = re.compile(r"col|st[üu]tze|عمود|pillar", re.I)
 
@@ -1431,6 +1436,10 @@ def _openings_from_gaps(walls, symbols, min_width=100.0, max_width=4000.0):
                 "layer": first.get("layer") or second.get("layer") or "",
                 "prims": [],
                 "symbol": [symbols[index].get("id") for index in inside],
+                # The symbols standing in this gap are the leaves that fill it. An opening
+                # that does not name its own leaves shows zero leaves while the same leaves
+                # are counted beside it, and the two numbers then contradict each other.
+                "leaves": [symbols[index].get("id") for index in inside],
                 "gap_between": [first.get("id"), second.get("id")],
             })
     # A window is not drawn as a gap: it is drawn inside the wall, between the two faces, and
@@ -1440,6 +1449,11 @@ def _openings_from_gaps(walls, symbols, min_width=100.0, max_width=4000.0):
     # nowhere near a wall is only a leaf.
     placed_ids = {sid for opening in openings for sid in (opening.get("symbol") or [])
                   if isinstance(sid, str)}
+    # A door is drawn as a leaf and its swing, and the two meet at the hinge. Placing each of
+    # them as an opening of its own counted one door twice: a wall with one door drawn as two
+    # polylines read "2 openings" on a drawing that has one. A symbol that meets a symbol
+    # already placed, at a point they share, is part of that door and not a second one.
+    hinge_owner = {}
     for index, symbol in enumerate(symbols):
         if index in used_symbols or (symbol.get("id") and symbol.get("id") in placed_ids):
             continue
@@ -1467,6 +1481,15 @@ def _openings_from_gaps(walls, symbols, min_width=100.0, max_width=4000.0):
             reach = (wall.get("thickness") or 0.0) / 2.0 + max(150.0, symbol.get("width") or 0.0)
             if nearest_across > reach:
                 continue
+            hinge = None
+            for point in symbol.get("pts") or ():
+                if len(point) >= 2 and (round(point[0], 1), round(point[1], 1)) in hinge_owner:
+                    hinge = hinge_owner[(round(point[0], 1), round(point[1], 1))]
+                    break
+            if hinge is not None:
+                openings[hinge]["leaves"].append(symbol.get("id"))
+                used_symbols.add(index)
+                break
             openings.append({
                 "kind": (symbol.get("kind") or "opening").lower(),
                 "width": round(symbol.get("width") or 0.0, 1),
@@ -1478,7 +1501,11 @@ def _openings_from_gaps(walls, symbols, min_width=100.0, max_width=4000.0):
                 "source": "symbol_in_wall", "certainty": "observed",
                 "layer": symbol.get("layer") or "", "prims": symbol.get("prims") or [],
                 "symbol": [symbol.get("id")], "gap_between": None,
+                "leaves": [symbol.get("id")],
             })
+            for point in symbol.get("pts") or ():
+                if len(point) >= 2:
+                    hinge_owner[(round(point[0], 1), round(point[1], 1))] = len(openings) - 1
             used_symbols.add(index)
             break
     leaves = [dict(symbol, leaf=True, is_opening=False)
@@ -1508,6 +1535,7 @@ def _openings_from_gaps(walls, symbols, min_width=100.0, max_width=4000.0):
                 "certainty": "observed",
                 "layer": symbol.get("layer") or "", "prims": symbol.get("prims") or [],
                 "symbol": [symbol.get("id")], "gap_between": None,
+                "leaves": [symbol.get("id")],
             })
 
     # A leaf is a symbol no rule placed. The list was built from the gap pass, before the wall
@@ -2880,7 +2908,16 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
             gone = {id(o) for o in legend_items}
             openings = [o for o in openings if id(o) not in gone]
     else:
-        named = _doors(drawing, door_layers) + _windows(drawing, window_layers)
+        # A window is a symbol that cuts a wall, and a drawing with no wall body has nothing
+        # for a window to be cut into. The museum's VENTANARIOS carries one object of 35
+        # primitives, 1,290 mm square in a file that declares inches: a window drawn as a
+        # detail, on a sheet with no walls at all. Reading it as a window symbol put a window
+        # on a drawing that has none - and the count of a symbol's primitives is not the test,
+        # because a window drawn with six lines (frame, glass, sill) is an ordinary window.
+        # What makes a window a window is the wall it cuts.
+        named = _doors(drawing, door_layers)
+        if walls:
+            named += _windows(drawing, window_layers)
         # The swing arcs the layer names did not reach: a door is a door at 900 mm on any
         # layer, and a drawing whose layers the table has never met is still a drawing.
         arcs = _doors_from_arcs(building, door_layers | window_layers | cut_wall_layers
@@ -2968,7 +3005,7 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
             # leaf carries the same index so the two cannot drift apart.
             leaf["opening_index"] = best
             leaf["opening_distance_mm"] = round(best_d, 1)
-            openings[best - 1]["leaves"].append(leaf.get("center"))
+            openings[best - 1]["leaves"].append(leaf.get("id"))
     curved = _curved(building, cut_wall_layers)
     # The envelope. A curtain wall is not a wall body, so a building whose outside is one has no
     # walls where its outside is: 26-3 read 200 walls, every one of them inside the four corner

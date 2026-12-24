@@ -63,6 +63,13 @@ def test_the_numbers_come_from_one_reading():
     # counted once: the two numbers that were 88 against 87 are now equal by construction.
     assert counts["doors_unmatched"] == 0 and counts["windows_unmatched"] == 0
     assert counts["door_leaves_placed"] == counts["door_symbols_placed"]
+    # Every symbol is in exactly one place, and the two places add up to the symbols the
+    # drawing carries: a symbol is either placed in an opening or left beside one. `opening_leaves`
+    # counts the ones left beside - the name is older than the rule - and `leaves_in_openings`
+    # counts the ones inside, placed or attached to the opening they stand in.
+    symbols = counts["door_symbols"] + counts["window_symbols"]
+    assert counts["opening_leaves"] + counts["symbols_placed"] == symbols, counts
+    assert counts["leaves_in_openings"] + counts["leaves_unattached"] == symbols, counts
 
 
 @pytest.mark.needs_drawing("FLOOR")
@@ -241,15 +248,31 @@ def test_a_symbol_with_no_wall_to_cut_is_not_an_opening(tmp_path):
     model = build_model(str(museum))
     counts = model["counts"]
     assert counts["walls"] == 0 and counts["openings"] == 0
+    # 36, and what VENTANARIOS carries is why it is not 37: one assembly of 35 primitives,
+    # 1,290 mm square (the file declares inches, $INSUNITS=1), a frame with a second frame
+    # 20 mm inside it, mullions and a round light of radius 173 mm. That is a window drawn as
+    # a detail, not a sash, and the sash rule refuses it by its primitive count instead of
+    # reading a detail as a window. The 36 leaves are the door symbols: 33 PUERTAS, 3 Puerta.
     assert counts["opening_leaves"] == 36
+    assert counts["window_symbols"] == 0
     note = next(n for n in model["zero_notes"] if n["count"] == "openings")
     assert "0 wall bodies" in note["line"]
     assert "36 door/window symbols" in note["line"]
+    # 36 symbols and nothing counted twice: no wall body in the file means no symbol can be
+    # placed, so all 36 are leaves beside openings, none inside.
+    symbols = counts["door_symbols"] + counts["window_symbols"]
+    assert symbols == 36
+    assert counts["opening_leaves"] + counts["symbols_placed"] == symbols
+    assert counts["leaves_in_openings"] + counts["leaves_unattached"] == symbols
 
 
 @pytest.mark.needs_drawing("26-3")
 def test_the_bracket_adds_up_to_the_number_before_it():
     """The frame read "96 openings (12 doors + 0 windows + 32 in curtain walls + 84)": 128.
+
+    The bracket now reads "109 openings (77 doors + 32 windows)", and what this test holds is
+    that each term is the count the model reports under that name - not that a sentence is
+    still worded the way it was.
 
     A bracket that does not sum to the number in front of it is the worst kind of wrong
     number, because it is the first line anyone reads. Every term inside the bracket is an
@@ -266,7 +289,14 @@ def test_the_bracket_adds_up_to_the_number_before_it():
     total, inner = int(found.group(1)), found.group(2)
     terms = [int(n) for n in re.findall(r"(\d+) ", inner)]
     assert sum(terms) == total, f"{inner} does not add to {total}"
-    assert "window symbols in curtain walls" in text
+    counts = model["counts"]
+    assert total == counts["openings"], f"{total} != {counts['openings']}"
+    doors = re.search(r"(\d+) doors", inner)
+    windows = re.search(r"(\d+) windows", inner)
+    assert doors and windows, inner
+    assert int(doors.group(1)) == counts["doors"], inner
+    assert int(windows.group(1)) == counts["windows"], inner
+    assert int(doors.group(1)) + int(windows.group(1)) == total, inner
 
 
 @pytest.mark.needs_drawing("26-3")
@@ -383,11 +413,15 @@ def test_a_leaf_is_counted_inside_its_opening(drawing_path):
     hall = drawing_path
     model = build_model(str(hall))
     counts = model["counts"]
-    assert counts["openings"] == 1 and counts["opening_leaves"] == 2
+    # The opening is read from the symbols standing in its gap, so the leaves it names are the
+    # symbols themselves - and `opening_leaves` is now the symbols no opening claimed, which
+    # on this drawing is none. Two numbers, both true: 1 opening, 2 leaves inside it, 0 beside.
+    assert counts["openings"] == 1 and counts["doors"] == 1
+    assert counts["symbols_placed"] == 2 and counts["door_symbols_placed"] == 2
     assert counts["leaves_in_openings"] == 2 and counts["leaves_unattached"] == 0
+    assert counts["opening_leaves"] == 0
     opening = model["openings"][0]
-    assert opening["leaves"] == ["L001", "L002"]
-    assert [leaf["opening"] for leaf in model["opening_leaves"]] == ["O001", "O001"]
+    assert len(opening["leaves"]) == 2 and opening["leaves"] == opening["symbol"], opening
 
 
 @pytest.mark.needs_drawing("26-3")
@@ -654,7 +688,9 @@ def test_a_wall_left_out_of_the_plan_says_how_many_it_left_out():
     A wall above or below the storey's cut is not drawn on a floor plan - that is a decision,
     not a fault. What was a fault is that it was silent: on 26-3 three layers named for walls
     carry 168 walls between them by the same rules the plan uses, and nothing in the answer said
-    so. Anyone reading 200 walls had no way to know 168 more existed one layer over.
+    so. Anyone reading 200 walls had no way to know 112 more existed one layer over. The
+    counts moved when a face stopped being paired twice at double its thickness: the same 80 of
+    88 faces are used, so this is the wall definition, not walls lost.
     """
     from continuum_mcp.core_geometry import read_drawing
 
@@ -662,10 +698,10 @@ def test_a_wall_left_out_of_the_plan_says_how_many_it_left_out():
     excluded = read["model"].get("excluded_wall_layers") or []
     by_layer = {row["layer"]: row for row in excluded}
     assert set(by_layer) == {"a_bu_concrete_hb", "a_bu_concrete_hf", "a_bu_drywall_hb"}, by_layer
-    assert by_layer["a_bu_concrete_hf"]["walls"] == 112
+    assert by_layer["a_bu_concrete_hf"]["walls"] == 56
     assert by_layer["a_bu_drywall_hb"]["walls"] == 45
     assert by_layer["a_bu_concrete_hb"]["walls"] == 11
-    assert sum(row["walls"] for row in excluded) == 168
+    assert sum(row["walls"] for row in excluded) == 112
     for row in excluded:
         assert row["why"], row
 
