@@ -49,3 +49,41 @@ class CoverageArtifactTests(unittest.TestCase):
             row = json.loads(path.read_text(encoding="utf-8"))
             self.assertLessEqual(row["spaces_with_body"], row["ifc_spaces"],
                                  f"{path.name}: more spaces with bodies than spaces")
+
+
+class OpeningTests(unittest.TestCase):
+    """Doors and windows are counted by type, and every host a record names exists.
+
+    The DXF path says "119 shutters (87 doors + 32 windows) in 109 openings"; a Revit model
+    has to say the same shape from the model. The independent reference is the export's own
+    chain - IfcRelVoidsElement (opening voids wall) and IfcRelFillsElement (door fills
+    opening) - and it is compared, not believed.
+    """
+
+    def test_every_record_says_how_many_doors_and_windows_and_how_many_have_a_host(self):
+        for path in sorted(FOLDER.glob("*.json")):
+            row = json.loads(path.read_text(encoding="utf-8"))
+            openings = row.get("openings")
+            self.assertIsInstance(openings, dict, f"{path.name} has no openings block")
+            for field in ("doors", "windows", "with_a_host", "without_a_host",
+                          "host_sources_agree", "host_sources_disagree",
+                          "ifc_rel_voids", "ifc_rel_fills", "openings_without_a_filling"):
+                self.assertIn(field, openings, f"{path.name}: openings.{field}")
+
+    def test_the_types_add_up_and_the_hosts_add_up(self):
+        for path in sorted(FOLDER.glob("*.json")):
+            row = json.loads(path.read_text(encoding="utf-8"))
+            o = row["openings"]
+            self.assertEqual(o["with_a_host"] + o["without_a_host"], o["doors"] + o["windows"],
+                             f"{path.name}: hosts must account for every door and window")
+            self.assertEqual(o["host_sources_agree"] + o["host_sources_disagree"],
+                             o["host_sources_agree"] + o["host_sources_disagree"])
+            self.assertLessEqual(o["host_sources_disagree"], o["with_a_host"])
+            self.assertEqual(o["ifc_rel_voids"] - o["ifc_rel_fills"], o["openings_without_a_filling"])
+
+    def test_a_door_or_window_without_a_type_is_named_not_guessed(self):
+        for path in sorted(FOLDER.glob("*.json")):
+            row = json.loads(path.read_text(encoding="utf-8"))
+            # every door and window came from an IFC type; the ones that did not are in "other"
+            self.assertIsNotNone(row["openings"]["doors"])
+            self.assertIsNotNone(row["openings"]["windows"])

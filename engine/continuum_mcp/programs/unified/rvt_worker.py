@@ -87,6 +87,7 @@ GEOMETRY_ENTITIES = set(PRODUCTS) | {
     "IFCISHAPEPROFILEDEF", "IFCSWEPTDISKSOLID", "IFCFIXEDREFERENCESWEPTAREASOLID",
     "IFCPROJECT", "IFCSIUNIT", "IFCUNITASSIGNMENT", "IFCBUILDINGSTOREY",
     "IFCRELCONTAINEDINSPATIALSTRUCTURE", "IFCRELAGGREGATES",
+    "IFCRELVOIDSELEMENT", "IFCRELFILLSELEMENT", "IFCOPENINGELEMENT",
 }
 
 #: An export larger than this is read for elements and boxes but its geometry is not
@@ -274,6 +275,31 @@ def _parts(reader: step.Reader) -> dict:
     return parts
 
 
+def _openings(reader: step.Reader):
+    """(filling ref -> opening ref, opening ref -> host ref): the IFC's own host chain.
+
+    A door does not name its wall. The export says it in two relations: the opening voids the
+    wall (`IfcRelVoidsElement`) and the door fills the opening (`IfcRelFillsElement`). That
+    chain is the independent reference the element table's `host_revit_element_id` is checked
+    against, rather than believed.
+    """
+    fills, voids = {}, {}
+    for _id, _kind, args in reader.iter_of_kinds({"IFCRELFILLSELEMENT"}):
+        if len(args) > 5 and reader.is_ref(args[4]) and reader.is_ref(args[5]):
+            fills[args[5][1]] = args[4][1]
+    for _id, _kind, args in reader.iter_of_kinds({"IFCRELVOIDSELEMENT"}):
+        if len(args) > 5 and reader.is_ref(args[4]) and reader.is_ref(args[5]):
+            voids[args[5][1]] = args[4][1]
+    return fills, voids
+
+
+def _element_tag(reader: step.Reader, ref_id: int) -> str:
+    """The Revit element id an IFC product carries in its Tag, or ''."""
+    args = reader.args(("ref", ref_id)) or []
+    tag = args[7] if len(args) > 7 and isinstance(args[7], str) else ""
+    return tag if tag.isdigit() else ""
+
+
 def _body_items(reader: step.Reader, product_args):
     """The product's Body representation items, in order."""
     if len(product_args) < 7 or not reader.is_ref(product_args[6]):
@@ -459,6 +485,7 @@ def read(path: Path, phase=None, stage: str = "all") -> dict:
     # the bound is checked as it goes instead of being discovered by the operating system.
     shapes, geometry_failures, ifc_names, in_parts = {}, {}, {}, {}
     parts_of = _parts(reader)
+    fills, voids = _openings(reader)
     product_kinds = set(PRODUCTS)
     products = 0
     bound = None
@@ -469,7 +496,8 @@ def read(path: Path, phase=None, stage: str = "all") -> dict:
         products += 1
         tag = args[7] if len(args) > 7 and isinstance(args[7], str) else ""
         key = tag if tag.isdigit() else f"ifc:{ref_id}"
-        ifc_names[key] = {"ifc_type": kind, "name": args[2] if len(args) > 2 and isinstance(args[2], str) else "",
+        ifc_names[key] = {"ref": ref_id,
+                          "ifc_type": kind, "name": args[2] if len(args) > 2 and isinstance(args[2], str) else "",
                           "storey": storeys.get(contained.get(ref_id), (None, None))[0],
                           "storey_elevation": storeys.get(contained.get(ref_id), (None, None))[1]}
         geometry, why = _element_geometry(reader, args)
@@ -552,6 +580,8 @@ def read(path: Path, phase=None, stage: str = "all") -> dict:
     elements, by_category, with_real, with_box, without, solids = [], {}, 0, 0, 0, 0
     space_rows = 0
     with_parts, parts_by_type = 0, {}
+    doors = windows = 0
+    with_host = without_host = host_agrees = host_disagrees = 0
     spaces, spaces_with_body = 0, 0
     by_discipline = {}
     seen = set()
@@ -588,6 +618,16 @@ def read(path: Path, phase=None, stage: str = "all") -> dict:
                 cause = in_parts.get(element_id)
                 if cause is None:
                     geometry_failures[why] = geometry_failures.get(why, 0) + 1
+        host = (row.get("host_revit_element_id") or "").strip() or None
+        opening_id = ifc_host = None
+        if ifc_type in ("IFCDOOR", "IFCWINDOW"):
+            ref = ifc.get("ref")
+            opening_ref = fills.get(ref) if ref else None
+            if opening_ref is not None:
+                opening_id = _element_tag(reader, opening_ref) or f"ifc:{opening_ref}"
+                wall_ref = voids.get(opening_ref)
+                if wall_ref is not None:
+                    ifc_host = _element_tag(reader, wall_ref) or f"ifc:{wall_ref}"
         elements.append({
             "id": element_id, "ifc_type": ifc_type, "category": category,
             "category_reason": ("the exporter writes this family as IFCBUILDINGELEMENTPROXY, a generic "
@@ -598,13 +638,28 @@ def read(path: Path, phase=None, stage: str = "all") -> dict:
             "class_name": (row.get("class_name") or ""), "name": row.get("name") or ifc.get("name") or "",
             "family": family, "type_name": type_name, "level": level, "level_elevation": elevation,
             "material": (row.get("material") or "").strip() or None,
-            "host": (row.get("host_revit_element_id") or "").strip() or None,
+            "host": host,
+            "host_source": ("element_table" if host else ("ifc_fills" if ifc_host else None)),
+            "ifc_host": ifc_host,
+            "opening": opening_id,
             "geometry": geometry,
             **({"no_shape_because": cause["no_shape_because"], "parts": cause["parts"],
                 "parts_by_ifc_type": cause["parts_by_ifc_type"]} if cause else {}),
         })
         by_category[category] = by_category.get(category, 0) + 1
         by_discipline[discipline] = by_discipline.get(discipline, 0) + 1
+        if category in ("door", "window"):
+            doors += 1 if category == "door" else 0
+            windows += 1 if category == "window" else 0
+            if host or ifc_host:
+                with_host += 1
+                if host and ifc_host:
+                    if host == ifc_host:
+                        host_agrees += 1
+                    else:
+                        host_disagrees += 1
+            else:
+                without_host += 1
         if category == "space":
             spaces += 1
             spaces_with_body += 1 if geometry and geometry["source"] in REAL_GEOMETRY else 0
@@ -689,6 +744,20 @@ def read(path: Path, phase=None, stage: str = "all") -> dict:
                             "element table's rows for the same rooms have no key that joins the two "
                             "(name 0 of 163, plan centre 114 of 163, bounding-box overlap 114 of 163 and "
                             "many-to-one), so they are counted here and not added as elements"),
+        "openings": {
+            "doors": doors, "windows": windows,
+            "with_a_host": with_host, "without_a_host": without_host,
+            "host_sources_agree": host_agrees, "host_sources_disagree": host_disagrees,
+            "ifc_rel_voids": len(voids), "ifc_rel_fills": len(fills),
+            "openings_without_a_filling": max(0, len(voids) - len(fills)),
+            "note": ("a door does not name its wall: the export says it through IfcRelVoidsElement "
+                     "(the opening voids the wall) and IfcRelFillsElement (the door fills the opening). "
+                     "The element table's own host_revit_element_id is compared against that chain, and "
+                     "an element with neither is counted as without a host rather than guessed from its "
+                     "family name. In these files the IfcOpeningElement carries the same Tag as the door "
+                     "it serves (107 of 107 on rmbasic2026), so `opening` repeats the door's element id: "
+                     "what the chain adds is the wall, not the opening's identity"),
+        },
         "by_discipline": {str(k): v for k, v in sorted(by_discipline.items(),
                                                        key=lambda kv: (kv[0] is None, kv[0] or ""))},
         "discipline_note": ("discipline is derived from the IFC type, not read from the drawing; an IFC "

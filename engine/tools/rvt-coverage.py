@@ -73,6 +73,7 @@ def main(argv=None) -> int:
             "with_real": data.get("elements_with_geometry"),
             "with_box": data.get("bounding_boxes"),
             "with_parts": data.get("with_parts"),
+            "openings": data.get("openings"),
             "ifc_solids": data.get("ifc_solids"),
             "ifc_spaces": data.get("ifc_spaces"),
             "spaces_with_body": data.get("spaces_with_body"),

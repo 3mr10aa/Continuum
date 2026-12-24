@@ -81,6 +81,7 @@ def measure(path: Path) -> dict:
         "ifc_sha256": ((reading.get("manifest") or {}).get("ifc") or {}).get("sha256"),
         "ifc_sha256_body": ((reading.get("manifest") or {}).get("ifc") or {}).get("sha256_body"),
         "with_parts": coverage.get("elements_with_geometry_in_their_parts"),
+        "openings": coverage.get("openings"),
         "ifc_solids": coverage.get("ifc_solids"),
         "ifc_spaces": coverage.get("ifc_spaces"),
         "spaces_with_body": coverage.get("spaces_with_body"),
