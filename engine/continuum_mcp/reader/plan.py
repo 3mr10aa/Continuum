@@ -2320,7 +2320,11 @@ def _fills(drawing, walls, plates, columns, slabs):
         if free and area >= FILL_SLAB_AREA:
             # A closed filled region whose lines are in no element: the plate itself, and its
             # fill is its own.
-            slab = {"id": f"S{len(slabs) + 1:03d}", "level": "L1", "kind": "slab",
+            # A slab is not a stair, and its id may not be one: the two counters both start
+            # at 1, so one prefix for both drew two bodies under S001 on 26-3 - the stair
+            # and the floor plate - and an id that names two things is a page and a table
+            # that disagree. The stair keeps S; the slab is SL.
+            slab = {"id": f"SL{len(slabs) + 1:03d}", "level": "L1", "kind": "slab",
                     "form": "hatch_fill", "layer": region.get("layer") or "",
                     "area": round(area, 1), "loops": loops,
                     "bbox": [round(v, 1) for v in box(boundary)],
