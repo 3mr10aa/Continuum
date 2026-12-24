@@ -455,7 +455,10 @@ def read(path: Path, phase=None, stage: str = "all") -> dict:
         declared = handle.declared_element_ids()
         manifest["element_table"] = {"declared_elements": header.get("element_count"),
                                      "records": header.get("record_count"),
-                                     "declared_ids": len(declared)}
+                                     "declared_ids": len(declared),
+                                     "note": ("declared_elements is the element-table header's own count, "
+                                              "records is the number of rows in the table; they are not the "
+                                              "same quantity and neither is the other's denominator")}
         decoded_at = time.time()
         diagnostics = handle.export_diagnostics(phase=phase)
         manifest["diagnostics"] = diagnostics
@@ -785,8 +788,21 @@ def read(path: Path, phase=None, stage: str = "all") -> dict:
         "elements_read": read_elements,
         "elements_in_ifc": ifc_elements,
         "elements_decoded": read_elements,
-        "elements_in_table": manifest["element_table"].get("declared_elements"),
-        "decoded_fraction": coverage.get("decoded_element_fraction"),
+        # Two pairs, two names. They answer different questions and are never divided into
+        # each other: the first says "was the building drawn", the second says "was the file
+        # read". `declared_elements` above is the element-table header's own number and is not
+        # the row count - on these files it is 1,157 beside 68,498 rows - so it is not used as
+        # a denominator anywhere.
+        "building_elements_decoded": read_elements,
+        "building_elements_total": ifc_elements,
+        "building_elements_drawn": with_real,
+        "building_elements_solid": solids,
+        "table_rows_decoded": read_elements,
+        "table_rows_total": (manifest.get("element_table") or {}).get("records"),
+        "table_rows_note": ("table_rows_decoded is the rows that became a building element record; "
+                            "most of an element table is not building geometry - parameters, parts, "
+                            "types and views are rows too - so a small share here is the file being "
+                            "what it is, not the reader failing"),
         "building_elements_exported": ifc_elements,
         "elements_with_real_geometry": with_real,
         "elements_with_bounding_box_only": with_box,

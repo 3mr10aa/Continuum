@@ -101,6 +101,24 @@ class OpeningTests(unittest.TestCase):
             self.assertIsNotNone(row["openings"]["windows"])
 
 
+class CountPairTests(unittest.TestCase):
+    """Two questions, two pairs of names - and a row count is never an element count."""
+
+    def test_every_record_carries_both_pairs(self):
+        for path in sorted(FOLDER.glob("*.json")):
+            row = json.loads(path.read_text(encoding="utf-8"))
+            for field in ("building_elements_decoded", "building_elements_total",
+                          "building_elements_drawn", "building_elements_solid",
+                          "table_rows_decoded", "table_rows_total"):
+                self.assertIsNotNone(row.get(field), f"{path.name}: {field} is missing")
+            self.assertLessEqual(row["table_rows_decoded"], row["table_rows_total"],
+                                 f"{path.name}: more rows decoded than the table has")
+            self.assertLessEqual(row["building_elements_drawn"], row["building_elements_solid"],
+                                 f"{path.name}: more elements drawn than the solids they came from")
+            self.assertNotIn("elements_in_table", row,
+                             f"{path.name}: the old one-name-for-two-counts field is back")
+
+
 class TotalTests(unittest.TestCase):
     """A total is quoted from the file, so the file has to carry it - and it has to add up."""
 

@@ -82,6 +82,15 @@ def measure(path: Path) -> dict:
         "ifc_sha256_body": ((reading.get("manifest") or {}).get("ifc") or {}).get("sha256_body"),
         "with_parts": coverage.get("elements_with_geometry_in_their_parts"),
         "openings": coverage.get("openings"),
+        # The two pairs, carried as they are named in the manifest: what the building side
+        # says and what the table side says, never one as the other's denominator.
+        "building_elements_decoded": coverage.get("building_elements_decoded"),
+        "building_elements_total": coverage.get("building_elements_total"),
+        "building_elements_drawn": coverage.get("building_elements_drawn"),
+        "building_elements_solid": coverage.get("building_elements_solid"),
+        "table_rows_decoded": coverage.get("table_rows_decoded"),
+        "table_rows_total": coverage.get("table_rows_total"),
+        "table_rows_note": coverage.get("table_rows_note"),
         "unsupported_features": coverage.get("unsupported_features"),
         "covered_features": coverage.get("covered_features"),
         "model": _model_block(model),
