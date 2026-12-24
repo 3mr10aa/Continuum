@@ -206,14 +206,16 @@ def stated_geometry(text: str) -> dict | None:
         a = _mm(pair.group(1), pair.group(3))
         b = _mm(pair.group(2), pair.group(3))
         said = f"{pair.group(1)}x{pair.group(2)} {pair.group(3)}"
+        unit = pair.group(3)
     else:
         one = _ONE.search(text)
         if one is None:
             return None
         a = b = _mm(one.group(1), one.group(2))
         said = f"{one.group(1)} {one.group(2)}"
+        unit = one.group(2)
     size = [round(a, 3), round(b, 3)]
-    return {"shape": shape, "size_mm": size, "said": said,
+    return {"shape": shape, "size_mm": size, "said": said, "unit": unit,
             "said_mm": f"{size[0]:g} x {size[1]:g} mm"}
 
 
@@ -255,13 +257,15 @@ def detect(message: str, *, attachment_path: str = "", open_drawing: str = "") -
         # A shape was named and a size was not read with a unit. Asking for the unit is the
         # difference between 6x4 m and 6x4 mm - a thousand times, and both look like a rectangle.
         return {"intent": "build", "kind": "ask", "path": "", "open_drawing": False,
-                "tool": "solid_extrude", "writes": True, "arguments": {},
+                "tool": "draw.rectangle", "writes": True, "arguments": {},
                 "question": "المقاس كام، وبإيه؟ (مثال: 6x4 متر، أو 6000x4000 مم)"}
     if stated is not None:
         return {"intent": "build", "kind": "words", "path": "", "open_drawing": False,
-                "tool": "solid_extrude", "writes": True,
+                "tool": "draw.rectangle", "writes": True,
                 "geometry": stated, "ring": _ring(stated["shape"], stated["size_mm"]),
-                "arguments": {"points": _ring(stated["shape"], stated["size_mm"])},
+                "arguments": {"width_mm": stated["size_mm"][0], "height_mm": stated["size_mm"][1],
+                              "at_mm": [0.0, 0.0], "unit": stated["unit"],
+                              "said": stated["said"]},
                 "said_mm": stated["said_mm"]}
     from_open = False
     if not path and open_drawing:
@@ -367,7 +371,10 @@ def run(app, plan: dict, *, session_id: str = "") -> dict:
     # person says «نفّذ». Running read_drawing here from one sentence skipped the gate the ticket
     # work exists to keep - a build is a write, and a write runs on a yes.
     registry = app.chat_tools()
-    if plan.get("writes") and not plan.get("confirmed"):
+    # A rectangle stated in words writes nothing of the person's: it lands in the application's
+    # own session model, which is a draft, so it runs on the message that asked for it. A build
+    # from a drawing still asks, because that one writes the person's file.
+    if plan.get("writes") and not plan.get("confirmed") and plan.get("kind") != "words":
         # The gate: nothing that changes a file runs from one message. The question names the
         # file and the operation, and the next message is the answer.
         return {"handled": True, "said": plan["question"], "result": {}, "asked": True}
@@ -378,6 +385,19 @@ def run(app, plan: dict, *, session_id: str = "") -> dict:
     # A drawing the engine just wrote is a drawing the window can show. The path is the one
     # the plan wrote - derived from the attachment the person sent, never from a model's
     # sentence - and it is sent only when that file is really there.
+    if plan.get("kind") == "words" and out.get("ok"):
+        # The model the tool just wrote is the drawing the window can show, and the path comes
+        # from the tool's own answer - never from a sentence.
+        shown = ""
+        try:
+            body = out.get("result")
+            if isinstance(body, str):
+                body = json.loads(body)
+            shown = str((body or {}).get("path") or "")
+        except Exception:  # noqa: BLE001 - a path that cannot be read is not shown
+            shown = ""
+        if shown and os.path.isfile(shown):
+            answer["ui"] = {"action": "open_drawing", "value": shown}
     written = str(plan["arguments"].get("dxf_path") or "")
     if plan["intent"] == "export" and out.get("ok") and written and os.path.isfile(written):
         answer["ui"] = {"action": "open_drawing", "value": written}
@@ -423,6 +443,12 @@ def _say(plan: dict, out: dict) -> str:
     if plan["intent"] == "verify":
         return "فحصت الموديل، والنتيجة في التفاصيل."
     if plan["intent"] == "build":
+        if plan.get("kind") == "words":
+            g = plan.get("geometry") or {}
+            size = g.get("size_mm") or [0, 0]
+            area = round(float(size[0]) * float(size[1]) / 1e6, 3)
+            return (f"رسمت مستطيل {size[0]:g} × {size[1]:g} مم (زي ما كتبت: {g.get('said', '')})، "
+                    f"والمساحة {area:g} م². الرسمة على المسقط.")
         return "بنيت الموديل من الرسمة."
     if plan["intent"] == "export":
         return f"كتبت الملف: {plan['arguments'].get('dxf_path', '')}"
