@@ -50,15 +50,15 @@
  ],
  "form": "drawing suite results",
  "machine": "modal",
- "measured_at": "2026-12-24T15:03:38Z",
- "measured_tree": "2f274beb1722758938174f73612e6104f1931159",
+ "measured_at": "2026-12-24T15:05:46Z",
+ "measured_tree": "0c659d4a665d71e42ec65db6f97b308a00d507a7",
  "suite": {
   "exit": 0,
   "failed": 0,
-  "output_tail": "s.ssss......s......s........................                             [100%]\n=========================== short test summary info ============================\nSKIPPED [2] continuum_mcp/reader/tests/conftest.py:61: the holdout drawing is not on this machine ($HOLDOUT_DIR)\nSKIPPED [2] continuum_mcp/reader/tests/conftest.py:61: the FLOOR drawing is not on this machine (/downloads/FLOOR-835be3c5.dxf)\nSKIPPED [2] continuum_mcp/reader/tests/conftest.py:61: the hall drawing is not on this machine (/downloads/multipurpose-hall-plan-1-100-24-x-15-m-with-stage-and-courts-3e02c603.dxf)\nSKIPPED [1] continuum_mcp/reader/tests/conftest.py:61: the museum drawing is not on this machine (/downloads/museum-1-ascii-81b8247a.dxf)\n37 passed, 7 skipped, 83 deselected in 95.60s (0:01:35)",
+  "output_tail": "s.ssss......s......s........................                             [100%]\n=========================== short test summary info ============================\nSKIPPED [2] continuum_mcp/reader/tests/conftest.py:61: the holdout drawing is not on this machine ($HOLDOUT_DIR)\nSKIPPED [2] continuum_mcp/reader/tests/conftest.py:61: the FLOOR drawing is not on this machine (/downloads/FLOOR-835be3c5.dxf)\nSKIPPED [2] continuum_mcp/reader/tests/conftest.py:61: the hall drawing is not on this machine (/downloads/multipurpose-hall-plan-1-100-24-x-15-m-with-stage-and-courts-3e02c603.dxf)\nSKIPPED [1] continuum_mcp/reader/tests/conftest.py:61: the museum drawing is not on this machine (/downloads/museum-1-ascii-81b8247a.dxf)\n37 passed, 7 skipped, 83 deselected in 98.04s (0:01:38)",
   "passed": 37,
   "skipped": 7,
-  "summary": "37 passed, 7 skipped, 83 deselected in 95.60s (0:01:35)",
+  "summary": "37 passed, 7 skipped, 83 deselected in 98.04s (0:01:38)",
   "xfailed": 0
  },
  "why": "The reader's drawing tests skip on a machine without the drawings, and the CI has none of them. This file is the evidence that they ran somewhere, on a named tree. ci/bundle.sh refuses a bundle that does not carry it."
