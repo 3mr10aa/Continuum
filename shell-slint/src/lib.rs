@@ -8308,10 +8308,10 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
             }
         }
     }
-    // The strip says what the page did with the words: how many it wrote at the smallest
-    // size a person reads, and how many at the size the file gives them - annotative
-    // scaling, said out loud. A number that is missing from the plan is never missing from
-    // the sentence either.
+    // The strip says what the page did with the words: how many it drew at the height the file
+    // gives them, and how many it left out because at this scale they would be smaller than a
+    // person can read. Both numbers are this frame's, so zooming changes them - and a number
+    // that is missing from the plan is never missing from the sentence either.
     let mut status = c.status.clone();
     if !c.mode_3d {
         let words = c.text_readable + c.text_real;
@@ -8321,11 +8321,11 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
                 status,
                 trf(
                     format!(
-                        "{words} نص: {} بحجم مقروء، {} بمقاسهم الحقيقي",
+                        "{words} نص: {} مرسوم بمقاسهم الحقيقي، {} صغير على المقياس ده (زوّم عشان تقراه)",
                         c.text_readable, c.text_real
                     ),
                     format!(
-                        "{words} words: {} readable, {} at file size",
+                        "{words} words: {} drawn at file size, {} too small at this scale (zoom to read)",
                         c.text_readable, c.text_real
                     )
                 )

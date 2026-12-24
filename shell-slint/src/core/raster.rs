@@ -23,6 +23,11 @@ pub const QUALITY: usize = 2;
 /// person is not studying because it is moving. The drag settles back to QUALITY.
 pub const DRAG: usize = 1;
 
+/// The smallest height a word can be drawn at and still be read on a screen, in pixels. One
+/// number, used both for the decision and for the count: at the page's own scale on 26-3 it
+/// keeps 176 of the sheet's 896 words and leaves the other 720 for the person to zoom in on.
+pub const TEXT_READABLE_PX: f32 = 6.0;
+
 pub struct Frame {
     pub width: u32,
     pub height: u32,
@@ -344,7 +349,7 @@ fn draw_sheet(
     from_rank: u8,
     to_rank: u8,
     labels: &mut Vec<Label>,
-    // (written at the readable floor, written at the file's own size)
+    // (words drawn at the file's own size, words left out because they are too small here)
     text_counts: &mut (usize, usize),
 ) {
     let lw = ss as f32;
@@ -379,12 +384,19 @@ fn draw_sheet(
                     // Annotative scaling: the word keeps the value the file gives it, and
                     // is drawn at the smallest size a person can read. Asking for the real
                     // size draws it at its own height, however small that is on the page.
-                    let size = if args.text_real { px } else { px.max(9.0) };
-                    if px >= 9.0 || args.text_real {
+                    // The height the file gives the word, in millimetres (code 40 on the TEXT),
+                    // times the scale this frame is drawn at. Not a size the page picks: a floor
+                    // in pixels is what drew the sheet's words all at one size, and the title
+                    // block came out as a white band across the middle. A word too small to read
+                    // at this scale is not drawn larger to fit - it is counted, and it comes back
+                    // when the person zooms, because the judgement is made per frame on the scale
+                    // this frame is drawn at.
+                    let size = px;
+                    if !args.text_real && px < TEXT_READABLE_PX {
                         text_counts.1 += 1;
-                    } else {
-                        text_counts.0 += 1;
+                        continue;
                     }
+                    text_counts.0 += 1;
                     // The box is the width of the words at the size they are drawn at. Sized
                     // from the file's own height instead, a word drawn larger than that box
                     // was cut short with an ellipsis - and nothing on a sheet may be cut: if
@@ -727,6 +739,10 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
     // Above the elements: the wall faces, the opening symbols, and - over everything - the
     // dimensions and the words the drawing is read for.
     draw_sheet(&mut buf, &v, args, ss, 5, 8, &mut labels, &mut text_counts);
+    if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+        eprintln!("text_too_small_at_this_scale: {} (drawn {} of {} at this frame's scale)",
+                  text_counts.1, text_counts.0, text_counts.0 + text_counts.1);
+    }
 
     (buf.finish(width, height), labels, hidden, text_counts.0, text_counts.1)
 }
