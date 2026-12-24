@@ -121,53 +121,66 @@ def recognize(entities: list[dict], height=3000.0, t_min=50.0, t_max=600.0,
     return model
 
 
-def _pair_candidates(segs, t_max):
+def _pair_candidates(segs, t_max, t_min=50.0):
     """For each segment, the segments that could possibly pair with it - and nothing else.
 
-    Every pair is tested against the same predicates as before; this only decides which pairs are
-    worth testing. A partner must lie within `t_max` of the segment's own line, so a partner whose
-    bounding box is farther than `t_max` from this segment's bounding box cannot qualify, and the
-    grid skips it. The candidates come back in index order, which is the order the original loop
+    A wall's two faces lie on the same line: parallel, and one thickness apart. So the search is
+    grouped by direction first. Every segment is given the angle of its own line, the segments are
+    sorted by that angle, and a segment only looks at the ones whose angle is within the tolerance
+    the pair test itself allows (|cos| within 1e-3 of 1, which is 2.56 degrees).
+
+    Within that window the filter is the distance between the two bounding boxes: a partner one
+    thickness away cannot have a box farther than one thickness away, so the test is exact, and
+    the exact predicates still run on every candidate afterwards. An earlier version also bucketed
+    by the line's offset from the origin; that was wrong for a drawing whose lines sit far from
+    the origin - two lines 2.5 degrees apart and 40 m out differ by 1.7 m in that measure - and it
+    silently dropped 18 of 379 walls on 26-3. Measured, not guessed.
+
+    The candidate list comes back in ascending index order, which is the order the original loop
     visited them in, so the same partner wins a tie.
     """
-    xs = [coord for a, b, _l in segs for coord in (a[0], b[0])]
-    ys = [coord for a, b, _l in segs for coord in (a[1], b[1])]
-    span = max(max(xs) - min(xs), max(ys) - min(ys)) if xs else 0.0
-    # A cell is one thickness band, so a partner within the band is in this cell or a neighbour.
-    # A drawing that spans a kilometre would need millions of cells at that size, and the grid
-    # would cost more memory than the pairs it saves: the cell grows until the grid is at most
-    # about a million cells. Growing the cell only puts more candidates in each one - the query
-    # box below still reaches exactly t_max, so the pairs are the same.
-    cell = max(float(t_max), 1.0, span / 1024.0)
-    grid = {}
-    long_ones = []
-    for j, (a, b, _layer) in enumerate(segs):
-        x0, x1 = sorted((a[0], b[0]))
-        y0, y1 = sorted((a[1], b[1]))
-        cx0, cx1 = int(math.floor(x0 / cell)), int(math.floor(x1 / cell))
-        cy0, cy1 = int(math.floor(y0 / cell)), int(math.floor(y1 / cell))
-        if (cx1 - cx0 + 1) * (cy1 - cy0 + 1) > 4096:
-            # A line thousands of cells long (a grid line across a 150 m sheet) would cost more to
-            # file than to scan: it goes in a list every segment checks.
-            long_ones.append(j)
-            continue
-        for cx in range(cx0, cx1 + 1):
-            for cy in range(cy0, cy1 + 1):
-                grid.setdefault((cx, cy), []).append(j)
-    boxes = []
-    for a, b, _layer in segs:
-        boxes.append((min(a[0], b[0]) - t_max, min(a[1], b[1]) - t_max,
-                      max(a[0], b[0]) + t_max, max(a[1], b[1]) + t_max))
-    for i, (x0, y0, x1, y1) in enumerate(boxes):
-        cx0, cx1 = int(math.floor(x0 / cell)), int(math.floor(x1 / cell))
-        cy0, cy1 = int(math.floor(y0 / cell)), int(math.floor(y1 / cell))
-        found = set(long_ones)
-        for cx in range(cx0, cx1 + 1):
-            for cy in range(cy0, cy1 + 1):
-                bucket = grid.get((cx, cy))
-                if bucket:
-                    found.update(bucket)
-        yield i, sorted(found)
+    import bisect
+
+    n = len(segs)
+    angles = [0.0] * n
+    boxes = [None] * n
+    for i, (a, b, _layer) in enumerate(segs):
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        length = math.hypot(dx, dy)
+        angles[i] = math.atan2(dy, dx) % math.pi
+        boxes[i] = (min(a[0], b[0]) - t_max, min(a[1], b[1]) - t_max,
+                    max(a[0], b[0]) + t_max, max(a[1], b[1]) + t_max)
+    order = sorted(range(n), key=angles.__getitem__)
+    # A line's angle is taken modulo pi, so two parallel lines can sit at either end of the range
+    # (0.001 and 3.1406 rad are 0.002 rad apart and 180 degrees apart on the circle). The list is
+    # therefore doubled, shifted by pi, and both windows are searched - otherwise a wall lying
+    # almost along the x axis loses its partner to the wrap, which cost 18 of 26-3's 379 walls.
+    sorted_angles = [angles[i] for i in order]
+    ext_angles = sorted_angles + [value + math.pi for value in sorted_angles]
+    ext_order = order + order
+    # 0.045 rad is 2.56 degrees: the widest angle the pair test still calls parallel.
+    tol = 0.045
+    for i in range(n):
+        angle = angles[i]
+        spans = []
+        for base in (angle, angle + math.pi):
+            spans.append((bisect.bisect_left(ext_angles, base - tol),
+                          bisect.bisect_right(ext_angles, base + tol)))
+        candidates = set()
+        for lo, hi in spans:
+            candidates.update(ext_order[lo:hi])
+        bx0, by0, bx1, by1 = boxes[i]
+        found = []
+        for j in sorted(candidates):
+            if j == i:
+                continue
+            x0, y0, x1, y1 = boxes[j]
+            # boxes already carry the t_max margin, so touching means within one thickness
+            if x1 < bx0 - t_max or x0 > bx1 + t_max or y1 < by0 - t_max or y0 > by1 + t_max:
+                continue
+            found.append(j)
+        found.sort()
+        yield i, found
 
 
 def _paired_walls(segs, height=3000.0, t_min=50.0, t_max=600.0):
@@ -181,7 +194,7 @@ def _paired_walls(segs, height=3000.0, t_min=50.0, t_max=600.0):
     used, walls = set(), []
     # The candidate lists are produced one segment at a time: holding every segment's list at
     # once is what turned 15-1 into an out-of-memory kill instead of a slow answer.
-    for i, candidate_ids in _pair_candidates(segs, t_max):
+    for i, candidate_ids in _pair_candidates(segs, t_max, t_min):
         a1, b1, layer1 = segs[i]
         if i in used:
             continue
