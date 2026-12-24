@@ -1891,8 +1891,10 @@ pub fn build_plan(model: &Model, level: &str) -> Vec<PlanShape> {
     if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
         let total = openings_drawn + not_placed_missing + not_placed_outside + openings_host_not_wall;
         eprintln!(
-            "plan_summary: walls_drawn={} (straight {walls_drawn} + curved {curved_drawn}) openings_total={total} drawn={openings_drawn} beyond_body={not_placed_outside} facade={openings_on_facade} dead_reference={openings_dead_reference} no_host={not_placed_missing}",
-            walls_drawn + curved_drawn
+            "plan_summary: walls_drawn={} (straight {walls_drawn} + curved {curved_drawn}; {} wall records cut by {} openings) openings_total={total} drawn={openings_drawn} beyond_body={not_placed_outside} facade={openings_on_facade} dead_reference={openings_dead_reference} no_host={not_placed_missing}",
+            walls_drawn + curved_drawn,
+            model.walls.len() + model.curved_walls.len(),
+            openings_drawn
         );
     }
     // Stairs: the flight's own rectangle, cut at plan height, and the going so

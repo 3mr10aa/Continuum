@@ -10324,7 +10324,9 @@ fn core_show_answer(
                         // said. A number that looks measured and is a rule is the worst kind of
                         // wrong, so the page says which it is.
                         let units = v.get("unit_rule").cloned().unwrap_or(serde_json::Value::Null);
-                        let declared = units.get("declared").and_then(|x| x.as_bool()).unwrap_or(true);
+                        // Stated or not stated. A file that said nothing about its units did
+                        // not declare them, and a default of `true` here said it had.
+                        let declared = units.get("declared").and_then(|x| x.as_bool());
                         let rule = units.get("rule").and_then(|x| x.as_str()).unwrap_or("").to_string();
                         // Read as stated or not stated. A missing `scale_to_mm` is not 1.0 and a
                         // missing size is not 0: both are numbers the file never sent, and a
@@ -10333,7 +10335,7 @@ fn core_show_answer(
                         let extent = units.get("extent_units").and_then(|x| x.as_f64());
                         let as_mm = units.get("size_as_millimetres_m").and_then(|x| x.as_f64());
                         let as_m = units.get("size_as_metres_m").and_then(|x| x.as_f64());
-                        if !declared {
+                        if declared == Some(false) {
                             // The rule and the numbers it used, on the header: a size that came
                             // from a rule must never read as if the file had said it.
                             let num = |v: f64| {
@@ -10361,7 +10363,11 @@ fn core_show_answer(
                                 Some(v) => format!("{v}"),
                                 None => "(not stated)".to_string(),
                             };
-                            println!("gate units: declared={declared} scale_to_mm={} extent={} as_mm_m={} as_m_m={} rule=\"{rule}\"",
+                            let declared_said = match declared {
+                                Some(v) => format!("{v}"),
+                                None => "(not stated)".to_string(),
+                            };
+                            println!("gate units: declared={declared_said} scale_to_mm={} extent={} as_mm_m={} as_m_m={} rule=\"{rule}\"",
                                 said(scale), said(extent), said(as_mm), said(as_m));
                         }
                         // The walls are plan lines: the height they were given is a rule, not
