@@ -194,7 +194,7 @@ def model_from_reading(reading: dict) -> dict:
             if host_wall is None or not box or not host:
                 unhosted.append({"id": common["id"], "kind": category, "host": host_id or None,
                                  "why": ("the file names no host wall for it" if not host_id else
-                                         "its host wall carries no plan axis, so its offset cannot be measured")})
+                                         "its host wall carries no plan box, so its offset cannot be measured")})
                 continue
             start, end = host_wall["start"], host_wall["end"]
             length = math.dist(start, end)
@@ -209,6 +209,22 @@ def model_from_reading(reading: dict) -> dict:
                                       "offset": _round(offset), "width": _round(box.get("length")),
                                       "height": _round((z1 or 0) - (z0 or 0)),
                                       "sill": _round((z0 or 0) - level["elevation"]), "category": category})
+
+    # The remainder for "doors and windows are bound to their wall" is the model's own unhosted
+    # list: the reader can say a door names no host, but only the model knows a host whose plan
+    # box is missing makes the offset unmeasurable. Counting it twice by two rules gave two
+    # numbers, so the number that is quoted is the one the model produced.
+    manifest = reading.get("manifest") or {}
+    coverage = manifest.get("coverage") or {}
+    for entry in coverage.get("covered_features") or []:
+        if entry.get("feature") in ("typed_door_window_discrimination_and_host_binding",
+                                    "door_window_host_wall_binding"):
+            entry["remainder"] = f"{len(unhosted)} doors and windows without a usable host"
+            entry["remainder_source"] = "the model's own unhosted list, which is what the plan skips"
+        elif entry.get("feature") == "schema_field_wall_instances":
+            no_axis = [w for w in model["walls"] if not w.get("start") or not w.get("end")]
+            entry["remainder"] = f"{len(no_axis)} walls without a plan axis"
+            entry["remainder_source"] = "the model's own wall list"
 
     model["counts"] = {key: len(model[key]) for key in
                        ("levels", "walls", "openings", "columns", "beams", "stairs", "foundations", "rooms", "slabs")}

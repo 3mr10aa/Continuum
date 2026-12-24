@@ -176,6 +176,42 @@ def _rss_mb():
     return None
 
 
+#: What this build now does, against the reader's own list of what it cannot do. An entry
+#: that is no longer true is removed and its remainder named with a count: a list of
+#: "unsupported" that still names something supported is a stale claim, and it is read as a
+#: fact by everyone downstream.
+COVERED_FEATURES = {
+    "schema_field_wall_instances": (
+        "the model emits walls as instances with a start, an end, a thickness and a height",
+        "walls_without_a_plan_axis"),
+    # The reader names the same gap two ways depending on the file; both are the same claim.
+    "door_window_host_wall_binding": (
+        "doors and windows are typed from the IFC type and bound to their wall through "
+        "IfcRelVoidsElement and IfcRelFillsElement",
+        "doors_and_windows_without_a_host"),
+    "typed_door_window_discrimination_and_host_binding": (
+        "doors and windows are typed from the IFC type and bound to their wall through "
+        "IfcRelVoidsElement and IfcRelFillsElement",
+        "doors_and_windows_without_a_host"),
+}
+
+
+def _covered_features(features: list, **counts) -> tuple:
+    """The reader's unsupported list, minus what this build now does, with the rest named."""
+    remaining, covered = [], []
+    for feature in features:
+        entry = COVERED_FEATURES.get(feature)
+        if entry is None:
+            remaining.append(feature)
+            continue
+        covered_by, remainder_key = entry
+        covered.append({"feature": feature, "covered_by": covered_by,
+                        "remainder": f"{counts.get(remainder_key, 0)} {remainder_key.replace('_', ' ')}",
+                        "note": ("removed from unsupported_features because this build does it; the part "
+                                 "that is still not done is named in remainder, with its count")})
+    return remaining, covered
+
+
 def _memory_report(stages: dict, machine_mb: int = 4096, reserve_mb: int = 1024) -> dict:
     """What the read cost, what is left on a 4 GB machine, and whether it fits.
 
@@ -586,6 +622,7 @@ def read(path: Path, phase=None, stage: str = "all") -> dict:
     space_rows = 0
     with_parts, parts_by_type = 0, {}
     doors = windows = 0
+    walls_without_axis = 0
     with_host = without_host = host_agrees = host_disagrees = 0
     spaces, spaces_with_body = 0, 0
     by_discipline = {}
@@ -653,6 +690,10 @@ def read(path: Path, phase=None, stage: str = "all") -> dict:
         })
         by_category[category] = by_category.get(category, 0) + 1
         by_discipline[discipline] = by_discipline.get(discipline, 0) + 1
+        if category == "wall" and geometry and not geometry.get("plan_box"):
+            # A wall that carries geometry but no plan axis. A host (a curtain wall whose parts
+            # carry the geometry) is not one of these: it has no geometry of its own to measure.
+            walls_without_axis += 1
         if category in ("door", "window"):
             doors += 1 if category == "door" else 0
             windows += 1 if category == "window" else 0
@@ -705,6 +746,22 @@ def read(path: Path, phase=None, stage: str = "all") -> dict:
         solids += 1
         with_real += 1
 
+    # A door is unhosted if it names no host, or names one that carries no plan axis: the
+    # model cannot measure its offset either way, so both are counted here rather than only
+    # the first - a remainder that counts half the cases is worse than none.
+    by_id = {element["id"]: element for element in elements}
+    unhosted_dw = 0
+    for element in elements:
+        if element.get("category") not in ("door", "window"):
+            continue
+        host_id = element.get("host") or element.get("ifc_host")
+        host_element = by_id.get(host_id) or {}
+        own_box = (element.get("geometry") or {}).get("plan_box")
+        if (not host_id or not ((host_element.get("geometry") or {}).get("plan_box")) or not own_box):
+            unhosted_dw += 1
+    unsupported, covered = _covered_features(diagnostics.get("unsupported_features") or [],
+                                             walls_without_a_plan_axis=walls_without_axis,
+                                             doors_and_windows_without_a_host=unhosted_dw)
     decoded = diagnostics.get("decoded", {}) if isinstance(diagnostics, dict) else {}
     exported = diagnostics.get("exported", {}) if isinstance(diagnostics, dict) else {}
     coverage = diagnostics.get("source_coverage", {}) if isinstance(diagnostics, dict) else {}
@@ -750,6 +807,7 @@ def read(path: Path, phase=None, stage: str = "all") -> dict:
                             "(name 0 of 163, plan centre 114 of 163, bounding-box overlap 114 of 163 and "
                             "many-to-one), so they are counted here and not added as elements"),
         "openings": {
+            "doors_and_windows_without_a_usable_host": unhosted_dw,
             "doors": doors, "windows": windows,
             "with_a_host": with_host, "without_a_host": without_host,
             "host_sources_agree": host_agrees, "host_sources_disagree": host_disagrees,
@@ -793,7 +851,7 @@ def read(path: Path, phase=None, stage: str = "all") -> dict:
         "by_ifc_type": exported.get("by_ifc_type") or {},
         "decoded_class_counts": class_counts,
         "geometry_failures": dict(sorted(geometry_failures.items(), key=lambda kv: -kv[1])),
-        "unsupported_features": diagnostics.get("unsupported_features") or [],
+        "unsupported_features": unsupported, "covered_features": covered,
         "skipped": diagnostics.get("skipped") or [],
         "warnings": diagnostics.get("warnings") or [],
         "confidence": diagnostics.get("confidence") or {},

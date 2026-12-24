@@ -162,3 +162,47 @@ class ModelTests(unittest.TestCase):
                 self.assertIn(field, wall, f"{path.name}: example wall is missing {field}")
             self.assertEqual(len(wall["start"]), 2)
             self.assertEqual(len(wall["end"]), 2)
+
+
+class UnsupportedFeatureTests(unittest.TestCase):
+    """The list of what the reader cannot do must not name what this build now does.
+
+    An entry in `unsupported_features` is read as a fact by everyone downstream. When the
+    work lands, the entry has to go, and the part that is still not done is named with its
+    count - otherwise the list keeps claiming a gap that was closed.
+    """
+
+    CLOSED = ("schema_field_wall_instances", "typed_door_window_discrimination_and_host_binding",
+              "door_window_host_wall_binding")
+
+    def test_a_closed_gap_is_not_still_listed_as_unsupported(self):
+        for path in sorted(FOLDER.glob("*.json")):
+            row = json.loads(path.read_text(encoding="utf-8"))
+            for feature in self.CLOSED:
+                self.assertNotIn(feature, row.get("unsupported_features") or [],
+                                 f"{path.name} still claims {feature} is unsupported")
+
+    def test_every_closed_gap_carries_its_remainder_with_a_count(self):
+        for path in sorted(FOLDER.glob("*.json")):
+            row = json.loads(path.read_text(encoding="utf-8"))
+            covered = {c["feature"]: c for c in (row.get("covered_features") or [])}
+            for feature in self.CLOSED:
+                if feature not in covered:
+                    continue
+                entry = covered[feature]
+                self.assertTrue(entry.get("covered_by"), f"{path.name}: {feature} has no reason")
+                remainder = entry.get("remainder") or ""
+                self.assertTrue(remainder[:1].isdigit(),
+                                f"{path.name}: {feature} remainder has no count: {remainder!r}")
+
+    def test_the_door_window_remainder_is_the_model_s_own_unhosted_count(self):
+        for path in sorted(FOLDER.glob("*.json")):
+            row = json.loads(path.read_text(encoding="utf-8"))
+            covered = {c["feature"]: c for c in (row.get("covered_features") or [])}
+            entry = (covered.get("typed_door_window_discrimination_and_host_binding")
+                     or covered.get("door_window_host_wall_binding"))
+            if entry is None:
+                continue
+            expected = f"{row['model']['openings_unhosted']} doors and windows without a usable host"
+            self.assertEqual(entry["remainder"], expected,
+                             f"{path.name}: the remainder and the model disagree")

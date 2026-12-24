@@ -11,16 +11,17 @@
  "geometry_share_of_read": 0.663566,
  "bounding_boxes": 16,
  "no_shape": 0,
- "ifc_seconds": 1.02,
- "total_seconds": 8.72,
+ "ifc_seconds": 1.0,
+ "total_seconds": 8.49,
  "gate": "drawn",
  "headline": "rac2026.rvt (Revit 2026): 444 elements, 428 with their own geometry (96%); 16 drawn from their bounding box. 12 more are hosts whose geometry is in the parts they aggregate. Counted: building elements only - element types, views, sheets, levels, grids, dimensions, annotations, tags and materials are not in this number.",
- "ifc_sha256": "7d9af4330b93cf02edcfb70d238a424fa760e504cc67a164c9889fbfcdd7f124",
+ "ifc_sha256": "76303563ec6c0abb62f8954644b8b353b4f6db04ef01783a1576e33e0637c35b",
  "drawn_share": 0.964,
  "with_real": 428,
  "with_box": 16,
  "with_parts": 12,
  "openings": {
+  "doors_and_windows_without_a_usable_host": 7,
   "doors": 16,
   "windows": 17,
   "with_a_host": 26,
@@ -36,6 +37,28 @@
   "windows_zero_because": null,
   "note": "a door does not name its wall: the export says it through IfcRelVoidsElement (the opening voids the wall) and IfcRelFillsElement (the door fills the opening). The element table's own host_revit_element_id is compared against that chain, and an element with neither is counted as without a host rather than guessed from its family name. In these files the IfcOpeningElement carries the same Tag as the door it serves (107 of 107 on rmbasic2026), so `opening` repeats the door's element id: what the chain adds is the wall, not the opening's identity"
  },
+ "unsupported_features": [
+  "partial_element_geometry",
+  "revit_compound_assemblies_and_walltype_widths",
+  "floor_slab_extrusion_thickness",
+  "partial_revit_element_parameters"
+ ],
+ "covered_features": [
+  {
+   "feature": "door_window_host_wall_binding",
+   "covered_by": "doors and windows are typed from the IFC type and bound to their wall through IfcRelVoidsElement and IfcRelFillsElement",
+   "remainder": "15 doors and windows without a usable host",
+   "note": "removed from unsupported_features because this build does it; the part that is still not done is named in remainder, with its count",
+   "remainder_source": "the model's own unhosted list, which is what the plan skips"
+  },
+  {
+   "feature": "schema_field_wall_instances",
+   "covered_by": "the model emits walls as instances with a start, an end, a thickness and a height",
+   "remainder": "0 walls without a plan axis",
+   "note": "removed from unsupported_features because this build does it; the part that is still not done is named in remainder, with its count",
+   "remainder_source": "the model's own wall list"
+  }
+ ],
  "model": {
   "counts": {
    "levels": 6,
@@ -74,7 +97,7 @@
   "openings_unhosted": 15,
   "unhosted_reasons": {
    "the file names no host wall for it": 7,
-   "its host wall carries no plan axis, so its offset cannot be measured": 8
+   "its host wall carries no plan box, so its offset cannot be measured": 8
   },
   "walls_with_an_opening": 10,
   "example_wall": {
@@ -112,8 +135,6 @@
    "partial_element_geometry",
    "revit_compound_assemblies_and_walltype_widths",
    "floor_slab_extrusion_thickness",
-   "door_window_host_wall_binding",
-   "schema_field_wall_instances",
    "partial_revit_element_parameters"
   ],
   "levels_source": "the IFC storeys the export wrote",
