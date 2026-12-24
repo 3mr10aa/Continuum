@@ -48,7 +48,7 @@ then unpack each wheel into `py/Lib/site-packages`.
 | `py/Lib/site-packages/pywin32-win.pth` | Puts `win32` and `win32/lib` on sys.path. |
 | `py/Lib/site-packages/jwt/` (pyjwt 2.15.1) | `mcp/client/auth/extensions/client_credentials.py` does `import jwt`. |
 | `engine/requirements-lock-win.txt` | The lock, with `; sys_platform == "win32"` markers for pywin32 and pyjwt. A Linux-generated lock cannot see them. |
-| `engine/continuum_mcp/_vendor/wheels/rvt-0.30.0-cp38-abi3-win_amd64.whl` | The `.rvt` reader, shipped inside the engine rather than installed: it is a compiled extension, and the machine that reads a Revit file may have no network. `continuum_mcp/_vendor/revit_wheel.py` verifies it against `WHEELS.json` and unpacks it into `%LOCALAPPDATA%\Continuum\vendor\rvt\` on first use. It is in the tree, so step 3 copies it with the engine; the lock does not install it. |
+| `engine/continuum_mcp/_vendor/wheels/rvt-0.30.0-cp38-abi3-win_amd64.whl` | The `.rvt` reader, shipped inside the engine rather than installed: it is a compiled extension, and the machine that reads a Revit file may have no network. `continuum_mcp/_vendor/revit_wheel.py` verifies it against `WHEELS.json` and unpacks it into `%LOCALAPPDATA%\Continuum\vendor\rvt\` on first use. It is in the tree, so step 3 copies it with the engine; the lock does not install it. One platform only: Linux installs the same version from `engine/requirements-optional.txt`. `tools/prove-vendored-wheel-load.py`, run by `.github/workflows/prove-vendored-rvt.yml` on `windows-latest`, proves the wheel unpacks and imports there with the network closed. |
 
 ## The launcher's runtime self-check
 

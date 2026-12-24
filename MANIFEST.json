@@ -1,8 +1,8 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-24T15:27Z",
- "file_count": 1345,
+ "generated_at": "2026-12-24T15:32Z",
+ "file_count": 1348,
  "files": [
   {
    "path": ".github/scripts/about_shot.py",
@@ -71,6 +71,12 @@
    "state": "unclassified"
   },
   {
+   "path": ".github/workflows/prove-vendored-rvt.yml",
+   "bytes": 1171,
+   "sha256": "2d5877deaa7562fce427a2c9af330e0b64d1d007315dddf39b1cf94a29c8af66",
+   "state": "unclassified"
+  },
+  {
    "path": ".github/workflows/verify-published.yml",
    "bytes": 33953,
    "sha256": "2df1a7f82a531fda1ced6523a2374ec33a83a4b46fdaa74bec53871a94ab8190",
@@ -96,14 +102,14 @@
   },
   {
    "path": "BUILD.md",
-   "bytes": 5025,
-   "sha256": "49bbc143ba011388b9a67fc74098e247257d7daf957ac170d2bb915ad2ae581e",
+   "bytes": 5294,
+   "sha256": "de243f19d0a95ff6083b263e6de0fb88440580d77b5d93f473153f878eeda703",
    "state": "unclassified"
   },
   {
    "path": "CREDITS.md",
-   "bytes": 16918,
-   "sha256": "cbf11697624c6365e1434744ec3f3316aa5e07f481d3894052ed81e17af930a6",
+   "bytes": 17009,
+   "sha256": "0f3f44e90be6f4a1ee7f9ccd73c6a8336960bad55ecc548effe94bfcd94b1b12",
    "state": "unclassified"
   },
   {
@@ -482,20 +488,14 @@
   },
   {
    "path": "engine/continuum_mcp/_vendor/revit_wheel.py",
-   "bytes": 9332,
-   "sha256": "4312297208e2fb3560685eaf4c250abb6455026d06596dc156cfe470cee8c31d",
+   "bytes": 9763,
+   "sha256": "4f12ce8a56da68356ee2852bae784f18d740295472c346079f99362d6608471d",
    "state": "unclassified"
   },
   {
    "path": "engine/continuum_mcp/_vendor/wheels/WHEELS.json",
-   "bytes": 1290,
-   "sha256": "f4e796a69bcd64ec7259c60d163a445e66df9701fac6536ce3ea0b0cbb336096",
-   "state": "unclassified"
-  },
-  {
-   "path": "engine/continuum_mcp/_vendor/wheels/rvt-0.30.0-cp38-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
-   "bytes": 7981206,
-   "sha256": "e37c650166890f52275837c1d96a2859a23b38c0be15f179e1b887a372f72ed4",
+   "bytes": 736,
+   "sha256": "086f39aebd72f66702fafbbc236420e267bef8221002b00e5e233ea49b187984",
    "state": "unclassified"
   },
   {
@@ -1892,8 +1892,8 @@
   },
   {
    "path": "engine/continuum_unified_mcp.egg-info/SOURCES.txt",
-   "bytes": 10414,
-   "sha256": "16a0447c6ab9dffd0e951356a58ade075504c0297b97d61f7b59da81b456ff25",
+   "bytes": 10317,
+   "sha256": "4a67d98cd5085c1c2339e90f27b5f0d1588a00583fe768407a04815d39807b92",
    "state": "unclassified"
   },
   {
@@ -1970,8 +1970,8 @@
   },
   {
    "path": "engine/docs/RVT-VENDOR-PROOF.md",
-   "bytes": 9794,
-   "sha256": "fa2684b855f2bc0c12cbe18c84dee62b864cb9579b0f9b333ac6fac35a68e9bb",
+   "bytes": 10731,
+   "sha256": "44ef9c3bf67657b89ca469d7ae985dd2578292a5f684b7e5cf2886fb5fa51d52",
    "state": "unclassified"
   },
   {
@@ -2056,6 +2056,12 @@
    "path": "engine/requirements-lock-win.txt",
    "bytes": 5367,
    "sha256": "2e06db13fa7f6bd407414894fa267bfa4ca90cbdbca0ecfef5d83a2ac638caf9",
+   "state": "unclassified"
+  },
+  {
+   "path": "engine/requirements-optional.txt",
+   "bytes": 651,
+   "sha256": "6025651053ee39ce7439ca737d2178f67c310b2af439cd9d3cbc2065beb5c2a8",
    "state": "unclassified"
   },
   {
@@ -2588,8 +2594,8 @@
   },
   {
    "path": "engine/tests/test_rvt_contract.py",
-   "bytes": 7250,
-   "sha256": "d79ec8024ec0c598595d090d0ad48b614e575afb4df6baa21843d9b50e5d5af7",
+   "bytes": 7466,
+   "sha256": "92c48011a9d30619e316eb544d4f5aa538a32a1b5c55dd92eb1e968901f365d5",
    "state": "unclassified"
   },
   {
@@ -2654,8 +2660,8 @@
   },
   {
    "path": "engine/tests/test_vendored_rvt.py",
-   "bytes": 9950,
-   "sha256": "0afefa5cfc1015e1d6cfb3acb05e4d41726baeb49947789bd7f314ccc2a387ab",
+   "bytes": 12209,
+   "sha256": "0c8d7ca3a71f63b3aa19dbaec97bcc480aa053e6e399796a1728336687316091",
    "state": "unclassified"
   },
   {
@@ -2683,9 +2689,21 @@
    "state": "unclassified"
   },
   {
+   "path": "engine/tools/netblock/sitecustomize.py",
+   "bytes": 1443,
+   "sha256": "b3d88ec12a75fcc38ea442cbd6f3c628cbe2c2f1694c67ac7a840d0c2fe40c1f",
+   "state": "unclassified"
+  },
+  {
    "path": "engine/tools/prove-vendored-rvt.sh",
-   "bytes": 7329,
-   "sha256": "c86c0fcab2ccc16c790aedd2392594a0bc764331fea2c70c55fcf8dcb47769c9",
+   "bytes": 9124,
+   "sha256": "029aa77883277edf3aeee1b2a7c97c5b87144e973eb5f3d42ec14326693026d2",
+   "state": "unclassified"
+  },
+  {
+   "path": "engine/tools/prove-vendored-wheel-load.py",
+   "bytes": 5299,
+   "sha256": "a49adc9ec6c6c1c1d4975ae4d1015184364858b5028108728408fcdfb86bcae4",
    "state": "unclassified"
   },
   {
@@ -2720,14 +2738,14 @@
   },
   {
    "path": "engine/tools/vendor-rvt-wheel.py",
-   "bytes": 5487,
-   "sha256": "65d815ffff156a291e45143e7447afa37d92be8ddd668d1adc8465672abbff0f",
+   "bytes": 5766,
+   "sha256": "50970d43c05ed53e67ccf25a208e8bbfc755d42b7e5a1bf9a32ba109f8bfae3d",
    "state": "unclassified"
   },
   {
    "path": "engine/tools/write-vendor-proof.py",
-   "bytes": 7184,
-   "sha256": "4aeb3bb4a3ad7dc7cceea17246b9b74902adc30724b3824d22ed68fcd7fa10c7",
+   "bytes": 9037,
+   "sha256": "0fa3ecd5dcac8582006cb9a7c6b72d745b4af867f4a4e539cb72ed5452fb151b",
    "state": "unclassified"
   },
   {
@@ -8114,6 +8132,7 @@
   ".github/workflows/build-windows.yml",
   ".github/workflows/engine-tests.yml",
   ".github/workflows/licence-gate.yml",
+  ".github/workflows/prove-vendored-rvt.yml",
   ".github/workflows/verify-published.yml",
   ".github/workflows/voice-timings.yml",
   ".github/workflows/windows-audit.yml",
@@ -8175,7 +8194,6 @@
   "engine/continuum_mcp/_vendor/__init__.py",
   "engine/continuum_mcp/_vendor/revit_wheel.py",
   "engine/continuum_mcp/_vendor/wheels/WHEELS.json",
-  "engine/continuum_mcp/_vendor/wheels/rvt-0.30.0-cp38-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
   "engine/continuum_mcp/_vendor/wheels/rvt-0.30.0-cp38-abi3-win_amd64.whl",
   "engine/continuum_mcp/agent/__init__.py",
   "engine/continuum_mcp/agent/chat_tools.py",
@@ -8436,6 +8454,7 @@
   "engine/pyproject.toml",
   "engine/requirements-dev.txt",
   "engine/requirements-lock-win.txt",
+  "engine/requirements-optional.txt",
   "engine/requirements.lock.txt",
   "engine/requirements.txt",
   "engine/scripts/artifact_register.py",
@@ -8540,7 +8559,9 @@
   "engine/tests/test_web_safety.py",
   "engine/tests/test_web_search_backend.py",
   "engine/tools/measure-rvt.py",
+  "engine/tools/netblock/sitecustomize.py",
   "engine/tools/prove-vendored-rvt.sh",
+  "engine/tools/prove-vendored-wheel-load.py",
   "engine/tools/reconcile-rvt-counts.py",
   "engine/tools/revit-builtin-parameters.py",
   "engine/tools/run-tests.py",

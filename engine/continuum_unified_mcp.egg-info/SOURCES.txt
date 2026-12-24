@@ -31,7 +31,6 @@ continuum_mcp/voice.py
 continuum_mcp/_vendor/__init__.py
 continuum_mcp/_vendor/revit_wheel.py
 continuum_mcp/_vendor/wheels/WHEELS.json
-continuum_mcp/_vendor/wheels/rvt-0.30.0-cp38-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
 continuum_mcp/_vendor/wheels/rvt-0.30.0-cp38-abi3-win_amd64.whl
 continuum_mcp/agent/__init__.py
 continuum_mcp/agent/chat_tools.py

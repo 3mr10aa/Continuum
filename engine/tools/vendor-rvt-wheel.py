@@ -10,6 +10,9 @@ Why a wheel in the tree and not a line in the lock: a lock line is an instructio
 pip needs a network. A clean machine with no network has to read a Revit file, so the wheel
 travels inside the package and `continuum_mcp/_vendor/revit_wheel.py` imports it.
 
+One platform only - `win_amd64`. The package ships to Windows; Linux runs the engine in CI,
+where pip can fetch the same version from `requirements-optional.txt`.
+
 Two hashes are written for every wheel, and they are not the same number:
 
     sha256        computed here from the bytes that were saved
@@ -35,13 +38,14 @@ ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "continuum_mcp" / "_vendor" / "wheels"
 MANIFEST = OUT / "WHEELS.json"
 
-#: The package, the version, and the two platforms the engine runs on: the app is Windows
-#: x64, and the same engine runs on Linux x86-64 in CI and in APS Design Automation.
+#: The package, the version, and the one platform the package ships for: the app is Windows
+#: x64. Linux is not a shipping platform for the engine payload - CI has a network and
+#: installs `rvt` from `requirements-optional.txt`, and the APS engines are Windows - so a
+#: Linux wheel in the package would be 7,981,206 bytes for no user.
 PACKAGE = "rvt"
 VERSION = "0.30.0"
 PLATFORMS = {
     "win_amd64": "win_amd64",
-    "manylinux_x86_64": "manylinux2014_x86_64",
 }
 API = "https://pypi.org/pypi/{package}/{version}/json"
 

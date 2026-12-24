@@ -40,10 +40,11 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(self.manifest["wheel_count"], len(self.manifest["wheels"]),
                          "wheel_count must be the number of entries, not a remembered number")
 
-    def test_the_two_platforms_the_engine_runs_on_are_the_two_that_ship(self):
+    def test_the_one_platform_that_ships_is_the_one_the_app_runs_on(self):
         platforms = sorted(w["platform"] for w in self.manifest["wheels"])
-        self.assertEqual(platforms, ["manylinux_x86_64", "win_amd64"],
-                         "the app is Windows x64 and the same engine runs on Linux x86-64")
+        self.assertEqual(platforms, ["win_amd64"],
+                         "the app ships to Windows x64; Linux installs the reader from "
+                         "requirements-optional.txt instead of carrying a second wheel")
 
     def test_every_wheel_is_the_file_pypi_published(self):
         for wheel in self.manifest["wheels"]:
@@ -68,15 +69,20 @@ class ManifestTests(unittest.TestCase):
 
 
 class PlatformTests(unittest.TestCase):
-    def test_the_two_platforms_resolve(self):
+    def test_the_shipping_platform_resolves(self):
         self.assertEqual(revit_wheel.platform_key("win32", "AMD64"), "win_amd64")
-        self.assertEqual(revit_wheel.platform_key("linux", "x86_64"), "manylinux_x86_64")
+
+    def test_linux_is_refused_and_told_where_its_reader_comes_from(self):
+        with self.assertRaises(revit_wheel.RvtWheelMissing) as caught:
+            revit_wheel.platform_key("linux", "x86_64")
+        self.assertIn("linux x86_64", str(caught.exception))
+        self.assertIn("win_amd64", str(caught.exception))
+        self.assertIn("requirements-optional.txt", str(caught.exception))
 
     def test_a_platform_with_no_wheel_is_named_not_guessed(self):
         with self.assertRaises(revit_wheel.RvtWheelMissing) as caught:
             revit_wheel.platform_key("darwin", "arm64")
         self.assertIn("darwin arm64", str(caught.exception))
-        self.assertIn("win_amd64", str(caught.exception))
 
     def test_a_manifest_without_the_platform_names_what_it_has(self):
         with self.assertRaises(revit_wheel.RvtWheelMissing):
@@ -84,6 +90,10 @@ class PlatformTests(unittest.TestCase):
 
 
 class IntegrityTests(unittest.TestCase):
+    def setUp(self):
+        if not _host_has_a_wheel():
+            self.skipTest("no wheel for this host in the package: the integrity checks run where it ships")
+
     def test_a_changed_byte_is_refused_before_the_wheel_is_used(self):
         wheel = revit_wheel.wheel_for(revit_wheel.platform_key())
         with tempfile.TemporaryDirectory() as tmp:
@@ -114,8 +124,21 @@ class IntegrityTests(unittest.TestCase):
         self.assertIn(wheel["filename"], str(caught.exception))
 
 
+def _host_has_a_wheel() -> bool:
+    try:
+        revit_wheel.wheel_for()
+        return True
+    except revit_wheel.RvtWheelMissing:
+        return False
+
+
 class ExtractionTests(unittest.TestCase):
+    """The bundled wheel on the platform it ships for; on another platform, the refusal."""
+
     def setUp(self):
+        if not _host_has_a_wheel():
+            self.skipTest("this package carries no wheel for this host: the wheel tests run "
+                          "where the wheel ships (Windows)")
         self.cache = tempfile.mkdtemp(prefix="continuum-vendor-test-")
         self.addCleanup(shutil.rmtree, self.cache, True)
         os.environ["CONTINUUM_VENDOR_CACHE"] = self.cache
@@ -160,6 +183,25 @@ class ExtractionTests(unittest.TestCase):
         self.assertEqual(record["reader"]["version"], revit_wheel.manifest()["version"])
 
 
+class NoWheelHereTests(unittest.TestCase):
+    """On a platform the package does not carry, the loader says so and never invents a reader."""
+
+    def setUp(self):
+        if _host_has_a_wheel():
+            self.skipTest("this host is the shipping platform; the refusal is tested on Linux")
+
+    def test_the_refusal_names_the_platform_and_the_optional_requirement(self):
+        with self.assertRaises(revit_wheel.RvtWheelMissing) as caught:
+            revit_wheel.load()
+        self.assertIn("requirements-optional.txt", str(caught.exception))
+
+    def test_the_optional_requirement_is_platform_scoped_and_the_manifest_s_version(self):
+        optional = (ROOT / "requirements-optional.txt").read_text(encoding="utf-8")
+        self.assertIn(f"rvt=={revit_wheel.manifest()['version']}", optional)
+        self.assertIn('sys_platform != "win32"', optional,
+                      "the optional reader must not be installed where the bundled wheel is")
+
+
 class LockTests(unittest.TestCase):
     """The lock and the manifest must not drift apart: one says what ships, one what installs."""
 
@@ -194,6 +236,13 @@ class ProofPageTests(unittest.TestCase):
     def test_the_page_states_the_size_cost_it_was_measured_at(self):
         total = sum(w["bytes"] for w in self.manifest["wheels"])
         self.assertIn(f"{total:,}", self.page)
+
+    def test_the_page_says_which_platform_it_was_recorded_on(self):
+        self.assertIn("- platform `", self.page)
+
+    def test_the_page_names_what_it_did_not_measure(self):
+        self.assertTrue("is not measured here" in self.page or "was not the reader in this run" in self.page,
+                        "a proof page that is silent about the platform it did not measure")
 
 
 if __name__ == "__main__":

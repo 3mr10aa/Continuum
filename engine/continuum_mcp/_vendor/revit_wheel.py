@@ -40,10 +40,11 @@ WHEEL_DIR = Path(__file__).resolve().with_name("wheels")
 MANIFEST = WHEEL_DIR / "WHEELS.json"
 
 #: The platforms this package carries a wheel for, and the platform field in the wheel
-#: filename each one means. A platform that is not here is refused by name.
+#: filename each one means. A platform that is not here is refused by name. The package ships
+#: to Windows; on Linux (CI, APS) `rvt` is installed from `requirements-optional.txt`, and
+#: `load()` falls back to it and says so in the record.
 PLATFORM_TAGS = {
     "win_amd64": "win_amd64",
-    "manylinux_x86_64": "manylinux2014_x86_64",
 }
 
 
@@ -75,14 +76,20 @@ def platform_key(system: str | None = None, machine: str | None = None) -> str:
     """This platform's key in `PLATFORM_TAGS`, or a refusal that names what it is."""
     system = (system or sys.platform).lower()
     machine = (machine or platform.machine()).lower()
+    key = None
     if system == "win32" and machine in ("amd64", "x86_64"):
-        return "win_amd64"
-    if system.startswith("linux") and machine in ("x86_64", "amd64"):
-        return "manylinux_x86_64"
+        key = "win_amd64"
+    elif system.startswith("linux") and machine in ("x86_64", "amd64"):
+        # The platform is known and the package deliberately does not carry it: PLATFORM_TAGS
+        # is the only thing that decides what ships.
+        key = "manylinux_x86_64"
+    if key is not None and key in PLATFORM_TAGS:
+        return key
     raise RvtWheelMissing(
-        f"no rvt wheel ships for {system} {machine}; this package carries "
-        f"{', '.join(sorted(PLATFORM_TAGS))} and the .rvt reader is a compiled extension "
-        f"that cannot be built on a machine with no network")
+        f"no rvt wheel ships for {system} {machine}: this package carries "
+        f"{', '.join(sorted(PLATFORM_TAGS))} only, because that is the platform the app ships "
+        f"to. On a Linux machine the reader is installed from requirements-optional.txt, and "
+        f"`load()` uses it when it is there")
 
 
 def wheel_for(key: str | None = None) -> dict:
