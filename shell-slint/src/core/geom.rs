@@ -420,23 +420,39 @@ fn wall_pieces(wall: &Wall, base: f32, openings: &[Opening]) -> Vec<(f32, f32, f
         let (uxw, uyw) = (dxw / lenw, dyw / lenw);
         let raw = o.station_mm.unwrap_or(o.offset);
         let start_on_axis = wall.start[0] * uxw + wall.start[1] * uyw;
-        // Four buckets, counted, never guessed: a station that fits as a distance, one that fits
-        // as an absolute coordinate, one that fits as both, and one that fits as neither. The
-        // last two are named with their ids so the 47 that do not cut are a list, not a mystery.
-        let fits_distance = raw >= -1.0 && raw <= lenw + 1.0;
-        let abs_centre = raw - start_on_axis;
-        let fits_absolute = abs_centre >= -1.0 && abs_centre <= lenw + 1.0;
-        let bucket = match (fits_distance, fits_absolute) {
-            (true, false) => "distance",
-            (false, true) => "absolute",
-            (true, true) => "ambiguous",
-            (false, false) => "outside",
-        };
-        let centre = if fits_distance { raw } else { abs_centre };
-        if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
-            eprintln!("opening_station: {} host={} bucket={bucket} raw={raw:.0} len={lenw:.0} centre={centre:.0}",
-                      o.id, wall.id);
+        // Five conventions, each asked the same question: does the centre it produces land
+        // inside this wall's own length? `distance` measures from the wall's start, `from_end`
+        // from its far end, `absolute` is the coordinate along the axis, `absolute_from_end` the
+        // same mirrored. They are counted, not guessed - and a station that none of them puts
+        // inside the wall is `outside`: its host is wrong, so it is named and NOT cut. Clamping
+        // it into the wall was inventing a piece of wall the drawing does not have.
+        let cands: [(&str, f32); 4] = [
+            ("distance", raw),
+            ("from_end", lenw - raw),
+            ("absolute", raw - start_on_axis),
+            ("absolute_from_end", lenw - (raw - start_on_axis)),
+        ];
+        let mut fits: Vec<(&str, f32)> = Vec::new();
+        for (name, c) in cands.iter() {
+            if *c >= -1.0 && *c <= lenw + 1.0 {
+                fits.push((name, *c));
+            }
         }
+        let bucket = if fits.is_empty() {
+            "outside"
+        } else if fits.len() > 1 {
+            "ambiguous"
+        } else {
+            fits[0].0
+        };
+        if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+            eprintln!("opening_station: {} host={} bucket={bucket} fits={} raw={raw:.0} len={lenw:.0}",
+                      o.id, wall.id, fits.len());
+        }
+        if fits.is_empty() {
+            continue; // named above, never cut, never clamped
+        }
+        let centre = fits[0].1;
         let t0 = centre - o.width * 0.5;
         let t1 = centre + o.width * 0.5;
         let sill = o.sill;
