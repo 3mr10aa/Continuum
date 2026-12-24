@@ -72,12 +72,6 @@ WINDOW_TOUCH = 50.0
 #: Two rings of one centre whose radii differ by no more than this are the two faces of one
 #: circular wall. 600 mm is the thickest wall the straight-wall rule accepts.
 CURVED_MAX_THICKNESS = 600.0
-#: A sash is one drawn shape: a closed outline, or the outline and its arc. A frame with
-#: mullions and a light inside it is a window assembly, drawn as 35 primitives - the museum's
-#: VENTANARIOS carries one, 1,290 mm square in a file that declares inches - and an assembly
-#: read as a sash turns a detail into a window. The rule was measured where a sash is one
-#: primitive; it refuses a group it was never written for rather than counting the detail.
-WINDOW_MAX_PRIMS = 4
 #: How far apart two sashes of one window may stand, as a multiple of the sash's own size.
 #: The two sashes of one window stand inside one opening and meet at its middle, so their
 #: centres are at most two sash-widths apart; the extra tenth is drawing slop. At 10 this
@@ -714,9 +708,6 @@ def _windows(drawing, window_layers):
                 break
         else:
             symbols.append({"box": box, "prims": [prim.get("id")], "layer": prim["layer"]})
-    # A group of more primitives than a sash is an assembly, not a sash: counted, refused, and
-    # named, so a window layer full of detail is not read as a window.
-    symbols = [symbol for symbol in symbols if len(symbol["prims"]) <= WINDOW_MAX_PRIMS]
     if not symbols:
         return []
 
@@ -2681,7 +2672,16 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
             gone = {id(o) for o in legend_items}
             openings = [o for o in openings if id(o) not in gone]
     else:
-        named = _doors(drawing, door_layers) + _windows(drawing, window_layers)
+        # A window is a symbol that cuts a wall, and a drawing with no wall body has nothing
+        # for a window to be cut into. The museum's VENTANARIOS carries one object of 35
+        # primitives, 1,290 mm square in a file that declares inches: a window drawn as a
+        # detail, on a sheet with no walls at all. Reading it as a window symbol put a window
+        # on a drawing that has none - and the count of a symbol's primitives is not the test,
+        # because a window drawn with six lines (frame, glass, sill) is an ordinary window.
+        # What makes a window a window is the wall it cuts.
+        named = _doors(drawing, door_layers)
+        if walls:
+            named += _windows(drawing, window_layers)
         # The swing arcs the layer names did not reach: a door is a door at 900 mm on any
         # layer, and a drawing whose layers the table has never met is still a drawing.
         arcs = _doors_from_arcs(building, door_layers | window_layers | cut_wall_layers
