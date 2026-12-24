@@ -450,6 +450,13 @@ impl Core {
         // A room is drawn as its label only: the plan strokes walls and openings. A room with no
         // geometry on the page is named as that, because an area written on an empty page reads
         // like a drawing that is there.
+        // A height the drawing never stated is shown where the other numbers are shown, with
+        // the word that makes it an assumption rather than a reading.
+        let height_note = if model.walls.iter().all(|w| w.height <= 1.0) && !model.walls.is_empty() {
+            format!(" · ارتفاع الحيطة {} مم (افتراضي، مش من الرسمة)", geom::WALL_HEIGHT_ASSUMED_MM as i64)
+        } else {
+            String::new()
+        };
         let room_note = if model.rooms.is_empty() {
             String::new()
         } else {
@@ -474,6 +481,7 @@ impl Core {
             model.rooms.len(),
             room_note
         );
+        self.status.push_str(&height_note);
         #[cfg(feature = "frames")]
         if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
             match &model.recogniser_rejected {

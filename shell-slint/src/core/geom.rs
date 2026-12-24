@@ -1130,6 +1130,12 @@ pub fn joined_walls(model: &Model) -> Vec<Wall> {
     walls
 }
 
+/// The height a wall is given when the drawing states none. A plan has no z, so this is a
+/// decision and not a reading: it is the standard storey height, it is named on the screen, and
+/// it is the one number in the 3D that a person can change. A wall drawn 3 m tall and called
+/// measured would be the same defect as a wall drawn 200 mm tall and called read.
+pub const WALL_HEIGHT_ASSUMED_MM: f32 = 3000.0;
+
 pub fn build_scene(model: &Model) -> Scene {
     let mut s = Scene::new();
     // What the 3D view is made of, counted where it is built: whether it is a model or a
@@ -1138,6 +1144,7 @@ pub fn build_scene(model: &Model) -> Scene {
     let mut void_boxes = 0usize;
     let mut walls_with_boxes = 0usize;
     let mut slab_quads = 0usize;
+    let mut assumed_heights = 0usize;
 
     // The elevations the drawing writes, with each floor's two entries collapsed - not the
     // model's own list, which holds only the level a plate was recognised on. See
@@ -1241,14 +1248,6 @@ pub fn build_scene(model: &Model) -> Scene {
                 ),
             });
         }
-    }
-
-    #[cfg(feature = "frames")]
-    if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
-        eprintln!(
-            "scene3d: wall_records={} walls_boxed={} wall_boxes={} void_boxes={} closed_regions={} slab_quads={} openings_in_model={} openings_cut={}",
-            joined.len(), walls_with_boxes, wall_boxes, void_boxes, s.regions.len(), slab_quads,
-            model.openings.len(), void_boxes);
     }
 
     // Beams: a box along the beam's axis, its top at the level plus its offset
@@ -1386,6 +1385,13 @@ pub fn build_scene(model: &Model) -> Scene {
         let storey = storey_top(base) - base;
         if storey > 1.0 {
             storey_wall.height = storey;
+        } else if storey_wall.height <= 1.0 {
+            // A plan has no z, so a drawing that states no height has no height to read: any
+            // number here is a decision, not a measurement. It is made once, named on the
+            // screen as an assumption, and counted - never written into the model as if the
+            // drawing had said it.
+            storey_wall.height = WALL_HEIGHT_ASSUMED_MM;
+            assumed_heights += 1;
         }
         let mut pushed_here = 0usize;
         for (t0, t1, z0, z1, color, kind) in wall_pieces(&storey_wall, base, &model.openings) {
@@ -1417,6 +1423,15 @@ pub fn build_scene(model: &Model) -> Scene {
             s.push_quad_of(c[f[0]], c[f[1]], c[f[2]], c[f[3]], C_COLUMN, 0.0, 1.0, &col.id);
         }
     }
+
+    #[cfg(feature = "frames")]
+    if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+        eprintln!(
+            "scene3d: wall_records={} walls_boxed={} wall_boxes={} void_boxes={} closed_regions={} slab_quads={} openings_in_model={} openings_cut={} wall_height_assumed={}x{}mm",
+            joined.len(), walls_with_boxes, wall_boxes, void_boxes, s.regions.len(), slab_quads,
+            model.openings.len(), void_boxes, assumed_heights, WALL_HEIGHT_ASSUMED_MM);
+    }
+
 
     s
 }
