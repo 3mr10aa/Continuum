@@ -1872,7 +1872,16 @@ pub fn build_plan(model: &Model, level: &str) -> Vec<PlanShape> {
             .chain(model.curved_walls.iter().map(|c| c.id.as_str()))
             .collect();
         for o in model.openings.iter() {
-            if !wall_ids.contains(o.host.as_str()) {
+            // Two different things, and one name each: an opening that names no host at all
+            // (the file never said which wall it belongs to) is no_host; an opening that names
+            // a host this model does not hold is a dead reference. Counting the first as the
+            // second says the file pointed at something when it pointed at nothing.
+            if o.host.trim().is_empty() {
+                not_placed_missing += 1;
+                if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+                    eprintln!("opening_with_no_host: {}", o.id);
+                }
+            } else if !wall_ids.contains(o.host.as_str()) {
                 openings_host_not_wall += 1;
                 if o.host_type == "facade" {
                     openings_on_facade += 1;
