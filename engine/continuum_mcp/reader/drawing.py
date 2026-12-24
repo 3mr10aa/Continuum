@@ -466,6 +466,13 @@ def _from_dxf(path: Path) -> Drawing:
     # to decide it too, and only the plan's copy reached recognition while every drawn
     # coordinate kept the header's: FLOOR was read as metres and drawn at 1 mm per unit, so its
     # 36 m plan sat on a sheet that read 0.25 m across.
+    #
+    # Everything this function hands out is in millimetres, and nothing outside converts it
+    # again. On 24 December a report took a window symbol's width of 50.8 mm - 2.00 inches in
+    # the file, converted here once - and multiplied it by this scale a second time, putting
+    # 1,290 mm in a report for an object the file draws 50.8 mm across. A number that has been
+    # converted cannot be told from one that has not by looking at it, which is why the
+    # conversion happens here and nowhere else.
     declared = float(read.get("scale_mm") or 1.0)
     unit_read = _implied_unit_mm(prims, layers, declared)
     implied = unit_read.get("chosen")

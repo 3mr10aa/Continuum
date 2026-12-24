@@ -1464,7 +1464,24 @@ def _openings_from_gaps(walls, symbols, min_width=100.0, max_width=4000.0):
             along, across = (centre[0], centre[1]) if horizontal else (centre[1], centre[0])
             lo, hi = (sorted((start[0], end[0])) if horizontal else sorted((start[1], end[1])))
             axis = start[1] if horizontal else start[0]
-            if not (lo - 1.0 <= along <= hi + 1.0):
+            # The wall's span is tested against the symbol's own extent, not against its middle.
+            # A door hung at the end of a wall has its centre past that end while its leaf and
+            # swing are still in the wall: on 26-3 D077's centre is 450 mm before the start of a
+            # 940 mm wall and D080's is 550 mm past the end of a 1,700 mm one, so both were
+            # reported as symbols with no wall while standing 602 and 585 mm from a wall they
+            # touch. What decides is whether any part of the symbol is within the wall's run.
+            # A door is read this way and a window is not: a door hangs from a jamb and swings
+            # into the room, so its middle sits off the wall's end while the leaf is in it; a
+            # window is drawn inside the wall's opening, and its middle is the wall's middle.
+            # Applying the extent test to windows moved 14 of them off the curtain wall they
+            # belong to and onto the wall body behind it.
+            if (symbol.get("kind") or "").lower() == "door":
+                along_points = [(point[0] if horizontal else point[1])
+                                for point in (symbol.get("pts") or []) if len(point) >= 2]
+                inside_span = any(lo - 1.0 <= value <= hi + 1.0 for value in along_points)
+            else:
+                inside_span = False
+            if not inside_span and not (lo - 1.0 <= along <= hi + 1.0):
                 continue
             # A door's distance from its wall is measured from the part of it that meets the
             # wall, not from the middle of the leaf: a 900 mm leaf drawn open has its centre
@@ -1531,7 +1548,18 @@ def _openings_from_gaps(walls, symbols, min_width=100.0, max_width=4000.0):
                 "host": None, "host_type": None, "inside_wall": False,
                 "station_mm": None, "offset": None, "lateral_mm": None,
                 "source": "symbol_without_a_wall",
-                "measured_from": "symbol only: no wall face within its own width",
+                # "No wall within its own width" is not the same fact as "no wall anywhere
+                # near": the distance is what tells a reader whether the rule missed a wall it
+                # should have found (585 mm) or the symbol stands in open space (3,896 mm), and
+                # those are two different defects with two different fixes.
+                "measured_from": ("symbol only: the nearest wall face is "
+                                  f"{round(_nearest_wall_mm(symbol, walls), 1)} mm away"),
+                "nearest_wall_mm": round(_nearest_wall_mm(symbol, walls), 1),
+                # A symbol on a door layer that is one straight segment is not a door: a door
+                # needs a leaf and a swing. It is still counted - the drawing carries it and a
+                # person's own count includes it - but it says what it is.
+                "symbol_shape": ("one straight segment" if len(symbol.get("pts") or []) == 2
+                                 and not symbol.get("closed") else None),
                 "certainty": "observed",
                 "layer": symbol.get("layer") or "", "prims": symbol.get("prims") or [],
                 "symbol": [symbol.get("id")], "gap_between": None,
@@ -1544,6 +1572,22 @@ def _openings_from_gaps(walls, symbols, min_width=100.0, max_width=4000.0):
     # from what actually stayed unplaced.
     leaves = [symbol for index, symbol in enumerate(symbols) if index not in used_symbols]
     return openings, leaves, used_symbols
+
+
+def _nearest_wall_mm(symbol, walls):
+    """How far the nearest wall face is from this symbol, in millimetres."""
+    points = [point for point in (symbol.get("pts") or []) if len(point) >= 2] \
+        or [symbol.get("center") or (0.0, 0.0)]
+    best = None
+    for wall in walls:
+        (x1, y1), (x2, y2) = wall.get("start") or (0, 0), wall.get("end") or (0, 0)
+        length = math.hypot(x2 - x1, y2 - y1) or 1.0
+        for px, py in points:
+            t = max(0.0, min(1.0, ((px - x1) * (x2 - x1) + (py - y1) * (y2 - y1)) / (length * length)))
+            distance = math.hypot(px - (x1 + t * (x2 - x1)), py - (y1 + t * (y2 - y1)))
+            if best is None or distance < best:
+                best = distance
+    return best if best is not None else 0.0
 
 
 def _attach_hosts(walls, openings):
@@ -2687,6 +2731,21 @@ def recognise(drawing, wall_height: float = 3000.0) -> dict:
     rules below read horizontal and vertical faces, so the angle is measured first and the
     whole pipeline runs on the turned geometry.
     """
+    # The sheet is not the building. A printed sheet carries its own copies of the plan, the
+    # grid and the elevations, and a reader that classifies them with the model's linework
+    # counts a slab printed on the sheet as a slab in the building, a sheet's grid as the
+    # building's grid, and a sheet's elevations as storeys. Model space is recognised; the
+    # sheet's primitives are kept on `sheet_prims` and counted, by name, in their own fields,
+    # and no primitive from paper space enters a geometric classification however it looks.
+    sheet = [p for p in drawing.prims if p.get("space") == "paper"]
+    if sheet and not getattr(drawing, "sheet_prims", None):
+        from .drawing import Drawing
+
+        model_space = Drawing(drawing.path,
+                              [p for p in drawing.prims if p.get("space") != "paper"],
+                              drawing.layers, drawing.meta, drawing.notes)
+        model_space.sheet_prims = sheet
+        drawing = model_space
     # A drawing laid out for a sheet is read at the size it represents, not at the size it is
     # drawn: the scale is found from the geometry first, because every number after it depends
     # on it, and the factor travels with the answer.
@@ -3195,6 +3254,9 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         # The building's elevations and the sheet's, apart: the drawing states its storeys in
         # its own words and the printed sheet keeps its own copy of them.
         "level_annotations": len(level_annotations),
+        # What the sheet carries, by name, so nothing on it is silently counted as the
+        # building and nothing on it is silently lost.
+        "sheet_only_primitives": len(sheet_prims),
         "level_annotations_on_paper": level_annotations_on_paper,
         "storeys": len(storeys),
         "storeys_on_paper": len(storeys_on_paper),
