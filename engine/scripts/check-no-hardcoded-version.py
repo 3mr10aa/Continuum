@@ -64,21 +64,80 @@ SPEC_VERSION_LITERALS = {
 }
 
 SKIP_DIRS = {".git", "__pycache__", "build", "dist", ".venv", "node_modules", "data", "models"}
+# A skip is a claim that the scan must not read this file, and a skip with no reason is how a
+# list becomes a storeroom. Every entry carries its reason and the evidence that keeps it alive:
+# `trips` means the file still carries a version literal, so the entry is load-bearing and
+# removing it turns the build red; `unreachable` means the scan cannot read the file at all,
+# because its suffix is not one the guard reads, so the entry is structural and is checked
+# against that fact instead. A reasonless entry, an entry naming no file in the tree, or an
+# entry whose evidence has gone all fail the build - the last one is a skip nobody needs.
 SKIP_FILES = {
-    "version.txt",
-    "check-no-hardcoded-version.py",
-    # The vendored Revit wheel's own record: its filename, its sha256 and the version of the
-    # wheel - a third-party component's number, not the product's. The product's version is in
-    # version.txt and this file cannot be it. Left in, this guard fails the Windows job four
-    # minutes in, before anything is built (run 51616929191), and the four steps behind it fail
-    # for the abort rather than for their own reasons. The record is not unguarded: it and the
-    # wheel it names are held together by tests/test_vendored_rvt.py, which fails when the two
-    # disagree.
-    "WHEELS.json",
+    "version.txt": (
+        "the source of the number, not a copy of it: the guard compares this file with the "
+        "build's number, and .txt is not a suffix the scan reads",
+        "unreachable",
+    ),
+    "check-no-hardcoded-version.py": (
+        "the guard's own patterns are written out as regular expressions in it, and its "
+        "comment on the json forms reads as a version assignment to its own scan",
+        "trips",
+    ),
+    "WHEELS.json": (
+        "the vendored Revit wheel's own record: a third-party component's number, its filename "
+        "and its sha256. Held together with the wheel by tests/test_vendored_rvt.py, which "
+        "fails when the two disagree",
+        "trips",
+    ),
 }
 # A lock file pins versions by design; it is not a source of the product's own.
 LOCK_FILES = {"cargo.lock", "package-lock.json", "poetry.lock", "pipfile.lock", "uv.lock", "pnpm-lock.yaml"}
 TEXT_SUFFIXES = {".py", ".ps1", ".psm1", ".iss", ".toml", ".json", ".yaml", ".yml", ".cfg"}
+
+
+def _trips(text: str) -> bool:
+    """Whether any pattern in this guard would read this text as a version literal."""
+    return any(p.search(text) for p in PATTERNS) or bool(NAME_PATTERN.search(text))
+
+
+def audit_skips(root: pathlib.Path, skips: dict | None = None) -> list[str]:
+    """Every skip has to earn itself, or the list is where exemptions go to be forgotten."""
+    problems: list[str] = []
+    for name, entry in sorted((skips or SKIP_FILES).items()):
+        reason, evidence = entry
+        if not str(reason or "").strip():
+            problems.append(f"{name}: skipped with no reason")
+        found = [p for p in root.rglob(name) if not any(part in SKIP_DIRS for part in p.parts)]
+        if not found:
+            problems.append(f"{name}: skipped, and no file of that name is in the tree - delete the entry")
+            continue
+        if evidence == "unreachable":
+            reachable = [
+                p for p in found
+                if p.suffix.lower() in TEXT_SUFFIXES and p.name.lower() not in LOCK_FILES
+            ]
+            if reachable:
+                problems.append(
+                    f"{name}: skipped as unreachable, and the scan would read "
+                    f"{reachable[0].relative_to(root).as_posix()}"
+                )
+            continue
+        if evidence != "trips":
+            problems.append(f"{name}: skipped with an evidence kind this guard does not know: {evidence!r}")
+            continue
+        tripped = False
+        for p in found:
+            try:
+                if _trips(p.read_text(encoding="utf-8")):
+                    tripped = True
+                    break
+            except (OSError, UnicodeDecodeError):
+                continue
+        if not tripped:
+            problems.append(
+                f"{name}: skipped so a version literal would not be read, and it carries none "
+                f"- delete the entry"
+            )
+    return problems
 
 
 def build_version() -> str:
@@ -96,6 +155,12 @@ def build_version() -> str:
 
 
 def main() -> int:
+    problems = audit_skips(ROOT)
+    if problems:
+        print("the version guard's skip list no longer earns its entries:")
+        for problem in problems:
+            print("  " + problem)
+        return 1
     hits = []
     for path in ROOT.rglob("*"):
         if any(part in SKIP_DIRS for part in path.parts):

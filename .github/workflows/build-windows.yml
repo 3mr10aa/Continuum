@@ -771,29 +771,23 @@ jobs:
           try {
             $env:CONTINUUM_PROVIDERS = '../engine/continuum_mcp/data/providers.json'
             $report = python tools/preflight_providers.py 2>&1
-            $providersAgree = ($LASTEXITCODE -eq 0)
+            $providersExit = $LASTEXITCODE
           } finally {
             Pop-Location
             Remove-Item Env:CONTINUUM_PROVIDERS -ErrorAction SilentlyContinue
           }
           $report | ForEach-Object { Write-Host $_ }
-          if ($providersAgree) {
-            "providers: the engine's table is well-formed and matches the retired copy" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
-          } else {
-            Write-Host "::warning::the engine's provider table and the retired compile-time copy differ; the shipped app reads only the engine's"
-            @("providers: THE TWO HALVES DISAGREE - this build does not change that", '', '```', ($report | Out-String).Trim(), '```') |
+          # Two answers, two words. 1 is a malformed table and stops the build; 2 is the retired
+          # copy drifting, which this build does not fix and does not hide behind a FAIL line
+          # that exits zero.
+          if ($providersExit -eq 1) { throw "the engine's provider table is malformed: the FAIL lines above" }
+          if ($providersExit -eq 2) {
+            Write-Host "WARN: the engine's provider table and the retired compile-time copy differ; the app reads only the engine's"
+            @("providers: WARN - the two halves disagree, and the app reads only the engine's", '', '```', ($report | Out-String).Trim(), '```') |
               Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          } else {
+            "providers: the engine's table is well formed and matches the retired copy" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           }
-
-          "CONTINUUM_VERSION=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          # The date this build is published as. Stamped into the payload in the same step that
-          # writes version.txt, so the number and the date cannot disagree; the About page shows
-          # it under "تاريخ النشر" and shows no row at all when it is absent.
-          "CONTINUUM_BUILD_DATE=$((Get-Date).ToUniversalTime().ToString('yyyy-MM-dd'))" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          "CONTINUUM_PKGS=$($pkgs -join ',')" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          Write-Host "preflight: version=$ver binary=$bin packages=$($pkgs -join ',')"
-          # The provider report above may exit 1 on purpose; the step itself is fine.
-          exit 0
 
       - name: Rust toolchain (MSVC host target)
         uses: dtolnay/rust-toolchain@stable

@@ -167,6 +167,40 @@ def default_providers_path() -> Path:
     return Path(__file__).resolve().parent / "data" / "providers.json"
 
 
+_TEMPLATE_VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+
+
+def _resolved_base(row: dict) -> str | None:
+    """The base URL a catalogue row names, or None when it cannot name one yet.
+
+    Four providers have no literal base: the host carries the person's own account (Neon's
+    gateway, Databricks' workspace, Snowflake's account, Infomaniak's product id). Those rows
+    name `api_base_template` and nothing else, so the field a caller reads is always a URL or
+    empty - never a template that looks like a URL and fails at request time as a host that
+    cannot resolve. An unset variable leaves the base empty, which the catalogue already reads
+    as "no endpoint", so the provider reports itself as needing configuration instead of
+    pretending it is configured.
+    """
+    base = row.get("api_base")
+    if isinstance(base, str) and base.strip():
+        return base.strip()
+    template = row.get("api_base_template")
+    if not isinstance(template, str) or not template.strip():
+        return None
+    missing = []
+
+    def fill(match):
+        value = os.environ.get(match.group(1), "")
+        if not value:
+            missing.append(match.group(1))
+        return value
+
+    filled = _TEMPLATE_VAR.sub(fill, template.strip())
+    if missing:
+        return None
+    return filled
+
+
 def _read_catalogue(path: Path) -> list:
     """One catalogue file, in the shapes the product ships. An unreadable file is not a list."""
     try:
@@ -188,7 +222,8 @@ def _read_catalogue(path: Path) -> list:
             rows.append({"id": row.get("id"), "name": row.get("display_name") or row.get("id"),
                          "homepage": row.get("homepage") or row.get("provider_site_url"),
                          "key_url": key_url,
-                         "api_base": row.get("api_base"), "state": state,
+                         "api_base": _resolved_base(row),
+                         "api_base_template": row.get("api_base_template"), "state": state,
                          "openai_compatible": facts.get("openai_compatible") or row.get("openai_compatible") or "unknown",
                          "docs": row.get("docs") or row.get("doc_url"),
                          "category": row.get("category")})
