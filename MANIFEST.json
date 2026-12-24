@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-24T18:10Z",
+ "generated_at": "2026-12-24T18:49Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -499,6 +499,12 @@
    "path": "ci/drawings/make_synthetic_plan.py",
    "bytes": 3221,
    "sha256": "96786f432ce67e79d89b6a8d492efd3efb9b658a688590417182e22dc45346fd",
+   "state": "unclassified"
+  },
+  {
+   "path": "ci/drawings/manifest.amr.json",
+   "bytes": 2547,
+   "sha256": "a65722ff7860f8597022f5147d29b73706993abf65949e2357b650c81a24011e",
    "state": "unclassified"
   },
   {
@@ -9496,6 +9502,7 @@
   "ci/drawings/exclusions.json",
   "ci/drawings/make_local_manifest.py",
   "ci/drawings/make_synthetic_plan.py",
+  "ci/drawings/manifest.amr.json",
   "ci/drawings/manifest.json",
   "ci/drawings/manifest.local.example.json",
   "ci/drawings/synthetic-plan-187.dxf",
