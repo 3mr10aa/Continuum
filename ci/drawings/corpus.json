@@ -1,0 +1,44 @@
+{
+ "form": "drawing corpus",
+ "why": "The tests and the gate need real drawings, the drawings are Amr's, and they are not in this repository. So the corpus is one declared place: this file names the folder variable and every drawing in it, with the sha256 each file must have. The paths used to be written into the tests as /downloads/... and /downloads is a sandbox that gets emptied - four of the seven drawings stopped existing, every test that needed them skipped by name, and the suite read green. A path that names a place nobody declared is a path that disappears.",
+ "root_env": "CONTINUUM_DRAWINGS_DIR",
+ "hashes": "python3 ci/drawing-results.py --fill-hashes fills a sha256 in from the file itself; it never guesses one, and it refuses when a file no longer matches the hash written here.",
+ "drawings": [
+  {
+   "name": "26-3",
+   "file": "26-3-fb5024a9.dxf",
+   "sha256": "db0053b3e6d0846a4dc224a1d3bd8a2f033585374054bbbb73006071c082dc01"
+  },
+  {
+   "name": "FLOOR",
+   "file": "FLOOR-835be3c5.dxf",
+   "sha256": null
+  },
+  {
+   "name": "hall",
+   "file": "multipurpose-hall-plan-1-100-24-x-15-m-with-stage-and-courts-3e02c603.dxf",
+   "sha256": null
+  },
+  {
+   "name": "museum",
+   "file": "museum-1-ascii-81b8247a.dxf",
+   "sha256": null
+  },
+  {
+   "name": "museum-binary",
+   "file": "museum-1-binary-457d2bd8.dxf",
+   "sha256": "a07937f68fc3805234200c153eacf0c81508e0e01489eba352eba79b046a587d"
+  },
+  {
+   "name": "tiny",
+   "file": "t_binary-7-entities-aaa6398f.dxf",
+   "sha256": "5b0510a6af5844836d5012c15bea323c2b9c75a7930190b8174e4ced037a0176"
+  },
+  {
+   "name": "holdout",
+   "env": "HOLDOUT_DIR",
+   "directory": true,
+   "sha256": null
+  }
+ ]
+}

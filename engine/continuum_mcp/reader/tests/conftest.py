@@ -9,22 +9,34 @@ A full local run sets CONTINUUM_DRAWINGS_REQUIRED=1 and a missing drawing is a f
 """
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 
 import pytest
 
-DRAWINGS = {
-    "26-3": Path("/downloads/26-3-fb5024a9.dxf"),
-    "FLOOR": Path("/downloads/FLOOR-835be3c5.dxf"),
-    "museum": Path("/downloads/museum-1-ascii-81b8247a.dxf"),
-    # The same hall, as the binary the reader also has to read: two encodings of one drawing are
-    # two chances for a count or an id to disagree, so both are in the map the id test walks.
-    "museum-binary": Path("/downloads/museum-1-binary-457d2bd8.dxf"),
-    "tiny": Path("/downloads/t_binary-7-entities-aaa6398f.dxf"),
-    "hall": Path("/downloads/multipurpose-hall-plan-1-100-24-x-15-m-with-stage-and-courts-3e02c603.dxf"),
-    "holdout": Path(os.environ["HOLDOUT_DIR"]) if os.environ.get("HOLDOUT_DIR") else None,
-}
+# The corpus lives in one declared place, and this file says where: ci/drawings/corpus.json names
+# the folder variable and every drawing in it, with the sha256 each file must have. It used to be a
+# list of /downloads paths written in here - and /downloads is a sandbox that gets emptied, so four
+# of the seven drawings stopped existing, every test that needed them skipped by name, and the
+# suite read green. A path that names a place nobody declared is a path that disappears.
+CORPUS_FILE = Path(__file__).resolve().parents[4] / "ci" / "drawings" / "corpus.json"
+
+
+def _corpus():
+    data = json.loads(CORPUS_FILE.read_text(encoding="utf-8"))
+    root = os.environ.get(data["root_env"]) or None
+    paths = {}
+    for entry in data["drawings"]:
+        if entry.get("env"):
+            value = os.environ.get(entry["env"]) or None
+            paths[entry["name"]] = Path(value) if value else None
+        else:
+            paths[entry["name"]] = (Path(root) / entry["file"]) if root else None
+    return data, paths
+
+
+CORPUS, DRAWINGS = _corpus()
 
 
 def pytest_configure(config):
@@ -54,8 +66,15 @@ def pytest_runtest_setup(item):
         path = DRAWINGS.get(name)
         if path is not None and path.exists():
             continue
-        where = str(path) if path else f"${name.upper()}_DIR"
+        entry = next((one for one in CORPUS["drawings"] if one["name"] == name), {})
+        if path is not None:
+            why = f"the {name} drawing is not there ({path})"
+        elif entry.get("env"):
+            why = (f"the corpus is not declared: set {entry['env']} to the holdout folder "
+                   f"(ci/drawings/corpus.json)")
+        else:
+            why = (f"the corpus is not declared: set {CORPUS['root_env']} to the folder that "
+                   f"holds the drawings (ci/drawings/corpus.json)")
         if os.environ.get("CONTINUUM_DRAWINGS_REQUIRED"):
-            pytest.fail(f"{item.nodeid}: the {name} drawing is required on this machine and is "
-                        f"not there ({where})")
-        pytest.skip(f"the {name} drawing is not on this machine ({where})")
+            pytest.fail(f"{item.nodeid}: {why}")
+        pytest.skip(why)

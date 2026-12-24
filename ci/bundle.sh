@@ -89,7 +89,7 @@ echo "manifest $(tail -1 /tmp/bundle-manifest.log)"
 # and the job reads green - so a green CI is not evidence that a drawing was ever opened. This
 # guard does not run the suite: it refuses a bundle that does not carry the table of what the
 # suite did, measured on the commit being sent. A table from another commit is a memory.
-if ! python3 ci/drawing-results.py --check ci/drawings/suite-results.json --expect-sha "$tip" >/tmp/bundle-drawings.log 2>&1; then
+if ! python3 ci/drawing-results.py --check --expect-sha "$tip" >/tmp/bundle-drawings.log 2>&1; then
   echo "refusing to bundle: the drawing suite results do not hold up" >&2
   sed -n 1,20p /tmp/bundle-drawings.log >&2
   echo "run: python3 ci/drawing-results.py (on the machine that has the drawings), then commit ci/drawings/suite-results.json" >&2

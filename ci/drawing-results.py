@@ -1,31 +1,32 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""What the drawing tests did on the one machine that has the drawings, in a file that travels.
+"""What the drawing tests did on the machine that has the drawings, in a file that travels.
 
 The reader's suite carries 44 tests that need a real drawing, and the CI runner has none of them:
-on every push those 44 skip and the job is green. A green tick over tests that never ran is the
+on every push those 44 skip and the job reads green. A green tick over tests that never ran is the
 defect this project keeps meeting, and it cannot be fixed by failing the CI run - the drawings are
 Amr's, they are not in this repository, and a required-drawings run on a machine without them
 fails for the only reason it could.
 
-So the evidence travels instead. This script runs on the machine that has the drawings, writes the
-table below, and ci/bundle.sh refuses to make a bundle that does not carry it:
+So the corpus is declared in one place - ci/drawings/corpus.json names the folder variable and
+every drawing in it - and the evidence travels:
 
-    python3 ci/drawing-results.py                       # run the suite, write ci/drawings/suite-results.json
-    python3 ci/drawing-results.py --check <file> --expect-sha <sha>
+    python3 ci/drawing-results.py --fill-hashes        # fill in the sha256 of each file present
+    python3 ci/drawing-results.py                      # run the suite, write the results table
+    python3 ci/drawing-results.py --check --expect-sha <sha>
 
-One row per drawing in the map the tests use, so a drawing cannot be quietly dropped from the
-table. `outcome` is what happened to it, in its own words:
+The table has one row per drawing in the corpus, so a drawing cannot be quietly dropped from it:
 
     read      a model came out; classified is the bodies it carries, unclassified the bodies that
               carry no category (a body the page cannot name is a body the table cannot count)
     refused   the reader refused it by name, and the reason is the reader's own sentence
-    missing   the file is not on this machine, and the reason says where it looked
+    missing   the file is not there, and the reason says which variable or folder was looked in
 
 What this does not prove: that the drawing is drawn correctly. It proves the suite ran, on this
-tree, and what each drawing came out as - the frames from the gate are what show the screen.
+tree, over these files - the frames from the gate are what show the screen.
 """
 import argparse
+import hashlib
 import json
 import os
 import subprocess
@@ -33,15 +34,33 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+CORPUS = os.path.join("ci", "drawings", "corpus.json")
 OUT = os.path.join("ci", "drawings", "suite-results.json")
-SUITE = os.path.join("engine", "continuum_mcp", "reader", "tests")
+SUFFIXES = (".dwg", ".dxf", ".rvt", ".ifc")
 
 
-def drawing_map():
-    """The map the tests read, imported rather than copied: a second list would drift."""
-    sys.path.insert(0, os.path.join(ROOT, "engine"))
-    from continuum_mcp.reader.tests.conftest import DRAWINGS
-    return DRAWINGS
+def corpus():
+    """The declared place, read once: the folder variable and every drawing in it."""
+    with open(os.path.join(ROOT, CORPUS), encoding="utf-8") as handle:
+        data = json.load(handle)
+    root = os.environ.get(data["root_env"]) or None
+    entries = {}
+    for entry in data["drawings"]:
+        if entry.get("env"):
+            value = os.environ.get(entry["env"]) or None
+            entries[entry["name"]] = (entry, value or None)
+        else:
+            entries[entry["name"]] = (
+                entry, (os.path.join(root, entry["file"]) if root else None))
+    return data, entries
+
+
+def sha256_of(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
 
 
 def run_suite():
@@ -70,29 +89,45 @@ def run_suite():
             "output_tail": "\n".join(out.strip().splitlines()[-40:])}
 
 
-def measure(name, path):
+def measure(name, entry, path, root_env):
     """One drawing, through the same door the tests use."""
+    row = {"name": name, "file": entry.get("file") or entry.get("env"),
+           "sha256_expected": entry.get("sha256"), "sha256_actual": None, "hash_ok": None}
     if path is None:
-        return {"name": name, "outcome": "missing",
-                "reason": "the drawing is named by an environment variable that is not set"}
-    if not os.path.exists(str(path)):
-        return {"name": name, "outcome": "missing",
-                "reason": "not on this machine: %s" % path}
+        row.update({"outcome": "missing",
+                    "reason": "the corpus is not declared: set %s (ci/drawings/corpus.json)"
+                              % (entry.get("env") or root_env)})
+        return row
+    if not os.path.exists(path):
+        row.update({"outcome": "missing", "reason": "not there: %s" % path})
+        return row
+    if entry.get("directory"):
+        files = [one for one in sorted(os.listdir(path))
+                 if os.path.splitext(one)[1].lower() in SUFFIXES]
+        row.update({"outcome": "read" if files else "missing",
+                    "reason": "" if files else "the folder holds no drawing: %s" % path,
+                    "elements": None, "classified": None, "unclassified": None,
+                    "files": len(files)})
+        return row
+    row["sha256_actual"] = sha256_of(path)
+    row["hash_ok"] = (row["sha256_expected"] == row["sha256_actual"]
+                      if row["sha256_expected"] else None)
     sys.path.insert(0, os.path.join(ROOT, "engine"))
     from continuum_mcp.reader import Refusal, build_model
     try:
-        model = build_model(str(path))
+        model = build_model(path)
     except Refusal as refusal:
-        return {"name": name, "outcome": "refused", "reason": str(refusal)}
+        row.update({"outcome": "refused", "reason": str(refusal)})
+        return row
     except Exception as error:  # a crash is not a refusal, and it is not a pass either
-        return {"name": name, "outcome": "refused",
-                "reason": "%s: %s" % (type(error).__name__, error)}
+        row.update({"outcome": "refused", "reason": "%s: %s" % (type(error).__name__, error)})
+        return row
     elements = model.get("elements") or []
     classified = sum(1 for element in elements if (element.get("category") or "").strip())
-    return {"name": name, "outcome": "read", "reason": "",
-            "elements": len(elements), "classified": classified,
-            "unclassified": len(elements) - classified,
-            "unclassified_layers": len(model.get("unclassified_layers") or [])}
+    row.update({"outcome": "read", "reason": "", "elements": len(elements),
+                "classified": classified, "unclassified": len(elements) - classified,
+                "unclassified_layers": len(model.get("unclassified_layers") or [])})
+    return row
 
 
 def write(args):
@@ -105,13 +140,16 @@ def write(args):
         for line in dirty[:10]:
             sys.stderr.write("  %s\n" % line)
         return 1
-    drawings = drawing_map()
-    rows = [measure(name, drawings[name]) for name in sorted(drawings)]
+    data, entries = corpus()
+    rows = [measure(name, entries[name][0], entries[name][1], data["root_env"])
+            for name in sorted(entries)]
     result = {
         "form": "drawing suite results",
         "why": ("The reader's drawing tests skip on a machine without the drawings, and the CI "
                 "has none of them. This file is the evidence that they ran somewhere, on a named "
-                "tree. ci/bundle.sh refuses a bundle that does not carry it."),
+                "tree, over a named corpus. ci/bundle.sh refuses a bundle that does not carry it."),
+        "corpus": CORPUS,
+        "corpus_root_env": data["root_env"],
         "measured_tree": args.tree or subprocess.run(
             ["git", "-C", ROOT, "rev-parse", "HEAD"], capture_output=True, text=True
         ).stdout.strip(),
@@ -121,16 +159,48 @@ def write(args):
         "suite": run_suite(),
         "drawings": rows,
     }
-    out = os.path.join(ROOT, OUT)
-    with open(out, "w", encoding="utf-8") as handle:
+    with open(os.path.join(ROOT, OUT), "w", encoding="utf-8") as handle:
         json.dump(result, handle, ensure_ascii=False, indent=1, sort_keys=True)
         handle.write("\n")
-    print("wrote %s: measured %s, suite %s" % (OUT, result["measured_tree"][:9], result["suite"]["summary"]))
+    print("wrote %s: measured %s, suite %s"
+          % (OUT, result["measured_tree"][:9], result["suite"]["summary"]))
     for row in rows:
         print("  %-14s %-8s %s" % (row["name"], row["outcome"],
                                    row.get("reason") or
                                    ("%s bodies, %s classified, %s unclassified" % (
-                                       row.get("elements"), row.get("classified"), row.get("unclassified")))))
+                                       row.get("elements"), row.get("classified"),
+                                       row.get("unclassified")))))
+    return 0
+
+
+def fill_hashes():
+    """Write in the sha256 of every file that is here, and refuse when one has changed."""
+    data, entries = corpus()
+    changed, filled, absent = [], [], []
+    for entry in data["drawings"]:
+        path = entries[entry["name"]][1]
+        if entry.get("directory"):
+            continue
+        if path is None or not os.path.exists(path):
+            absent.append(entry["name"])
+            continue
+        actual = sha256_of(path)
+        if entry.get("sha256") and entry["sha256"] != actual:
+            changed.append("%s: declared %s, this file is %s"
+                           % (entry["name"], entry["sha256"][:12], actual[:12]))
+        elif not entry.get("sha256"):
+            entry["sha256"] = actual
+            filled.append(entry["name"])
+    if changed:
+        sys.stderr.write("refusing to fill: a file no longer matches the hash written beside it\n")
+        for line in changed:
+            sys.stderr.write("  %s\n" % line)
+        return 1
+    with open(os.path.join(ROOT, CORPUS), "w", encoding="utf-8") as handle:
+        json.dump(data, handle, ensure_ascii=False, indent=1)
+        handle.write("\n")
+    print("hashes: filled %s; not here: %s"
+          % (", ".join(filled) or "none", ", ".join(absent) or "none"))
     return 0
 
 
@@ -169,26 +239,28 @@ def check(args):
         problems.append("the suite run exited %s: %s" % (suite.get("exit"), suite.get("summary")))
     if suite.get("failed"):
         problems.append("%s test(s) failed: %s" % (suite.get("failed"), suite.get("summary")))
-    carried = subprocess.run(["git", "-C", ROOT, "cat-file", "-e", "%s:%s" % (expect, OUT)],
-                             capture_output=True).returncode == 0
-    if not carried:
-        problems.append("the commit being bundled (%s) does not carry %s: evidence on this disk "
-                        "and not in the bundle does not travel" % (expect[:9], OUT))
     if not suite.get("passed"):
         problems.append("the suite run reports no passing test: %s" % suite.get("summary"))
     rows = result.get("drawings") or []
     names = {row.get("name") for row in rows}
     try:
-        expected = set(drawing_map())
+        _, entries = corpus()
+        expected = set(entries)
     except Exception as error:
-        sys.stderr.write("refusing: the drawing map cannot be read here (%s), so the table cannot "
-                         "be compared with it\n" % error)
+        sys.stderr.write("refusing: the corpus cannot be read here (%s), so the table cannot be "
+                         "compared with it\n" % error)
         return 1
     if names != expected:
-        problems.append("the table lists %s and the tests use %s"
+        problems.append("the table lists %s and the corpus names %s"
                         % (sorted(names), sorted(expected)))
     if not any(row.get("outcome") == "read" for row in rows):
         problems.append("no drawing was read: a table of misses is not evidence")
+    for row in rows:
+        if row.get("hash_ok") is False:
+            problems.append("%s: the file is not the one the corpus declares (%s, and the file "
+                            "is %s)" % (row.get("name"),
+                                        (row.get("sha256_expected") or "")[:12],
+                                        (row.get("sha256_actual") or "")[:12]))
     if problems:
         sys.stderr.write("refusing to bundle: the drawing suite results do not hold up\n")
         for problem in problems:
@@ -196,18 +268,25 @@ def check(args):
         return 1
     read = [row for row in rows if row.get("outcome") == "read"]
     print("drawing results %s: %s, %d of %d drawings read (%s)"
-          % (measured[:9], suite.get("summary"),
-             len(read), len(rows), ", ".join(row["name"] for row in read)))
+          % (measured[:9], suite.get("summary"), len(read), len(rows),
+             ", ".join(row["name"] for row in read)))
     return 0
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser()
-    parser.add_argument("--check", default=None, help="a results file to check instead of writing one")
+    parser.add_argument("--check", action="store_true",
+                        help="check the results carried by a commit instead of writing one")
     parser.add_argument("--expect-sha", default=None, help="the commit the bundle carries")
     parser.add_argument("--tree", default=None, help="record this commit as the measured tree")
+    parser.add_argument("--fill-hashes", action="store_true",
+                        help="write the sha256 of each drawing present into the corpus")
     args = parser.parse_args(argv)
+    if args.fill_hashes:
+        return fill_hashes()
     if args.check:
+        if not args.expect_sha:
+            parser.error("--check needs --expect-sha")
         return check(args)
     return write(args)
 

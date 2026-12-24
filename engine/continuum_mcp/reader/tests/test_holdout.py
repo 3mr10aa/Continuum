@@ -16,7 +16,11 @@ import pytest
 
 from continuum_mcp.reader import Refusal, build_model
 
-HOLDOUT = Path(os.environ["HOLDOUT_DIR"]) if os.environ.get("HOLDOUT_DIR") else None
+# The folder is declared once, in ci/drawings/corpus.json, and read through the same map the
+# other drawing tests use: two places naming the corpus is how one of them goes stale.
+from .conftest import DRAWINGS
+
+HOLDOUT = DRAWINGS["holdout"]
 SUFFIXES = {".dwg", ".dxf", ".rvt", ".ifc"}
 
 
