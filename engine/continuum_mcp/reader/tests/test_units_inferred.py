@@ -91,3 +91,27 @@ def test_a_frame_with_an_unknown_unit_prints_no_measurement(tmp_path):
     # Not "0.19 x 0.08 m" and not "193.00 x 77.00 m": the size of the frame is not printed.
     assert " x 0.08 m" not in svg and " x 77.00 m" not in svg
     assert "units unknown" in svg
+
+
+def test_an_element_keeps_its_number_and_names_the_unknown_unit_beside_it(tmp_path):
+    """The number stays and the unit is named - not nulled.
+
+    A reading that produced 0.2 produced 0.2; `null` would say "there is no thickness", which is
+    a different and false claim, and a blank in a table reads as zero. So every element carries
+    `unit: unit_unknown` beside numbers that were really read.
+    """
+    path = _plan(tmp_path / "ambiguous-elements.dxf", 193.0, 77.0)
+    model = build_model(path)
+    assert model["elements"], "the fixture must produce elements for this to prove anything"
+    for element in model["elements"]:
+        assert element["unit"] == "unit_unknown", element["id"]
+    numbers = [e["properties"].get("thickness") for e in model["elements"]
+               if e["properties"].get("thickness") is not None]
+    assert numbers, "an unknown unit must not null the numbers it read"
+
+
+@pytest.mark.needs_drawing("26-3")
+def test_a_drawing_with_a_known_unit_names_that_unit_on_every_element(drawing_path):
+    model = build_model(str(drawing_path))
+    assert model["elements"]
+    assert {element["unit"] for element in model["elements"]} == {"mm"}

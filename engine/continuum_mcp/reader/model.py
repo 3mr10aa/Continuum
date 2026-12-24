@@ -167,13 +167,18 @@ def _unclassified(drawing) -> list:
     return rows
 
 
-def _contract_elements(model: dict) -> list:
+def _contract_elements(model: dict, unit: str = "mm") -> list:
     """The same elements in the shape the platform's contract asks for.
 
     One vocabulary for what a thing is (category), the polygon a wall occupies (footprint,
     built from the two faces the reader already paired - never from the axis plus a thickness
     it did not measure), and the numbers under the names the contract uses. Nothing here is
     recomputed: every value is the one the reading produced, renamed and shaped.
+
+    `unit` is the unit those numbers are in. A file that declares no unit and whose own size does
+    not decide one keeps its numbers - a reading that produced 0.2 produced 0.2 - and each element
+    says `unit: unit_unknown` beside them. The number is not nulled: null reads as "there is no
+    thickness", which is a different and false claim, and a blank in a table reads as zero.
     """
     def point(value):
         if not value or len(value) < 2:
@@ -200,6 +205,7 @@ def _contract_elements(model: dict) -> list:
             "footprint_reason": reason,
             "geometry": {"axis": wall.get("axis"), "face_left": left, "face_right": right},
             "source": wall.get("source"), "certainty": wall.get("certainty"),
+            "unit": unit,
         })
     for opening in model.get("openings") or ():
         elements.append({
@@ -214,6 +220,7 @@ def _contract_elements(model: dict) -> list:
             "footprint_reason": "an opening is a hole in a wall, not a solid of its own",
             "geometry": {"center": point(opening.get("center")), "axis": opening.get("axis")},
             "source": opening.get("source"), "certainty": opening.get("certainty"),
+            "unit": unit,
         })
     for column in model.get("columns") or ():
         elements.append({
@@ -223,6 +230,7 @@ def _contract_elements(model: dict) -> list:
             "footprint": column.get("outline") or None,
             "footprint_reason": None if column.get("outline") else "no_outline_read",
             "source": column.get("source"), "certainty": column.get("certainty"),
+            "unit": unit,
         })
     for stair in model.get("stairs") or ():
         elements.append({
@@ -232,6 +240,7 @@ def _contract_elements(model: dict) -> list:
             "footprint": stair.get("outline") or None,
             "footprint_reason": None if stair.get("outline") else "no_outline_read",
             "source": stair.get("source"), "certainty": stair.get("certainty"),
+            "unit": unit,
         })
     for room in model.get("rooms") or ():
         boundary = room.get("boundary") or []
@@ -242,6 +251,7 @@ def _contract_elements(model: dict) -> list:
             "footprint": [point(p) for p in boundary] if len(boundary) >= 3 else None,
             "footprint_reason": None if len(boundary) >= 3 else "no_closed_boundary",
             "source": "derived", "certainty": room.get("certainty"),
+            "unit": unit,
         })
     for slab in model.get("slabs") or ():
         elements.append({
@@ -250,6 +260,7 @@ def _contract_elements(model: dict) -> list:
             "footprint": [point(p) for p in (slab.get("pts") or [])] or None,
             "footprint_reason": None, "source": slab.get("source"),
             "certainty": slab.get("certainty"),
+            "unit": unit,
         })
     return elements
 
@@ -969,7 +980,8 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
             "walls": walls, "openings": openings, "columns": columns, "stairs": stairs,
             "rooms": [dict(room, id=room.get("id") or f"R{index:03d}")
                       for index, room in enumerate(plan["rooms"], start=1)],
-            "slabs": plan.get("slabs") or []}),
+            "slabs": plan.get("slabs") or []},
+            unit=("unit_unknown" if (drawing.meta.get("units_detail") or {}).get("unit_unknown") else "mm")),
         "units_detail": {"length": "mm",
                          "source": {"file_header": "declared", "geometry": "derived",
                                     "conflict": "unresolved", "ambiguous": "unknown"}.get(
