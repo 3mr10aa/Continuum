@@ -479,13 +479,9 @@ jobs:
 
       - name: The shell compiles
         working-directory: shell-slint
-        run: |
-          set -o pipefail
-          # Both feature sets: the plain one, and the one the frames are built with. A frame hook
-          # behind the feature has broken a build before, and a check that only covers the plain
-          # build would have missed it.
-          cargo check --locked --all-targets 2>&1 | tail -60
-          cargo check --locked --features frames --all-targets 2>&1 | tail -60
+        # The errors come from the script, in full: `| tail -60` here printed sixty warnings and
+        # cut the error that named the file. See .github/scripts/cargo-check.sh.
+        run: bash ../.github/scripts/cargo-check.sh
 
   # ---------------------------------------------------------------------------------------
   # The build, the installer, the proof, the release.
