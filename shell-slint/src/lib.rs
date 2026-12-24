@@ -8315,6 +8315,13 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
     let mut status = c.status.clone();
     if !c.mode_3d {
         let words = c.text_readable + c.text_real;
+        // The strip's own numbers, in the log, on the frame they belong to: a number on screen
+        // and a number in the log have to come from the same count, and the only way to know is
+        // to print both from the place that writes the sentence.
+        #[cfg(feature = "frames")]
+        if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+            eprintln!("strip_words: {words} (drawn {}, too_small {})", c.text_readable, c.text_real);
+        }
         if words > 0 {
             status = format!(
                 "{} · {}",

@@ -601,6 +601,38 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
             args.span, args.zoom, v.s / ss as f32
         );
     }
+    // Where the walls land in the frame, in logical pixels, and whether they fit: a square
+    // building has to come out square, and a number on a page is not a measurement. The plan's
+    // walls are the drawing's subject, so they are what these four lines measure.
+    if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+        let (mut wx0, mut wy0, mut wx1, mut wy1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+        for sh in args.shapes.iter().filter(|sh| matches!(sh.kind, PlanKind::Wall)) {
+            for pt in &sh.points {
+                let q = v.to(*pt);
+                wx0 = wx0.min(q[0] / ss as f32);
+                wy0 = wy0.min(q[1] / ss as f32);
+                wx1 = wx1.max(q[0] / ss as f32);
+                wy1 = wy1.max(q[1] / ss as f32);
+            }
+        }
+        let (fw, fh) = (w as f32 / ss as f32, h as f32 / ss as f32);
+        if wx0 <= wx1 {
+            let (ww, wh) = (wx1 - wx0, wy1 - wy0);
+            eprintln!("frame_rect: x=0 y=0 w={fw:.0} h={fh:.0}");
+            eprintln!("walls_bbox: x={wx0:.1} y={wy0:.1} w={ww:.1} h={wh:.1}");
+            eprintln!(
+                "walls_inside_frame: {} (left {:.1} right {:.1} top {:.1} bottom {:.1})",
+                if wx0 >= 0.0 && wy0 >= 0.0 && wx1 <= fw && wy1 <= fh { "yes" } else { "no" },
+                wx0, fw - wx1, wy0, fh - wy1
+            );
+            eprintln!("aspect: {:.4} (walls_w / walls_h)", if wh > 0.0 { ww / wh } else { 0.0 });
+        } else {
+            eprintln!("frame_rect: x=0 y=0 w={fw:.0} h={fh:.0}");
+            eprintln!("walls_bbox: <no wall shape in the plan: {} plan shapes>", args.shapes.len());
+            eprintln!("walls_inside_frame: no (there are no walls to place)");
+            eprintln!("aspect: 0.0000 (walls_w / walls_h)");
+        }
+    }
     let mut labels: Vec<Label> = Vec::new();
     // How many numbers the page left out at this zoom because their line is under six
     // pixels. Counted, never silent: the strip says the number.
