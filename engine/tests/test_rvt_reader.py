@@ -377,3 +377,29 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(coverage["elements_with_real_geometry"], 2)
         self.assertEqual(coverage["geometry_share_of_ifc"], 1.0)            # 2 of 1 solid (space excluded)
         self.assertIn("two processes", out["manifest"]["timings"]["stages"])
+
+
+class AssemblyTests(unittest.TestCase):
+    """A product with no shape of its own but parts that have one is a host, not a gap.
+
+    Revit writes a curtain wall's mullions and panels as elements of their own and leaves the
+    wall's own shape empty. Counting that as "no geometry" mixes two different things: an
+    element whose geometry is elsewhere, and an element whose geometry is nowhere.
+    """
+
+    IFC_WITH_ASSEMBLY = IFC.replace(
+        "#60=IFCRELCONTAINEDINSPATIALSTRUCTURE('r',$,$,$,(#20,#40),#10);",
+        "#60=IFCRELCONTAINEDINSPATIALSTRUCTURE('r',$,$,$,(#20,#40,#70),#10);\n"
+        "#70=IFCCURTAINWALL('cw',$,'Curtain Wall:Standard:70',$,$,#21,$,'70',.ELEMENT.);\n"
+        "#71=IFCRELAGGREGATES('a',$,$,$,#70,(#20,#40));")
+
+    def test_a_host_with_parts_is_named_not_counted_as_missing(self):
+        from continuum_mcp.programs.unified.rvt_worker import _parts
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "assembly.ifc"
+            path.write_text(self.IFC_WITH_ASSEMBLY, encoding="utf-8")
+            reader = step_geometry.Reader(keep={"IFCCURTAINWALL", "IFCRELAGGREGATES", "IFCWALL", "IFCDOOR"},
+                                          path=path, bounded=True)
+            self.addCleanup(reader.close)
+            parts = _parts(reader)
+        self.assertEqual(parts.get(70), [20, 40])          # the wall and the door it aggregates

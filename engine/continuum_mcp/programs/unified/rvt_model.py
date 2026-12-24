@@ -284,6 +284,7 @@ def assess(manifest: dict) -> dict:
     real = coverage.get("elements_with_real_geometry") or 0
     boxes = coverage.get("elements_with_bounding_box_only") or 0
     without = coverage.get("elements_without_geometry") or 0
+    in_parts = coverage.get("elements_with_geometry_in_their_parts") or 0
     fraction = (real / solid) if solid else 0.0
     if not solid:
         return {"state": "element-data-only", "geometry_fraction": 0.0, "threshold": GEOMETRY_THRESHOLD,
@@ -296,14 +297,20 @@ def assess(manifest: dict) -> dict:
     if fraction < GEOMETRY_THRESHOLD:
         return {"state": "element-data-only", "geometry_fraction": round(fraction, 4),
                 "threshold": GEOMETRY_THRESHOLD, "elements": solid, "with_geometry": real,
-                "boxes": boxes, "without_geometry": without,
+                "boxes": boxes, "without_geometry": without, "in_their_parts": in_parts,
                 "headline": (f"{label}: {solid} elements read, but only {real} of them carry geometry "
                              f"that can be drawn ({fraction:.0%}, below the {GEOMETRY_THRESHOLD:.0%} this "
                              f"build draws at); {boxes} are bounding boxes and {without} have no shape at "
-                             f"all. The elements are here; the drawing is not, because a building drawn "
-                             f"from boxes looks right and is not.") + suffix}
+                             f"all."
+                             + (f" {in_parts} more are hosts whose geometry is in the parts they aggregate."
+                                if in_parts else "")
+                             + " The elements are here; the drawing is not, because a building drawn "
+                               "from boxes looks right and is not.") + suffix}
+    parts_note = (f" {in_parts} more are hosts whose geometry is in the parts they aggregate."
+                  if in_parts else "")
     return {"state": "drawn", "geometry_fraction": round(fraction, 4), "threshold": GEOMETRY_THRESHOLD,
             "elements": solid, "with_geometry": real, "boxes": boxes, "without_geometry": without,
+            "in_their_parts": in_parts,
             "headline": (f"{label}: {solid} elements, {real} with their own geometry ({fraction:.0%}); "
                          f"{boxes} drawn from their bounding box"
-                         + (f", {without} with no shape" if without else "") + "." + suffix)}
+                         + (f", {without} with no shape" if without else "") + "." + parts_note + suffix)}

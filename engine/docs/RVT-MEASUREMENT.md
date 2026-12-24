@@ -92,3 +92,22 @@ All seven are Autodesk's own public sample projects, not the owner's files.
 less than 90% of them. `rst2026.rvt` is refused: 404 of 816 solids, the other 412 having no
 shape because the export could not resolve their levels. The Core panel shows the refusal's
 own sentence instead of a building drawn from boxes.
+
+## A host is not a gap
+
+An element whose `IfcProductDefinitionShape` is `$` but which aggregates parts that do have
+one is a **host**: a Revit curtain wall's body is its mullions and its panels, which the
+exporter writes as elements of their own, and a site's body is the building under it. It is
+not an element whose geometry is missing, and counting the two together made
+`elements_without_geometry` read as a defect that was not there.
+
+So `elements_without_geometry` means "no shape here and none in its parts". A host is
+counted in `elements_with_geometry_in_their_parts`, with its parts named by IFC type, and
+the element record carries `no_shape_because: assembly | container` beside them.
+
+Measured on the seven sample files, 24 December 2026: **every element that had no shape of
+its own was a host** - 33 in `rmebasic2026.rvt` (2,079 parts: 1,450 `IFCMEMBER`, 629
+`IFCPLATE`), and 99 across the other six. `rmebasic2026.rvt` moved from 4,999 of 6,831
+(73.2%) to 4,999 of 6,798 (73.5%): **0.3 of a point, and the verdict did not change** - the
+blocker there is still its 1,799 bounding boxes. Naming a cause is not fixing coverage, and
+the two numbers are quoted together for that reason.

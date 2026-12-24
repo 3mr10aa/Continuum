@@ -82,7 +82,7 @@ GEOMETRY_ENTITIES = set(PRODUCTS) | {
     "IFCARBITRARYCLOSEDPROFILEDEF", "IFCARBITRARYPROFILEDEFWITHVOIDS", "IFCELLIPSEPROFILEDEF",
     "IFCISHAPEPROFILEDEF", "IFCSWEPTDISKSOLID", "IFCFIXEDREFERENCESWEPTAREASOLID",
     "IFCPROJECT", "IFCSIUNIT", "IFCUNITASSIGNMENT", "IFCBUILDINGSTOREY",
-    "IFCRELCONTAINEDINSPATIALSTRUCTURE",
+    "IFCRELCONTAINEDINSPATIALSTRUCTURE", "IFCRELAGGREGATES",
 }
 
 #: An export larger than this is read for elements and boxes but its geometry is not
@@ -220,6 +220,28 @@ def _storeys(reader: step.Reader):
                 if reader.is_ref(product) and reader.is_ref(target):
                     contained[product[1]] = target
     return storeys, contained
+
+
+#: IFC types that hold other elements rather than carrying a shape of their own.
+CONTAINERS = ("IFCPROJECT", "IFCSITE", "IFCBUILDING", "IFCBUILDINGSTOREY")
+
+
+def _parts(reader: step.Reader) -> dict:
+    """product ref -> the refs it aggregates (IfcRelAggregates RelatedObjects).
+
+    A curtain wall in Revit is an assembly: its body is its mullions and its panels, and the
+    exporter writes those as elements of their own. The wall's own
+    `IfcProductDefinitionShape` is `$` - not because the export did not know, but because
+    the geometry is in its parts. This is the relation that says so.
+    """
+    parts = {}
+    for _id, kind, args in reader.iter_of_kinds({"IFCRELAGGREGATES"}):
+        if len(args) < 6 or not reader.is_ref(args[4]) or not isinstance(args[5], list):
+            continue
+        children = [child[1] for child in args[5] if reader.is_ref(child)]
+        if children:
+            parts[args[4][1]] = children
+    return parts
 
 
 def _body_items(reader: step.Reader, product_args):
@@ -392,7 +414,8 @@ def read(path: Path, phase=None, stage: str = "all") -> dict:
     # One pass over the IFC: every product of a type we map, with its shape. The reader is
     # bounded, so this is where the file's memory is spent - one element at a time - and
     # the bound is checked as it goes instead of being discovered by the operating system.
-    shapes, geometry_failures, ifc_names = {}, {}, {}
+    shapes, geometry_failures, ifc_names, in_parts = {}, {}, {}, {}
+    parts_of = _parts(reader)
     product_kinds = set(PRODUCTS)
     products = 0
     bound = None
@@ -409,6 +432,20 @@ def read(path: Path, phase=None, stage: str = "all") -> dict:
         geometry, why = _element_geometry(reader, args)
         if geometry:
             shapes[key] = geometry
+        elif ref_id in parts_of:
+            # No shape of its own, and it has parts: that is a host, not a gap. The parts are
+            # counted by name so the manifest says what the geometry is, not that it is absent.
+            children = [reader.kind(("ref", child)) for child in parts_of[ref_id]]
+            counted = {}
+            for child_kind in children:
+                counted[child_kind] = counted.get(child_kind, 0) + 1
+            in_parts[key] = {
+                "no_shape_because": "container" if kind in CONTAINERS else "assembly",
+                "parts": len(children),
+                "parts_by_ifc_type": dict(sorted(counted.items(), key=lambda kv: -kv[1])),
+                "why": ("the export wrote no IfcProductDefinitionShape for this element; its geometry is "
+                        "in the parts it aggregates, which are exported and read as elements of their own"),
+            }
         else:
             geometry_failures[why] = geometry_failures.get(why, 0) + 1
         reader.reset_element_caches()
@@ -470,6 +507,7 @@ def read(path: Path, phase=None, stage: str = "all") -> dict:
                 "timings": timings}
 
     elements, by_category, with_real, with_box, without, solids = [], {}, 0, 0, 0, 0
+    with_parts, parts_by_type = 0, {}
     spaces, spaces_with_body = 0, 0
     seen = set()
     for row in schedule:
@@ -489,10 +527,13 @@ def read(path: Path, phase=None, stage: str = "all") -> dict:
             elevation = _float(row.get("level_elevation_ft"))
             elevation = _mm(elevation, 304.8) if elevation is not None else None
         geometry = shapes.get(element_id)
+        cause = None
         if geometry is None:
             geometry, why = _box_geometry(row)
             if geometry is None:
-                geometry_failures[why] = geometry_failures.get(why, 0) + 1
+                cause = in_parts.get(element_id)
+                if cause is None:
+                    geometry_failures[why] = geometry_failures.get(why, 0) + 1
         elements.append({
             "id": element_id, "ifc_type": ifc_type, "category": category,
             "class_name": (row.get("class_name") or ""), "name": row.get("name") or ifc.get("name") or "",
@@ -500,11 +541,18 @@ def read(path: Path, phase=None, stage: str = "all") -> dict:
             "material": (row.get("material") or "").strip() or None,
             "host": (row.get("host_revit_element_id") or "").strip() or None,
             "geometry": geometry,
+            **({"no_shape_because": cause["no_shape_because"], "parts": cause["parts"],
+                "parts_by_ifc_type": cause["parts_by_ifc_type"]} if cause else {}),
         })
         by_category[category] = by_category.get(category, 0) + 1
         if category == "space":
             spaces += 1
             spaces_with_body += 1 if geometry and geometry["source"] in REAL_GEOMETRY else 0
+            continue
+        if cause:
+            with_parts += 1          # a host: its geometry is in its parts, so it is not a gap
+            for child_kind, count in cause["parts_by_ifc_type"].items():
+                parts_by_type[child_kind] = parts_by_type.get(child_kind, 0) + count
             continue
         solids += 1
         if geometry and geometry["source"] in REAL_GEOMETRY:
@@ -565,6 +613,11 @@ def read(path: Path, phase=None, stage: str = "all") -> dict:
         "elements_with_real_geometry": with_real,
         "elements_with_bounding_box_only": with_box,
         "elements_without_geometry": without,
+        "elements_with_geometry_in_their_parts": with_parts,
+        "parts_by_ifc_type": dict(sorted(parts_by_type.items(), key=lambda kv: -kv[1])),
+        "parts_note": ("an element here has no IfcProductDefinitionShape of its own and aggregates parts "
+                       "that do; it is not counted as an element without geometry, because the geometry "
+                       "is in the model under its parts"),
         "elements_solid": solids,
         "spaces": spaces,
         "spaces_with_body": spaces_with_body,
@@ -664,7 +717,8 @@ def merge(meta: dict, geom: dict) -> dict:
     record["elements"] = elements
 
     by_category, with_real, with_box, without, solids = {}, 0, 0, 0, 0
-    spaces = spaces_with_body = 0
+    spaces = spaces_with_body = with_parts = 0
+    parts_by_type = {}
     for element in elements:
         category = element.get("category") or "other"
         by_category[category] = by_category.get(category, 0) + 1
@@ -672,6 +726,11 @@ def merge(meta: dict, geom: dict) -> dict:
         if category == "space":
             spaces += 1
             spaces_with_body += 1 if source in REAL_GEOMETRY else 0
+            continue
+        if element.get("no_shape_because"):
+            with_parts += 1
+            for child_kind, count in (element.get("parts_by_ifc_type") or {}).items():
+                parts_by_type[child_kind] = parts_by_type.get(child_kind, 0) + count
             continue
         solids += 1
         if source in REAL_GEOMETRY:
@@ -693,6 +752,8 @@ def merge(meta: dict, geom: dict) -> dict:
         "elements_with_real_geometry": with_real,
         "elements_with_bounding_box_only": with_box,
         "elements_without_geometry": without,
+        "elements_with_geometry_in_their_parts": with_parts,
+        "parts_by_ifc_type": dict(sorted(parts_by_type.items(), key=lambda kv: -kv[1])),
         "elements_solid": solids, "spaces": spaces, "spaces_with_body": spaces_with_body,
         "by_category": dict(sorted(by_category.items())),
         "geometry_failures": dict(sorted(failures.items(), key=lambda kv: -kv[1])),
