@@ -462,8 +462,17 @@ impl Core {
         } else {
             " · الغرف: مفيش هندسة على الصفحة دي (حيوط وفتحات بس)".to_string()
         };
+        // A facade opening is not cut out of a wall and was not drawn at all; it is drawn as a
+        // pane now, so the header says how many of those there are instead of leaving them out
+        // of every number on the screen.
+        let facade_openings = model.openings.iter().filter(|o| o.host_type == "facade").count();
+        let facade_note = if facade_openings > 0 {
+            format!(" · {facade_openings} فتحة واجهة (مش في حيطة)")
+        } else {
+            String::new()
+        };
         self.status += &format!(
-            "{}{} · {drawn_openings} من {} فتحة · {} عمود · {} كمرة · {} سلم · {} أساس · {} غرفة{}",
+            "{}{} · {drawn_openings} من {} فتحة{facade_note} · {} عمود · {} كمرة · {} سلم · {} أساس · {} غرفة{}",
             if solid_walls > 0 {
                 format!("{} حائط{}", solid_walls,
                         if curved_n > 0 { format!(" (منهم {curved_n} قوس)") } else { String::new() })

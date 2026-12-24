@@ -1515,7 +1515,10 @@ pub fn build_scene(model: &Model) -> Scene {
         let base = levels.first().map(|(_, e)| *e).unwrap_or(0.0);
         let c = oriented_box(a, b, 20.0, base + o.sill, base + o.sill + o.height);
         for f in BOX_FACES {
-            s.push_quad_of(c[f[0]], c[f[1]], c[f[2]], c[f[3]], C_WINDOW, 0.0, 1.6, &o.id);
+            // Kept at the point the reader states, and drawn translucent so the wall in front of
+            // it does not hide it: moving the pane to the facade line would make the picture
+            // agree with the reader by hiding a disagreement instead of stating it.
+            s.push_quad_of(c[f[0]], c[f[1]], c[f[2]], c[f[3]], C_WINDOW, 0.0, 0.45, &o.id);
         }
         facade_openings_drawn += 1;
     }
