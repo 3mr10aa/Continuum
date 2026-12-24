@@ -50,15 +50,25 @@ def test_every_wall_carries_both_spans(model):
         assert "span_mm" in wall and "face_span_mm" in wall, wall["id"]
 
 
-def test_the_two_numbers_are_stated_for_the_whole_drawing(model):
-    """The numbers behind the rule, in both directions, named rather than hidden."""
+def test_span_short_of_face_is_the_body_cut_at_a_junction(model):
+    """101 of 185: _cap_length ends the body where a perpendicular closes it, the line runs on."""
     walls = model["walls"]
     assert len(walls) == 185
-    # The body is shorter than the line it was read from: the closing line cut it.
     shorter = [wall for wall in walls if wall["face_span_mm"] > wall["span_mm"] + 100.0]
     assert len(shorter) == 101
-    # And five go the other way: the body runs past the line it names, which is its own defect
-    # and is not fixed by hiding it.
+
+
+def test_span_exceeds_face_is_not_the_same_defect_and_is_named_apart(model):
+    """5 of 185: the body is longer than any primitive it names. Not a cut - something extends it.
+
+    W022 is the one to look at: span 13,300 against a 8,400 mm poly, and the same poly listed
+    twice in its own `prims`. These five are a different mechanism from the 101 and are not
+    counted with them.
+    """
+    walls = model["walls"]
     longer = [wall for wall in walls if wall["face_span_mm"] < wall["span_mm"] - 0.1]
-    assert len(longer) == 5
     assert sorted(wall["id"] for wall in longer) == ["W020", "W022", "W025", "W044", "W047"]
+    by_id = {wall["id"]: wall for wall in walls}
+    assert by_id["W022"]["span_mm"] == 13300.0
+    assert by_id["W022"]["face_span_mm"] == 8400.0
+    assert by_id["W022"]["prims"].count("P04841") == 2
