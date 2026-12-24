@@ -409,8 +409,24 @@ fn wall_pieces(wall: &Wall, base: f32, openings: &[Opening]) -> Vec<(f32, f32, f
     let mut hosted: Vec<&Opening> = openings.iter().filter(|o| o.host == wall.id).collect();
     hosted.sort_by(|a, b| a.offset.partial_cmp(&b.offset).unwrap_or(std::cmp::Ordering::Equal));
     for o in hosted {
-        let t0 = o.offset;
-        let t1 = o.offset + o.width;
+        // `offset` is the wall's fixed axis, not a distance along it: the distance is
+        // `station_mm`. And `station_mm` itself arrives in two conventions - a distance from
+        // the wall's start (this reader, on 26-3: 9525 on a wall starting at -29700) and an
+        // absolute coordinate along the axis (the same opening as -20175). A station inside
+        // the wall's own length is a distance; one outside it is a coordinate, and the distance
+        // is that coordinate minus where the wall starts. Named in the counter, not assumed.
+        let (dxw, dyw) = (wall.end[0] - wall.start[0], wall.end[1] - wall.start[1]);
+        let lenw = (dxw * dxw + dyw * dyw).sqrt().max(1e-6);
+        let (uxw, uyw) = (dxw / lenw, dyw / lenw);
+        let raw = o.station_mm.unwrap_or(o.offset);
+        let start_on_axis = wall.start[0] * uxw + wall.start[1] * uyw;
+        let centre = if raw >= -1.0 && raw <= lenw + 1.0 {
+            raw
+        } else {
+            raw - start_on_axis
+        };
+        let t0 = centre - o.width * 0.5;
+        let t1 = centre + o.width * 0.5;
         let sill = o.sill;
         let top = o.sill + o.height;
         cuts.push((t0, t1, sill, top, if o.kind == "door" { C_DOOR } else { C_WINDOW }, 1.0));
@@ -1145,6 +1161,7 @@ pub fn build_scene(model: &Model) -> Scene {
     let mut walls_with_boxes = 0usize;
     let mut slab_quads = 0usize;
     let mut assumed_heights = 0usize;
+    let mut hosted_seen = 0usize;
 
     // The elevations the drawing writes, with each floor's two entries collapsed - not the
     // model's own list, which holds only the level a plate was recognised on. See
@@ -1394,6 +1411,7 @@ pub fn build_scene(model: &Model) -> Scene {
             assumed_heights += 1;
         }
         let mut pushed_here = 0usize;
+        hosted_seen += model.openings.iter().filter(|o| o.host == w.id).count();
         for (t0, t1, z0, z1, color, kind) in wall_pieces(&storey_wall, base, &model.openings) {
             if t1 - t0 < 1e-6 || z1 - z0 < 1e-6 {
                 continue;
@@ -1427,9 +1445,9 @@ pub fn build_scene(model: &Model) -> Scene {
     #[cfg(feature = "frames")]
     if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
         eprintln!(
-            "scene3d: wall_records={} walls_boxed={} wall_boxes={} void_boxes={} closed_regions={} slab_quads={} openings_in_model={} openings_cut={} wall_height_assumed={}x{}mm",
+            "scene3d: wall_records={} walls_boxed={} wall_boxes={} void_boxes={} closed_regions={} slab_quads={} openings_in_model={} openings_hosted_on_these_walls={} openings_cut={} wall_height_assumed={}x{}mm",
             joined.len(), walls_with_boxes, wall_boxes, void_boxes, s.regions.len(), slab_quads,
-            model.openings.len(), void_boxes, assumed_heights, WALL_HEIGHT_ASSUMED_MM);
+            model.openings.len(), hosted_seen, void_boxes, assumed_heights, WALL_HEIGHT_ASSUMED_MM);
     }
 
 
