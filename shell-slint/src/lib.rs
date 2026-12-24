@@ -8463,6 +8463,80 @@ stairs={stairs} foundations={foundations} rooms={rooms} points={points}");
 
 /// The plan is fitted to the plan.
 ///
+/// How far past the building's walls the page's box may reach. The box is the walls' own,
+/// unioned with every primitive that sits inside this multiple of it: dimensions and their chains
+/// stand ten to twenty per cent outside the walls on purpose, and the fit leaves seven per cent of
+/// margin on each side (0.86), so a page fitted to the walls alone would crop them. A point
+/// kilometres away is not furniture - 26-3 carries an axis at 9.41 km from a 93 m building, which
+/// is 101 times this limit - and it is counted and named instead of obeyed.
+const FIT_UNION_LIMIT: f32 = 1.25;
+
+/// The building's own box: every wall, in the plan's own millimetres.
+///
+/// This is the basis a page is fitted to, not a percentile over every primitive. A percentile
+/// takes the drawing's furniture with it - dimensions stand outside the walls on purpose, and 489
+/// of 26-3's primitives do - and the box grows ten or twenty per cent for nothing. The walls are
+/// the drawing's subject, they are the number the note already says, and they are the only thing
+/// the scale can honestly be taken from.
+fn walls_box(plan: &[core::geom::PlanShape]) -> Option<(f32, f32, f32, f32)> {
+    let mut walls: Option<(f32, f32, f32, f32)> = None;
+    for shape in plan.iter().filter(|s| matches!(s.kind, core::geom::PlanKind::Wall)) {
+        for p in &shape.points {
+            walls = Some(match walls {
+                None => (p[0], p[1], p[0], p[1]),
+                Some((x0, y0, x1, y1)) => (x0.min(p[0]), y0.min(p[1]), x1.max(p[0]), y1.max(p[1])),
+            });
+        }
+    }
+    walls
+}
+
+/// Whether a point is close enough to the walls to be part of the drawing they belong to: inside
+/// the walls' box grown to `FIT_UNION_LIMIT` times its own size about its centre.
+fn within_limit(p: [f32; 2], walls: (f32, f32, f32, f32)) -> bool {
+    let cx = (walls.0 + walls.2) / 2.0;
+    let cy = (walls.1 + walls.3) / 2.0;
+    let hx = ((walls.2 - walls.0) / 2.0 * FIT_UNION_LIMIT).max(1.0);
+    let hy = ((walls.3 - walls.1) / 2.0 * FIT_UNION_LIMIT).max(1.0);
+    p[0] >= cx - hx && p[0] <= cx + hx && p[1] >= cy - hy && p[1] <= cy + hy
+}
+
+/// The box of the sheet's own ink, with the strays counted instead of obeyed: a primitive with a
+/// point beyond `FIT_UNION_LIMIT` of the walls is named by the layer that carries it and never
+/// sets the page's scale. It is still drawn - the page is not cropped to the walls, it is only not
+/// scaled to something kilometres away. With no walls to measure against, every point counts,
+/// which is what a file of lines has always done.
+fn content_box(
+    sheet: &[core::geom::SheetShape],
+    walls: Option<(f32, f32, f32, f32)>,
+) -> (Option<(f32, f32, f32, f32)>, Vec<String>, usize) {
+    let mut content: Option<(f32, f32, f32, f32)> = None;
+    let mut by_layer: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    let mut strays = 0usize;
+    for shape in sheet.iter().filter(|s| s.pts.len() > 1) {
+        let mut strayed = false;
+        for p in &shape.pts {
+            if let Some(w) = walls {
+                if !within_limit(*p, w) {
+                    strayed = true;
+                    continue;
+                }
+            }
+            content = Some(match content {
+                None => (p[0], p[1], p[0], p[1]),
+                Some((x0, y0, x1, y1)) => (x0.min(p[0]), y0.min(p[1]), x1.max(p[0]), y1.max(p[1])),
+            });
+        }
+        if strayed {
+            strays += 1;
+            let layer = if shape.layer.is_empty() { "(no layer)".to_string() } else { shape.layer.clone() };
+            *by_layer.entry(layer).or_insert(0) += 1;
+        }
+    }
+    let named = by_layer.into_iter().map(|(layer, n)| format!("{layer} x{n}")).collect();
+    (content, named, strays)
+}
+
 /// The file's own box, written in one place: the span the fit uses, the centre the page is
 /// fitted around, and the box the 2D scale is taken from. These used to be two fields kept in
 /// step by hand - `plan_extents` here and `fit_file_extents` beside it - so a later fit (a file
@@ -9669,17 +9743,39 @@ fn core_show_answer(
                             // not a corner of it.
                             let (mut bx0, mut by0) = (f32::INFINITY, f32::INFINITY);
                             let (mut bx1, mut by1) = (f32::NEG_INFINITY, f32::NEG_INFINITY);
+                            // The window holds the building. A primitive parked kilometres away
+                            // is not the building, and a raw min/max over every primitive put the
+                            // building off the window entirely - 26-3 carries an axis 9.41 km from
+                            // a 93 m building, and the page drew the axis.
+                            let walls = walls_box(&c.plan);
+                            let mut strays = 0usize;
                             for item in &model_items {
                                 if let Some(points) = item.get("p").and_then(|x| x.as_array()) {
+                                    let mut strayed = false;
                                     for q in points {
                                         let Some(pair) = q.as_array() else { continue };
                                         let f = |i: usize| pair.get(i).and_then(|x| x.as_f64()).unwrap_or(0.0) as f32;
-                                        bx0 = bx0.min(f(0));
-                                        by0 = by0.min(f(1));
-                                        bx1 = bx1.max(f(0));
-                                        by1 = by1.max(f(1));
+                                        let p = [f(0), f(1)];
+                                        if let Some(w) = walls {
+                                            if !within_limit(p, w) {
+                                                strayed = true;
+                                                continue;
+                                            }
+                                        }
+                                        bx0 = bx0.min(p[0]);
+                                        by0 = by0.min(p[1]);
+                                        bx1 = bx1.max(p[0]);
+                                        by1 = by1.max(p[1]);
+                                    }
+                                    if strayed {
+                                        strays += 1;
                                     }
                                 }
+                            }
+                            if strays > 0 {
+                                println!(
+                                    "gate strays: {strays} primitive(s) beyond {FIT_UNION_LIMIT}x the walls were not used for the window's scale"
+                                );
                             }
                             let (mw, mh_box) = if bx0.is_finite() {
                                 ((bx1 - bx0).max(1.0), (by1 - by0).max(1.0))
@@ -9868,14 +9964,17 @@ fn core_show_answer(
                         // drawing that runs past its own border is not clipped to the border,
                         // and a border with a margin is not thrown away. What is on the page is
                         // inside the frame, always.
-                        let mut content: Option<(f32, f32, f32, f32)> = None;
-                        for shape in c.sheet.iter().filter(|s| s.pts.len() > 1) {
-                            for p in &shape.pts {
-                                content = Some(match content {
-                                    None => (p[0], p[1], p[0], p[1]),
-                                    Some((a, b, cc, d)) => (a.min(p[0]), b.min(p[1]), cc.max(p[0]), d.max(p[1])),
-                                });
-                            }
+                        // The box is the walls' own, unioned with what stands inside
+                        // FIT_UNION_LIMIT of them. A primitive kilometres away used to decide the
+                        // page's scale, which is how a 93 m building came out cut in half; now it
+                        // is counted, named by its layer, and still drawn.
+                        let walls = walls_box(&c.plan);
+                        let (content, stray_names, stray_count) = content_box(&c.sheet, walls);
+                        if stray_count > 0 {
+                            println!(
+                                "gate strays: {stray_count} primitive(s) beyond {FIT_UNION_LIMIT}x the walls were not used for the page's box: {}",
+                                stray_names.join(" ")
+                            );
                         }
                         let frame = match (border, content) {
                             (Some(b), Some(k)) => Some((b.0.min(k.0), b.1.min(k.1), b.2.max(k.2), b.3.max(k.3))),
@@ -18572,6 +18671,56 @@ mod core_zoom_tests {
         assert_eq!(
             c.plan_extents, sheet_box,
             "the whole file is the box the last fit wrote, not the one before it"
+        );
+    }
+
+    // A primitive kilometres away does not decide the page.
+    //
+    // 26-3 carries an axis at (-9,406,837.5, -1,103,523.8) - 9.41 km from a 93 m building, 101
+    // times the walls' box - and a raw min/max over the sheet put the building off the page. The
+    // box is the walls' own, unioned with what stands inside FIT_UNION_LIMIT of them: the
+    // dimension chain at 12% outside counts, the axis does not. Take the limit out and this is red.
+    #[test]
+    fn a_primitive_kilometres_away_does_not_decide_the_page() {
+        let square = |x0: f32, y0: f32, x1: f32, y1: f32| vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+        let mut c = crate::core::Core::default();
+        c.plan = vec![crate::core::geom::PlanShape {
+            kind: crate::core::geom::PlanKind::Wall,
+            points: square(-46520.0, -46520.0, 46520.0, 46520.0),
+            id: "W1".into(),
+            label: String::new(),
+            step: 0.0,
+        }];
+        let ink = |pts: Vec<[f32; 2]>, layer: &str| crate::core::geom::SheetShape {
+            pts,
+            color: [0.0, 0.0, 0.0],
+            weight: 0.25,
+            closed: false,
+            rank: 3,
+            label: String::new(),
+            height: 0.0,
+            layer: layer.into(),
+        };
+        c.sheet = vec![
+            // A dimension chain 12% outside the walls: furniture, and it is kept.
+            ink(square(-52100.0, -52100.0, 52100.0, 52100.0), "Dim 100"),
+            // The axis 9.41 km away: named, and never used for the scale.
+            ink(vec![[-9406837.5, -1103523.8], [0.0, 0.0]], "a_ad_axis_2ndrank"),
+        ];
+        let walls = super::walls_box(&c.plan).expect("the walls give a box");
+        assert_eq!(walls, (-46520.0, -46520.0, 46520.0, 46520.0));
+        let (content, named, strays) = super::content_box(&c.sheet, Some(walls));
+        let (x0, y0, x1, y1) = content.expect("the kept ink gives a box");
+        println!("STRAY walls={walls:?} box={x0},{y0}..{x1},{y1} strays={strays} named={named:?}");
+        assert_eq!(strays, 1, "one primitive is a stray: {named:?}");
+        assert!(
+            named[0].contains("a_ad_axis_2ndrank"),
+            "the stray is named by the layer that carries it: {named:?}"
+        );
+        assert_eq!(
+            (x0, y0, x1, y1),
+            (-52100.0, -52100.0, 52100.0, 52100.0),
+            "the box is the walls unioned with the furniture inside the limit, not the axis"
         );
     }
 
