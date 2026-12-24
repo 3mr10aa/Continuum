@@ -2535,6 +2535,57 @@ def _merge_axis(pieces):
     return unique
 
 
+def _wall_length(wall: dict) -> float | None:
+    """A wall's length, from the geometry the wall was read as; None when it cannot be measured.
+
+    Three kinds of wall reach the pier test and only one of them arrives carrying `length`: a
+    straight wall read from two faces carries `start` and `end`, a wall read out of a model
+    carries the `path` its centreline runs along, and a curved wall carries a radius and the
+    arcs it was measured over and neither of the other two. Reading `wall["length"]` here
+    stopped every IFC read on 24 December with `KeyError: 'length'` (ifc43-infra-bridge), and a
+    curved wall would have done the same on any DXF that has one. So the length is derived from
+    the wall itself, and a wall it cannot be derived for is not called a pier - it is counted.
+    """
+    length = wall.get("length")
+    if length:
+        return float(length)
+    start, end = wall.get("start"), wall.get("end")
+    if start and end:
+        return math.hypot(end[0] - start[0], end[1] - start[1])
+    path = wall.get("path") or ()
+    if len(path) >= 2:
+        return sum(math.hypot(path[i + 1][0] - path[i][0], path[i + 1][1] - path[i][1])
+                   for i in range(len(path) - 1))
+    return None
+
+
+def _split_piers(walls: list) -> tuple:
+    """Walls, the piers taken out of them, and the walls the test could not run on.
+
+    A body whose length is not twice its thickness is a pier, not a wall: 700 mm long and
+    600 mm thick is a column in every structural drawing, and counting it as a wall puts a
+    concrete pier into a masonry take-off. The threshold is a named parameter with its reason,
+    the accepted band in design is 2 to 3, and 2 is the one that catches the near-square
+    element; what it takes out is listed by name rather than dropped.
+
+    The third list is the part that has to exist: a wall whose length cannot be measured is
+    not a pier and is not silently kept either - it is returned so the caller can print it.
+    """
+    piers, unmeasured = [], []
+    for wall in walls:
+        if not wall.get("thickness"):
+            continue
+        length = _wall_length(wall)
+        if length is None:
+            unmeasured.append(wall)
+        elif length / wall["thickness"] < WALL_ASPECT:
+            piers.append(wall)
+    if not piers:
+        return walls, piers, unmeasured
+    taken = {id(wall) for wall in piers}
+    return [wall for wall in walls if id(wall) not in taken], piers, unmeasured
+
+
 def recognise(drawing, wall_height: float = 3000.0) -> dict:
     """A plan Drawing -> the model the page draws and the numbers it prints.
 
@@ -2777,6 +2828,12 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
     suspects = []
     legend_items = []
     bim = _bim_elements(drawing)
+    # A model names its own openings; a drawing leaves you to find them. Only the drawing
+    # branch below fills these two, and the counts further down read them - so on the model
+    # path they are empty lists rather than unbound names. The IFC read stopped with
+    # `UnboundLocalError: named` on 24 December, on the line after the pier test was fixed,
+    # because the KeyError in front of it had hidden this one.
+    named, arcs = [], []
     if bim["walls"] or bim["columns"] or bim["openings"]:
         walls = walls + bim["walls"]
         columns = bim["columns"]
@@ -3023,11 +3080,7 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
     # concrete pier into a masonry take-off. The threshold is a named parameter with its
     # reason, the accepted band in design is 2 to 3, and 2 is the one that catches the
     # near-square element; what it takes out is listed by name rather than dropped.
-    piers = [wall for wall in walls
-             if wall.get("thickness") and wall["length"] / wall["thickness"] < WALL_ASPECT]
-    if piers:
-        taken = {id(wall) for wall in piers}
-        walls = [wall for wall in walls if id(wall) not in taken]
+    walls, piers, unmeasured = _split_piers(walls)
     # Every door and window symbol on its own layer is counted by name, placed or not: a symbol
     # the rules could not place is a number in the answer, never a silence. A door and the
     # opening it fills are two different counts on purpose - a double door is one opening with
@@ -3061,6 +3114,11 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
                                   for _sid in (opening.get("symbol") or [])),
         "suspects": len(suspects),
         "slabs": len(slabs),
+        # The pier test needs a length and a thickness. A wall that arrives without a
+        # measurable length - a curved wall carries a radius and a sweep, not a length - is
+        # not a pier and is not dropped: it is counted here, so a test that could not run is
+        # a number in the answer instead of a silence.
+        "pier_test_unmeasured": len(unmeasured),
         # `walls` counts the walls the drawing drew. A wall that exists only because an opening
         # pointed at it is counted under its own name - 26-3 has two, W015 and W040, and they
         # were dead references before the bodies were extended to cover their own openings.
