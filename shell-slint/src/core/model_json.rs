@@ -134,6 +134,7 @@ pub fn parse(v: &Value) -> Result<Model, String> {
                 // The station, and only the station. `offset` is the wall's fixed coordinate
                 // and is not a substitute: an opening with no station is counted, not moved.
                 station_mm: o.get("station_mm").and_then(|x| x.as_f64()).map(|v| v as f32),
+                host_type: s(o, "host_type"),
                 width: f(o, "width", 900.0),
                 height: f(o, "height", 2100.0),
                 sill: f(o, "sill", 0.0),

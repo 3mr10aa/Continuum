@@ -93,6 +93,10 @@ pub struct Opening {
     /// 15,600 mm wall 38,425 mm long. Absent means the reader did not state a station, and an
     /// opening with no station is not placed anywhere.
     pub station_mm: Option<f32>,
+    /// What the opening says it is hosted by: a wall, a facade (curtain wall), or nothing the
+    /// model knows. A facade is not a wall - giving it a wall's thickness would mix a pane with
+    /// a structure - so its openings are counted apart, not placed.
+    pub host_type: String,
     pub width: f32,
     pub height: f32,
     pub sill: f32,
@@ -1720,6 +1724,8 @@ pub fn build_plan(model: &Model, level: &str) -> Vec<PlanShape> {
     let mut not_placed_missing = 0usize;
     let mut not_placed_outside = 0usize;
     let mut openings_host_not_wall = 0usize;
+    let mut openings_on_facade = 0usize;
+    let mut openings_dead_reference = 0usize;
     for w in &model.walls {
         if !on_level(&w.level) {
             continue;
@@ -1864,8 +1870,16 @@ pub fn build_plan(model: &Model, level: &str) -> Vec<PlanShape> {
         for o in model.openings.iter() {
             if !wall_ids.contains(o.host.as_str()) {
                 openings_host_not_wall += 1;
+                if o.host_type == "facade" {
+                    openings_on_facade += 1;
+                } else {
+                    openings_dead_reference += 1;
+                }
                 if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
-                    eprintln!("opening_host_not_a_wall: {} host={}", o.id, o.host);
+                    eprintln!(
+                        "opening_host_not_a_wall: {} host={} host_type={}",
+                        o.id, o.host, if o.host_type.is_empty() { "?" } else { o.host_type.as_str() }
+                    );
                 }
             }
         }
@@ -1873,9 +1887,8 @@ pub fn build_plan(model: &Model, level: &str) -> Vec<PlanShape> {
     if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
         let total = openings_drawn + not_placed_missing + not_placed_outside + openings_host_not_wall;
         eprintln!(
-            "plan_summary: walls_drawn={} (straight {walls_drawn} + curved {curved_drawn}) openings_total={total} openings_drawn={openings_drawn} openings_not_placed={} (station beyond body: {not_placed_outside} · no station: {not_placed_missing} · host is not a wall: {openings_host_not_wall})",
-            walls_drawn + curved_drawn,
-            not_placed_outside + not_placed_missing + openings_host_not_wall
+            "plan_summary: walls_drawn={} (straight {walls_drawn} + curved {curved_drawn}) openings_total={total} drawn={openings_drawn} beyond_body={not_placed_outside} facade={openings_on_facade} dead_reference={openings_dead_reference} no_host={not_placed_missing}",
+            walls_drawn + curved_drawn
         );
     }
     // Stairs: the flight's own rectangle, cut at plan height, and the going so

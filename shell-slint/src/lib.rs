@@ -18670,8 +18670,11 @@ fn local_tiers() -> (Vec<TierRow>, String) {
             let arabic = measured.and_then(|x| x.get("arabic_quality_5"))
                 .and_then(|x| x.as_f64()).unwrap_or(0.0);
             let facts = if tok > 0.0 && ram > 0 {
-                trf(format!("{tok:.1} توكن/ث على كور واحد · {ram} ميجا رام · عربي {arabic:.1} من ٥"),
-                    format!("{tok:.1} tok/s on one core · {ram} MiB RAM · Arabic {arabic:.1} of 5"))
+                // The RAM figure is the session's worst case, and it is named as one: a
+                // number that says "RAM" reads as an average, and a choice about whether a
+                // model fits on a machine has to be made on the worst case.
+                trf(format!("{tok:.1} توكن/ث على كور واحد · أقصى رام {ram} ميجا · عربي {arabic:.1} من ٥"),
+                    format!("{tok:.1} tok/s on one core · peak RAM {ram} MiB · Arabic {arabic:.1} of 5"))
             } else {
                 tr("مفيش قياس على الجهاز ده لسه", "not measured on this machine yet")
             };
