@@ -1339,7 +1339,9 @@ def _ledger(drawing, used_prims):
                               "expanded": was_read > count}
         if was_read < count:
             unread_types[name] = count - was_read
-            named[f"UNREAD {name} (no rule reads this type)"] += count - was_read
+            # A file record that never became a primitive is unread, and it is counted in
+            # `unread_types`, not in `named`. Putting it in both made the buckets sum to 2,440
+            # more than the primitives they were supposed to divide.
             for record in (drawing.meta.get("unsupported_records") or []):
                 if record.get("kind") == name:
                     unread_records.append({"kind": name, "handle": record.get("handle"),
@@ -1354,18 +1356,37 @@ def _ledger(drawing, used_prims):
         unread_types[name] = count - spare
         if not unread_types[name]:
             del unread_types[name]
-        label = f"UNREAD {name} (no rule reads this type)"
-        named[label] = max(0, named.get(label, 0) - spare)
 
     types = {kind: {"read": value["read"], "unread": value["unread"],
                     "layers": sorted(value["layers"])[:12]}
              for kind, value in sorted(by_type.items())}
-    unread = sorted(name for name, count in named.items()
-                    if name.startswith("UNREAD") and count > 0)
+    # One definition of unread, in one place: a record the file carries that no rule read. It has
+    # two named parts and no third - primitives whose type has no handler, and file records that
+    # never became primitives - and the buckets beside it divide the primitives exactly.
+    unread_primitives = sum(count for name, count in named.items()
+                            if name.startswith("UNREAD") and count > 0)
+    unread_file_records = sum(unread_types.values())
+    unread = sorted([name for name, count in named.items()
+                     if name.startswith("UNREAD") and count > 0]
+                    + [f"UNREAD {name} (a file record no rule reads)"
+                       for name, count in unread_types.items() if count > 0])
+    primitive_buckets = sum(named.values())
     return {
         "types": types,
         "named": dict(sorted(named.items(), key=lambda kv: -kv[1])),
+        "primitives": len(drawing.prims),
+        "named_total": primitive_buckets,
+        # The buckets divide the primitives: every primitive is in exactly one, and a total that
+        # does not match is a defect in this ledger rather than a property of the drawing.
+        "buckets_divide_the_primitives": primitive_buckets == len(drawing.prims),
         "unread": unread,
+        "unread_primitives": unread_primitives,
+        "unread_file_records": unread_file_records,
+        "unread_total": unread_primitives + unread_file_records,
+        "unread_definition": (
+            "a record the file carries that no rule read: primitives whose type has no handler "
+            "(`unread_primitives`) plus file records that never became primitives "
+            "(`unread_file_records`); `named` divides the primitives and nothing else"),
         # The same unread set, named record by record: kind, layer, primitive id and the file's
         # own handle. A number with no handle is a number nobody can go and look at.
         "unread_records": unread_records,

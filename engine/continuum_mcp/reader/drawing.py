@@ -193,6 +193,10 @@ READ_PAST_TYPES = {
     # SEQEND carries nothing: it ends the run of attributes that follow a block reference, and
     # those attributes are read. Counting the terminator as unread would be counting a full stop.
     "SEQEND": "ends a block's attribute run; the attributes themselves are read",
+    # A VERTEX is not a record of its own: it is one point of the POLYLINE that owns it, and the
+    # polyline is read with those points. Counting every vertex as unread put 2,376 unread records
+    # in museum-1 while the polylines that hold them were read in full.
+    "VERTEX": "one point of the polyline that owns it, read with that polyline",
 }
 
 
