@@ -34,3 +34,25 @@ stopped somewhere" is the same as no answer.
 A whole-run clock tells you that something stopped; it does not tell you where. The limit
 in `tools/run-tests.py` is armed before each test and cancelled after it, so one slow test
 is not mistaken for a hung one, and one hung test costs its own limit and nothing more.
+
+## 4. A number lives in a file, a test holds it, and a message quotes the file
+
+The first draft of this rule said "no number in a message without the command that produced
+it". That still leaves the defect in place: the command is in the message too, and a message
+gets copied, shortened and forwarded while the command falls off and the number stays.
+
+On 24 December I wrote "140 windows" in a report. The measured figure is 75; the table beside
+it said 17 + 17 + 17 + 24 + 0. The number was not mis-added - it was never computed, which is
+the one thing a command in the same message would not have caught either, because I would
+have written the command after the number.
+
+So: **the number comes from a file, a test proves the file, and every message quotes the
+file.** `docs/rvt-coverage.json` carries the totals (doors 272, windows 75, with_a_host 297,
+without_a_host 50, voids 324, fills 297), computed by the tool that writes it, and
+`tests/test_coverage_artifacts.py` fails when the totals stop being the sum of the per-file
+records or when the arithmetic inside them stops closing. The command is evidence that the
+file was produced; it is not the source of the figure.
+
+Three numbers were written from memory in that one session - a bundle hash before it was
+computed, a "36" from a substring count, and the 140. All three were corrected. The pattern
+is not carelessness in arithmetic: it is a number entering the world without a file under it.
