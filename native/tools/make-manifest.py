@@ -379,6 +379,23 @@ def main(argv=None):
             "  python3 native/tools/make-manifest.py --check-manifest  # compare, write nothing\n")
         return 2
     root = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+    # This tool reads the git index, not the working tree: a new file that is not staged is not
+    # in `git ls-files` yet, and an edited file that is not staged hashes as its old blob. So a
+    # manifest written over a dirty tree is a manifest of a tree that does not exist - which is
+    # how d6e8d4f75 and then d29ce75bf shipped a manifest missing a file and carrying one stale
+    # hash, each time refused by premerge four minutes into a build.
+    if "--check-manifest" not in argv:
+        dirty = subprocess.run(["git", "-C", root, "status", "--porcelain"],
+                               capture_output=True, text=True).stdout.strip()
+        if dirty:
+            sys.stderr.write(
+                "refusing to write a manifest over an unstaged tree: %d path(s) differ from the "
+                "index, so their hashes would be the old ones and a new file would be missing.\n"
+                "  git add -A && python3 native/tools/make-manifest.py --manifest && "
+                "python3 native/tools/make-manifest.py --sums && git add -A\n" % len(dirty.splitlines()))
+            for line in dirty.splitlines()[:5]:
+                sys.stderr.write("  " + line + "\n")
+            return 3
     entries = collect(root)
     if "--manifest" in argv or "--check-manifest" in argv:
         # Git-ignored files are not part of the tree a reader gets: the run log, the key
