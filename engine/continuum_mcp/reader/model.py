@@ -557,7 +557,11 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                  "prims": o.get("prims") or [], "certainty": "observed",
                  # The leaves that fill this opening, by the same index the leaves carry: a
                  # leaf is counted inside its opening, not as a symbol loose on the page.
-                 "leaves": [f"L{position:03d}" for position, leaf in
+                 # A leaf is the symbol that fills the opening: the symbols the opening was
+                 # read from, then the loose leaves attached to it by index. Naming only the
+                 # loose ones said "1 opening, 0 leaves" while the same drawing counted two
+                 # leaves beside it - one drawing, two answers.
+                 "leaves": list(o.get("leaves") or []) + [f"L{position:03d}" for position, leaf in
                             enumerate(plan.get("opening_leaves") or [], start=1)
                             if leaf.get("opening_index") == index],
                  "source": {"layer": o["layer"], "symbol": o.get("symbol")}}

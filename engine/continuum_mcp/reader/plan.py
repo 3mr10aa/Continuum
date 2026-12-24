@@ -1431,6 +1431,10 @@ def _openings_from_gaps(walls, symbols, min_width=100.0, max_width=4000.0):
                 "layer": first.get("layer") or second.get("layer") or "",
                 "prims": [],
                 "symbol": [symbols[index].get("id") for index in inside],
+                # The symbols standing in this gap are the leaves that fill it. An opening
+                # that does not name its own leaves shows zero leaves while the same leaves
+                # are counted beside it, and the two numbers then contradict each other.
+                "leaves": [symbols[index].get("id") for index in inside],
                 "gap_between": [first.get("id"), second.get("id")],
             })
     # A window is not drawn as a gap: it is drawn inside the wall, between the two faces, and
@@ -1478,6 +1482,7 @@ def _openings_from_gaps(walls, symbols, min_width=100.0, max_width=4000.0):
                 "source": "symbol_in_wall", "certainty": "observed",
                 "layer": symbol.get("layer") or "", "prims": symbol.get("prims") or [],
                 "symbol": [symbol.get("id")], "gap_between": None,
+                "leaves": [symbol.get("id")],
             })
             used_symbols.add(index)
             break
@@ -1508,6 +1513,7 @@ def _openings_from_gaps(walls, symbols, min_width=100.0, max_width=4000.0):
                 "certainty": "observed",
                 "layer": symbol.get("layer") or "", "prims": symbol.get("prims") or [],
                 "symbol": [symbol.get("id")], "gap_between": None,
+                "leaves": [symbol.get("id")],
             })
 
     # A leaf is a symbol no rule placed. The list was built from the gap pass, before the wall
@@ -2732,7 +2738,7 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
             # leaf carries the same index so the two cannot drift apart.
             leaf["opening_index"] = best
             leaf["opening_distance_mm"] = round(best_d, 1)
-            openings[best - 1]["leaves"].append(leaf.get("center"))
+            openings[best - 1]["leaves"].append(leaf.get("id"))
     curved = _curved(building, cut_wall_layers)
     # The envelope. A curtain wall is not a wall body, so a building whose outside is one has no
     # walls where its outside is: 26-3 read 200 walls, every one of them inside the four corner
