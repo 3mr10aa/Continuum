@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-24T13:21Z",
+ "generated_at": "2026-12-24T13:39Z",
  "file_count": 1489,
  "files": [
   {
@@ -66,8 +66,8 @@
   },
   {
    "path": ".github/scripts/drawing_gate.py",
-   "bytes": 35646,
-   "sha256": "72e6da76eb1f243ee6c635dcbfc4a88fc8609fa3511389f54031aaec53bb7577",
+   "bytes": 36789,
+   "sha256": "d11b69c0985a8beeef2150ca6ece3f3bd078a01f309b08d04ac7d76c70120299",
    "state": "unclassified"
   },
   {
@@ -438,8 +438,8 @@
   },
   {
    "path": "ci/drawings/manifest.json",
-   "bytes": 11302,
-   "sha256": "d3f49dff12bb7999b1b3077b75d3fcfd1d6985961f012c4f3702d007371338dd",
+   "bytes": 12118,
+   "sha256": "98ee98bbb40f3c093ee9f49b75135422f0a863a01441a7c1680e1cb1912bb86e",
    "state": "unclassified"
   },
   {

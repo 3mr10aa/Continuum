@@ -66,11 +66,17 @@ EXPECTATIONS = (
 
 
 def expectation(case):
-    """The rule this case's own manifest entry states, or a refusal that names what is missing."""
+    """The rule this case's own manifest entry states, or a refusal that names what is missing.
+
+    A case may also pin exact numbers - `"expect": {"walls_exactly": 187}` - and those are merged
+    over the phrase's rule. That is how a generated plan at a known size is held to its size: a
+    reader that stops pairing wall faces fails on the count, not only on zero.
+    """
     why = str(case.get("why") or "")
+    extra = case.get("expect") if isinstance(case.get("expect"), dict) else {}
     for phrase, name, rule in EXPECTATIONS:
         if phrase in why:
-            return name, rule
+            return name, {**rule, **extra}
     raise Failure(
         f"{case.get('acad_version')} {case.get('file')}: the manifest's why does not say what this "
         "file contains, so the gate cannot know what to require of it. Say it in the case's own "
@@ -170,6 +176,17 @@ def judge_page(counts, model, expect):
                           f"this file's content is a table that the route must at least decode "
                           f"({summary})"), None
         return summary + " (0 walls, as the manifest declares; the content decoded)", None, None
+    # A case may pin the exact numbers its own file was generated with. Size is the thing a
+    # reader loses first when it regresses: faces stop pairing, gaps stop reading, and the answer
+    # is still a model with walls in it - so "some walls" is not the test, the count is.
+    for key, counted, label in (("walls_exactly", walls, "walls"), ("openings_exactly", openings, "openings")):
+        pinned = expect.get(key)
+        if pinned is None:
+            continue
+        if int(counted) != int(pinned):
+            return None, (f"answered {counted} {label} and this case's own file has {pinned}: the "
+                          f"count is the case's, not a rule's, so a difference here is a reading "
+                          f"that changed ({summary})"), None
     if walls + columns <= 0:
         return None, f"answered with a model and no shapes ({summary})", None
     # The page route's own answer about whether it drew. Returning two values and letting the
