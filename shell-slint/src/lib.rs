@@ -10153,8 +10153,8 @@ fn core_show_answer(
                             let drawn = c.sheet.len() as i64;
                             if records > 0 {
                                 c.status = trf(
-                                    format!("الملف {records} سجل · بعد فك البلوكات {expanded} · بدائيات {primitives} · مرسوم {drawn}"),
-                                    format!("file {records} records · expanded {expanded} · primitives {primitives} · drawn {drawn}"),
+                                    format!("الملف {records} سجل · بعد فك البلوكات {expanded} · {}بدائيات {} · مرسوم {drawn}", if primitives <= expanded { "منها " } else { "" }, primitives),
+                                    format!("file {records} records · expanded {expanded} · {}primitives · drawn {drawn}", if primitives <= expanded { "of them " } else { "" }),
                                 )
                                 .to_string();
                             }

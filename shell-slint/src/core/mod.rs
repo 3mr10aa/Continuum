@@ -424,13 +424,20 @@ impl Core {
         self.profile = false;
         self.clock = false;
         self.details = false;
-        // A zero on the screen is explained before it is counted: a read another recogniser
-        // made and the gate refused is the difference between an empty drawing and a defect.
-        if let Some((who, walls, why)) = &model.recogniser_rejected {
-            self.status = format!("{walls} حيطة قُرأت من {who} وماتتبنّتش: {why} · ");
-        } else {
-            self.status = String::new();
-        }
+        // A zero on the screen is explained after it is counted. The header's first number is
+        // the model's own; a read another recogniser made and this tree refused is named after
+        // it, short.
+        //
+        // The refusal used to lead the header with its whole reason, and on example_2000 that
+        // reason is twenty-four thicknesses in a row: the model's own "0 حائط" was pushed off
+        // the edge of the window, so the only number left on the screen was the one that had
+        // been refused. The enumeration belongs in the model's notes, where it already is; the
+        // header keeps the first clause, which names the test that refused the read.
+        let refusal = model.recogniser_rejected.as_ref().map(|(who, walls, why)| {
+            let first = why.split(';').next().unwrap_or(why.as_str()).trim();
+            format!(" · {walls} حيطة مرشّحة من {who} اترفضت: {first}")
+        });
+        self.status = String::new();
         // The curved walls are walls. The header counts them in and says how many of the
         // number are curved, because "187 walls" over a drawing with a curved wall in it is a
         // number that leaves out one of the things on the page.
@@ -454,6 +461,9 @@ impl Core {
             model.foundations.len(),
             model.rooms.len()
         );
+        if let Some(note) = refusal {
+            self.status += &note;
+        }
         #[cfg(feature = "frames")]
         if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
             match &model.recogniser_rejected {
