@@ -726,6 +726,28 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
     # (The count of openings with no host at all is `openings_with_no_host`, set with the other
     # four places an opening can be. This one was a second name for the same number.)
 
+    # A model with hundreds of walls and not one opening, room or dimension is not a building:
+    # it is a table, a grid, or a hatch turned into lines. R13 (a LibreDWG sample) read 603 walls
+    # from 1,547 primitives and nothing else - the thickness band found a real range in the
+    # table's evenly spaced slats and paired every two of them. A wrong wall is invisible; a
+    # refused drawing is not.
+    if ((counts.get("walls") or 0) > 50 and not counts.get("openings")
+            and not counts.get("rooms_total")):
+        counts["walls_before_refusal"] = counts["walls"]
+        counts["walls"] = 0
+        plan["recogniser_rejected"] = {
+            "recogniser": "reader/plan.py",
+            "walls": counts["walls_before_refusal"],
+            "reason": "walls_without_a_single_opening",
+            "detail": (f"{counts['walls_before_refusal']} walls, 0 openings and 0 rooms from "
+                       f"{counts.get('prims_total')} primitives: a drawing of a building has "
+                       f"openings or rooms; a table, a grid or a hatch has neither")}
+        walls = []
+        plates = []
+        drawing.notes.append(
+            f"{counts['walls_before_refusal']} walls were read and refused: no opening, room or "
+            f"dimension anywhere in the file")
+
     heights = _heights(texts)
     model = {
         "schema": SCHEMA,
