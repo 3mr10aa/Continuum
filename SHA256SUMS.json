@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-24T15:12Z",
+ "generated_at": "2026-12-24T15:14Z",
  "root": "continuum",
  "excludes": [
   "MANIFEST.json",
@@ -11,7 +11,7 @@
   "native/*/obj/",
   "native/revit-appbundle/Contents/*.dll"
  ],
- "total_bytes": 31110190,
+ "total_bytes": 31110252,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -491,8 +491,8 @@
   },
   {
    "path": "ci/drawings/corpus.json",
-   "bytes": 1675,
-   "sha256": "f98da9122fbb738d1b6cd9d87295f7e062c38e585b8556d1f28e53b0b5b9ae90"
+   "bytes": 1737,
+   "sha256": "28aea99b3dbdeb98db6ebb981707aefa7a9aae2253b098f83989fbe01dac2b95"
   },
   {
    "path": "ci/drawings/empty.dxf",
