@@ -704,9 +704,38 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
                     out.push((sh.id.clone(), x0, y0, x1, y1));
                 }
             }
+            // The numbers in the drawing's own millimetres: what the walls reach, what the box
+            // allows, and by how much the tallest shape goes past the top - with the names of
+            // the three that go furthest. A number without the thing that produced it is a
+            // number nobody can act on.
+            let (mut mx0, mut my0, mut mx1, mut my1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+            let mut by_top: Vec<(String, String, f32)> = Vec::new();
+            for sh in args.shapes.iter().filter(|sh| matches!(sh.kind, PlanKind::Wall)) {
+                let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+                for pt in &sh.points {
+                    x0 = x0.min(pt[0]); y0 = y0.min(pt[1]);
+                    x1 = x1.max(pt[0]); y1 = y1.max(pt[1]);
+                }
+                if x0 <= x1 {
+                    mx0 = mx0.min(x0); my0 = my0.min(y0);
+                    mx1 = mx1.max(x1); my1 = my1.max(y1);
+                    by_top.push((sh.id.clone(), sh.label.clone(), y1));
+                }
+            }
+            let bx0 = args.center[0] - args.extents[0] / 2.0;
+            let by0 = args.center[1] - args.extents[1] / 2.0;
+            let bx1 = args.center[0] + args.extents[0] / 2.0;
+            let by1 = args.center[1] + args.extents[1] / 2.0;
+            eprintln!("drawn_walls_mm: x=[{mx0:.0}..{mx1:.0}] y=[{my0:.0}..{my1:.0}]");
+            eprintln!("box_mm:         x=[{bx0:.0}..{bx1:.0}] y=[{by0:.0}..{by1:.0}]");
+            eprintln!("top_overflow_mm: {:.0} (drawn y_max {my1:.0} - box y_max {by1:.0})", my1 - by1);
+            by_top.sort_by(|a, b| b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal));
+            for (id, label, y) in by_top.iter().take(3) {
+                eprintln!("  top_overflow_by: {id} (label {label:?}) y_max={y:.0}");
+            }
             eprintln!("wall_shapes_outside_the_model_box: {} of {}", out.len(),
                       args.shapes.iter().filter(|sh| matches!(sh.kind, PlanKind::Wall)).count());
-            for (id, x0, y0, x1, y1) in out.iter().take(6) {
+            for (id, x0, y0, x1, y1) in out.iter().take(12) {
                 eprintln!("  outside wall shape {id} = ({x0:.0},{y0:.0})..({x1:.0},{y1:.0})");
             }
         } else {
