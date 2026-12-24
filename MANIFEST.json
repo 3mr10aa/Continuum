@@ -1,8 +1,8 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-24T10:53Z",
- "file_count": 1481,
+ "generated_at": "2026-12-24T10:54Z",
+ "file_count": 1482,
  "files": [
   {
    "path": ".github/scripts/about_shot.py",
@@ -128,6 +128,12 @@
    "path": ".github/scripts/model_choice.py",
    "bytes": 15160,
    "sha256": "1f389afbb4e8d59ad608f2c5e54f824034314b5c9cfa037673b6793a9ed394f5",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/premerge.sh",
+   "bytes": 2705,
+   "sha256": "9da778c3247d1510a2ba372c777ce1cb30f08272868dce296e65111b38f7622c",
    "state": "unclassified"
   },
   {
@@ -8913,6 +8919,7 @@
   ".github/scripts/head_shot.py",
   ".github/scripts/installed_shot.py",
   ".github/scripts/model_choice.py",
+  ".github/scripts/premerge.sh",
   ".github/scripts/product_questions.py",
   ".github/scripts/prompt_render.py",
   ".github/scripts/run_chat_tests.py",
