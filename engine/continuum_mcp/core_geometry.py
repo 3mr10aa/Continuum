@@ -39,6 +39,17 @@ class GeometryRefused(Exception):
         self.message = message
 
 
+# A format with no reader at all, and the reason. It is one entry and not a family: a DWG is not
+# in here because the reader has its own answer for it (dwg_needs_converter - LibreDWG's dwg2dxf,
+# which runs here, is what stands between this machine and a DWG), an IFC is not in here because
+# it is read (_from_ifc), and a DGN is in here because there is nothing to read it with. Three
+# formats, three different walls; one word for all three - "needs cloud" - named none of them.
+NOT_READ_HERE = {
+    ".dgn": (
+        "no_reader",
+        "A DGN is not read on this machine: this build has no reader for it.",
+    ),
+}
 
 
 # The reader's own patterns, imported rather than mirrored. They were copied here once, with
@@ -94,10 +105,73 @@ def unknown_elements(entities: list[dict]) -> list[dict]:
     return out
 
 
+REVIT_SUFFIXES = (".rvt", ".rfa", ".rte")
+
+
 def _counts(model: dict) -> dict:
     return {
         key: len(model.get(key) or [])
-        for key in ("levels", "walls", "openings", "columns", "beams", "stairs", "foundations", "rooms")
+        for key in ("levels", "walls", "openings", "columns", "beams", "stairs", "foundations", "rooms", "slabs")
+    }
+
+
+def read_revit(path: Path) -> dict:
+    """A .rvt/.rfa/.rte on this machine -> the same envelope a DXF read returns.
+
+    The reader is `programs/unified/rvt_reader.py`; the model and the gate are
+    `rvt_model`. A read below the geometry threshold is a refusal that carries the
+    manifest's own sentence, because the page must say "elements, no drawing" rather
+    than draw boxes that read as the building.
+    """
+    from .programs.unified.rvt_model import assess, model_from_reading, verify
+    from .programs.unified.rvt_reader import RvtReadError, read_rvt
+
+    try:
+        reading = read_rvt(str(path))
+    except RvtReadError as exc:
+        text = str(exc)
+        if getattr(exc, "exit_code", 2) == 4:
+            code = "rvt_reader_missing"
+        elif "killed by the operating system" in text or "did not finish" in text:
+            # No verdict: the file was not read, so there is nothing to be right or wrong about.
+            code = "rvt_no_verdict"
+        else:
+            code = "rvt_read_failed"
+        raise GeometryRefused(code, text)
+    model = model_from_reading(reading)
+    manifest = reading.get("manifest") or {}
+    gate = assess(manifest)
+    if gate["state"] == "memory_bound_reached":
+        # Its own code, not the coverage refusal: the page must be able to say the read
+        # stopped at a memory bound rather than that the file has no drawable geometry.
+        raise GeometryRefused("rvt_memory_bound_reached", gate["headline"])
+    if gate["state"] != "drawn":
+        raise GeometryRefused("rvt_no_drawable_geometry", gate["headline"])
+    check = verify(model)
+    counts = model["counts"]
+    if counts["walls"] == 0 and counts["columns"] == 0 and counts["beams"] == 0:
+        raise GeometryRefused(
+            "no_elements",
+            f"{path.name}: the file was read ({counts['elements']} elements) but no wall, column or beam "
+            "was among them, so there is nothing a plan can show.")
+    return {
+        "ok": True,
+        "path": str(path),
+        "name": path.stem,
+        "schema": model["schema"],
+        "units": model["units"],
+        "model": model,
+        "verify": check,
+        "counts": counts,
+        "unknown": model.get("unhosted_openings") or [],
+        "layers": sorted({str(e.get("category")) for e in model["elements"] if e.get("category")}),
+        "reader": reading.get("reader"),
+        "revit_version": reading.get("version"),
+        "revit_build": reading.get("build"),
+        "manifest": manifest,
+        "coverage": gate,
+        "headline": gate["headline"],
+        "read_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     }
 
 
@@ -118,9 +192,27 @@ def read_drawing(path: str, wall_height: float = 3000.0, svg_path: str | None = 
     named = (path or "").strip()
     if not named:
         raise GeometryRefused("no_path", "no drawing was named: call /v1/geometry?path=<file>")
+    # The file is asked about before the cache is: a file that was deleted or moved must not be
+    # served a model out of memory, because that is an answer about a file that is not there.
+    file = Path(named)
+    if not file.exists():
+        raise GeometryRefused("not_found", f"there is no file at {named}")
+    if not file.is_file():
+        raise GeometryRefused("not_a_file", f"{named} is not a file")
     cached = _cache_get(named, wall_height, include_svg)
     if cached is not None:
         return cached
+
+    # One place decides the format, and the Revit reader is a backend called from it - not a
+    # second road beside it. Everything that is a drawing goes through build_model below, which
+    # is the same call the MCP tools make; a .rvt is not a drawing of lines, so its backend
+    # answers with the same envelope instead of a Drawing.
+    suffix = file.suffix.lower()
+    if suffix in REVIT_SUFFIXES:
+        return read_revit(file)
+    if suffix in NOT_READ_HERE:
+        code, message = NOT_READ_HERE[suffix]
+        raise GeometryRefused(code, message)
     try:
         built, drawing, plan = build_model(named, wall_height=wall_height, svg_path=svg_path,
                                            pdf_scale=pdf_scale, keep=True)

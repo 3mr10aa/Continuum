@@ -1,0 +1,11 @@
+# What a machine that is NOT the shipping platform needs, and why it is not in the package.
+#
+# The .rvt reader is a compiled wheel. It ships inside the package for the platform the app
+# ships to (win_amd64: `continuum_mcp/_vendor/wheels/`, recorded in WHEELS.json). A Linux
+# machine runs the same engine - in CI, and in APS Design Automation - but it has a network,
+# so it installs the same version from here instead of carrying 7,981,206 bytes of wheel that
+# no shipping user would ever load.
+#
+# The version here is the version WHEELS.json records; tests/test_vendored_rvt.py fails when
+# the two disagree.
+rvt==0.30.0; sys_platform != "win32"

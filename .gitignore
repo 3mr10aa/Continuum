@@ -25,6 +25,7 @@ engine/data/
 # committed from it once and the licence gate caught them.
 /data/
 engine/.venv/
+engine/build/
 
 # installer payload and output: built by .github/workflows/build-windows.yml, never committed
 out/
