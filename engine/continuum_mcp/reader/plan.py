@@ -3035,14 +3035,26 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
     _door_symbols = [s for s in (named or []) if (s.get("kind") or "").lower() == "door"]
     _window_symbols = [s for s in (named or []) if (s.get("kind") or "").lower() == "window"]
     _placed_ids = {sid for opening in openings for sid in (opening.get("symbol") or []) if sid}
+    _door_placed = sum(1 for s in _door_symbols if s.get("id") in _placed_ids)
+    _window_placed = sum(1 for s in _window_symbols if s.get("id") in _placed_ids)
     counts = {
         "door_symbols": len(_door_symbols),
         "window_symbols_read": len(_window_symbols),
-        "door_symbols_placed": sum(1 for s in _door_symbols if s.get("id") in _placed_ids),
-        "window_symbols_placed": sum(1 for s in _window_symbols if s.get("id") in _placed_ids),
+        "door_symbols_placed": _door_placed,
+        "window_symbols_placed": _window_placed,
         "doors_unmatched": sum(1 for s in _door_symbols if s.get("id") not in _placed_ids),
         "windows_unmatched": sum(1 for s in _window_symbols if s.get("id") not in _placed_ids),
-        "symbols_placed": len(_placed_ids),
+        # Two names for two things, because one name for both was a number nobody could check:
+        #   symbols_placed  - door and window symbols that were placed, and nothing else. It is
+        #                     the definition, so it equals door_symbols_placed +
+        #                     window_symbols_placed in every drawing.
+        #   ids_on_openings - every id any opening carries in its `symbol` list. An opening can
+        #                     carry an id that is not a door or window symbol at all, so this is
+        #                     greater than the symbols whenever that happens. Measured on a
+        #                     generated plan with one door and one window: 4 ids, 0 symbols.
+        # On 26-3 the two agree at 119 (87 + 32) - which is why one name looked sufficient.
+        "symbols_placed": _door_placed + _window_placed,
+        "ids_on_openings": len(_placed_ids),
         # Placements, not symbols: a leaf claimed by two openings is one symbol counted twice,
         # and the two numbers have to be visible side by side for that to be findable.
         "door_leaves_placed": sum(1 for opening in openings if (opening.get("kind") or "") == "door"

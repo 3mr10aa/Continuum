@@ -10,12 +10,12 @@ What closes in any drawing, measured on 26-3 and on a generated plan:
   openings_with_leaves == openings        (no opening without a leaf, no leaf without a home)
   leaves_unattached == 0
 
-What does NOT close in any drawing, and is therefore not asserted as a property: `symbols_placed`
-is every id any opening carries in its `symbol` list, while `door_symbols_placed` and
-`window_symbols_placed` count only the symbols recognised as door and window symbols. On a
-generated plan with one door and one window the three read 4, 0 and 0 - so `symbols_placed ==
-door_symbols_placed + window_symbols_placed` is true on 26-3 (119 = 87 + 32) and false in
-general. The 26-3 numbers are pinned below as that drawing's numbers, not as a rule.
+Two names for two things, after one name was measured to mean neither:
+  symbols_placed   = door_symbols_placed + window_symbols_placed, by definition.
+  ids_on_openings  = every id an opening carries in its `symbol` list. On a generated plan with
+                     one door and one window these read 4 ids and 0 symbols, which is why the
+                     single name was wrong: 119 = 87 + 32 on 26-3 was two different things that
+                     happened to agree.
 """
 from __future__ import annotations
 
@@ -47,6 +47,12 @@ def _plan_with_a_door_and_a_window(path):
 
 def _assert_the_accounting_closes(counts):
     assert counts["openings"] == counts["doors"] + counts["windows"], counts
+    # symbols_placed is defined as the two placed symbol counts added up, so this holds in every
+    # drawing - and it did not, until the name was split: it used to count every id an opening
+    # carries, which is 4 on a plan with one door and one window while both symbol counts are 0.
+    assert counts["symbols_placed"] == (counts["door_symbols_placed"]
+                                        + counts["window_symbols_placed"]), counts
+    assert counts["ids_on_openings"] >= counts["symbols_placed"], counts
     assert counts["openings_with_leaves"] == counts["openings"], counts
     assert counts["leaves_unattached"] == 0, counts
 
