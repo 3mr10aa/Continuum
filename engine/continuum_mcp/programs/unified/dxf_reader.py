@@ -1145,6 +1145,7 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
     counted = {} if converted else None
     structural = {"BLOCK", "ENDBLK", "SECTION", "ENDSEC", "EOF", "TABLE", "ENDTAB", "CLASS"}
     insunits, section, blocks = 0, None, {}
+    extents = {}
     # What a file carries and what it draws are two different numbers, and a count that
     # conflates them reads as loss. A block definition is a stencil: its records are defined,
     # not placed. Only an INSERT in ENTITIES puts one on the drawing, and those are counted
@@ -1195,6 +1196,16 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
                             plot_paper_units = int(value.strip())
                         except ValueError:
                             plot_paper_units = 1
+                    elif variable in ("$EXTMIN", "$EXTMAX") and code in (10, 20):
+                        # The drawing's own extents, as the header states them. They are the
+                        # drawing's size; the primitives' bounding box is not, once a block is
+                        # expanded at its own insertion point far from the origin - on 26-3 the
+                        # header says 131,822.6 by 151,448.8 mm and the expanded primitives span
+                        # 9,472,727, and the second number is where the blocks sit, not how big
+                        # the drawing is.
+                        slot = "extmin" if variable == "$EXTMIN" else "extmax"
+                        pair = extents.setdefault(slot, [None, None])
+                        pair[0 if code == 10 else 1] = float(value.strip())
                     elif variable == "$MEASUREMENT" and code == 70:
                         # $MEASUREMENT is the file's own statement about the system it was drawn
                         # in: 1 is metric, 0 is imperial. It is not a unit - metric could be
@@ -1452,6 +1463,7 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
             "neither, so their fills are missing from the model")
     return {"file": path.name, "sha256": digest, "insunits": insunits, "binary": binary,
             "measurement": measurement, "units_assumed": assumed, "scale_mm": scale,
+            "extmin": extents.get("extmin"), "extmax": extents.get("extmax"),
             "paper_scale_mm": paper_scale,
             "plot_paper_units": plot_paper_units,
             "entities": expander.out, "exit_code": EXIT_READ,

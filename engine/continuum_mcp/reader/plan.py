@@ -1449,7 +1449,11 @@ def _openings_from_gaps(walls, symbols, min_width=100.0, max_width=4000.0):
             openings.append({
                 "kind": kind, "width": round(gap, 1),
                 "center": [round(centre[0], 1), round(centre[1], 1)],
-                "axis_point": [round(centre[0], 1), round(centre[1], 1)],
+                # The gap's midpoint is between the two walls, not on the axis of the one that
+                # hosts it: the point on the axis is the midpoint of the gap along the wall, at
+                # the host's own offset.
+                "axis_point": ([round((b1 + a2) / 2.0, 1), round(off1, 1)] if orientation == "H"
+                               else [round(off1, 1), round((b1 + a2) / 2.0, 1)]),
                 "host": first.get("id") or second.get("id"),
                 "host_type": "wall",
                 "inside_wall": True,
@@ -1536,10 +1540,18 @@ def _openings_from_gaps(walls, symbols, min_width=100.0, max_width=4000.0):
                 "kind": (symbol.get("kind") or "opening").lower(),
                 "width": round(symbol.get("width") or 0.0, 1),
                 "center": [round(centre[0], 1), round(centre[1], 1)],
-                "axis_point": [round(centre[0], 1), round(centre[1], 1)],
+                # The point ON the wall's axis, not the symbol's centre: a door leaf's centre
+                # sits half a leaf inside the room, so a field named axis_point that held it was
+                # 160 to 2,000 mm off the wall it named. `center` stays as it is - the shell
+                # draws the leaf with it.
+                "axis_point": ([round(along, 1), round(axis, 1)] if horizontal
+                               else [round(axis, 1), round(along, 1)]),
                 "host": wall.get("id"), "host_type": "wall", "inside_wall": True,
                 "station_mm": round(along, 1), "axis_coordinate_mm": round(axis, 1),
-                "lateral_mm": round(nearest_across, 1),
+                # Signed, from the wall's axis: positive on the left of start->end, zero when
+                # the symbol's centre is on the axis. It used to be the nearest distance from
+                # any point of the symbol, which read 1,430 mm on a 600 mm wall.
+                "lateral_mm": round(across - axis, 1),
                 "source": "symbol_in_wall", "certainty": "observed",
                 "layer": symbol.get("layer") or "", "prims": symbol.get("prims") or [],
                 "symbol": [symbol.get("id")], "gap_between": None,
@@ -2484,13 +2496,27 @@ class _Scaled:
     building. Read as drawn, its walls are 2.5 mm thick, which is below anything a wall can be,
     and the file reads as having no walls at all. Scaling is applied to the geometry only, once,
     and the factor is reported with the evidence that chose it.
+
+    Paper space is not scaled. A sheet laid out at 1:100 is drawn at the size it is printed: its
+    title block is 851 mm wide because the paper is 851 mm wide, not because the building is
+    85,100 mm wide. Multiplying the sheet by the plot scale turns an 851 mm title into an 85 m
+    one, and every number measured off the sheet - a room area read from a printed plan among
+    them - comes out wrong by the factor squared. Model space is the only thing the factor is
+    about.
     """
 
     def __init__(self, drawing, factor: float):
         self._drawing = drawing
         self.factor = factor
         prims = []
+        self.paper_prims_left_alone = 0
         for prim in drawing.prims:
+            if prim.get("space") == "paper":
+                # The sheet is at print size already. It travels unchanged, and it is counted so
+                # a page can say how much of this drawing the scale did not touch.
+                self.paper_prims_left_alone += 1
+                prims.append(dict(prim))
+                continue
             big = dict(prim)
             big["pts"] = [[p[0] * factor, p[1] * factor] + list(p[2:]) for p in (prim.get("pts") or ())]
             for key in ("center", "insertion_pt", "align_pt", "dim_line"):
@@ -2763,6 +2789,57 @@ def _merge_axis(pieces):
     return unique
 
 
+def _wall_length(wall: dict) -> float | None:
+    """A wall's length, from the geometry the wall was read as; None when it cannot be measured.
+
+    Three kinds of wall reach the pier test and only one of them arrives carrying `length`: a
+    straight wall read from two faces carries `start` and `end`, a wall read out of a model
+    carries the `path` its centreline runs along, and a curved wall carries a radius and the
+    arcs it was measured over and neither of the other two. Reading `wall["length"]` here
+    stopped every IFC read on 24 December with `KeyError: 'length'` (ifc43-infra-bridge), and a
+    curved wall would have done the same on any DXF that has one. So the length is derived from
+    the wall itself, and a wall it cannot be derived for is not called a pier - it is counted.
+    """
+    length = wall.get("length")
+    if length:
+        return float(length)
+    start, end = wall.get("start"), wall.get("end")
+    if start and end:
+        return math.hypot(end[0] - start[0], end[1] - start[1])
+    path = wall.get("path") or ()
+    if len(path) >= 2:
+        return sum(math.hypot(path[i + 1][0] - path[i][0], path[i + 1][1] - path[i][1])
+                   for i in range(len(path) - 1))
+    return None
+
+
+def _split_piers(walls: list) -> tuple:
+    """Walls, the piers taken out of them, and the walls the test could not run on.
+
+    A body whose length is not twice its thickness is a pier, not a wall: 700 mm long and
+    600 mm thick is a column in every structural drawing, and counting it as a wall puts a
+    concrete pier into a masonry take-off. The threshold is a named parameter with its reason,
+    the accepted band in design is 2 to 3, and 2 is the one that catches the near-square
+    element; what it takes out is listed by name rather than dropped.
+
+    The third list is the part that has to exist: a wall whose length cannot be measured is
+    not a pier and is not silently kept either - it is returned so the caller can print it.
+    """
+    piers, unmeasured = [], []
+    for wall in walls:
+        if not wall.get("thickness"):
+            continue
+        length = _wall_length(wall)
+        if length is None:
+            unmeasured.append(wall)
+        elif length / wall["thickness"] < WALL_ASPECT:
+            piers.append(wall)
+    if not piers:
+        return walls, piers, unmeasured
+    taken = {id(wall) for wall in piers}
+    return [wall for wall in walls if id(wall) not in taken], piers, unmeasured
+
+
 def recognise(drawing, wall_height: float = 3000.0) -> dict:
     """A plan Drawing -> the model the page draws and the numbers it prints.
 
@@ -3005,7 +3082,25 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
     suspects = []
     legend_items = []
     bim = _bim_elements(drawing)
+    # A model names its own openings; a drawing leaves you to find them. Only the drawing
+    # branch below fills these two, and the counts further down read them - so on the model
+    # path they are empty lists rather than unbound names. The IFC read stopped with
+    # `UnboundLocalError: named` on 24 December, on the line after the pier test was fixed,
+    # because the KeyError in front of it had hidden this one.
+    named, arcs = [], []
+    doubled_walls = []
     if bim["walls"] or bim["columns"] or bim["openings"]:
+        # The drawing rules have already run, and an IFC element's own closed outline is
+        # linework like any other: the same four walls were paired into walls by the face rule
+        # and handed over as elements, and the model counted six. A wall counted twice is worse
+        # than a wall missed, because the take-off is wrong in a direction nothing shows - so
+        # the walls the drawing rules made out of the model's own outlines are named and set
+        # aside, and the elements are counted once.
+        model_layers = {wall.get("layer") for wall in bim["walls"]}
+        doubled_walls = [wall for wall in walls if (wall.get("layer") or "") in model_layers]
+        if doubled_walls:
+            gone = {id(wall) for wall in doubled_walls}
+            walls = [wall for wall in walls if id(wall) not in gone]
         walls = walls + bim["walls"]
         columns = bim["columns"]
         stairs = bim["stairs"]
@@ -3247,11 +3342,7 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
     # concrete pier into a masonry take-off. The threshold is a named parameter with its
     # reason, the accepted band in design is 2 to 3, and 2 is the one that catches the
     # near-square element; what it takes out is listed by name rather than dropped.
-    piers = [wall for wall in walls
-             if wall.get("thickness") and wall["length"] / wall["thickness"] < WALL_ASPECT]
-    if piers:
-        taken = {id(wall) for wall in piers}
-        walls = [wall for wall in walls if id(wall) not in taken]
+    walls, piers, unmeasured = _split_piers(walls)
     # Every door and window symbol on its own layer is counted by name, placed or not: a symbol
     # the rules could not place is a number in the answer, never a silence. A door and the
     # opening it fills are two different counts on purpose - a double door is one opening with
@@ -3263,14 +3354,26 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
     # above, and a fill attached to a wall that then leaves the model is a fill counted inside
     # an element that is not there - 76 lines went missing that way.
     fills = _fills(drawing, walls, plates, columns, slabs)
+    _door_placed = sum(1 for s in _door_symbols if s.get("id") in _placed_ids)
+    _window_placed = sum(1 for s in _window_symbols if s.get("id") in _placed_ids)
     counts = {
         "door_symbols": len(_door_symbols),
         "window_symbols_read": len(_window_symbols),
-        "door_symbols_placed": sum(1 for s in _door_symbols if s.get("id") in _placed_ids),
-        "window_symbols_placed": sum(1 for s in _window_symbols if s.get("id") in _placed_ids),
+        "door_symbols_placed": _door_placed,
+        "window_symbols_placed": _window_placed,
         "doors_unmatched": sum(1 for s in _door_symbols if s.get("id") not in _placed_ids),
         "windows_unmatched": sum(1 for s in _window_symbols if s.get("id") not in _placed_ids),
-        "symbols_placed": len(_placed_ids),
+        # Two names for two things, because one name for both was a number nobody could check:
+        #   symbols_placed  - door and window symbols that were placed, and nothing else. It is
+        #                     the definition, so it equals door_symbols_placed +
+        #                     window_symbols_placed in every drawing.
+        #   ids_on_openings - every id any opening carries in its `symbol` list. An opening can
+        #                     carry an id that is not a door or window symbol at all, so this is
+        #                     greater than the symbols whenever that happens. Measured on a
+        #                     generated plan with one door and one window: 4 ids, 0 symbols.
+        # On 26-3 the two agree at 119 (87 + 32) - which is why one name looked sufficient.
+        "symbols_placed": _door_placed + _window_placed,
+        "ids_on_openings": len(_placed_ids),
         # Placements, not symbols: a leaf claimed by two openings is one symbol counted twice,
         # and the two numbers have to be visible side by side for that to be findable.
         "door_leaves_placed": sum(1 for opening in openings if (opening.get("kind") or "") == "door"
@@ -3286,6 +3389,11 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         "hatch_fill_ambiguous_lines": fills["ambiguous_lines"],
         "hatch_fill_unclaimed_regions": fills["unclaimed_regions"],
         "hatch_fill_unclaimed_lines": fills["unclaimed_lines"],
+        # The pier test needs a length and a thickness. A wall that arrives without a
+        # measurable length - a curved wall carries a radius and a sweep, not a length - is
+        # not a pier and is not dropped: it is counted here, so a test that could not run is
+        # a number in the answer instead of a silence.
+        "pier_test_unmeasured": len(unmeasured),
         # `walls` counts the walls the drawing drew. A wall that exists only because an opening
         # pointed at it is counted under its own name - 26-3 has two, W015 and W040, and they
         # were dead references before the bodies were extended to cover their own openings.
@@ -3297,8 +3405,12 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
                                     "source": band["source"]}
                             for layer, band in sorted(thickness_bands.items())},
         "layers_without_a_band": sorted({seg["layer"] for seg in segs} - set(thickness_bands)),
+        # A wall is counted when it came from a face pair - or when it is a model's own
+        # element, which never came from a pair of faces and is a wall all the same. Without
+        # the second half a one-wall IFC fixture reported `walls: 0` with one wall in the list.
         "walls": len(walls) - len([wall for wall in walls
-                                   if wall["id"] not in walls_from_face_pairs]),
+                                   if wall["id"] not in walls_from_face_pairs
+                                   and (wall.get("form") or "") != "bim outline"]),
         # The walls that exist because a body was extended to cover its own openings: the
         # drawing has them, and before the extension their openings pointed at nothing.
         "walls_added_by_opening_extension": sorted(wall["id"] for wall in walls
@@ -3310,6 +3422,13 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         # their head: 26-3 is 185 straight + 1 curved = 186.
         "walls_total": len(walls) + len(curved),
         "piers": len(piers),
+        # An opening is a gap the wall's own lines leave. An opening with no gap is named here
+        # by count, and each one says `cut_by: no_gap`: not a cut, not a zero.
+        "openings_without_a_gap": sum(1 for opening in openings
+                                      if not opening.get("gap_between")),
+        # A model's elements are also linework, and the drawing rules pair linework. Those
+        # walls are the elements counted a second time: named here, not counted there.
+        "walls_from_model_outlines_not_counted": len(doubled_walls),
         "walls_axis_only": len(axis_walls),
         "plates": len(plates),
         "openings": len(openings),
@@ -3560,6 +3679,47 @@ def _axis_of(points):
             (midx + nx * shift + ux * length, midy + ny * shift + uy * length),
             thickness)
 
+def _ring_area(ring):
+    """The area a closed ring encloses, from its own vertices."""
+    total = 0.0
+    for index, point in enumerate(ring):
+        following = ring[(index + 1) % len(ring)]
+        total += point[0] * following[1] - following[0] * point[1]
+    return abs(total) / 2.0
+
+
+def _quad_path(ring):
+    """A four-cornered wall's centreline and thickness, from its two end caps.
+
+    A wall read out of a model is most often a rectangle, and the rule that paired each vertex
+    with the vertex half a ring away paired the diagonals: on a rectangle both diagonals meet
+    at the centre, so the centreline collapsed to one point - 0 mm long and 440 m thick on
+    ifc43-infra-bridge, which made every model wall a "pier" and left the file with no walls.
+
+    The band's own rule holds for a rectangle, a parallelogram and a trapezoid alike: the
+    centreline joins the midpoints of the two shorter edges - the caps - and the thickness is
+    the area over that length. Area over length is the definition, and on a trapezoid it is
+    the mean thickness, which is the only single number a tapered wall has.
+
+    A square has four equal edges and no shorter pair; the tie goes to the first pair, so the
+    thickness and the length are both the side and the direction comes from the caps. The
+    check that the choice was a band at all is the one the caller can make: length x thickness
+    has to equal the area the ring encloses.
+    """
+    edges = [math.hypot(ring[(i + 1) % 4][0] - ring[i][0], ring[(i + 1) % 4][1] - ring[i][1])
+             for i in range(4)]
+    # The caps are the opposite pair with the smaller total length. Opposite, not merely
+    # shortest: two adjacent short edges are a corner, and the caps of a band never meet.
+    pairs = sorted(((edges[0] + edges[2], 0, 2), (edges[1] + edges[3], 1, 3)))
+    _span, first, second = pairs[0]
+    middle = [((ring[k][0] + ring[(k + 1) % 4][0]) / 2.0,
+               (ring[k][1] + ring[(k + 1) % 4][1]) / 2.0) for k in (first, second)]
+    length = math.hypot(middle[1][0] - middle[0][0], middle[1][1] - middle[0][1])
+    if length <= 0:
+        return middle, 0.0
+    return middle, _ring_area(ring) / length
+
+
 def _wall_path(points):
     """A wall's centreline, following its outline round every corner it turns.
 
@@ -3573,6 +3733,10 @@ def _wall_path(points):
         ring = ring[:-1]
     if len(ring) < 4:
         return [ring[0], ring[-1]], 0.0
+    if len(ring) == 4:
+        # The common case, and the one the pairing rule below cannot do: a rectangular band's
+        # diagonals share a midpoint. Its own rule is in _quad_path.
+        return _quad_path(ring)
     if len(ring) % 2:
         # An odd outline is not two faces with caps; the longest edge is still the run of the
         # wall, so the centreline is that edge moved in by half its thickness.

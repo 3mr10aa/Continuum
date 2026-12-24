@@ -27,6 +27,7 @@ MODEL_ONLY = {
     "openings_hosted_on_facade", "openings_host_missing", "openings_with_no_host",
     "walls_from_a_derived_band", "walls_from_the_fallback_band", "layers_seen",
     "walls_refused_from_the_fallback_band", "face_span_ignored_hatch_lines",
+    "walls_zero_reason",
 }
 
 

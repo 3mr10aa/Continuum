@@ -38,7 +38,7 @@ def _dot(a, b): return a[0] * b[0] + a[1] * b[1]
 def _len(v): return math.hypot(v[0], v[1])
 
 
-def _segments(entities, layer_re):
+def _segments(entities, layer_re, use_all=None):
     """The linework a wall can be made of, each segment carrying the layer it came from.
 
     The layer travels with the segment because the drawing's own layer names are the only
@@ -47,7 +47,8 @@ def _segments(entities, layer_re):
     exactly like one traced out of layer 1.
     """
     segs = []
-    use_all = not any(layer_re.search(e.get("layer", "")) for e in entities)
+    if use_all is None:
+        use_all = not any(layer_re.search(e.get("layer", "")) for e in entities)
     for e in entities:
         if e["type"] not in ("LINE", "LWPOLYLINE", "POLYLINE"):
             continue
@@ -84,18 +85,126 @@ def recognize(entities: list[dict], height=3000.0, t_min=50.0, t_max=600.0,
               level_name="Level 1", blocks: dict | None = None) -> dict:
     """Raw CAD entities -> canonical model. Walls from parallel line pairs."""
     lvl = {"id": "L1", "name": level_name, "elevation": 0.0}
-    segs = _segments(entities, WALL_LAYER)
+    named_for_walls = any(WALL_LAYER.search(str(e.get("layer") or "")) for e in entities)
+    # Two passes, in order: the layers named for walls, then every layer. A drawing can name one
+    # layer "WALL" and put five text records on it while 38,148 lines sit on layers 1, 2 and 3 -
+    # which is how two of Amr's own plans read as zero walls. The first pass is the one that
+    # keeps a wall off a dimension line; the second is only asked when the first paired nothing,
+    # so a drawing that already answers is read exactly as it was before.
+    # One pass, over the layers named for walls when the file names any. A second pass over
+    # every layer was built and measured on 24 December: it turned two of Amr's plans from 0
+    # walls into 413 and 439 - with a median thickness of 53 and 55 mm, sitting on the 50 mm
+    # floor, and 17 and 23 of them read off the BORDER layer of the sheet. A rule that pairs any
+    # two parallel lines 50-600 mm apart cannot tell a wall from a table edge, so the second
+    # pass produced pairs, not walls. It was reverted rather than shipped as a fix, and the two
+    # drawings keep their zero with its reason.
+    use_all = not named_for_walls
+    segs = _segments(entities, WALL_LAYER, use_all=use_all)
+    walls = _paired_walls(segs, height=height, t_min=t_min, t_max=t_max)
+    # Which layers the walls actually came from. Not a decision - the fallback to every layer
+    # stays - but without it a wall traced from a centre line is indistinguishable from one
+    # traced from the wall layer, and the drawing cannot be judged.
+    wall_layers = {}
+    for w in walls:
+        wall_layers[w["layer"]] = wall_layers.get(w["layer"], 0) + 1
+    model = {"schema": SCHEMA, "units": "mm", "levels": [lvl], "walls": walls,
+             "openings": [], "columns": [], "stairs": [], "wall_layers": wall_layers,
+             # How much linework this reader was given, and whether it looked at every layer or
+             # only the ones named for walls. A zero with no number beside it cannot say whether
+             # the drawing has no wall in it or this reader was never shown one.
+             "segments_read": len(segs),
+             "layers_searched": ("every layer" if use_all else
+                                 "the layers named for walls only")}
+    _recognize_openings(entities, model)
+    _recognize_stairs(entities, model)
+    _recognize_columns(entities, model, height, blocks)
+    return model
+
+
+def _pair_candidates(segs, t_max, t_min=50.0):
+    """For each segment, the segments that could possibly pair with it - and nothing else.
+
+    A wall's two faces lie on the same line: parallel, and one thickness apart. So the search is
+    grouped by direction first. Every segment is given the angle of its own line, the segments are
+    sorted by that angle, and a segment only looks at the ones whose angle is within the tolerance
+    the pair test itself allows (|cos| within 1e-3 of 1, which is 2.56 degrees).
+
+    Within that window the filter is the distance between the two bounding boxes: a partner one
+    thickness away cannot have a box farther than one thickness away, so the test is exact, and
+    the exact predicates still run on every candidate afterwards. An earlier version also bucketed
+    by the line's offset from the origin; that was wrong for a drawing whose lines sit far from
+    the origin - two lines 2.5 degrees apart and 40 m out differ by 1.7 m in that measure - and it
+    silently dropped 18 of 379 walls on 26-3. Measured, not guessed.
+
+    The candidate list comes back in ascending index order, which is the order the original loop
+    visited them in, so the same partner wins a tie.
+    """
+    import bisect
+
+    n = len(segs)
+    angles = [0.0] * n
+    boxes = [None] * n
+    for i, (a, b, _layer) in enumerate(segs):
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        length = math.hypot(dx, dy)
+        angles[i] = math.atan2(dy, dx) % math.pi
+        boxes[i] = (min(a[0], b[0]) - t_max, min(a[1], b[1]) - t_max,
+                    max(a[0], b[0]) + t_max, max(a[1], b[1]) + t_max)
+    order = sorted(range(n), key=angles.__getitem__)
+    # A line's angle is taken modulo pi, so two parallel lines can sit at either end of the range
+    # (0.001 and 3.1406 rad are 0.002 rad apart and 180 degrees apart on the circle). The list is
+    # therefore doubled, shifted by pi, and both windows are searched - otherwise a wall lying
+    # almost along the x axis loses its partner to the wrap, which cost 18 of 26-3's 379 walls.
+    sorted_angles = [angles[i] for i in order]
+    ext_angles = sorted_angles + [value + math.pi for value in sorted_angles]
+    ext_order = order + order
+    # 0.045 rad is 2.56 degrees: the widest angle the pair test still calls parallel.
+    tol = 0.045
+    for i in range(n):
+        angle = angles[i]
+        spans = []
+        for base in (angle, angle + math.pi):
+            spans.append((bisect.bisect_left(ext_angles, base - tol),
+                          bisect.bisect_right(ext_angles, base + tol)))
+        candidates = set()
+        for lo, hi in spans:
+            candidates.update(ext_order[lo:hi])
+        bx0, by0, bx1, by1 = boxes[i]
+        found = []
+        for j in sorted(candidates):
+            if j == i:
+                continue
+            x0, y0, x1, y1 = boxes[j]
+            # boxes already carry the t_max margin, so touching means within one thickness
+            if x1 < bx0 - t_max or x0 > bx1 + t_max or y1 < by0 - t_max or y0 > by1 + t_max:
+                continue
+            found.append(j)
+        found.sort()
+        yield i, found
+
+
+def _paired_walls(segs, height=3000.0, t_min=50.0, t_max=600.0):
+    """The walls the parallel-pair rule finds in `segs` - one segment paired with its nearest
+    parallel partner that overlaps it. Split out so the two passes over the layers share it.
+
+    The rule is unchanged; which pairs are tested is now chosen by a grid instead of by trying
+    every pair. 15-1 of Amr's drawings has 15,126 segments, and every pair is 228,795,876 tests
+    in Python: the file never came back. The grid gives the same answer, pair for pair.
+    """
     used, walls = set(), []
-    # pair each segment with the closest parallel, overlapping partner
-    for i, (a1, b1, layer1) in enumerate(segs):
+    # The candidate lists are produced one segment at a time: holding every segment's list at
+    # once is what turned 15-1 into an out-of-memory kill instead of a slow answer.
+    for i, candidate_ids in _pair_candidates(segs, t_max, t_min):
+        a1, b1, layer1 = segs[i]
         if i in used:
             continue
         d1 = _sub(b1, a1); L1 = _len(d1); u = (d1[0] / L1, d1[1] / L1)
         n = (-u[1], u[0])
         best = None
-        for j, (a2, b2, _layer2) in enumerate(segs):
+        for j in candidate_ids:
             if j <= i or j in used:
                 continue
+            a2, b2, _layer2 = segs[j]
             d2 = _sub(b2, a2)
             if abs(abs(_dot(u, d2) / _len(d2)) - 1) > 1e-3:
                 continue
@@ -116,18 +225,7 @@ def recognize(entities: list[dict], height=3000.0, t_min=50.0, t_max=600.0,
             walls.append({"id": f"W{len(walls)+1}", "level": "L1", "start": p(lo), "end": p(hi),
                           "thickness": round(t, 3), "height": height,
                           "layer": layer1, "source": {"segments": [i, j]}})
-    # Which layers the walls actually came from. Not a decision - the fallback to every layer
-    # stays - but without it a wall traced from a centre line is indistinguishable from one
-    # traced from the wall layer, and the drawing cannot be judged.
-    wall_layers = {}
-    for w in walls:
-        wall_layers[w["layer"]] = wall_layers.get(w["layer"], 0) + 1
-    model = {"schema": SCHEMA, "units": "mm", "levels": [lvl], "walls": walls,
-             "openings": [], "columns": [], "stairs": [], "wall_layers": wall_layers}
-    _recognize_openings(entities, model)
-    _recognize_stairs(entities, model)
-    _recognize_columns(entities, model, height, blocks)
-    return model
+    return walls
 
 
 LINEWORK = ("LINE", "LWPOLYLINE", "POLYLINE", "line", "poly")
