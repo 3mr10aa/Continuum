@@ -589,6 +589,22 @@ def _from_dxf(path: Path) -> Drawing:
         plausibility = {"verdict": "plausible_for_a_building",
                         "reason": f"{_span:g} units across, read as {_unit}"}
     bbox_in_declared_unit = [_w, _h]
+    # Two extents, because they answer two questions. The header's is the drawing's size; the
+    # primitives' is where the expanded blocks ended up. They are reported side by side and a
+    # large disagreement is said out loud rather than averaged into one number.
+    _emin, _emax = read.get("extmin"), read.get("extmax")
+    extent_from_header = ([round(_emax[0] - _emin[0], 1), round(_emax[1] - _emin[1], 1)]
+                          if _emin and _emax and None not in list(_emin) + list(_emax) else None)
+    extent_from_geometry = [_w, _h]
+    extent_disagreement = None
+    if extent_from_header and extent_from_geometry:
+        _hdr = max(extent_from_header)
+        _geo = max(extent_from_geometry)
+        if _hdr > 0 and _geo / _hdr > 4.0:
+            extent_disagreement = (
+                f"the header states {_hdr:g} units across and the expanded primitives span "
+                f"{_geo:g}: the blocks are placed far from the drawing's origin, so the "
+                f"primitives' box measures where the blocks sit, not the drawing's size")
     table = dxf.read_layer_table(str(path)) if hasattr(dxf, "read_layer_table") else {}
     layers = _roles_for({p["layer"] for p in prims} | set(table))
     for name, state in table.items():
@@ -694,6 +710,8 @@ def _from_dxf(path: Path) -> Drawing:
                      "and its lengths are not measurements")
     meta = {"suffix": path.suffix.lower(), "insunits": read["insunits"],
             "declared_unit": declared_unit, "bbox_in_declared_unit": bbox_in_declared_unit,
+            "extent_from_header": extent_from_header, "extent_from_geometry": extent_from_geometry,
+            "extent_disagreement": extent_disagreement,
             "plausibility": plausibility,
             "units": "mm", "scale_mm": units["applied_mm"],
             # Which unit was applied and where it came from: header, walls, or a conflict.

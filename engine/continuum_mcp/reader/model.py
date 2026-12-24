@@ -668,6 +668,10 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                  "sill": 0.0 if o["kind"] == "door" else 900.0,
                  "center": o["center"], "layer": o["layer"], "symbol": o.get("symbol"),
                  "gap_between": o.get("gap_between"),
+                 # What cuts this opening. The gap measured in the wall lines is the opening
+                 # itself; a symbol with no gap in front of it is not a cut and is named so
+                 # rather than counted as a hole nobody can find in the drawing.
+                 "cut_by": "gap" if o.get("gap_between") else "no_gap",
                  "opening_source": o.get("source"),
                  "prims": o.get("prims") or [], "certainty": "observed",
                  # The leaves that fill this opening, by the same index the leaves carry: a

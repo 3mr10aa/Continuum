@@ -3171,6 +3171,10 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         # their head: 26-3 is 185 straight + 1 curved = 186.
         "walls_total": len(walls) + len(curved),
         "piers": len(piers),
+        # An opening is a gap the wall's own lines leave. An opening with no gap is named here
+        # by count, and each one says `cut_by: no_gap`: not a cut, not a zero.
+        "openings_without_a_gap": sum(1 for opening in openings
+                                      if not opening.get("gap_between")),
         # A model's elements are also linework, and the drawing rules pair linework. Those
         # walls are the elements counted a second time: named here, not counted there.
         "walls_from_model_outlines_not_counted": len(doubled_walls),
