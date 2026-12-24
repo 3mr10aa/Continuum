@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-24T12:45Z",
+ "generated_at": "2026-12-24T12:49Z",
  "file_count": 1489,
  "files": [
   {
@@ -7926,8 +7926,8 @@
   },
   {
    "path": "shell-slint/src/core/mod.rs",
-   "bytes": 78422,
-   "sha256": "7459cd80adf099842dad6c515c59e4d78c9e05962f2e8f3e6bc429479c2556d0",
+   "bytes": 79400,
+   "sha256": "671c585573a2696ac378d338d973cfd934f7e094bd2eddc35cdd60fb67b926a0",
    "state": "unclassified"
   },
   {
@@ -7956,8 +7956,8 @@
   },
   {
    "path": "shell-slint/src/lib.rs",
-   "bytes": 1067235,
-   "sha256": "d11336ffc348ca4e0ecb0250e79a3eac5245a72ee56fc3d24b0a9a6cf7b7ecfb",
+   "bytes": 1068965,
+   "sha256": "a2cd062a2e10fccc88a2fe422fe6159b7c4beab4c135ae6b0b21877de66bffb1",
    "state": "unclassified"
   },
   {

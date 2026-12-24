@@ -46,6 +46,11 @@ pub struct Core {
     pub path: String,
     pub synced: String,
     pub status: String,
+    /// The sentence that explains the numbers on the counter line, and nothing else. It has a
+    /// line of its own under the counters: a reason that shares the counters' line pushes them
+    /// off the window when it is long, and a number pushed off the window is a number that is
+    /// not on the screen.
+    pub reason: String,
     /// What the last frame was drawn at: QUALITY settled, DRAG while moving. The page
     /// says which one, so a softer frame is never a mystery.
     pub ss_used: usize,
@@ -149,6 +154,22 @@ pub struct Core {
     pub def_kind: String,
 }
 
+impl Core {
+    /// A sentence that explains the numbers rather than being one of them. It goes on the
+    /// reason line, under the counters, where a long explanation cannot push a number off the
+    /// window. Empty is not said: an empty segment would leave a separator with nothing after it.
+    pub fn add_reason(&mut self, said: String) {
+        if said.is_empty() {
+            return;
+        }
+        if self.reason.is_empty() {
+            self.reason = said;
+        } else {
+            self.reason = format!("{} · {}", self.reason, said);
+        }
+    }
+}
+
 impl Default for Core {
     fn default() -> Self {
         Self {
@@ -158,6 +179,7 @@ impl Default for Core {
             path: String::new(),
             synced: String::new(),
             status: String::new(),
+            reason: String::new(),
             ss_used: raster::QUALITY,
             note: String::new(),
             note_detail: String::new(),
@@ -435,9 +457,10 @@ impl Core {
         // header keeps the first clause, which names the test that refused the read.
         let refusal = model.recogniser_rejected.as_ref().map(|(who, walls, why)| {
             let first = why.split(';').next().unwrap_or(why.as_str()).trim();
-            format!(" · {walls} حيطة مرشّحة من {who} اترفضت: {first}")
+            format!("{walls} حيطة مرشّحة من {who} اترفضت: {first}")
         });
         self.status = String::new();
+        self.reason = String::new();
         // The curved walls are walls. The header counts them in and says how many of the
         // number are curved, because "187 walls" over a drawing with a curved wall in it is a
         // number that leaves out one of the things on the page.
@@ -462,7 +485,7 @@ impl Core {
             model.rooms.len()
         );
         if let Some(note) = refusal {
-            self.status += &note;
+            self.reason = note;
         }
         #[cfg(feature = "frames")]
         if std::env::var("PROTO_GATE_COUNTERS").is_ok() {

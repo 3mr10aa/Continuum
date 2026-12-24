@@ -578,6 +578,7 @@ slint::slint! {
         in property <string> core-name;
         in property <string> core-sync;
         in property <string> core-status;
+        in property <string> core-status-reason;
         in property <bool> core-3d: true;
         in property <bool> core-solid: true;
         in property <bool> core-details;
@@ -3445,16 +3446,29 @@ slint::slint! {
                 color: root.dim; font-size: 10.5px; horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
             }
             Text {
-                x: root.col-x; y: 18px; width: root.col-w - 250px;
+                x: root.col-x; y: 14px; width: root.col-w - 250px;
                 text: root.core-name; color: root.ink; font-size: 13px;
                 horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
             }
+            // The counters: numbers only, on a line of their own, in a place that does not move
+            // when a drawing has more to say. A reason written on this line pushed them off the
+            // window on the files that need explaining most.
             Text {
-                x: root.col-x; y: 38px; width: root.col-w;
+                x: root.col-x; y: 30px; width: root.col-w;
                 text: root.core-demo
                     ? (root.lang == "en" ? "demo project · demonstration data, not from an engine and not a measurement" : "مشروع تجريبي · بيانات للعرض، مش من محرك ومش قياس")
                     : root.core-status;
                 color: root.core-demo ? #e9c46aff : root.dim; font-size: 10.5px;
+                horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+            }
+            // The reason: what the counters mean, and why a zero is a zero. It has its own line
+            // and its own width, so a long sentence is cut at the window's edge instead of
+            // cutting a number out of the line above it.
+            Text {
+                x: root.col-x; y: 44px; width: root.col-w;
+                text: root.core-status-reason;
+                visible: root.core-status-reason != "";
+                color: #ffffff8c; font-size: 9.5px;
                 horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
             }
 
@@ -5700,6 +5714,18 @@ fn dim_number(measured: Option<f64>, said: &str) -> String {
         measured
     } else {
         said.replace("<>", &measured)
+    }
+}
+
+/// Two sentences on one line, with one separator and no empty half: a line that starts with a
+/// separator reads as a sentence whose beginning was lost.
+fn joined(base: String, said: String) -> String {
+    if said.is_empty() {
+        base
+    } else if base.is_empty() {
+        said
+    } else {
+        format!("{} · {}", base, said)
     }
 }
 
@@ -8312,7 +8338,7 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
     // gives them, and how many it left out because at this scale they would be smaller than a
     // person can read. Both numbers are this frame's, so zooming changes them - and a number
     // that is missing from the plan is never missing from the sentence either.
-    let mut status = c.status.clone();
+    let mut reason = c.reason.clone();
     if !c.mode_3d {
         let words = c.text_readable + c.text_real;
         // The strip's own numbers, in the log, on the frame they belong to: a number on screen
@@ -8323,9 +8349,8 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
             eprintln!("strip_words: {words} (drawn {}, too_small {})", c.text_readable, c.text_real);
         }
         if words > 0 {
-            status = format!(
-                "{} · {}",
-                status,
+            reason = joined(
+                reason,
                 trf(
                     format!(
                         "{words} كلمة: {} ظاهرة ({} محتاجة عرض الشيت — أصغر من إن تتقري على المقياس ده)",
@@ -8339,9 +8364,8 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
             );
         }
         if c.hidden_numbers > 0 {
-            status = format!(
-                "{} · {}",
-                status,
+            reason = joined(
+                reason,
                 trf(
                     format!("أخفيت {} رقم على تكبير أقل من 6 بكسل", c.hidden_numbers),
                     format!("hid {} labels under 6 px at this zoom", c.hidden_numbers)
@@ -8349,7 +8373,12 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
             );
         }
     }
-    ui.set_core_status(status.into());
+    // Two lines, because they are two different things: the counters are numbers a person
+    // reads at a glance and they keep a line of their own, and the reason is a sentence that
+    // grows with the drawing. Sharing one line meant the longest reason pushed the numbers off
+    // the window, so the only thing left to read was the explanation of a number that was gone.
+    ui.set_core_status(c.status.clone().into());
+    ui.set_core_status_reason(reason.into());
     ui.set_core_perf(core_perf_line(c.ss_used).into());
     let labels: Vec<CoreLabel> = c
         .labels
@@ -8967,6 +8996,7 @@ fn clear_core_page(c: &mut core::Core) {
     c.picked = None;
     c.name.clear();
     c.status.clear();
+    c.reason.clear();
     // The page's own "demonstration data" line goes with the sample it describes: a cleared page
     // that still says it is showing demo data is the same contradiction one layer up.
     c.demo = false;
@@ -10188,15 +10218,16 @@ fn core_show_answer(
                                     ar.push(format!("{left} من نوع مش مسمّى"));
                                     en.push(format!("{left} of an unnamed kind"));
                                 }
-                                said_ar = format!(" · {gap} بدائية مش على الصفحة ({})", ar.join("، "));
-                                said_en = format!(" · {gap} primitives not on the page ({})", en.join(", "));
+                                said_ar = format!("{gap} بدائية مش على الصفحة ({})", ar.join("، "));
+                                said_en = format!("{gap} primitives not on the page ({})", en.join(", "));
                             }
                             if records > 0 {
                                 c.status = trf(
-                                    format!("الملف {records} سجل · بعد فك البلوكات {expanded} · {}بدائيات {} · مرسوم {drawn}{said_ar}", if primitives <= expanded { "منها " } else { "" }, primitives),
-                                    format!("file {records} records · expanded {expanded} · {}primitives · drawn {drawn}{said_en}", if primitives <= expanded { "of them " } else { "" }),
+                                    format!("الملف {records} سجل · بعد فك البلوكات {expanded} · {}بدائيات {} · مرسوم {drawn}", if primitives <= expanded { "منها " } else { "" }, primitives),
+                                    format!("file {records} records · expanded {expanded} · {}primitives · drawn {drawn}", if primitives <= expanded { "of them " } else { "" }),
                                 )
                                 .to_string();
+                                c.add_reason(trf(said_ar, said_en));
                             }
                         }
                         if let Some(rc) = v.get("read_counts") {
@@ -10218,14 +10249,21 @@ fn core_show_answer(
                             // what the page is showing.
                             let drawn_now = c.sheet.len() as i64 + n("inserts");
                             c.status = trf(
-                                format!("الملف {} سجل · بعد فك البلوكات {} · بدائيات {} · مرسوم {} · مش مرسوم {}{}",
-                                        n("records"), n("expanded"), n("primitives"), drawn_now, n("not_drawn"),
-                                        if said.is_empty() { String::new() } else { format!(" ({said})") }),
-                                format!("file {} records · expanded {} · primitives {} · drawn {} · not drawn {}{}",
-                                        n("records"), n("expanded"), n("primitives"), drawn_now, n("not_drawn"),
-                                        if said.is_empty() { String::new() } else { format!(" ({said})") }),
+                                format!("الملف {} سجل · بعد فك البلوكات {} · بدائيات {} · مرسوم {}",
+                                        n("records"), n("expanded"), n("primitives"), drawn_now),
+                                format!("file {} records · expanded {} · primitives {} · drawn {}",
+                                        n("records"), n("expanded"), n("primitives"), drawn_now),
                             )
                             .to_string();
+                            // What was not drawn is a reason, not a counter: it is named by
+                            // type and it belongs on the line under the numbers.
+                            if n("not_drawn") > 0 {
+                                let tail = if said.is_empty() { String::new() } else { format!(" ({said})") };
+                                c.add_reason(trf(
+                                    format!("{} مش مرسوم{tail}", n("not_drawn")),
+                                    format!("{} not drawn{tail}", n("not_drawn")),
+                                ));
+                            }
                         }
                         // The frame wraps the whole sheet - its border, its title block, its
                         // north arrow - not only the plan drawn on it. A page that fits the
@@ -10293,7 +10331,7 @@ fn core_show_answer(
                         let named: Vec<&str> =
                             [kind_ar, disc_ar].into_iter().filter(|x| !x.is_empty()).collect();
                         if !named.is_empty() {
-                            c.status = format!("{} · {}", c.status, named.join(" · "));
+                            c.add_reason(named.join(" · "));
                         }
                         // The drawing's annotation, as shapes on the plan: a dimension is the
                         // line between its own extension-line origins with the number the file
@@ -10383,9 +10421,7 @@ fn core_show_answer(
                                 let t = t.trim_end_matches('0').trim_end_matches('.').to_string();
                                 if t.is_empty() { "0".to_string() } else { t }
                             };
-                            c.status = format!(
-                                "{} · {}",
-                                c.status,
+                            c.add_reason(
                                 if let (Some(extent), Some(as_mm), Some(as_m), Some(scale)) = (extent, as_mm, as_m, scale) {
                                     trf(format!("الرسمة مابلّغتش عن وحدتها، وهي {} وحدة عبر بعض: {} م لو قريت مليمتر و{} م لو قريت متر، فاتقريت {} — الوحدة مش من الملف",
                                                 num(extent), num(as_mm), num(as_m), if scale > 1.5 { "متر" } else { "مليمتر" }),
@@ -10419,15 +10455,13 @@ fn core_show_answer(
                             let assumed = h.get("assumed").and_then(|x| x.as_bool()).unwrap_or(false);
                             if let Some(value) = value.filter(|v| *v > 0.0) {
                                 let num = format!("{:.1}", value / 1000.0);
-                                c.status = if assumed {
-                                    format!("{} · {}", c.status,
-                                        trf(format!("الارتفاع {num} م — مفترض، الرسمة مالهاش ارتفاع"),
-                                            format!("height {num} m - assumed, the drawing carries none")))
+                                c.add_reason(if assumed {
+                                    trf(format!("الارتفاع {num} م — مفترض، الرسمة مالهاش ارتفاع"),
+                                        format!("height {num} m - assumed, the drawing carries none")).to_string()
                                 } else {
-                                    format!("{} · {}", c.status,
-                                        trf(format!("الارتفاع {num} م — من الرسمة"),
-                                            format!("height {num} m - from the drawing")))
-                                };
+                                    trf(format!("الارتفاع {num} م — من الرسمة"),
+                                        format!("height {num} m - from the drawing")).to_string()
+                                });
                             }
                         }
                         // The annotation the drawing carries that is not a wall: dimensions,
@@ -10452,9 +10486,8 @@ fn core_show_answer(
                                 } else {
                                     trf(format!("{hatch} هاتش"), format!("{hatch} hatch"))
                                 };
-                                c.status = format!("{} · {}", c.status,
-                                    trf(format!("{dims} بعد · {hatch_said} · {leader} ليدر · {solid} سوليد"),
-                                        format!("{dims} dim · {hatch_said} · {leader} leader · {solid} solid")));
+                                c.add_reason(trf(format!("{dims} بعد · {hatch_said} · {leader} ليدر · {solid} سوليد"),
+                                        format!("{dims} dim · {hatch_said} · {leader} leader · {solid} solid")).to_string());
                             }
                         }
                         if let Some(u) = v.get("unread").and_then(|x| x.as_object()) {
@@ -10468,9 +10501,8 @@ fn core_show_answer(
                                 let said = names.iter().take(3)
                                     .map(|(k, c)| format!("{k}x{c}"))
                                     .collect::<Vec<_>>().join(" ");
-                                c.status = format!("{} · {}", c.status,
-                                    trf(format!("{total} لسه متقراش ({said})"),
-                                        format!("{total} still unread ({said})")));
+                                c.add_reason(trf(format!("{total} لسه متقراش ({said})"),
+                                        format!("{total} still unread ({said})")).to_string());
                             }
                         }
                         #[cfg(feature = "frames")]
@@ -11282,6 +11314,7 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
             {
                 let mut c = lock_core(&st);
                 c.status = tr("بظبط السوليد…", "making the solid…").to_string();
+                c.reason.clear();
                 core_apply(&ui, &mut c);
             }
             // The solid is the drawing, not one level's ring. A ring is the outline of a floor
@@ -11294,6 +11327,7 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
             if path.is_empty() {
                 let mut c = lock_core(&st);
                 c.status = tr("مفيش رسمة مفتوحة", "no drawing is open").to_string();
+                c.reason.clear();
                 core_apply(&ui, &mut c);
                 return;
             }
