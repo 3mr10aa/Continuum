@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-24T12:08Z",
+ "generated_at": "2026-12-24T12:09Z",
  "root": "continuum",
  "excludes": [
   "MANIFEST.json",
@@ -11,8 +11,8 @@
   "native/*/obj/",
   "native/revit-appbundle/Contents/*.dll"
  ],
- "file_count": 1487,
- "total_bytes": 30838964,
+ "file_count": 1488,
+ "total_bytes": 30842548,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -259,6 +259,11 @@
    "path": ".github/scripts/steps_parse.py",
    "bytes": 3068,
    "sha256": "93b8d9eec7fdd0de29c60beb25996f5a48654c5c615084032678635612cbf357"
+  },
+  {
+   "path": ".github/scripts/struct_parity.py",
+   "bytes": 3584,
+   "sha256": "b5d6d141a9cae11ba4d2e58fafaf2db7b3b6afeefb8527886a8a648314f11162"
   },
   {
    "path": ".github/scripts/stub_model.py",
