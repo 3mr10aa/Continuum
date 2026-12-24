@@ -2214,9 +2214,12 @@ def _fills(drawing, walls, plates, columns, slabs):
     def holding(points):
         """The elements whose footprint holds every one of these points, innermost first."""
         found = []
+        # The two lists are the same for every footprint, so they are built once: the loop runs
+        # over 38,000 (line, element) pairs on 26-3 and rebuilding them inside it was 11.5 million
+        # list iterations of the read's own time.
+        xs = [p[0] for p in points]
+        ys = [p[1] for p in points]
         for element, poly, area, bounds in footprints:
-            xs = [p[0] for p in points]
-            ys = [p[1] for p in points]
             if max(xs) < bounds[0] or min(xs) > bounds[2]:
                 continue
             if max(ys) < bounds[1] or min(ys) > bounds[3]:
