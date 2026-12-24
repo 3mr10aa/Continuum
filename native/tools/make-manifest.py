@@ -210,6 +210,11 @@ def excluded(path):
         return True
     if path.startswith("native/revit-appbundle/Contents/") and name.endswith(".dll"):
         return True
+    # The drawing suite results record one run on one machine, and its whole point is that it is
+    # regenerated before every bundle. A manifest line for it would make the tree disagree with
+    # itself every time it is written, and the manifest is the thing that has to stay true.
+    if path == "ci/drawings/suite-results.json":
+        return True
     return path in ("native/revit-appbundle/Contents.sha256", "native/revit-appbundle/SHA256SUMS.txt")
 
 

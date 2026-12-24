@@ -84,6 +84,19 @@ if ! python3 native/tools/make-manifest.py --check-manifest >/tmp/bundle-manifes
 fi
 echo "manifest $(tail -1 /tmp/bundle-manifest.log)"
 
+# Guard 6: the drawing suite ran somewhere that has the drawings, and the proof travels with the
+# bundle. The CI has none of Amr's drawings - 44 of the reader's tests skip there on every push
+# and the job reads green - so a green CI is not evidence that a drawing was ever opened. This
+# guard does not run the suite: it refuses a bundle that does not carry the table of what the
+# suite did, measured on the commit being sent. A table from another commit is a memory.
+if ! python3 ci/drawing-results.py --check ci/drawings/suite-results.json --expect-sha "$tip" >/tmp/bundle-drawings.log 2>&1; then
+  echo "refusing to bundle: the drawing suite results do not hold up" >&2
+  sed -n 1,20p /tmp/bundle-drawings.log >&2
+  echo "run: python3 ci/drawing-results.py (on the machine that has the drawings), then commit ci/drawings/suite-results.json" >&2
+  exit 10
+fi
+echo "$(tail -1 /tmp/bundle-drawings.log)"
+
 rm -f "${prefix}.bundle" "${prefix}".bundle.part-*
 git bundle create "${prefix}.bundle" "$branch" >/tmp/bundle-create.log 2>&1 || {
   echo "git bundle create failed" >&2; sed -n 1,20p /tmp/bundle-create.log >&2; exit 5; }
