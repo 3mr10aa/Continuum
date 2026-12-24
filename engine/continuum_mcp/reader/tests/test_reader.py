@@ -876,3 +876,24 @@ def test_the_wall_form_sentence_counts_the_walls_that_are_there():
     wall_ids = {wall["id"] for wall in model["walls"]}
     assert not ({pier["id"] for pier in model["piers"]} & wall_ids)
     assert f"{len(model['piers'])} more bodies" in model["wall_form_reason"]
+
+
+@pytest.mark.needs_drawing("26-3")
+def test_every_counted_body_is_drawn_and_the_categories_add_up():
+    """The page and the table carry one number: every body counted is an element, once.
+
+    A pier leaves the wall count because it is not a wall. While it left the drawing too, 26-3
+    counted 13 bodies the page never drew, and 08-.dwg 9 - a screen that disagrees with the
+    numbers is what the gate exists to catch.
+    """
+    model = build_model(str(DRAWING))
+    elements = model["elements"]
+    categories = {}
+    for element in elements:
+        categories[element["category"]] = categories.get(element["category"], 0) + 1
+    assert categories.get("pier") == len(model["piers"]) > 0, categories
+    assert len(elements) == len({element["id"] for element in elements}), "an id drawn twice"
+    counted = (len(model["walls"]) + len(model["piers"]) + len(model["openings"])
+               + len(model["columns"]) + len(model["stairs"]) + len(model["rooms"])
+               + len(model.get("slabs") or []))
+    assert len(elements) == counted == sum(categories.values()), (len(elements), counted, categories)

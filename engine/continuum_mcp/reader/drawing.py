@@ -713,6 +713,10 @@ def _from_dxf(path: Path) -> Drawing:
     from .identity import identity as _sheet_identity
 
     _identity = _sheet_identity(Drawing(path, prims, layers, {}, []))
+    # The frame is the unit, not the file: a file with two sheets gives two papers, and a file
+    # whose frames cannot be told apart says so with the number of candidates it looked at.
+    from .identity import sheets as _sheet_sheets
+    _sheets = _sheet_sheets(Drawing(path, prims, layers, {}, []))
     # A third witness on the unit, and a free one: the scale the sheet states plus the drawing's
     # own extent give the size of the paper it was printed on. 127.5 units at 1:125 is a sheet
     # 1,020 mm wide if a unit is a metre, and 26 mm wide if it is an inch - and 26 mm is not a
@@ -725,7 +729,15 @@ def _from_dxf(path: Path) -> Drawing:
         except ValueError:
             _denominator = None
     implied_sheet = None
-    if _denominator and extent_from_header:
+    # A file that holds more than one sheet has no file-level paper: the extent covers every sheet
+    # and dividing it by one scale gives a size that does not exist. The per-frame answer is in
+    # `sheets`, and this field says why it is not answering instead of answering wrongly.
+    if (_sheets.get("count") or 0) > 1:
+        implied_sheet = {"scale": _scale_text or None, "paper_mm": None,
+                         "verdict": f"the file holds {_sheets['count']} sheets; each one's paper "
+                                    f"is in `sheets`, and a paper for the whole file is not a "
+                                    f"thing that exists"}
+    elif _denominator and extent_from_header:
         _paper = max(extent_from_header) * units["applied_mm"] / _denominator
         if 150.0 <= _paper <= 1300.0:
             _verdict = "a known sheet size"
@@ -739,6 +751,8 @@ def _from_dxf(path: Path) -> Drawing:
             "extent_from_header": extent_from_header, "extent_from_geometry": extent_from_geometry,
             "extmin": _emin, "extmax": _emax,
             "identity": _identity, "implied_sheet": implied_sheet,
+            # Every sheet in the file, each with its own scale and its own paper.
+            "sheets": _sheets,
             "extent_disagreement": extent_disagreement,
             "plausibility": plausibility,
             "units": "mm", "scale_mm": units["applied_mm"],

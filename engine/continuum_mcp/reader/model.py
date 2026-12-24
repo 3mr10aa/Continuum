@@ -207,6 +207,32 @@ def _contract_elements(model: dict, unit: str = "mm") -> list:
             "source": wall.get("source"), "certainty": wall.get("certainty"),
             "unit": unit,
         })
+    # A pier left the wall count because it is not a wall. It is still a body the drawing carries,
+    # and a body the table counts while the page does not draw it is a screen that disagrees with
+    # the numbers - the failure the gate exists to catch. It is drawn here under its own name and
+    # not folded back into the walls it left, so the sum of the categories is the element count.
+    for pier in model.get("piers") or ():
+        left, right = pier.get("face_left"), pier.get("face_right")
+        footprint = None
+        reason = pier.get("thickness_reason") or "no_faces"
+        if left and right and len(left) >= 2 and len(right) >= 2:
+            ring = [point(left[0]), point(left[-1]), point(right[-1]), point(right[0])]
+            if all(ring) and len({tuple(p) for p in ring}) >= 3:
+                footprint = ring
+                reason = None
+        elements.append({
+            "id": pier.get("id"), "category": "pier",
+            "properties": {"thickness": pier.get("thickness"),
+                           "start": point(pier.get("start")), "end": point(pier.get("end")),
+                           "length": pier.get("length"), "height": pier.get("height"),
+                           "layer": pier.get("layer"), "form": pier.get("form"),
+                           "taken_out_of": "walls: shorter than twice its own thickness"},
+            "footprint": footprint,
+            "footprint_reason": reason,
+            "geometry": {"axis": pier.get("axis"), "face_left": left, "face_right": right},
+            "source": pier.get("source"), "certainty": pier.get("certainty"),
+            "unit": unit,
+        })
     for opening in model.get("openings") or ():
         elements.append({
             "id": opening.get("id"),
@@ -684,6 +710,18 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
               "prims": w.get("prims") or [], "certainty": "observed",
               "source": {"layer": w["layer"], "form": w["form"]}}
              for w in plan["walls"]]
+    # The bodies taken out of the walls as piers, in the same shape as a wall: the page draws them
+    # under their own category, so the screen and the table carry one number between them.
+    piers = [{"id": w["id"], "level": "L1", "start": w["start"], "end": w["end"],
+              "axis": w.get("axis"), "face_left": w.get("face_left"),
+              "face_right": w.get("face_right"),
+              "thickness": w["thickness"], "height": wall_height, "layer": w["layer"],
+              "form": w.get("form"), "path": w.get("path") or [w["start"], w["end"]],
+              "length": w.get("length") or math.hypot(w["end"][0] - w["start"][0],
+                                                      w["end"][1] - w["start"][1]),
+              "prims": w.get("prims") or [], "certainty": "observed",
+              "source": {"layer": w["layer"], "form": w.get("form")}}
+             for w in (plan.get("piers") or [])]
     # A record's span and the span of the lines it was read from are two numbers, and on 26-3
     # the record is shorter than its own line on 101 of 185 walls: the body takes one face's
     # extent - the shorter of the two - while the other face of the same wall runs past it
@@ -1009,7 +1047,7 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         # wall count. Leaving is not disappearing: the walls taken out are carried here by id and
         # geometry, because a body removed from a count without a name is the same defect as a
         # primitive that passes unread. The form's own sentence points at this field.
-        "piers": plan.get("piers") or [],
+        "piers": piers,
         "plates": plates,
         # The envelope. A curtain wall is not a wall body: it is a stack of parallel lines -
         # glazing, mullion, steel, insulation, facing - and the reader pairs it into one surface
@@ -1078,7 +1116,8 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         # The same elements in the platform's contract shape: one category from its list, the
         # wall's own footprint from its two faces, and the numbers under its names.
         "elements": _contract_elements({
-            "walls": walls, "openings": openings, "columns": columns, "stairs": stairs,
+            "walls": walls, "piers": piers, "openings": openings, "columns": columns,
+            "stairs": stairs,
             "rooms": [dict(room, id=room.get("id") or f"R{index:03d}")
                       for index, room in enumerate(plan["rooms"], start=1)],
             "slabs": plan.get("slabs") or []},

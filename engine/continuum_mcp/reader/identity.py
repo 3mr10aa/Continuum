@@ -118,7 +118,8 @@ def _scale_pairs(texts: list, frame_layers: set) -> list:
             out.append({"text": f"{first['text']} {second['text']}",
                         "scale": f"1:{high // low}", "layer": first["layer"],
                         "inside_frame": True, "written_as": "two adjacent numbers",
-                        "label_distance_mm": round(near, 1)})
+                        "label_distance_mm": round(near, 1),
+                        "at": (round(middle[0], 1), round(middle[1], 1))})
     return out
 
 
@@ -129,6 +130,133 @@ def _sheet_size(width_mm: float, height_mm: float) -> str:
             return name
     return f"{short:.0f}x{long_:.0f} mm"
 
+
+def _line_rectangles(drawing, frame_layers: set, tolerance: float = 2.0) -> int:
+    """Rectangles a frame layer draws out of separate lines: two horizontals and two verticals
+    whose ends meet at four corners. A count, not a choice - overlapping boxes are why the frame
+    is not identified, and a number says how many were looked at."""
+    horizontals, verticals = [], []
+    for prim in drawing.prims:
+        if prim.get("layer") not in frame_layers:
+            continue
+        points = prim.get("pts") or []
+        if prim.get("type") == "line" and len(points) >= 2:
+            pairs = [(points[0], points[-1])]
+        elif prim.get("type") == "poly":
+            pairs = list(zip(points, points[1:]))
+        else:
+            pairs = []
+        for a, b in pairs:
+            if abs(a[1] - b[1]) <= tolerance and abs(a[0] - b[0]) > tolerance:
+                horizontals.append((min(a[0], b[0]), max(a[0], b[0]), a[1]))
+            elif abs(a[0] - b[0]) <= tolerance and abs(a[1] - b[1]) > tolerance:
+                verticals.append((min(a[1], b[1]), max(a[1], b[1]), a[0]))
+    boxes = set()
+    for index, first in enumerate(horizontals):
+        for second in horizontals[index + 1:]:
+            if abs(first[2] - second[2]) <= tolerance:
+                continue
+            x0, x1 = max(first[0], second[0]), min(first[1], second[1])
+            if x1 - x0 <= tolerance:
+                continue
+            y0, y1 = min(first[2], second[2]), max(first[2], second[2])
+            if (any(abs(v[2] - x0) <= tolerance and v[0] <= y0 + tolerance
+                    and v[1] >= y1 - tolerance for v in verticals)
+                    and any(abs(v[2] - x1) <= tolerance and v[0] <= y0 + tolerance
+                            and v[1] >= y1 - tolerance for v in verticals)):
+                boxes.add((round(x0), round(y0), round(x1), round(y1)))
+    return len(boxes)
+
+
+def sheets(drawing) -> dict:
+    """The paper the file was printed on, one sheet at a time.
+
+    A file can hold more than one sheet - 08-.dwg holds two, side by side in model space - and the
+    file's whole extent divided by its scale gives 2,058 mm, a sheet that does not exist. The frame
+    is the unit, not the file: each frame is measured on its own, and each frame takes the scale
+    written inside it and no other. A frame whose scale cannot be read says so by name; a frame
+    whose paper matches no ISO size says that by name too, with its measured size, because a size
+    name that is nearly right is worse than no name at all.
+    """
+    frame_layers = {name for name, state in (drawing.layers or {}).items()
+                    if (state or {}).get("role") == "frame"}
+    read = identity(drawing)
+    candidates = []
+    for prim in drawing.prims:
+        if prim.get("layer") not in frame_layers or not prim.get("closed"):
+            continue
+        points = prim.get("pts") or []
+        if len(points) < 4:
+            continue
+        xs = [q[0] for q in points]; ys = [q[1] for q in points]
+        width, height = max(xs) - min(xs), max(ys) - min(ys)
+        if width < 100.0 or height < 100.0:
+            continue
+        candidates.append({"id": prim.get("id"), "box": (min(xs), min(ys), max(xs), max(ys)),
+                           "width": width, "height": height, "area": width * height})
+    if not candidates:
+        # A frame drawn as four lines is a frame this reader has not identified yet, and the count
+        # of what it looked at belongs in the answer: a zero here would say the file has no sheet.
+        return {"count": 0, "reason": "frame_not_identified",
+                "candidates": _line_rectangles(drawing, frame_layers),
+                "detail": "no closed polyline on a frame layer; the frame is drawn as separate "
+                          "lines and the rectangles they form overlap, so none is chosen"}
+    largest = max(candidate["area"] for candidate in candidates)
+
+    def inside(outer, inner):
+        return (inner["box"][0] >= outer["box"][0] - 1 and inner["box"][1] >= outer["box"][1] - 1
+                and inner["box"][2] <= outer["box"][2] + 1 and inner["box"][3] <= outer["box"][3] + 1)
+
+    # A title block is a rectangle inside the sheet, and a sheet inside a sheet is not a sheet.
+    outer = [candidate for candidate in candidates
+             if candidate["area"] >= 0.2 * largest
+             and not any(inside(other, candidate) and other is not candidate
+                         and other["area"] > candidate["area"] for other in candidates)]
+    sheets_out = []
+    for frame in sorted(outer, key=lambda c: (-c["box"][1], c["box"][0])):
+        x0, y0, x1, y1 = frame["box"]
+        points = [q for prim in drawing.prims if prim.get("layer") not in frame_layers
+                  for q in (prim.get("pts") or ())
+                  if x0 <= q[0] <= x1 and y0 <= q[1] <= y1]
+        if not points:
+            sheets_out.append({"frame": frame["id"], "size_mm": None,
+                               "scale": None, "scale_reason": "nothing is drawn inside this frame",
+                               "paper": "no_iso_match", "paper_mm": None})
+            continue
+        xs = [q[0] for q in points]; ys = [q[1] for q in points]
+        drawn = (max(xs) - min(xs), max(ys) - min(ys))
+        scales = [c for c in (read.get("scale_candidates") or [])
+                  if c.get("at") and x0 <= c["at"][0] <= x1 and y0 <= c["at"][1] <= y1]
+        distinct = sorted({c["scale"] for c in scales}, key=lambda v: int(v.split(":")[1]))
+        if len(distinct) != 1:
+            sheets_out.append({
+                "frame": frame["id"], "frame_mm": [round(frame["width"], 1),
+                                                  round(frame["height"], 1)],
+                "drawn_mm": [round(drawn[0], 1), round(drawn[1], 1)],
+                "scale": None,
+                "scale_reason": ("no scale is written inside this frame" if not distinct
+                                 else f"more than one scale inside this frame: {', '.join(distinct)}"),
+                "paper": "no_iso_match", "paper_mm": None})
+            continue
+        denominator = int(distinct[0].split(":")[1])
+        # The frame is the sheet's edge, so the frame divided by the scale is the paper. The
+        # drawing inside it is not the paper: a sheet has margins and a title block, and calling
+        # the content's size the sheet's size is how 08-.dwg would read 522 mm instead of 820.
+        paper = (frame["width"] / denominator, frame["height"] / denominator)
+        short, long_ = sorted(paper)
+        iso = next((name for name, w, h in _SHEETS
+                    if abs(short - w) <= 8.0 and abs(long_ - h) <= 8.0), None)
+        sheets_out.append({
+            "frame": frame["id"],
+            "frame_mm": [round(frame["width"], 1), round(frame["height"], 1)],
+            "drawn_mm": [round(drawn[0], 1), round(drawn[1], 1)],
+            "scale": distinct[0], "scale_reason": None,
+            "paper": iso or "no_iso_match",
+            "paper_mm": [round(short, 1), round(long_, 1)],
+            "content_mm": [round(drawn[0] / denominator, 1), round(drawn[1] / denominator, 1)]})
+    return {"count": len(sheets_out), "sheets": sheets_out,
+            "reason": None if sheets_out else "frame_not_identified",
+            "candidates": len(candidates)}
 
 def identity(drawing) -> dict:
     """Project, sheet title, scale, sheet size and what the sheet shows, from its own text.
@@ -168,7 +296,9 @@ def identity(drawing) -> dict:
             inside = (frame_box[0] - 1 <= point[0] <= frame_box[2] + 1
                       and frame_box[1] - 1 <= point[1] <= frame_box[3] + 1)
         candidates.append({"text": prim["text"].strip(), "scale": f"1:{match.group(1)}",
-                           "layer": prim.get("layer"), "inside_frame": inside})
+                           "layer": prim.get("layer"), "inside_frame": inside,
+                           "at": (round(point[0], 1), round(point[1], 1))
+                           if isinstance(point, (list, tuple)) and len(point) >= 2 else None})
     # A scale is also written as two numbers on one line - "1" then "100" beside the words that
     # name it - which is how 08-.dwg writes its scale, twice. The pair is a candidate beside the
     # one-line scale, so two different pairs are still two answers.
@@ -215,9 +345,18 @@ def identity(drawing) -> dict:
         "scale_ambiguous": ambiguous,
         "scale_candidates": inside_candidates,
         "scale_source": scale_source,
+        # A sheet with a general scale and a detail scale is the normal case, not a fault: the
+        # reason names every scale it found and where, because "ambiguous" alone tells the reader
+        # nothing they can act on.
         "scale_reason": (None if scale else
-                         ("more than one scale is written on the sheet and the field will not "
-                          "choose between them" if ambiguous
+                         (f"more than one scale is written on the sheet and the field will not "
+                          f"choose between them: "
+                          + ", ".join(f"{value} ({sum(1 for c in inside_candidates if c['scale'] == value)}"
+                                      f" written, layer(s) "
+                                      f"{', '.join(sorted({str(c['layer']) for c in inside_candidates if c['scale'] == value}))})"
+                                      for value in sorted({c["scale"] for c in inside_candidates},
+                                                          key=lambda v: int(v.split(":")[1])))
+                          if ambiguous
                           else "no scale is written inside the sheet's frame")),
         "sheet_size": size,
         "shows": shown,
