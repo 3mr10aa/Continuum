@@ -978,6 +978,15 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                     f"{_bands['closed_at_both_ends']} of them are closed at both ends by a line "
                     f"crossing both faces. A rule that chose walls out of that many candidates "
                     f"would be inventing them")
+                # The sheet's own words, when it has them: "vertical section" is the reason there
+                # are no plan walls, and it is the file's statement rather than the reader's.
+                _identity = (drawing.meta or {}).get("identity") or {}
+                if _identity.get("shows"):
+                    _title = _identity.get("sheet_title") or _identity.get("project") or ""
+                    _detail += (f". The sheet's own title block says it is "
+                                f"{', '.join(_identity['shows'])}"
+                                + (f" ({_title})" if _title else "")
+                                + ", so there are no plan walls in it to find")
             plan.setdefault("band_evidence", _bands)
         plan["walls_zero_reason"] = {"reason": _code, "detail": _detail,
                                      "recogniser": "programs/autodesk/tools/model.py",
@@ -1004,6 +1013,11 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         "storeys": plan.get("storeys") or [],
         "storeys_on_paper": plan.get("storeys_on_paper") or [],
         "walls": walls,
+        # A body shorter than twice its own thickness is a pier, not a wall, and it leaves the
+        # wall count. Leaving is not disappearing: the walls taken out are carried here by id and
+        # geometry, because a body removed from a count without a name is the same defect as a
+        # primitive that passes unread. The form's own sentence points at this field.
+        "piers": plan.get("piers") or [],
         "plates": plates,
         # The envelope. A curtain wall is not a wall body: it is a stack of parallel lines -
         # glazing, mullion, steel, insulation, facing - and the reader pairs it into one surface
