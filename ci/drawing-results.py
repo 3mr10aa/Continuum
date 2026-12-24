@@ -56,6 +56,26 @@ def corpus():
     return data, entries
 
 
+EXCLUSIONS = os.path.join("ci", "drawings", "exclusions.json")
+
+
+def exclusions():
+    """Layers that are excluded by a written reason, and nothing else.
+
+    Empty by default, on purpose. A layer is not excluded because its name looks like furniture
+    or because excluding it makes a number smaller: somebody writes the layer and the reason, and
+    until then its primitives count as unread. Terreno is terrain and VIEWPORTS is a sheet frame -
+    those are reasons. M-THIN and A-CASE on a hall plan are not reasons until somebody says what
+    they are and why the building does not need them.
+    """
+    path = os.path.join(ROOT, EXCLUSIONS)
+    if not os.path.exists(path):
+        return {}
+    with open(path, encoding="utf-8") as handle:
+        data = json.load(handle)
+    return {name: entry.get("reason") or "" for name, entry in (data.get("layers") or {}).items()}
+
+
 def sha256_of(path):
     digest = hashlib.sha256()
     with open(path, "rb") as handle:
@@ -151,6 +171,19 @@ def measure(name, entry, path, root_env):
     # beside a count of nothing reads as a success - the thing this project keeps getting wrong.
     empty = [entry for entry in (model.get("unclassified_layers") or [])
              if entry.get("primitives")]
+    # The number that governs this gate is not how many bodies came out - it is how many
+    # primitives went into none. A drawing can yield 441 bodies and still leave 27,242 pieces of
+    # its own geometry unread, and a count of bodies beside a count of nothing reads as a pass.
+    # A primitive is read when it is inside a body, or when a declared exclusion names its layer
+    # and gives a reason. Everything else is unread, and it is counted here, not explained away.
+    unmodelled = counts.get("unmodelled")
+    no_role = sum(entry["primitives"] for entry in empty)
+    declared = exclusions()
+    excluded = 0
+    for entry in (model.get("unclassified_layers") or []):
+        if declared.get(entry.get("layer")):
+            excluded += entry.get("primitives") or 0
+    unread = None if unmodelled is None else unmodelled - excluded
     row.update({"outcome": "read", "reason": "", "elements": len(elements),
                 "classified": classified, "unclassified": len(elements) - classified,
                 "categories": dict(sorted(collections.Counter(
@@ -158,6 +191,12 @@ def measure(name, entry, path, root_env):
                 "primitives": counts.get("primitives"),
                 "modelled": counts.get("modelled"),
                 "unmodelled": counts.get("unmodelled"),
+                "primitives_unread": unread,
+                "primitives_on_layers_with_no_role": no_role,
+                "primitives_unread_on_layers_that_name_a_role":
+                    None if unmodelled is None else unmodelled - no_role,
+                "primitives_excluded_by_declared_reason": excluded,
+                "exclusions_declared": len(declared),
                 "layers_without_a_body": len(empty),
                 "primitives_without_a_body": sum(entry["primitives"] for entry in empty),
                 "layers_without_a_body_names": ["%s (%d)" % (entry["layer"], entry["primitives"])
@@ -204,11 +243,14 @@ def write(args):
         if row["outcome"] != "read":
             print("  %-14s %-8s %s" % (row["name"], row["outcome"], row.get("reason")))
             continue
-        print("  %-14s read     %s bodies %s, %s of %s primitives in no body, %s layer(s) with "
+        print("  %-14s read     UNREAD %s of %s primitives (%s on layers that name a role, %s on "
+              "layers with no role, %s excluded by a declared reason) | %s bodies %s | layers with "
               "geometry and no body: %s"
-              % (row["name"], row.get("elements"), row.get("categories"),
-                 row.get("unmodelled"), row.get("primitives"),
-                 row.get("layers_without_a_body"),
+              % (row["name"], row.get("primitives_unread"), row.get("primitives"),
+                 row.get("primitives_unread_on_layers_that_name_a_role"),
+                 row.get("primitives_on_layers_with_no_role"),
+                 row.get("primitives_excluded_by_declared_reason"),
+                 row.get("elements"), row.get("categories"),
                  ", ".join(row.get("layers_without_a_body_names") or []) or "none"))
     return 0
 
