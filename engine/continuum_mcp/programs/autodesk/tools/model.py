@@ -85,6 +85,7 @@ def recognize(entities: list[dict], height=3000.0, t_min=50.0, t_max=600.0,
     """Raw CAD entities -> canonical model. Walls from parallel line pairs."""
     lvl = {"id": "L1", "name": level_name, "elevation": 0.0}
     segs = _segments(entities, WALL_LAYER)
+    use_all = not any(WALL_LAYER.search(str(e.get("layer") or "")) for e in entities)
     used, walls = set(), []
     # pair each segment with the closest parallel, overlapping partner
     for i, (a1, b1, layer1) in enumerate(segs):
@@ -123,7 +124,13 @@ def recognize(entities: list[dict], height=3000.0, t_min=50.0, t_max=600.0,
     for w in walls:
         wall_layers[w["layer"]] = wall_layers.get(w["layer"], 0) + 1
     model = {"schema": SCHEMA, "units": "mm", "levels": [lvl], "walls": walls,
-             "openings": [], "columns": [], "stairs": [], "wall_layers": wall_layers}
+             "openings": [], "columns": [], "stairs": [], "wall_layers": wall_layers,
+             # How much linework this reader was given, and whether it looked at every layer or
+             # only the ones named for walls. A zero with no number beside it cannot say whether
+             # the drawing has no wall in it or this reader was never shown one.
+             "segments_read": len(segs),
+             "layers_searched": ("every layer" if use_all else
+                                 "the layers named for walls only")}
     _recognize_openings(entities, model)
     _recognize_stairs(entities, model)
     _recognize_columns(entities, model, height, blocks)
