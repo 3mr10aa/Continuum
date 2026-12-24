@@ -531,6 +531,25 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         except Exception:
             other = {}
         if other.get("walls"):
+            # The file-level test first: a drawing with hundreds of walls and no dimension
+            # primitive anywhere is a lattice, not a building. example_r13 (a table of slats)
+            # read 603 walls this way; 26-3 carries 5,316 dimension primitives. The wall-level
+            # structural test below is the second net, and the model-level refusal the third.
+            _dims = sum(1 for prim in drawing.prims
+                        if (drawing.layers.get(prim.get("layer")) or {}).get("role") == "dimension")
+            if len(other["walls"]) > 50 and _dims == 0:
+                plan["recogniser_rejected"] = {
+                    "recogniser": "programs/autodesk/tools/model.py",
+                    "source": "fallback",
+                    "walls": len(other["walls"]),
+                    "reason": "walls_without_a_dimension_anywhere",
+                    "detail": (f"{len(other['walls'])} walls from a file with no dimension "
+                               f"primitive: a lattice, a grid or a hatch, not a building")}
+                drawing.notes.append(
+                    f"{len(other['walls'])} walls were read by the fallback and refused: the "
+                    f"file carries no dimension primitive")
+                other = {}
+        if other.get("walls"):
             _ok, _why = _walls_are_structure(other["walls"])
             if not _ok:
                 # The fallback exists so a page never says "nothing to build" over a plan
