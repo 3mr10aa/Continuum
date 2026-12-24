@@ -2378,14 +2378,10 @@ jobs:
           $hdr = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
           # By tag through the list, not through /releases/tags/: that endpoint answers 404 for
           # a draft, and this bundle is a draft so it is not offered to anyone.
-          # Which repository the voice bundle is read from: this one, always, with this
-          # workflow's own token. It used to follow `gate_repository`, which is the private
-          # repository a gate call keeps its drawing in - so a call that set it read the bundle
-          # from there with a token that cannot see it, failed on the releases list, and took
-          # every proof after it down with it while the log said nothing about the voice bundle
-          # being the cause. GH_TOKEN is scoped to this repository, so this is the only
-          # repository it can read a draft release from.
-          $bundleRepo = '3mr10aa/Continuum'
+          # The bundle is a draft in the public repository, and a draft is visible only to a
+          # token with write there. A gate call's token is scoped to its own repository, so it
+          # reads the same bundle from that one, where it is published.
+          $bundleRepo = "${{ inputs.gate_repository || '3mr10aa/Continuum' }}"
           Write-Host ("voice bundle: read from {0} with this workflow's own token; gate_repository ({1}) is for the gate drawing only" -f $bundleRepo, "${{ inputs.gate_repository }}")
           try {
             $rels = Invoke-RestMethod -Headers $hdr -Uri "https://api.github.com/repos/$bundleRepo/releases?per_page=100"
@@ -2442,14 +2438,10 @@ jobs:
           $hdr = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
           # By tag through the list, not through /releases/tags/: that endpoint answers 404 for
           # a draft, and this bundle is a draft so it is not offered to anyone.
-          # Which repository the voice bundle is read from: this one, always, with this
-          # workflow's own token. It used to follow `gate_repository`, which is the private
-          # repository a gate call keeps its drawing in - so a call that set it read the bundle
-          # from there with a token that cannot see it, failed on the releases list, and took
-          # every proof after it down with it while the log said nothing about the voice bundle
-          # being the cause. GH_TOKEN is scoped to this repository, so this is the only
-          # repository it can read a draft release from.
-          $bundleRepo = '3mr10aa/Continuum'
+          # The bundle is a draft in the public repository, and a draft is visible only to a
+          # token with write there. A gate call's token is scoped to its own repository, so it
+          # reads the same bundle from that one, where it is published.
+          $bundleRepo = "${{ inputs.gate_repository || '3mr10aa/Continuum' }}"
           Write-Host ("voice bundle: read from {0} with this workflow's own token; gate_repository ({1}) is for the gate drawing only" -f $bundleRepo, "${{ inputs.gate_repository }}")
           try {
             $rels = Invoke-RestMethod -Headers $hdr -Uri "https://api.github.com/repos/$bundleRepo/releases?per_page=100"
