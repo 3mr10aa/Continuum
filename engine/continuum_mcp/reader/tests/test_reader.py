@@ -309,25 +309,58 @@ def test_a_sheets_items_add_up_to_its_primitives():
 
 
 @pytest.mark.needs_drawing("26-3")
-def test_a_zero_window_count_says_what_it_saw():
-    """A zero is not an answer: the frame has to say what was counted instead.
+def test_a_window_is_read_from_the_sashes_the_file_draws():
+    """A window is the shape on the window layer, and the count is a number, not a sentence.
 
-    26-3's a_bu_window_s carries 128 primitives - 64 arcs and 64 pieces, 64 window symbols -
-    and not one of them stands inside a wall body: the facade there is steel, glass and
-    aluminium, which is not a wall the gap rule can cut. The count of windows in walls is 0
-    and the line beside it names the layer, the 128 primitives and the measured distance.
+    26-3's a_bu_window_s carries 128 primitives: 64 sashes, each a frame and its arc, at
+    650 x 650 mm. Two sashes of the same size that are each other's nearest neighbour are one
+    window with two leaves, so the drawing has 32 windows. The previous version of this test
+    asserted zero windows and then read the prose of a note; a note is what a reader says when
+    it has nothing, and once the reader has the number the number is what is checked.
     """
+    from continuum_mcp.reader.drawing import open_drawing
+    from continuum_mcp.reader.plan import _windows
+
     model = build_model(str(DRAWING))
     counts = model["counts"]
-    assert counts["windows"] == 0
-    note = next(n for n in model["zero_notes"] if n["count"] == "windows")
-    assert note["seen"] == 128
-    assert note["arcs"] == 64 and note["pieces"] == 64
-    assert note["inside_wall"] == 0
-    assert note["layers"] == ["a_bu_window_s"]
-    assert "a_bu_window_s" in note["line"] and "128 primitives" in note["line"]
-    # Measured, not asserted: every paired symbol stands outside every wall body.
-    assert note["nearest_wall_mm"] > 300.0
+    assert counts["windows"] == 32
+    assert counts["window_symbols"] == 32
+    assert counts["windows_unmatched"] == 0
+
+    drawing = open_drawing(str(DRAWING))
+    roles = {name: state.get("role") for name, state in drawing.layers.items()}
+    symbols = _windows(drawing, {name for name, role in roles.items() if role == "window"})
+    assert len(symbols) == 32
+    assert all(symbol["symbol"] == "two sashes" for symbol in symbols)
+    # Every window spans two sashes: 2,050 mm across on 26-3, never a single 650 mm sash.
+    assert min(symbol["width"] for symbol in symbols) >= 2000.0
+
+
+@pytest.mark.needs_drawing("26-3")
+def test_a_face_is_not_paired_twice_at_double_its_thickness():
+    """The layer outside the cut plane read 112 walls where the drawing has 56.
+
+    a_bu_concrete_hf carries 88 segments and one thickness the drawing repeats: 300 mm, 56
+    times. Under a fixed 80-610 mm band the same faces paired a second time 600 mm apart - 600
+    is exactly twice 300 - so every wall on the layer was counted twice, once at its own
+    thickness and once at double. The band measured from the layer's own pairs is 188-318 mm,
+    the second pairing is not a wall, and the count is 56. The faces are the same 80 in both
+    readings, so no wall was lost: the number changed because the definition did.
+    """
+    from continuum_mcp.reader.drawing import open_drawing
+    from continuum_mcp.reader.plan import _segments, _thickness_band, _walls
+
+    drawing = open_drawing(str(DRAWING))
+    segments = _segments(drawing, {"a_bu_concrete_hf"})
+    assert len(segments) == 88
+    band = _thickness_band(segments)
+    assert band is not None and band["lo"] <= 300.0 <= band["hi"]
+    walls, _plates, _bodies = _walls(segments)
+    assert len(walls) == 56
+    assert {round(wall["thickness"]) for wall in walls} == {300}
+    old_walls, _old_plates, _old_bodies = _walls(segments, {})
+    assert len(old_walls) == 112
+    assert sorted({round(wall["thickness"]) for wall in old_walls}) == [300, 600]
 
 
 @pytest.mark.needs_drawing("hall")
