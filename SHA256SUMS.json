@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-24T14:41Z",
+ "generated_at": "2026-12-24T14:47Z",
  "root": "continuum",
  "excludes": [
   "MANIFEST.json",
@@ -11,7 +11,7 @@
   "native/*/obj/",
   "native/revit-appbundle/Contents/*.dll"
  ],
- "total_bytes": 31065046,
+ "total_bytes": 31087487,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -1766,8 +1766,8 @@
   },
   {
    "path": "engine/continuum_mcp/reader/drawing.py",
-   "bytes": 58671,
-   "sha256": "ba710c61f35db0f4b710bc6b3b263c9420b9f82bde002bf0cd06acdabe67ad06"
+   "bytes": 59740,
+   "sha256": "a9d9d33fc7391f085543865554427f9fd3a9c348cf2c4bf70ea4e4900b56570c"
   },
   {
    "path": "engine/continuum_mcp/reader/fidelity.py",
@@ -1781,13 +1781,13 @@
   },
   {
    "path": "engine/continuum_mcp/reader/identity.py",
-   "bytes": 7567,
-   "sha256": "7da69ae00b041ea8919c8da314180ec0b355fd8b531c59a395f2427e016bdee1"
+   "bytes": 19415,
+   "sha256": "25093e5e9dfc31bb32c6da5b53d122b3349fdc3405e06a91b36c4fedd2df2c6b"
   },
   {
    "path": "engine/continuum_mcp/reader/model.py",
-   "bytes": 71592,
-   "sha256": "0c4e4114c0ffa47b5b296655810e9586f537bad0fef539717337a97beedeb1d3"
+   "bytes": 74169,
+   "sha256": "4133e89050a9483e5f15cf766745bb7a4837fd9e52504c87dae317d453aa6534"
   },
   {
    "path": "engine/continuum_mcp/reader/plan.py",
@@ -1891,8 +1891,8 @@
   },
   {
    "path": "engine/continuum_mcp/reader/tests/test_reader.py",
-   "bytes": 47054,
-   "sha256": "46709c8c840a1c5e9f469c3f15725f2def98cc98ec1c274420e9c36961ae354a"
+   "bytes": 48175,
+   "sha256": "cd2688551fafb908c8709f98bae9c7ba726b3083f8e311871a8966e0e44aee35"
   },
   {
    "path": "engine/continuum_mcp/reader/tests/test_refusal_without_openings.py",
@@ -1903,6 +1903,16 @@
    "path": "engine/continuum_mcp/reader/tests/test_room_area.py",
    "bytes": 2257,
    "sha256": "714051d31ea60db4d424a62e5ddacbbbb22030f9b63ccffeea68d4ca29e0f440"
+  },
+  {
+   "path": "engine/continuum_mcp/reader/tests/test_scale_written_as_two_numbers.py",
+   "bytes": 2997,
+   "sha256": "fda76b63296c7bf7543ebe2938cac2eb8125ff5ff804cec18968fc5420a4bc7b"
+  },
+  {
+   "path": "engine/continuum_mcp/reader/tests/test_sheets.py",
+   "bytes": 2829,
+   "sha256": "32fbd70ad10d946db390060517c4f0070f04c9d70b50994dc4e36a94debb39a7"
   },
   {
    "path": "engine/continuum_mcp/reader/tests/test_thickness_band.py",
