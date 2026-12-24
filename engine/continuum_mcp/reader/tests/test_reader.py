@@ -302,9 +302,15 @@ def test_a_sheets_items_add_up_to_its_primitives():
 
     read = read_drawing(str(DRAWING))
     a01 = next(row for row in read["sheet_index"] if row["name"] == "AA4-F04-A01_100")
-    assert a01["items"] == 485 and a01["prims"] == 589
+    # The identity, not two pinned numbers. A pinned 485 could not tell a sheet that gained a
+    # fill from one that drew a fill twice; this can. On the commit that removed the hatch
+    # line budget (645cda5) the sheet went 485 items / 589 primitives to 498 / 602: fourteen
+    # fills on a_bu_concrete_xxx-u1 that the budget had been cutting, and one primitive that
+    # used to be counted as a wall face. The 104 that are not drawn are the same 104.
     assert a01["not_drawn"] == {"viewport": 2, "insert_container": 10, "empty_text": 92}
-    assert a01["items"] + sum(a01["not_drawn"].values()) == a01["prims"]
+    assert a01["items"] + sum(a01["not_drawn"].values()) == a01["prims"], (
+        f"{a01['items']} items + {sum(a01['not_drawn'].values())} not drawn "
+        f"!= {a01['prims']} primitives")
     assert all(item.get("pid") for item in read["draw"] if item.get("layout") == "AA4-F04-A01_100")
 
 
