@@ -22,6 +22,28 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 
+OPENING_FIELDS = ("doors", "windows", "with_a_host", "without_a_host", "host_sources_agree",
+                  "host_sources_disagree", "ifc_rel_voids", "ifc_rel_fills",
+                  "openings_without_a_filling")
+
+
+def _sum_openings(records: list) -> dict:
+    """The per-file openings added up, computed here rather than in someone's message.
+
+    A total quoted from a message is a total nobody measured: it is the one figure with no
+    command behind it. These are summed from the records in this file, and a test checks the
+    sum against the per-file records.
+    """
+    totals = {field: 0 for field in OPENING_FIELDS}
+    for row in records:
+        block = row.get("openings") or {}
+        for field in OPENING_FIELDS:
+            totals[field] += block.get(field) or 0
+    totals["doors_and_windows"] = totals["doors"] + totals["windows"]
+    totals["note"] = "summed from the per-file records in this file; nothing here is typed"
+    return totals
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--records", required=True, help="folder of <file>.json from measure-rvt.py --out")
@@ -99,6 +121,7 @@ def main(argv=None) -> int:
                                 "panel says the file has element data but no drawable geometry"),
         },
         "totals": {"files": len(records), "drawn": len(drawn), "refused": len(refused),
+                   "openings": _sum_openings(records),
                    "no_verdict": len(undecided), "memory_bound_reached": len(bound),
                    "drawn_share": round(len(drawn) / len(records), 4),
                    "note": ("no_verdict means the read did not finish (killed, timed out, or the "

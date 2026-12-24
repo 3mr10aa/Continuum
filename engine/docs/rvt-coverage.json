@@ -1,6 +1,6 @@
 {
  "schema": "continuum/rvt-coverage/1",
- "generated_at": "2026-12-24T13:35:43Z",
+ "generated_at": "2026-12-24T13:38:06Z",
  "gate": {
   "threshold": 0.9,
   "what_it_decides": "a read is drawn only when at least this share of its solid elements carry their own geometry rather than a bounding box; below it the Core panel says the file has element data but no drawable geometry"
@@ -9,6 +9,19 @@
   "files": 7,
   "drawn": 7,
   "refused": 0,
+  "openings": {
+   "doors": 272,
+   "windows": 75,
+   "with_a_host": 297,
+   "without_a_host": 50,
+   "host_sources_agree": 297,
+   "host_sources_disagree": 0,
+   "ifc_rel_voids": 324,
+   "ifc_rel_fills": 297,
+   "openings_without_a_filling": 27,
+   "doors_and_windows": 347,
+   "note": "summed from the per-file records in this file; nothing here is typed"
+  },
   "no_verdict": 0,
   "memory_bound_reached": 0,
   "drawn_share": 1.0,

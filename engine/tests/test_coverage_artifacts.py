@@ -99,3 +99,25 @@ class OpeningTests(unittest.TestCase):
             # every door and window came from an IFC type; the ones that did not are in "other"
             self.assertIsNotNone(row["openings"]["doors"])
             self.assertIsNotNone(row["openings"]["windows"])
+
+
+class TotalTests(unittest.TestCase):
+    """A total is quoted from the file, so the file has to carry it - and it has to add up."""
+
+    def test_the_index_totals_are_the_sum_of_the_per_file_records(self):
+        index = json.loads((FOLDER.parent / "rvt-coverage.json").read_text(encoding="utf-8"))
+        totals = index["totals"]["openings"]
+        fields = ("doors", "windows", "with_a_host", "without_a_host", "host_sources_agree",
+                  "host_sources_disagree", "ifc_rel_voids", "ifc_rel_fills",
+                  "openings_without_a_filling")
+        summed = {field: 0 for field in fields}
+        for path in sorted(FOLDER.glob("*.json")):
+            block = json.loads(path.read_text(encoding="utf-8"))["openings"]
+            for field in fields:
+                summed[field] += block[field]
+        for field in fields:
+            self.assertEqual(totals[field], summed[field], f"totals.{field} is not the sum")
+        self.assertEqual(totals["doors_and_windows"], totals["doors"] + totals["windows"])
+        self.assertEqual(totals["with_a_host"] + totals["without_a_host"], totals["doors_and_windows"])
+        self.assertEqual(totals["ifc_rel_voids"] - totals["ifc_rel_fills"],
+                         totals["openings_without_a_filling"])
