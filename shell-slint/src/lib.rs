@@ -8976,6 +8976,83 @@ fn clear_core_page(c: &mut core::Core) {
 /// question about that file, and this line answers it in the run that photographs it.
 ///
 /// Off unless PROTO_GATE_COUNTERS is set, like the counters, and behind the frames feature.
+/// The page's box, taken from the plan's own shapes - one source for span, extents and centre.
+///
+/// The three used to be set in six places from three different things: the paper sheet, the
+/// 3D scene's ink, and a cluster of the plan. On 26-3 that produced `plan_span = 344` beside a
+/// plan whose shapes span 117,520 - the page was scaled to a number that came from the sheet
+/// while the plan it drew came from the model, so the building fell off the right edge and the
+/// title block sat in the middle of the frame. The plan is what the page shows, so the plan is
+/// what the page is scaled to: the box of `c.plan`, once, after the plan is final.
+fn plan_box_fit(c: &mut core::Core) {
+    // The walls' own box first: a wall is the drawing's subject, and it is what the note beside
+    // the page counts. Nothing else can be the scale while the walls are there.
+    let mut min = [f32::INFINITY, f32::INFINITY];
+    let mut max = [f32::NEG_INFINITY, f32::NEG_INFINITY];
+    if let Some(model) = &c.model {
+        for w in &model.walls {
+            for p in [w.start, w.end] {
+                min[0] = min[0].min(p[0]);
+                min[1] = min[1].min(p[1]);
+                max[0] = max[0].max(p[0]);
+                max[1] = max[1].max(p[1]);
+            }
+        }
+    }
+    let walls_known = min[0].is_finite() && max[0].is_finite();
+    if !walls_known {
+        // No walls: the plan's own shapes are all there is to scale to.
+        for shape in &c.plan {
+            for p in &shape.points {
+                min[0] = min[0].min(p[0]);
+                min[1] = min[1].min(p[1]);
+                max[0] = max[0].max(p[0]);
+                max[1] = max[1].max(p[1]);
+            }
+        }
+        if !min[0].is_finite() || !max[0].is_finite() {
+            return;
+        }
+    }
+    let walls_box = (min, max);
+    // A dimension chain runs a little past the walls it measures, so the scale takes everything
+    // inside a quarter of the building's size beyond the walls - and nothing further. On 26-3
+    // that keeps 352 dimension texts and 132 defpoints, and drops an axis marker planted 9.4 km
+    // away: 101 times the building is not a part of it.
+    let pad = [(max[0] - min[0]) * 0.25, (max[1] - min[1]) * 0.25];
+    let limit = ([min[0] - pad[0], min[1] - pad[1]], [max[0] + pad[0], max[1] + pad[1]]);
+    let mut kept = 0usize;
+    let mut outside = 0usize;
+    if walls_known {
+        for shape in &c.plan {
+            for p in &shape.points {
+                if p[0] < limit.0[0] || p[0] > limit.1[0] || p[1] < limit.0[1] || p[1] > limit.1[1] {
+                    outside += 1;
+                    continue;
+                }
+                kept += 1;
+                min[0] = min[0].min(p[0]);
+                min[1] = min[1].min(p[1]);
+                max[0] = max[0].max(p[0]);
+                max[1] = max[1].max(p[1]);
+            }
+        }
+    }
+    let w = (max[0] - min[0]).max(1.0);
+    let h = (max[1] - min[1]).max(1.0);
+    c.plan_center = [(min[0] + max[0]) / 2.0, (min[1] + max[1]) / 2.0];
+    c.plan_extents = [w, h];
+    // The span is the box's longer side, not a number of its own: a span that can disagree with
+    // the box is how 344 and 117,520 came to sit in the same line.
+    c.plan_span = w.max(h);
+    #[cfg(feature = "frames")]
+    if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+        println!("plan box fit: walls=({:.0},{:.0})..({:.0},{:.0}) kept={} outside={} box=({:.0},{:.0})..({:.0},{:.0}) span={:.0}",
+                 walls_box.0[0], walls_box.0[1], walls_box.1[0], walls_box.1[1],
+                 kept, outside, min[0], min[1], max[0], max[1], c.plan_span);
+    }
+}
+
 #[cfg(feature = "frames")]
 fn gate_plan(c: &core::Core) {
     if std::env::var("PROTO_GATE_COUNTERS").is_err() {
@@ -10188,6 +10265,8 @@ fn core_show_answer(
                     c.note_detail = e;
                 }
             }
+            // The page is scaled to the plan it is about to draw, once, after the plan is final.
+            plan_box_fit(&mut c);
             core_apply(&ui, &mut c);
             println!("core open: {} ms", started.elapsed().as_millis());
             // After the page has been given the drawing, not before: the line describes what
