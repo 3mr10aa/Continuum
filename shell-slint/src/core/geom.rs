@@ -1468,6 +1468,58 @@ pub fn build_scene(model: &Model) -> Scene {
         }
     }
 
+    // A facade opening is a pane in a curtain wall, not a hole in a wall: it is not cut out of
+    // anything, and it is not left out either. Absent, the facade reads as a blank sheet and the
+    // building is wrong in a way a person can see. Each one is drawn at the point the reader
+    // states, oriented along the nearest facade - the only direction the model gives for it -
+    // and counted, so the screen can say how many were drawn rather than leave them unnamed.
+    let mut facade_openings_drawn = 0usize;
+    let mut facade_openings_unplaced = 0usize;
+    for o in &model.openings {
+        if o.host_type != "facade" {
+            continue;
+        }
+        let p = match o.center {
+            Some(c) => c,
+            None => {
+                facade_openings_unplaced += 1;
+                continue;
+            }
+        };
+        let mut best: Option<(f32, [f32; 2], [f32; 2])> = None;
+        for fa in &model.facades {
+            let (a, b) = (fa.start, fa.end);
+            let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+            let l2 = dx * dx + dy * dy;
+            if l2 <= 1e-6 {
+                continue;
+            }
+            let t = (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2).max(0.0).min(1.0);
+            let q = [a[0] + t * dx, a[1] + t * dy];
+            let d = ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2)).sqrt();
+            if best.map(|(bd, _, _)| d < bd).unwrap_or(true) {
+                let l = l2.sqrt();
+                best = Some((d, q, [dx / l, dy / l]));
+            }
+        }
+        let (_, q, u) = match best {
+            Some(v) => v,
+            None => {
+                facade_openings_unplaced += 1;
+                continue;
+            }
+        };
+        let half = o.width * 0.5;
+        let a = [q[0] - u[0] * half, q[1] - u[1] * half];
+        let b = [q[0] + u[0] * half, q[1] + u[1] * half];
+        let base = levels.first().map(|(_, e)| *e).unwrap_or(0.0);
+        let c = oriented_box(a, b, 20.0, base + o.sill, base + o.sill + o.height);
+        for f in BOX_FACES {
+            s.push_quad_of(c[f[0]], c[f[1]], c[f[2]], c[f[3]], C_WINDOW, 0.0, 1.6, &o.id);
+        }
+        facade_openings_drawn += 1;
+    }
+
     for col in &model.columns {
         let elev = model.elevation(&col.level);
         let c = box_axis(col.center[0], col.center[1], elev, elev + col.height, col.width * 0.5, col.depth * 0.5);
@@ -1485,8 +1537,8 @@ pub fn build_scene(model: &Model) -> Scene {
         let traced = s.regions.iter().filter(|r| r.source == "face_trace").count();
         let envelope = s.regions.iter().filter(|r| r.source != "face_trace").count();
         eprintln!(
-            "scene3d: walls_in_model={} wall_records={} walls_boxed={} wall_boxes={} void_boxes={} closed_regions={} floor_regions_traced={} envelope_regions={} slab_quads={} openings_in_model={} openings_hosted_on_these_walls={} openings_cut={} wall_height_assumed={}x{}mm",
-            model.walls.len(), joined.len(), walls_with_boxes, wall_boxes, void_boxes, s.regions.len(), traced, envelope, slab_quads,
+            "scene3d: facade_openings_drawn={} facade_openings_unplaced={} walls_in_model={} wall_records={} walls_boxed={} wall_boxes={} void_boxes={} closed_regions={} floor_regions_traced={} envelope_regions={} slab_quads={} openings_in_model={} openings_hosted_on_these_walls={} openings_cut={} wall_height_assumed={}x{}mm",
+            facade_openings_drawn, facade_openings_unplaced, model.walls.len(), joined.len(), walls_with_boxes, wall_boxes, void_boxes, s.regions.len(), traced, envelope, slab_quads,
             model.openings.len(), hosted_seen, void_boxes, assumed_heights, WALL_HEIGHT_ASSUMED_MM);
         for r in &s.refusals {
             eprintln!("refusal: {} {} {}", r.code, r.element, r.detail);
