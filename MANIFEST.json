@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-24T17:23Z",
+ "generated_at": "2026-12-24T17:24Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -3001,6 +3001,12 @@
    "path": "engine/tests/test_block_placement.py",
    "bytes": 6880,
    "sha256": "d1220fe6d840fb68a13396e25266901426bc55b522be0cb4b45094804ed03d11",
+   "state": "unclassified"
+  },
+  {
+   "path": "engine/tests/test_build_workflow_contract.py",
+   "bytes": 1527,
+   "sha256": "5c6c29f9c36e323ffb76ef6e707742b986789a0f4733d78b24241d2b50951f19",
    "state": "unclassified"
   },
   {
@@ -9895,6 +9901,7 @@
   "engine/tests/test_automation_scope.py",
   "engine/tests/test_automation_words.py",
   "engine/tests/test_block_placement.py",
+  "engine/tests/test_build_workflow_contract.py",
   "engine/tests/test_callable_is_a_prediction.py",
   "engine/tests/test_callable_is_measured.py",
   "engine/tests/test_callable_through_chat.py",
