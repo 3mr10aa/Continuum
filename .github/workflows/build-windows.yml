@@ -5710,6 +5710,11 @@ jobs:
               routes       = @('page','tool')
               why          = "a plan with walls - his own drawing, held in $repo and never in this one: both routes must draw it, the page route must answer with walls and the frame is the proof that it drew, and the tool route must decode it into elements that carry a footprint. A tool route that fails on his file fails this step; it is not a line to walk past"
             }
+            # The sentence above states what the file contains, and the gate reads its rule from
+            # it. It is an assumption until the frame arrives: the only number on his drawing so
+            # far came from the counter that called a table 587 walls. If the frame shows
+            # something else, this sentence changes, not the drawing.
+            Write-Host ("gate expectation: a plan with walls, stated for his drawing and to be confirmed on the frame")
             $manifestPath = Join-Path $env:RUNNER_TEMP 'gate-manifest.json'
             ($manifest | ConvertTo-Json -Depth 8) | Set-Content -Path $manifestPath -Encoding utf8
             New-Item -ItemType Directory -Force -Path out | Out-Null
