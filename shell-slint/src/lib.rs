@@ -9081,6 +9081,30 @@ fn plan_box_fit(c: &mut core::Core) {
                     pieces.push(piece.into_iter().collect());
                 }
             }
+            // What the three tall walls are, by name: the shape's own points and the record's
+            // own axis. A shape that reaches 27 m above its record is either a stray vertex or
+            // a wall with the wrong name, and the two are fixed in different places.
+            #[cfg(feature = "frames")]
+            if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+                for id in ["W180", "W178", "W183"] {
+                    if let Some(sh) = c.plan.iter().find(|s| s.id == id) {
+                        let n = sh.points.len();
+                        let first: Vec<_> = sh.points.iter().take(5).collect();
+                        let last: Vec<_> = sh.points.iter().skip(n.saturating_sub(5)).collect();
+                        eprintln!("wall {id}: shape points={n} first={first:?} last={last:?}");
+                        if let Some(m) = &c.model {
+                            if let Some(w) = m.walls.iter().find(|w| w.id == id) {
+                                eprintln!("wall {id}: record axis=({:.0},{:.0})..({:.0},{:.0})",
+                                          w.start[0], w.start[1], w.end[0], w.end[1]);
+                            } else {
+                                eprintln!("wall {id}: no record with this id in the model");
+                            }
+                        }
+                    } else {
+                        eprintln!("wall {id}: no shape with this id in the plan");
+                    }
+                }
+            }
             pieces.sort_by(|a, b| b.len().cmp(&a.len()));
             if let Some(plan_piece) = pieces.first().cloned() {
                 let bbox_of = |piece: &Vec<usize>| {
