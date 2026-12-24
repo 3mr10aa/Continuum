@@ -2834,7 +2834,19 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
     # `UnboundLocalError: named` on 24 December, on the line after the pier test was fixed,
     # because the KeyError in front of it had hidden this one.
     named, arcs = [], []
+    doubled_walls = []
     if bim["walls"] or bim["columns"] or bim["openings"]:
+        # The drawing rules have already run, and an IFC element's own closed outline is
+        # linework like any other: the same four walls were paired into walls by the face rule
+        # and handed over as elements, and the model counted six. A wall counted twice is worse
+        # than a wall missed, because the take-off is wrong in a direction nothing shows - so
+        # the walls the drawing rules made out of the model's own outlines are named and set
+        # aside, and the elements are counted once.
+        model_layers = {wall.get("layer") for wall in bim["walls"]}
+        doubled_walls = [wall for wall in walls if (wall.get("layer") or "") in model_layers]
+        if doubled_walls:
+            gone = {id(wall) for wall in doubled_walls}
+            walls = [wall for wall in walls if id(wall) not in gone]
         walls = walls + bim["walls"]
         columns = bim["columns"]
         stairs = bim["stairs"]
@@ -3130,8 +3142,12 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
                                     "source": band["source"]}
                             for layer, band in sorted(thickness_bands.items())},
         "layers_without_a_band": sorted({seg["layer"] for seg in segs} - set(thickness_bands)),
+        # A wall is counted when it came from a face pair - or when it is a model's own
+        # element, which never came from a pair of faces and is a wall all the same. Without
+        # the second half a one-wall IFC fixture reported `walls: 0` with one wall in the list.
         "walls": len(walls) - len([wall for wall in walls
-                                   if wall["id"] not in walls_from_face_pairs]),
+                                   if wall["id"] not in walls_from_face_pairs
+                                   and (wall.get("form") or "") != "bim outline"]),
         # The walls that exist because a body was extended to cover its own openings: the
         # drawing has them, and before the extension their openings pointed at nothing.
         "walls_added_by_opening_extension": sorted(wall["id"] for wall in walls
@@ -3143,6 +3159,9 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         # their head: 26-3 is 185 straight + 1 curved = 186.
         "walls_total": len(walls) + len(curved),
         "piers": len(piers),
+        # A model's elements are also linework, and the drawing rules pair linework. Those
+        # walls are the elements counted a second time: named here, not counted there.
+        "walls_from_model_outlines_not_counted": len(doubled_walls),
         "walls_axis_only": len(axis_walls),
         "plates": len(plates),
         "openings": len(openings),
