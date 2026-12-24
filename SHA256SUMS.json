@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-24T14:47Z",
+ "generated_at": "2026-12-24T14:54Z",
  "root": "continuum",
  "excludes": [
   "MANIFEST.json",
@@ -11,7 +11,7 @@
   "native/*/obj/",
   "native/revit-appbundle/Contents/*.dll"
  ],
- "total_bytes": 31087487,
+ "total_bytes": 31087824,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -1791,8 +1791,8 @@
   },
   {
    "path": "engine/continuum_mcp/reader/plan.py",
-   "bytes": 201125,
-   "sha256": "0e69379768aa7eeeb06561d35cc6a4623062823bf862ce70b8e6f48b854f7a9f"
+   "bytes": 201462,
+   "sha256": "e0d4f87a04c2150e86821661725775f7479887a66eed1238ff626cd9d50b4a55"
   },
   {
    "path": "engine/continuum_mcp/reader/render.py",
