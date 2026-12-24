@@ -10,6 +10,7 @@ from continuum_mcp.reader import build_model
 
 DRAWING = Path("/downloads/26-3-fb5024a9.dxf")
 MUSEUM = Path("/downloads/museum-1-ascii-81b8247a.dxf")
+BINARY_MUSEUM = Path("/downloads/museum-1-binary-457d2bd8.dxf")
 
 
 @pytest.mark.needs_drawing("26-3")
@@ -40,3 +41,12 @@ def test_a_vertex_is_read_with_the_polyline_that_holds_it():
     ledger = build_model(str(MUSEUM))["ledger"]
     assert "VERTEX" not in ledger["unread_types"], ledger["unread_types"]
     assert ledger["buckets_divide_the_primitives"] is True
+
+
+def test_a_type_name_that_is_a_number_is_not_a_type():
+    """A DXF type name is never a number. On the binary museum the census read group codes where
+    names belong and reported types called "10" and "100"."""
+    ledger = build_model(str(BINARY_MUSEUM))["ledger"]
+    names = list(ledger["unread_types"]) + list(ledger["record_types"])
+    assert not any(name.isdigit() for name in names), names
+    assert any(name.startswith("<a group code") for name in names), names

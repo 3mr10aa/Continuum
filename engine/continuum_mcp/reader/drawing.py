@@ -200,6 +200,15 @@ READ_PAST_TYPES = {
 }
 
 
+UNNAMED_RECORDS = "<a group code, not a type name>"
+"""The bucket for a record whose type name is a number.
+
+A DXF type name is never a number. When one appears, the file was read a byte off - a group code
+took the place of a name - and the census says so instead of inventing a type called "10" or
+"100" and counting it as a kind of entity the drawing contains.
+"""
+
+
 def entity_type_census(path: Path) -> dict:
     """Every entity type the file's ENTITIES and BLOCKS sections hold, counted.
 
@@ -241,7 +250,16 @@ def entity_type_census(path: Path) -> dict:
                 if value == "SECTION":
                     after_section = 1
                 elif section in ("ENTITIES", "BLOCKS"):
-                    counts[value] = counts.get(value, 0) + 1
+                    if value.isdigit():
+                        # A binary DXF read a byte off reports a group code where a type name
+                        # belongs. A name that is a number is not a name: it goes in a bucket that
+                        # says so, instead of inventing types called "10" and "100".
+                        counts[UNNAMED_RECORDS] = counts.get(UNNAMED_RECORDS, 0) + 1
+                    else:
+                        if value.isdigit():
+                            counts[UNNAMED_RECORDS] = counts.get(UNNAMED_RECORDS, 0) + 1
+                        else:
+                            counts[value] = counts.get(value, 0) + 1
             previous = value
         return counts
     try:
