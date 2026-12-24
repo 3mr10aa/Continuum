@@ -43,7 +43,7 @@ def test_every_hosted_opening_reports_a_station(model):
 
 
 def test_the_number_that_sit_outside_their_wall_is_stated(model):
-    """After the bodies were extended to cover their openings: 71 of 73 inside, 2 named."""
+    """After the bodies were extended to cover their openings: all 73 hosted openings are inside."""
     walls = {wall["id"]: wall for wall in model["walls"]}
     hosted = [opening for opening in model["openings"] if opening.get("host") in walls]
     outside = []
@@ -52,5 +52,5 @@ def test_the_number_that_sit_outside_their_wall_is_stated(model):
         span = math.hypot(wall["end"][0] - wall["start"][0], wall["end"][1] - wall["start"][1])
         if not -0.5 <= opening["station_mm"] <= span + 0.5:
             outside.append(opening["id"])
-    assert len(hosted) - len(outside) == 71
-    assert sorted(outside) == ["D065", "D068"]
+    assert len(hosted) - len(outside) == 73
+    assert outside == []

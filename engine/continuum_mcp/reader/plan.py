@@ -2835,6 +2835,18 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         wall["length"] = round(new_high - new_low, 1)
         if wall["id"] not in walls_extended_for_openings:
             walls_extended_for_openings.append(wall["id"])
+    # The body moved, so every station is measured again on the body as it now stands: a station
+    # taken before the extension is a distance on a wall that no longer exists, and three
+    # openings read as outside a wall that had just been extended to cover them.
+    for opening in openings:
+        wall = wall_by_id.get(opening.get("host"))
+        if wall is None or not wall.get("start") or not wall.get("end"):
+            continue
+        (wx1, wy1), (wx2, wy2) = wall["start"], wall["end"]
+        span = math.hypot(wx2 - wx1, wy2 - wy1) or 1.0
+        ux, uy = (wx2 - wx1) / span, (wy2 - wy1) / span
+        ax, ay = opening.get("axis_point") or (0.0, 0.0)
+        opening["station_mm"] = round((ax - wx1) * ux + (ay - wy1) * uy, 1)
     curtain = _curtain_segments(building)
     for leaf in opening_leaves:
         if (leaf.get("kind") or "").lower() != "window":
