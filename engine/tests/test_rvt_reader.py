@@ -375,7 +375,10 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(out["elements"][0]["level"], "Level 1")            # level filled in
         coverage = out["manifest"]["coverage"]
         self.assertEqual(coverage["elements_with_real_geometry"], 2)
-        self.assertEqual(coverage["geometry_share_of_ifc"], 1.0)            # 2 of 1 solid (space excluded)
+        self.assertEqual(coverage["geometry_share_of_ifc_solids"], 1.0)     # 2 of 1 solid (space excluded)
+        self.assertEqual(coverage["geometry_share_of_ifc_all"], 1.0)        # 2 of 2 that reached the IFC
+        self.assertEqual(coverage["ifc_solids"] + coverage["ifc_spaces"],
+                         coverage["elements_in_ifc"])                       # the two add up
         self.assertIn("two processes", out["manifest"]["timings"]["stages"])
 
 
@@ -459,3 +462,26 @@ class DisciplineAndSpaceTests(unittest.TestCase):
             storeys, contained = _storeys(reader)
         self.assertEqual(contained.get(80), ("ref", 10))     # the space is in Level 1
         self.assertEqual(storeys[("ref", 10)][0], "Level 1")
+
+
+class ShareNameTests(unittest.TestCase):
+    """Every share is named for the denominator it divides by.
+
+    `geometry_share_of_ifc` divided by the IFC's solids - the spaces taken out - so its name
+    claimed a denominator it did not use, and the spaces disappeared from the sentence. A
+    number whose name is not its denominator is a number that will be read as something else.
+    """
+
+    def test_the_three_shares_have_three_denominators(self):
+        coverage = {"elements_read": 7167, "elements_in_ifc": 6994, "ifc_spaces": 163,
+                    "ifc_solids": 6831, "elements_with_real_geometry": 6798,
+                    "geometry_share_of_ifc_solids": round(6798 / 6831, 6),
+                    "geometry_share_of_ifc_all": round(6798 / 6994, 6),
+                    "geometry_share_of_read": round(6798 / 7167, 6)}
+        self.assertEqual(coverage["ifc_solids"] + coverage["ifc_spaces"], coverage["elements_in_ifc"])
+        self.assertNotEqual(coverage["geometry_share_of_ifc_solids"],
+                            coverage["geometry_share_of_ifc_all"])
+        self.assertGreater(coverage["geometry_share_of_ifc_solids"],
+                           coverage["geometry_share_of_ifc_all"])   # the solids share is the flattering one
+        self.assertGreater(coverage["geometry_share_of_ifc_all"],
+                           coverage["geometry_share_of_read"])      # 6994 < 7167

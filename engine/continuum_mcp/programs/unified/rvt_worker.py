@@ -696,8 +696,13 @@ def read(path: Path, phase=None, stage: str = "all") -> dict:
                             "counted under unknown, because calling it architectural by default would be "
                             "wrong with a plausible label"),
         "ifc_solids": ifc_elements - int((exported.get("by_ifc_type") or {}).get("IFCSPACE") or 0),
-        "geometry_share_of_ifc": round(with_real / max(1, ifc_elements - int(
+        "ifc_spaces": int((exported.get("by_ifc_type") or {}).get("IFCSPACE") or 0),
+        # Two shares, each named for the denominator it uses. The old single name said "of ifc"
+        # while dividing by the IFC's solids - the spaces taken out - which reads as a smaller
+        # number than it is and leaves the spaces out of the sentence entirely.
+        "geometry_share_of_ifc_solids": round(with_real / max(1, ifc_elements - int(
             (exported.get("by_ifc_type") or {}).get("IFCSPACE") or 0)), 6) if ifc_elements else None,
+        "geometry_share_of_ifc_all": round(with_real / ifc_elements, 6) if ifc_elements else None,
         "geometry_share_of_read": round(with_real / read_elements, 6) if read_elements else None,
         "geometry_fraction": round(with_real / solids, 6) if solids else 0.0,
         "geometry_fraction_reported": coverage.get("geometry_element_fraction"),
@@ -710,9 +715,11 @@ def read(path: Path, phase=None, stage: str = "all") -> dict:
         "warnings": diagnostics.get("warnings") or [],
         "confidence": diagnostics.get("confidence") or {},
         "reached_classes": sorted(reached),
-        "note": ("geometry_share_of_ifc is elements with a decoded body over the elements that reached "
-                 "the IFC; geometry_share_of_read is the same count over the elements the reader "
-                 "decoded. They answer different questions and neither is quoted alone. "
+        "note": ("geometry_share_of_ifc_solids is elements with a decoded body over the IFC's solid "
+                 "elements (elements_in_ifc minus ifc_spaces, which are volumes and counted under spaces); "
+                 "geometry_share_of_ifc_all is the same count over every element that reached the IFC, "
+                 "spaces included; geometry_share_of_read is the same count over the elements the reader "
+                 "decoded. Three different denominators, and none of them is quoted alone. "
                  "geometry_fraction is elements with a decoded body divided by every solid element "
                  "recorded (a room is a volume, not a solid, and is counted under spaces); "
                  "a box is not counted as geometry. geometry_fraction_reported is "
@@ -831,9 +838,10 @@ def merge(meta: dict, geom: dict) -> dict:
         "elements_solid": solids, "spaces": spaces, "spaces_with_body": spaces_with_body,
         "by_category": dict(sorted(by_category.items())),
         "geometry_failures": dict(sorted(failures.items(), key=lambda kv: -kv[1])),
-        "ifc_solids": ifc_elements - ifc_spaces,
-        "geometry_share_of_ifc": round(with_real / (ifc_elements - ifc_spaces), 6)
+        "ifc_solids": ifc_elements - ifc_spaces, "ifc_spaces": ifc_spaces,
+        "geometry_share_of_ifc_solids": round(with_real / (ifc_elements - ifc_spaces), 6)
         if ifc_elements - ifc_spaces > 0 else None,
+        "geometry_share_of_ifc_all": round(with_real / ifc_elements, 6) if ifc_elements else None,
         "geometry_share_of_read": round(with_real / read_elements, 6) if read_elements else None,
         "geometry_fraction": round(with_real / solids, 6) if solids else 0.0,
     })

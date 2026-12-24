@@ -16,7 +16,7 @@ The columns are separate on purpose, and none of them is quoted alone:
   in ifc      elements that reached the IFC export (the walker decoded some that the
               export then left out, and both counts are real)
   geom        elements carrying geometry that is not a bounding box
-  of ifc      geom / in ifc      - the figure that flatters a file
+  of ifc sol  geom / the IFC's solids (in ifc minus its spaces) - the figure that flatters
   of read     geom / read        - the figure a person would assume "of the model" means
   boxes       elements drawn from their bounding box rather than their own shape
   none        elements with no shape at all
@@ -40,7 +40,7 @@ sys.path.insert(0, str(ROOT))
 from continuum_mcp.programs.unified.rvt_model import assess, model_from_reading  # noqa: E402
 from continuum_mcp.programs.unified.rvt_reader import RvtReadError, read_rvt  # noqa: E402
 
-HEADER = ("file", "sha256", "revit", "read", "in ifc", "geom", "of ifc", "of read",
+HEADER = ("file", "sha256", "revit", "read", "in ifc", "geom", "of ifc sol", "of read",
           "boxes", "none", "ifc s", "total s", "gate")
 
 
@@ -71,7 +71,8 @@ def measure(path: Path) -> dict:
         "elements_read": coverage.get("elements_read"),
         "elements_in_ifc": coverage.get("elements_in_ifc"),
         "elements_with_geometry": coverage.get("elements_with_real_geometry"),
-        "geometry_share_of_ifc": coverage.get("geometry_share_of_ifc"),
+        "geometry_share_of_ifc_solids": coverage.get("geometry_share_of_ifc_solids"),
+        "geometry_share_of_ifc_all": coverage.get("geometry_share_of_ifc_all"),
         "geometry_share_of_read": coverage.get("geometry_share_of_read"),
         "bounding_boxes": coverage.get("elements_with_bounding_box_only"),
         "no_shape": coverage.get("elements_without_geometry"),
@@ -98,7 +99,7 @@ def print_table(rows: list[dict]) -> None:
     widths = [max(len(str(r.get(k, ""))) for r in rows + [{k: h for k, h in zip(HEADER, HEADER)}])
               for k in ("file", "sha256", "revit", "gate")]
     head = (f"{'file':<{widths[0]}}  {'sha256':<12}  {'revit':>5}  {'read':>6}  {'in ifc':>6}  "
-            f"{'geom':>6}  {'of ifc':>7}  {'of read':>7}  {'boxes':>6}  {'none':>5}  {'ifc s':>6}  "
+            f"{'geom':>6}  {'of ifc sol':>10}  {'of read':>7}  {'boxes':>6}  {'none':>5}  {'ifc s':>6}  "
             f"{'total s':>7}  gate")
     print(head)
     print("-" * len(head))
@@ -109,7 +110,7 @@ def print_table(rows: list[dict]) -> None:
             continue
         print(f"{row['file']:<{widths[0]}}  {row['sha256'][:12]}  {str(row['revit_version']):>5}  "
               f"{row['elements_read']:>6}  {row['elements_in_ifc']:>6}  {row['elements_with_geometry']:>6}  "
-              f"{_pct(row['geometry_share_of_ifc']):>7}  {_pct(row['geometry_share_of_read']):>7}  "
+              f"{_pct(row['geometry_share_of_ifc_solids']):>10}  {_pct(row['geometry_share_of_read']):>7}  "
               f"{row['bounding_boxes']:>6}  {row['no_shape']:>5}  {row['ifc_seconds']:>6}  "
               f"{row['total_seconds']:>7}  {row['gate']}")
 

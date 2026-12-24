@@ -59,7 +59,8 @@ def main(argv=None) -> int:
             "elements_read": data.get("elements_read"),
             "elements_in_ifc": data.get("elements_in_ifc"),
             "elements_with_geometry": data.get("elements_with_geometry"),
-            "geometry_share_of_ifc": data.get("geometry_share_of_ifc"),
+            "geometry_share_of_ifc_solids": data.get("geometry_share_of_ifc_solids"),
+            "geometry_share_of_ifc_all": data.get("geometry_share_of_ifc_all"),
             "geometry_share_of_read": data.get("geometry_share_of_read"),
             "bounding_boxes": data.get("bounding_boxes"),
             "no_shape": data.get("no_shape"),
@@ -121,7 +122,7 @@ def main(argv=None) -> int:
         if row["gate"] not in ("drawn", "element-data-only"):
             print(f"  {row['file']:<22} -> {row['gate']}: {(row['headline'] or '')[:70]}")
             continue
-        share = row["geometry_share_of_ifc"] or 0.0
+        share = row["geometry_share_of_ifc_solids"] or 0.0
         print(f"  {row['file']:<22} v{row['revit_version']}  "
               f"{row['elements_with_geometry']}/{row['elements_in_ifc']} "
               f"({share:.1%})  boxes {row['bounding_boxes']}  -> {row['gate']}")

@@ -111,3 +111,24 @@ its own was a host** - 33 in `rmebasic2026.rvt` (2,079 parts: 1,450 `IFCMEMBER`,
 (73.2%) to 4,999 of 6,798 (73.5%): **0.3 of a point, and the verdict did not change** - the
 blocker there is still its 1,799 bounding boxes. Naming a cause is not fixing coverage, and
 the two numbers are quoted together for that reason.
+
+## Three shares, three denominators, and each one says which
+
+`geometry_share_of_ifc` divided by the IFC's **solids** - every element that reached the export
+with the spaces taken out - while its name claimed "of ifc". On `rmebasic2026.rvt` that is
+6,798 ÷ 6,831 = **99.5%**, where the same count over everything that reached the IFC is
+6,798 ÷ 6,994 = **97.2%**, and over what the reader decoded 6,798 ÷ 7,167 = **94.9%**. The
+three differ by 4.6 points, and the 163 spaces between the first two denominators were in no
+field at all.
+
+The fields are now named for their denominators:
+
+| field | divides by | rmbasic2026 |
+| --- | --- | --- |
+| `geometry_share_of_ifc_solids` | `ifc_solids` = `elements_in_ifc` − `ifc_spaces` | 99.5% |
+| `geometry_share_of_ifc_all` | `elements_in_ifc`, spaces included | 97.2% |
+| `geometry_share_of_read` | `elements_read` | 94.9% |
+
+`ifc_solids + ifc_spaces = elements_in_ifc` is asserted in the tests, so the spaces cannot
+go missing from the arithmetic again. A room is a volume, not a solid, which is why it is out
+of the first denominator - and why leaving it out of the sentence was the mistake.
