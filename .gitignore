@@ -43,3 +43,6 @@ package/server.py
 build-signing-key.pem
 installer/payload-manifest.txt
 shell-slint/off/
+
+# Runtime chat transcripts the shell writes; never code, never committed.
+shell-slint/conversations/
