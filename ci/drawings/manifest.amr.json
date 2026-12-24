@@ -45,21 +45,9 @@
    },
    "file": "museum-1-ascii-801b6999.dxf",
    "why": "a plan with walls - the content is architectural"
-  },
-  {
-   "name": "museum-binary",
-   "acad_version": "2018",
-   "source": "his-machine",
-   "sha256": "a07937f68fc3805234200c153eacf0c81508e0e01489eba352eba79b046a587d",
-   "measured": {
-    "primitives": 52077,
-    "walls": 12,
-    "windows": 5
-   },
-   "file": "museum-1-binary-457d2bd8.dxf",
-   "why": "a plan with walls - the same drawing in binary encoding, and every count must equal the ascii one"
   }
  ],
  "what_this_proves": "A case passes when the app opened the file and the screen drew shapes. The counts under measured are what the reader produced on 24 December 2026 at commit d1df347c7; the gate compares the screen against them, so a build that reads the file and draws nothing fails here instead of passing quietly.",
- "how_to_run": "python .github/scripts/drawing_gate.py --manifest ci/drawings/manifest.amr.json --drawings-dir <the folder that holds the files> --session <session.json> --payload <app> --work <temp dir> --report <json> --frame"
+ "how_to_run": "python .github/scripts/drawing_gate.py --manifest ci/drawings/manifest.amr.json --drawings-dir <the folder that holds the files> --session <session.json> --payload <app> --work <temp dir> --report <json> --frame",
+ "encodings_not_cases": "museum also exists as a binary-encoded DXF with the same content and the same counts. That is one drawing in two encodings, not two cases: it is covered by the reader's own tests, and putting it here would make 2 of 4 read better than it is."
 }

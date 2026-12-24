@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-24T18:49Z",
+ "generated_at": "2026-12-24T18:50Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -503,8 +503,8 @@
   },
   {
    "path": "ci/drawings/manifest.amr.json",
-   "bytes": 2547,
-   "sha256": "a65722ff7860f8597022f5147d29b73706993abf65949e2357b650c81a24011e",
+   "bytes": 2408,
+   "sha256": "82f63572e85ee1dd6d40c9a88bc88d036853a4ccefb5c5b5ce84e173d10c9ab6",
    "state": "unclassified"
   },
   {
