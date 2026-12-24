@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-24T18:50Z",
+ "generated_at": "2026-12-24T19:56Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -239,8 +239,8 @@
   },
   {
    "path": ".github/workflows/build-windows.yml",
-   "bytes": 499309,
-   "sha256": "ece0cdd7add175d9705f8e6d2038cebeccf2a617a575ed598dbd5ad42f4cc876",
+   "bytes": 499948,
+   "sha256": "a09172e1c058bd5d5500ed251802ef30395d61bec9dd2ec4dd51df1564b7decc",
    "state": "unclassified"
   },
   {
@@ -2111,8 +2111,8 @@
   },
   {
    "path": "engine/continuum_mcp/reader/model.py",
-   "bytes": 74169,
-   "sha256": "4133e89050a9483e5f15cf766745bb7a4837fd9e52504c87dae317d453aa6534",
+   "bytes": 75956,
+   "sha256": "c37ab5c00cdde1d44c047cedb2a96c0f143cff313a6c5478e34564ed81a8f6d9",
    "state": "unclassified"
   },
   {
