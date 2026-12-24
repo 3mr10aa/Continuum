@@ -3079,7 +3079,11 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         "dimension_chains": len(dimension_chains),
         "axis_labels": len(axis_labels),
         "hatched_walls": sum(1 for wall in walls if wall.get("hatched")),
-        "openings_inside_wall": sum(1 for opening in openings if opening.get("inside_wall")),
+        # The name says what it measures: this counts openings whose perpendicular distance to
+        # the wall's axis is inside its thickness. It says nothing about the station, and calling
+        # it "inside the wall" is how a door at station 9,525 on an 8,400 mm wall read as inside.
+        "openings_within_wall_thickness": sum(1 for opening in openings
+                                              if opening.get("inside_wall")),
         # The leaf count that belongs to the opening, and the one that belongs to no opening:
         # a door leaf inside its gap is a leaf of that door, not a loose symbol on the page.
         "leaves_in_openings": sum(len(opening.get("leaves") or []) for opening in openings),

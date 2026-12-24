@@ -21,7 +21,7 @@ pytestmark = pytest.mark.needs_drawing("26-3")
 # are listed rather than ignored, because a model-only key is a number the other entry point
 # cannot answer - and a test that quietly skips them would pass over a real disagreement.
 MODEL_ONLY = {
-    "dropped", "lines", "openings_without_host", "prims_total", "solids", "texts", "wall_faces",
+    "dropped", "lines", "prims_total", "solids", "texts", "wall_faces",
     "walls_including_curved", "openings_inside_wall_body",
     "openings_station_beyond_body", "openings_station_beyond_body_ids",
     "openings_hosted_on_facade", "openings_host_missing", "openings_with_no_host",

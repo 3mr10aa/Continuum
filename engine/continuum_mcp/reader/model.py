@@ -723,7 +723,8 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
     # a model with a dropped primitive is refused, not accepted with a note.
     named = modelled | {t["id"] for t in texts} | {l["id"] for l in lines}
     counts["dropped"] = sum(1 for prim in drawing.prims if prim.get("id") not in named)
-    counts["openings_without_host"] = sum(1 for o in openings if not o["host"])
+    # (The count of openings with no host at all is `openings_with_no_host`, set with the other
+    # four places an opening can be. This one was a second name for the same number.)
 
     heights = _heights(texts)
     model = {
