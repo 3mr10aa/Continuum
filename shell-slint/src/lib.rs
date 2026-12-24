@@ -9005,13 +9005,136 @@ fn plan_box_fit(c: &mut core::Core) {
     // a building that fills 80% of the page is a number that can be predicted.
     let mut min = [f32::INFINITY, f32::INFINITY];
     let mut max = [f32::NEG_INFINITY, f32::NEG_INFINITY];
-    if let Some(model) = &c.model {
-        for w in &model.walls {
-            for p in [w.start, w.end] {
-                min[0] = min[0].min(p[0]);
-                min[1] = min[1].min(p[1]);
-                max[0] = max[0].max(p[0]);
-                max[1] = max[1].max(p[1]);
+    // A model can hold more than one drawing, and one view shows one of them. The walls are
+    // connected in two dimensions: a coarse grid whose cell is a twentieth of the drawing, and
+    // every wall marks the cells it passes through. A wall that runs round a void keeps it
+    // inside the same piece, and a drawing 27 metres above the plan is a piece of its own -
+    // which is exactly what a gap along one axis could not tell apart.
+    {
+        let walls: Vec<([f32; 4], String)> = c
+            .plan
+            .iter()
+            .filter(|s| matches!(s.kind, core::geom::PlanKind::Wall))
+            .filter_map(|s| {
+                let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+                for p in &s.points {
+                    x0 = x0.min(p[0]); y0 = y0.min(p[1]);
+                    x1 = x1.max(p[0]); y1 = y1.max(p[1]);
+                }
+                (x0 <= x1).then(|| ([x0, y0, x1, y1], s.id.clone()))
+            })
+            .collect();
+        // The drawing's own size, not the longest single wall: the grid is a twentieth of the
+        // whole thing, so two wall faces a few metres apart fall in the same piece.
+        let (mut gx0, mut gy0, mut gx1, mut gy1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+        for (b, _) in walls.iter() {
+            gx0 = gx0.min(b[0]); gy0 = gy0.min(b[1]);
+            gx1 = gx1.max(b[2]); gy1 = gy1.max(b[3]);
+        }
+        let span_all = if gx0 <= gx1 { (gx1 - gx0).max(gy1 - gy0) } else { 0.0 };
+        if !walls.is_empty() && span_all > 0.0 {
+            let cell = span_all * 0.05;
+            let cell_of = |p: [f32; 2]| ((p[0] / cell).floor() as i64, (p[1] / cell).floor() as i64);
+            // Which shapes touch each cell: a wall marks the cells its own line passes through,
+            // sampled at half a cell so a diagonal cannot slip between two cells.
+            let mut cells: std::collections::HashMap<(i64, i64), Vec<usize>> = std::collections::HashMap::new();
+            for (i, s) in c.plan.iter().enumerate().filter(|(_, s)| matches!(s.kind, core::geom::PlanKind::Wall)) {
+                if s.points.len() == 1 {
+                    cells.entry(cell_of(s.points[0])).or_default().push(i);
+                    continue;
+                }
+                for pair in s.points.windows(2) {
+                    let (a, b) = (pair[0], pair[1]);
+                    let len = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt();
+                    let steps = ((len / (cell * 0.5)).ceil() as usize).max(1);
+                    for k in 0..=steps {
+                        let t = k as f32 / steps as f32;
+                        let p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+                        cells.entry(cell_of(p)).or_default().push(i);
+                    }
+                }
+            }
+            // Connected cells, eight ways round, are one piece of the drawing.
+            let mut seen: std::collections::HashSet<(i64, i64)> = std::collections::HashSet::new();
+            let mut pieces: Vec<Vec<usize>> = Vec::new();
+            for start in cells.keys().copied().collect::<Vec<_>>() {
+                if seen.contains(&start) {
+                    continue;
+                }
+                let mut stack = vec![start];
+                seen.insert(start);
+                let mut piece: std::collections::HashSet<usize> = std::collections::HashSet::new();
+                while let Some(cellxy) = stack.pop() {
+                    if let Some(shapes) = cells.get(&cellxy) {
+                        piece.extend(shapes.iter().copied());
+                    }
+                    for dx in -1..=1 {
+                        for dy in -1..=1 {
+                            let n = (cellxy.0 + dx, cellxy.1 + dy);
+                            if cells.contains_key(&n) && seen.insert(n) {
+                                stack.push(n);
+                            }
+                        }
+                    }
+                }
+                if !piece.is_empty() {
+                    pieces.push(piece.into_iter().collect());
+                }
+            }
+            pieces.sort_by(|a, b| b.len().cmp(&a.len()));
+            if let Some(plan_piece) = pieces.first().cloned() {
+                let bbox_of = |piece: &Vec<usize>| {
+                    let mut b = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+                    for i in piece {
+                        let w = walls.iter().find(|_| true).map(|_| ()).map(|_| i).unwrap();
+                        let _ = w;
+                        let sh = &c.plan[*i];
+                        for p in &sh.points {
+                            b[0] = b[0].min(p[0]); b[1] = b[1].min(p[1]);
+                            b[2] = b[2].max(p[0]); b[3] = b[3].max(p[1]);
+                        }
+                    }
+                    b
+                };
+                let plan_box = bbox_of(&plan_piece);
+                let mut other_views: Vec<(usize, [f32; 4], f32)> = Vec::new();
+                let mut detail_groups: Vec<(usize, [f32; 4])> = Vec::new();
+                for piece in pieces.iter().skip(1) {
+                    let b = bbox_of(piece);
+                    // Near the plan's box is a detail of it; far from it is another drawing.
+                    let gap_y = (b[1] - plan_box[3]).max(plan_box[1] - b[3]);
+                    let gap_x = (b[0] - plan_box[2]).max(plan_box[0] - b[2]);
+                    if gap_y > cell || gap_x > cell {
+                        other_views.push((piece.len(), b, gap_y));
+                    } else {
+                        detail_groups.push((piece.len(), b));
+                    }
+                }
+                #[cfg(feature = "frames")]
+                if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+                    eprintln!("grid_mm: {cell:.0} (5% of {span_all:.0}) · components: {}", pieces.len());
+                    eprintln!(
+                        "views: 1 plan (walls={}, y=[{:.0}..{:.0}]) · {} other (walls={}, y=[{:.0}..{:.0}], {:.0} mm above) · {} detail groups (walls={})",
+                        plan_piece.len(), plan_box[1], plan_box[3],
+                        other_views.len(),
+                        other_views.iter().map(|o| o.0).sum::<usize>(),
+                        other_views.iter().map(|o| o.1[1]).fold(f32::MAX, f32::min),
+                        other_views.iter().map(|o| o.1[3]).fold(f32::MIN, f32::max),
+                        other_views.iter().map(|o| o.2).fold(0.0f32, f32::max),
+                        detail_groups.len(),
+                        detail_groups.iter().map(|o| o.0).sum::<usize>(),
+                    );
+                    for (n, b, d) in other_views.iter() {
+                        eprintln!("  other view: walls={n} box=({:.0},{:.0})..({:.0},{:.0}) {d:.0} mm from the plan", b[0], b[1], b[2], b[3]);
+                    }
+                }
+                let plan_ids: std::collections::HashSet<String> =
+                    plan_piece.iter().map(|i| c.plan[*i].id.clone()).collect();
+                c.plan.retain(|s| {
+                    !matches!(s.kind, core::geom::PlanKind::Wall) || plan_ids.contains(&s.id)
+                });
+                min = [plan_box[0], plan_box[1]];
+                max = [plan_box[2], plan_box[3]];
             }
         }
     }
