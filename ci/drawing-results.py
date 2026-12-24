@@ -26,6 +26,7 @@ What this does not prove: that the drawing is drawn correctly. It proves the sui
 tree, over these files - the frames from the gate are what show the screen.
 """
 import argparse
+import collections
 import hashlib
 import json
 import os
@@ -144,9 +145,23 @@ def measure(name, entry, path, root_env):
         return row
     elements = model.get("elements") or []
     classified = sum(1 for element in elements if (element.get("category") or "").strip())
+    counts = model.get("counts") or {}
+    # A body that carries a category is not the same as a drawing that was read. The layers below
+    # hold geometry that became no body at all, and they are named here because a count of bodies
+    # beside a count of nothing reads as a success - the thing this project keeps getting wrong.
+    empty = [entry for entry in (model.get("unclassified_layers") or [])
+             if entry.get("primitives")]
     row.update({"outcome": "read", "reason": "", "elements": len(elements),
                 "classified": classified, "unclassified": len(elements) - classified,
-                "unclassified_layers": len(model.get("unclassified_layers") or [])})
+                "categories": dict(sorted(collections.Counter(
+                    element.get("category") for element in elements).items())),
+                "primitives": counts.get("primitives"),
+                "modelled": counts.get("modelled"),
+                "unmodelled": counts.get("unmodelled"),
+                "layers_without_a_body": len(empty),
+                "primitives_without_a_body": sum(entry["primitives"] for entry in empty),
+                "layers_without_a_body_names": ["%s (%d)" % (entry["layer"], entry["primitives"])
+                                                for entry in empty]})
     return row
 
 
@@ -186,11 +201,15 @@ def write(args):
     print("wrote %s: measured %s, suite %s"
           % (OUT, result["measured_tree"][:9], result["suite"]["summary"]))
     for row in rows:
-        print("  %-14s %-8s %s" % (row["name"], row["outcome"],
-                                   row.get("reason") or
-                                   ("%s bodies, %s classified, %s unclassified" % (
-                                       row.get("elements"), row.get("classified"),
-                                       row.get("unclassified")))))
+        if row["outcome"] != "read":
+            print("  %-14s %-8s %s" % (row["name"], row["outcome"], row.get("reason")))
+            continue
+        print("  %-14s read     %s bodies %s, %s of %s primitives in no body, %s layer(s) with "
+              "geometry and no body: %s"
+              % (row["name"], row.get("elements"), row.get("categories"),
+                 row.get("unmodelled"), row.get("primitives"),
+                 row.get("layers_without_a_body"),
+                 ", ".join(row.get("layers_without_a_body_names") or []) or "none"))
     return 0
 
 
