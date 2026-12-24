@@ -93,6 +93,68 @@ MAX_IFC_BYTES = 220 * 1024 * 1024
 REAL_GEOMETRY = ("mesh", "brep", "extrusion")
 
 
+def _peak_mb():
+    """This process's peak resident memory, in MB, or None when the platform will not say.
+
+    `resource` is POSIX only; on Windows the same number comes from the process's own
+    PeakWorkingSetSize. A read that cannot measure itself says so rather than guessing.
+    """
+    try:
+        import resource
+        peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        # Linux reports kilobytes, macOS bytes.
+        return round(peak / 1024.0, 1) if sys.platform != "darwin" else round(peak / (1024.0 * 1024.0), 1)
+    except Exception:
+        pass
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            class Counters(ctypes.Structure):
+                _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD),
+                            ("PeakWorkingSetSize", ctypes.c_size_t), ("WorkingSetSize", ctypes.c_size_t),
+                            ("QuotaPeakPagedPoolUsage", ctypes.c_size_t), ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                            ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                            ("QuotaNonPagedPoolUsage", ctypes.c_size_t), ("PagefileUsage", ctypes.c_size_t),
+                            ("PeakPagefileUsage", ctypes.c_size_t)]
+            counters = Counters()
+            counters.cb = ctypes.sizeof(Counters)
+            handle = ctypes.windll.kernel32.GetCurrentProcess()
+            if ctypes.windll.psapi.GetProcessMemoryInfo(handle, ctypes.byref(counters), counters.cb):
+                return round(counters.PeakWorkingSetSize / (1024.0 * 1024.0), 1)
+        except Exception:
+            pass
+    return None
+
+
+def _memory_report(stages: dict, machine_mb: int = 4096, reserve_mb: int = 1024) -> dict:
+    """What the read cost, what is left on a 4 GB machine, and whether it fits.
+
+    The peak is not the number that matters to a person running the app: the app itself is
+    already on the machine. So the record states the read's peak, the headroom left on a
+    4 GB machine, and a verdict - and the verdict is a fact about this read, not a hope.
+    """
+    peaks = {name: value for name, value in stages.items() if value is not None}
+    peak = max(peaks.values()) if peaks else None
+    if peak is None:
+        return {"measured": False,
+                "why": "this platform did not report the process's peak memory"}
+    headroom = round(machine_mb - peak, 1)
+    if headroom >= reserve_mb:
+        verdict = "fits"
+    elif headroom > 0:
+        verdict = "tight: it fits, but leaves less than the reserve for the app and the model"
+    else:
+        verdict = "does not fit: the read alone needs more than this machine has"
+    return {"measured": True, "decode_peak_mb": stages.get("decode"), "export_peak_mb": stages.get("export"),
+            "parse_peak_mb": stages.get("parse"), "read_peak_mb": peak,
+            "machine_mb_assumed": machine_mb, "reserve_mb": reserve_mb,
+            "headroom_on_4gb_mb": headroom, "verdict": verdict,
+            "note": ("peaks are this process's own, taken at each stage; decode is the reader's, "
+                     "which a bounded parse cannot reduce, and parse is the one it can")}
+
+
 def _mm(value, factor=1000.0):
     return None if value is None else round(float(value) * factor, 1)
 
@@ -226,7 +288,7 @@ def read(path: Path, phase=None, stage: str = "all") -> dict:
     record = {"exit_code": EXIT_READ, "file": path.name, "sha256": digest,
               "reader": {"name": "rvt", "version": getattr(rvt, "__version__", ""),
                          "licence": "Apache-2.0", "project": "https://github.com/DrunkOnJava/rvt-rs"}}
-    timings = {}
+    timings, peaks = {}, {}
     try:
         opened = time.time()
         handle = rvt.RevitFile(str(path))
@@ -255,6 +317,7 @@ def read(path: Path, phase=None, stage: str = "all") -> dict:
         diagnostics = handle.export_diagnostics(phase=phase)
         manifest["diagnostics"] = diagnostics
         timings["decode_and_diagnostics"] = round(time.time() - decoded_at, 2)
+        peaks["decode"] = _peak_mb()
         scheduled = time.time()
         schedule = list(csv.DictReader(io.StringIO(handle.schedule_csv(kind="elements", phase=phase))))
         timings["schedule"] = round(time.time() - scheduled, 2)
@@ -268,6 +331,7 @@ def read(path: Path, phase=None, stage: str = "all") -> dict:
         exported = time.time()
         ifc_text = handle.write_ifc(phase=phase)
         timings["ifc_export"] = round(time.time() - exported, 2)
+        peaks["export"] = _peak_mb()
     except Exception as exc:
         return {**record, "exit_code": EXIT_FAILED, "manifest": manifest,
                 "reason": f"the Revit file opened but could not be decoded: {type(exc).__name__}: {exc}"}
@@ -284,6 +348,7 @@ def read(path: Path, phase=None, stage: str = "all") -> dict:
         reader = step.Reader(keep=GEOMETRY_ENTITIES, path=ifc_path)
         ifc_bytes = ifc_path.stat().st_size
         timings["ifc_geometry_parse"] = round(time.time() - parsed, 2)
+        peaks["parse"] = _peak_mb()
     storeys, contained = _storeys(reader)
     manifest["ifc"] = {"bytes": ifc_bytes,
                        "entities": len(reader.entities),
@@ -451,6 +516,7 @@ def read(path: Path, phase=None, stage: str = "all") -> dict:
     }
     timings["total"] = round(time.time() - started, 2)
     manifest["timings"] = timings
+    manifest["memory"] = _memory_report(peaks)
     record.update({"exit_code": EXIT_READ if with_real else EXIT_PARTIAL,
                    "version": manifest.get("version"), "build": manifest.get("build"),
                    "elements": elements, "manifest": manifest,
