@@ -11,16 +11,17 @@
  "geometry_share_of_read": 0.800699,
  "bounding_boxes": 0,
  "no_shape": 0,
- "ifc_seconds": 1.02,
- "total_seconds": 10.07,
+ "ifc_seconds": 0.94,
+ "total_seconds": 9.99,
  "gate": "drawn",
  "headline": "rstadvanced2026.rvt (Revit 2026): 916 elements, 916 with their own geometry (100%); 0 drawn from their bounding box. 15 more are hosts whose geometry is in the parts they aggregate. Counted: building elements only - element types, views, sheets, levels, grids, dimensions, annotations, tags and materials are not in this number.",
- "ifc_sha256": "bcf493aed02df0473cfd7157a2c0e06db9b8539891db635bd095c974f3dd68de",
+ "ifc_sha256": "8aaffe3f837f3283aa7e8b4a53b9ab176b3177bc358a3c45a1289211875f4fe7",
  "drawn_share": 1.0,
  "with_real": 916,
  "with_box": 0,
  "with_parts": 15,
  "openings": {
+  "doors_and_windows_with_no_host_named": 0,
   "doors_and_windows_without_a_usable_host": 0,
   "doors": 0,
   "windows": 0,
@@ -35,7 +36,9 @@
   "ifc_window_products": 0,
   "doors_zero_because": "the export contains 0 IfcDoor products and the element table names none",
   "windows_zero_because": "the export contains 0 IfcWindow products and no element in the table is named as one",
-  "note": "a door does not name its wall: the export says it through IfcRelVoidsElement (the opening voids the wall) and IfcRelFillsElement (the door fills the opening). The element table's own host_revit_element_id is compared against that chain, and an element with neither is counted as without a host rather than guessed from its family name. In these files the IfcOpeningElement carries the same Tag as the door it serves (107 of 107 on rmbasic2026), so `opening` repeats the door's element id: what the chain adds is the wall, not the opening's identity"
+  "note": "a door does not name its wall: the export says it through IfcRelVoidsElement (the opening voids the wall) and IfcRelFillsElement (the door fills the opening). The element table's own host_revit_element_id is compared against that chain, and an element with neither is counted as without a host rather than guessed from its family name. In these files the IfcOpeningElement carries the same Tag as the door it serves (107 of 107 on rmbasic2026), so `opening` repeats the door's element id: what the chain adds is the wall, not the opening's identity",
+  "doors_and_windows_without_a_usable_host_reasons": {},
+  "doors_and_windows_without_a_usable_host_source": "the model's unhosted list, which is what the plan skips: a door or window that names no host wall, or one whose host wall carries no plan box, so its offset along the wall cannot be measured. The reader's doors_and_windows_with_no_host_named is the first cause alone, and is not added to this number twice"
  },
  "unsupported_features": [
   "partial_element_geometry",

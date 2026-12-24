@@ -24,7 +24,8 @@ from pathlib import Path
 
 OPENING_FIELDS = ("doors", "windows", "with_a_host", "without_a_host", "host_sources_agree",
                   "host_sources_disagree", "ifc_rel_voids", "ifc_rel_fills",
-                  "openings_without_a_filling")
+                  "openings_without_a_filling", "doors_and_windows_with_no_host_named",
+                  "doors_and_windows_without_a_usable_host")
 
 
 def _sum_openings(records: list) -> dict:

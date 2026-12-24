@@ -188,11 +188,11 @@ COVERED_FEATURES = {
     "door_window_host_wall_binding": (
         "doors and windows are typed from the IFC type and bound to their wall through "
         "IfcRelVoidsElement and IfcRelFillsElement",
-        "doors_and_windows_without_a_host"),
+        "doors_and_windows_with_no_host_named"),
     "typed_door_window_discrimination_and_host_binding": (
         "doors and windows are typed from the IFC type and bound to their wall through "
         "IfcRelVoidsElement and IfcRelFillsElement",
-        "doors_and_windows_without_a_host"),
+        "doors_and_windows_with_no_host_named"),
 }
 
 
@@ -746,22 +746,20 @@ def read(path: Path, phase=None, stage: str = "all") -> dict:
         solids += 1
         with_real += 1
 
-    # A door is unhosted if it names no host, or names one that carries no plan axis: the
-    # model cannot measure its offset either way, so both are counted here rather than only
-    # the first - a remainder that counts half the cases is worse than none.
-    by_id = {element["id"]: element for element in elements}
-    unhosted_dw = 0
+    # What this counter can see is one cause: the door or window names no host at all, in the
+    # export or in the element table. A host that carries no plan box is a second cause, and it
+    # is only visible to the model, which holds the wall list; it is counted there, with its own
+    # reason, and the two are added up under `doors_and_windows_without_a_usable_host`. Naming
+    # this one "without a usable host" would have been a claim wider than its count.
+    no_host_named = 0
     for element in elements:
         if element.get("category") not in ("door", "window"):
             continue
-        host_id = element.get("host") or element.get("ifc_host")
-        host_element = by_id.get(host_id) or {}
-        own_box = (element.get("geometry") or {}).get("plan_box")
-        if (not host_id or not ((host_element.get("geometry") or {}).get("plan_box")) or not own_box):
-            unhosted_dw += 1
+        if not (element.get("host") or element.get("ifc_host")):
+            no_host_named += 1
     unsupported, covered = _covered_features(diagnostics.get("unsupported_features") or [],
                                              walls_without_a_plan_axis=walls_without_axis,
-                                             doors_and_windows_without_a_host=unhosted_dw)
+                                             doors_and_windows_with_no_host_named=no_host_named)
     decoded = diagnostics.get("decoded", {}) if isinstance(diagnostics, dict) else {}
     exported = diagnostics.get("exported", {}) if isinstance(diagnostics, dict) else {}
     coverage = diagnostics.get("source_coverage", {}) if isinstance(diagnostics, dict) else {}
@@ -807,7 +805,10 @@ def read(path: Path, phase=None, stage: str = "all") -> dict:
                             "(name 0 of 163, plan centre 114 of 163, bounding-box overlap 114 of 163 and "
                             "many-to-one), so they are counted here and not added as elements"),
         "openings": {
-            "doors_and_windows_without_a_usable_host": unhosted_dw,
+            "doors_and_windows_with_no_host_named": no_host_named,
+            # Filled by the model, which is the only side that knows a host wall with no plan
+            # box; the reader cannot see that cause, so it does not report the total.
+            "doors_and_windows_without_a_usable_host": None,
             "doors": doors, "windows": windows,
             "with_a_host": with_host, "without_a_host": without_host,
             "host_sources_agree": host_agrees, "host_sources_disagree": host_disagrees,

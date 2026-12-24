@@ -226,6 +226,23 @@ def model_from_reading(reading: dict) -> dict:
             entry["remainder"] = f"{len(no_axis)} walls without a plan axis"
             entry["remainder_source"] = "the model's own wall list"
 
+    # The number a reader of the record sees for "doors and windows that cannot be placed" is the
+    # model's own list, because the model is the only side that can see both causes: no host named,
+    # and a host wall whose plan box is missing. The reader's narrower count stays next to it under
+    # a name that matches what it counts, so the two are read as two numbers rather than one.
+    openings = coverage.get("openings")
+    if isinstance(openings, dict):
+        reasons = {}
+        for item in unhosted:
+            reasons[item["why"]] = reasons.get(item["why"], 0) + 1
+        openings["doors_and_windows_without_a_usable_host"] = len(unhosted)
+        openings["doors_and_windows_without_a_usable_host_reasons"] = dict(sorted(reasons.items()))
+        openings["doors_and_windows_without_a_usable_host_source"] = (
+            "the model's unhosted list, which is what the plan skips: a door or window that names no "
+            "host wall, or one whose host wall carries no plan box, so its offset along the wall "
+            "cannot be measured. The reader's doors_and_windows_with_no_host_named is the first "
+            "cause alone, and is not added to this number twice")
+
     model["counts"] = {key: len(model[key]) for key in
                        ("levels", "walls", "openings", "columns", "beams", "stairs", "foundations", "rooms", "slabs")}
     model["counts"]["elements"] = len(model["elements"])

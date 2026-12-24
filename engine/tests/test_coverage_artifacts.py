@@ -109,7 +109,8 @@ class TotalTests(unittest.TestCase):
         totals = index["totals"]["openings"]
         fields = ("doors", "windows", "with_a_host", "without_a_host", "host_sources_agree",
                   "host_sources_disagree", "ifc_rel_voids", "ifc_rel_fills",
-                  "openings_without_a_filling")
+                  "openings_without_a_filling", "doors_and_windows_with_no_host_named",
+                  "doors_and_windows_without_a_usable_host")
         summed = {field: 0 for field in fields}
         for path in sorted(FOLDER.glob("*.json")):
             block = json.loads(path.read_text(encoding="utf-8"))["openings"]
@@ -206,3 +207,27 @@ class UnsupportedFeatureTests(unittest.TestCase):
             expected = f"{row['model']['openings_unhosted']} doors and windows without a usable host"
             self.assertEqual(entry["remainder"], expected,
                              f"{path.name}: the remainder and the model disagree")
+
+    def test_each_door_window_count_carries_the_name_of_what_it_counts(self):
+        """Two causes, two counts, two names - and the wider one is the sum of them.
+
+        "Without a usable host" and "with no host named" are not the same population: a door
+        can name a host wall that carries no plan box, and then it has a host and still cannot
+        be placed. The record used to carry one number under the wider name.
+        """
+        for path in sorted(FOLDER.glob("*.json")):
+            row = json.loads(path.read_text(encoding="utf-8"))
+            openings, model = row["openings"], row["model"]
+            named = model["unhosted_reasons"].get("the file names no host wall for it", 0)
+            self.assertEqual(openings["doors_and_windows_with_no_host_named"], named,
+                             f"{path.name}: the reader's no-host count is not the model's no-host bucket")
+            self.assertEqual(openings["doors_and_windows_without_a_usable_host"],
+                             model["openings_unhosted"],
+                             f"{path.name}: the usable-host count is not the model's unhosted list")
+            self.assertEqual(
+                sum(openings["doors_and_windows_without_a_usable_host_reasons"].values()),
+                openings["doors_and_windows_without_a_usable_host"],
+                f"{path.name}: the reasons do not add up to the count they explain")
+            self.assertGreaterEqual(openings["doors_and_windows_without_a_usable_host"],
+                                    openings["doors_and_windows_with_no_host_named"],
+                                    f"{path.name}: the wider count is smaller than the narrower one")
