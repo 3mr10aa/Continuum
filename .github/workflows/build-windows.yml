@@ -5934,6 +5934,17 @@ jobs:
           Write-Host $verdict
           $verdict | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
+      - name: Frames in the log as base64
+        # Artifacts can be refused (quota hit, 24 December) and the log cannot: the frame is printed here.
+        if: always()
+        continue-on-error: true
+        run: |
+          Get-ChildItem out/gate-*.png | ForEach-Object {
+            $b = [Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName))
+            Write-Host ("FRAMEB64: {0} {1}" -f $_.Name, $b.Length)
+            for ($i = 0; $i -lt $b.Length; $i += 600) { Write-Host ("FRAMEB64: " + $b.Substring($i, [Math]::Min(600, $b.Length - $i))) }
+          }
+
       - name: The gate's own frames, uploaded even when the gate is red
         # The picture is how a person sees whether the drawing is drawn, and a red gate is exactly
         # when it is worth looking at. So this step does not depend on the gate passing, and it is
@@ -6774,7 +6785,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload the installer and the feed
-        if: always()
+        if: ${{ always() && (startsWith(github.ref, 'refs/tags/') || inputs.publish) }}
         uses: actions/upload-artifact@v4
         with:
           name: continuum-setup
@@ -6803,4 +6814,4 @@ jobs:
           # and must not fail the run, but zero files means the installer was never built,
           # and a step that reports success while uploading nothing reads as done.
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 1
