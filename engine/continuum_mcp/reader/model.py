@@ -1209,6 +1209,14 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         # Which rule found each of those layers: a capped face pair, or faces that run together
         # without caps. A layer read by the second rule is a weaker reading and says so.
         "walls_by_geometry_rule": plan.get("walls_by_geometry_rule") or {},
+        # An empty rule map here was read as "the geometry found no wall". It is not that: the
+        # rule only looks at layers the names did not claim, so a drawing whose walls sit on a
+        # layer called A-WALL reads its walls by face pairing and leaves this map empty. The scope
+        # travels with the field, because the number was read as evidence it is not.
+        "walls_by_geometry_scope": (
+            "layers the names did not claim: a layer named for walls is read by the face-pair "
+            "rule, so an empty map here means no unnamed layer carried walls, not that no wall "
+            "was found"),
         "wall_layer_warnings": plan.get("wall_layer_warnings") or [],
         # The wall layers the plan left out on purpose, with how many walls each holds: an
         # exclusion that is not counted is a disappearance, and 168 walls went that way on 26-3.
