@@ -131,7 +131,15 @@ IMAGE_WORDS = (
 # "draw a model" and the chat answered with nothing at all. A sentence that names a model and no
 # picture is never a picture request, and the words are here so the two readers that ask this
 # question - the chat's picture branch and the intent layer - cannot disagree about it.
-MODEL_WORDS = ("موديل", "مبنى", "حائط", "حيطة", "حيطان", "كور", "model", "dwg", "dxf")
+MODEL_WORDS = (
+    "موديل", "مبنى", "حائط", "حيطة", "حيطان", "كور", "model", "dwg", "dxf",
+    # The words of the work itself. «ارسم مستطيل 6x4 متر في Core» carries the picture verb
+    # «ارسم» and is a request to draw geometry: measured on 24 December, it left the chat as an
+    # image_intent with no tools and no model, so the one sentence the person actually types
+    # never reached the tool loop. A geometric noun or a length is a drawing, not a picture.
+    "core", "مستطيل", "مسقط", "قطاع", "باب", "شباك", "بلكونة", "سلم", "عمود", "كمرة",
+    "rectangle", "wall", "door", "window", "plan", "section", "bim", "متر", "مم", "mm",
+)
 _PICTURE_NOUNS = ("صورة", "صور", "image", "picture")
 
 
