@@ -266,6 +266,27 @@ fn is_helper_layer(layer: &str) -> bool {
     layer.starts_with("__hilf") || HELPER_LAYERS.contains(&layer)
 }
 
+/// The two scales a page draws at, in logical pixels per millimetre of each space: the model's
+/// own millimetre, and a paper millimetre on the sheet. They are not the same length, and a page
+/// that gives them one number draws a 2,438 mm sheet 18 pixels wide in the middle of a 116,300 mm
+/// plan. Returns (model, paper, the sheet's own width in paper millimetres).
+fn space_scales(args: &PlanArgs, v: &View2, ss: usize) -> (f32, f32, f32) {
+    let model = v.s / ss as f32;
+    let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    for s in args.sheet.iter().filter(|s| s.space == "paper") {
+        for p in &s.pts {
+            x0 = x0.min(p[0]); y0 = y0.min(p[1]);
+            x1 = x1.max(p[0]); y1 = y1.max(p[1]);
+        }
+    }
+    if x0 > x1 {
+        return (model, model, 0.0);
+    }
+    let paper_mm = (x1 - x0).max(y1 - y0).max(1.0);
+    let canvas = (v.w / ss as f32).min(v.h / ss as f32);
+    (model, canvas * 0.99 / paper_mm, paper_mm)
+}
+
 struct View2 {
     w: f32,
     h: f32,
@@ -365,8 +386,17 @@ fn draw_sheet(
     // so the count is a distribution and not a single number that can be argued with.
     let mut word_px: Vec<f32> = Vec::new();
     let mut word_mm: Vec<f32> = Vec::new();
+    let mut paper_skipped = 0usize;
     for s in args.sheet.iter().filter(|s| s.rank >= from_rank && s.rank <= to_rank) {
         seen += 1;
+        // Two spaces, two scales, two views. A sheet is not part of the model: a 2,438 mm sheet
+        // drawn inside a 93,040 mm building is a blob in the middle of the frame, and that blob
+        // was the white band. The paper's own view does not exist yet, so its elements are not
+        // drawn here - and they are counted and named, never quietly dropped.
+        if s.space == "paper" {
+            paper_skipped += 1;
+            continue;
+        }
         if s.pts.len() == 1 {
             // A word: drawn where the file puts it. Every word on the sheet is written -
             // a drawing that states 560 numbers has 560 numbers, and dropping the last
@@ -376,7 +406,11 @@ fn draw_sheet(
             // smallest a person reads.
             if !s.label.is_empty() && s.height > 0.0 {
                 let p = v.to(s.pts[0]);
-                let px = s.height * v.s / ss as f32;
+                // A word is measured in the space it lives in: a paper millimetre and a model
+                // millimetre are different lengths on the page.
+                let (s_model, s_paper, _) = space_scales(args, v, ss);
+                let own = if s.space == "paper" { s_paper } else { s_model };
+                let px = s.height * own;
                 // A word smaller than three and a half pixels is a smudge; at that size the
                 // page still writes it, at the smallest size it can be read, because the words
                 // on a sheet are what the sheet says.
@@ -480,7 +514,13 @@ fn draw_sheet(
             helpers.push(format!("{named} ({})", s.layer));
         }
     }
+    if std::env::var("PROTO_GATE_COUNTERS").is_ok() && paper_skipped > 0 {
+        eprintln!("paper_elements_not_drawn: {} (sheet view not built yet)", paper_skipped);
+    }
     if std::env::var("PROTO_GATE_COUNTERS").is_ok() && !word_px.is_empty() {
+        let (s_model, s_paper, paper_mm) = space_scales(args, v, ss);
+        eprintln!("space_scales: model={:.6} px/mm paper={:.6} px/mm paper_mm={:.1} canvas={:.0}x{:.0}",
+                  s_model, s_paper, paper_mm, v.w / ss as f32, v.h / ss as f32);
         let mut px = word_px.clone();
         px.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
         let mut mm = word_mm.clone();
@@ -766,6 +806,7 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
     // dimensions and the words the drawing is read for.
     draw_sheet(&mut buf, &v, args, ss, 5, 8, &mut labels, &mut text_counts);
     if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+        eprintln!("text_drawn: {} of {} model words (paper words are in the sheet view, not here)", text_counts.0, text_counts.0 + text_counts.1);
         eprintln!("text_too_small_at_this_scale: {} (drawn {} of {} at this frame's scale)",
                   text_counts.1, text_counts.0, text_counts.0 + text_counts.1);
     }

@@ -9252,6 +9252,7 @@ fn core_open_set(
                     height: 0.0,
                     layer: item.get("lay").or_else(|| item.get("layer")).and_then(|x| x.as_str()).unwrap_or("0").to_string(),
                     id: item.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                    space: "model".to_string(),
                 });
             }
         }
@@ -9275,6 +9276,7 @@ fn core_open_set(
                     height: item.get("height").and_then(|x| x.as_f64()).unwrap_or(200.0) as f32,
                     layer: item.get("lay").or_else(|| item.get("layer")).and_then(|x| x.as_str()).unwrap_or("0").to_string(),
                     id: item.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                    space: "model".to_string(),
                 });
             }
         }
@@ -9347,6 +9349,7 @@ fn core_open_set(
             height: 0.0,
             layer: String::new(),
             id: String::new(),
+            space: "model".to_string(),
         });
     }
     // Six indices are one quad, which is the unit the solids are written in.
@@ -9713,6 +9716,7 @@ fn core_show_answer(
                                     // The primitive's own name in the file: `pid` on the engine's
                                     // item, `id` on the reader's line.
                                     id: item.get("pid").or_else(|| item.get("id")).and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                                    space: item.get("sp").and_then(|x| x.as_str()).unwrap_or("model").to_string(),
                                 });
                             }
                         }
@@ -9830,6 +9834,7 @@ fn core_show_answer(
                                     // The primitive's own name in the file: `pid` on the engine's
                                     // item, `id` on the reader's line.
                                     id: item.get("pid").or_else(|| item.get("id")).and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                                    space: item.get("sp").and_then(|x| x.as_str()).unwrap_or("model").to_string(),
                                 });
                             }
                             // The frame is the sheet's paper, not the windows drawn on it: the

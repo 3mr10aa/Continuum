@@ -1586,6 +1586,10 @@ pub struct SheetShape {
     /// drawing thin and why. A helper line that is drawn but unnamed is a line the person
     /// looking cannot tell from a wall.
     pub id: String,
+    /// The space this primitive lives in: `model` or `paper`. The two are drawn at different
+    /// scales - a model millimetre and a paper millimetre are not the same length on the page -
+    /// and a page that gives them one scale shrinks the whole sheet into a blob in the middle.
+    pub space: String,
 }
 
 pub const PLAN_CUT_HEIGHT: f32 = 1200.0;

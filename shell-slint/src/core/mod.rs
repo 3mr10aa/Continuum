@@ -338,6 +338,7 @@ impl Core {
                 height: 0.0,
                 layer: String::new(),
                 id: String::new(),
+                space: "model".to_string(),
             });
             self.sheet.push(geom::SheetShape {
                 pts: vec![mid],
@@ -349,6 +350,7 @@ impl Core {
                 height: 420.0,
                 layer: String::new(),
                 id: String::new(),
+                space: "model".to_string(),
             });
         }
         self.dims_drawn = self
