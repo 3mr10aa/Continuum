@@ -3389,6 +3389,47 @@ def _axis_of(points):
             (midx + nx * shift + ux * length, midy + ny * shift + uy * length),
             thickness)
 
+def _ring_area(ring):
+    """The area a closed ring encloses, from its own vertices."""
+    total = 0.0
+    for index, point in enumerate(ring):
+        following = ring[(index + 1) % len(ring)]
+        total += point[0] * following[1] - following[0] * point[1]
+    return abs(total) / 2.0
+
+
+def _quad_path(ring):
+    """A four-cornered wall's centreline and thickness, from its two end caps.
+
+    A wall read out of a model is most often a rectangle, and the rule that paired each vertex
+    with the vertex half a ring away paired the diagonals: on a rectangle both diagonals meet
+    at the centre, so the centreline collapsed to one point - 0 mm long and 440 m thick on
+    ifc43-infra-bridge, which made every model wall a "pier" and left the file with no walls.
+
+    The band's own rule holds for a rectangle, a parallelogram and a trapezoid alike: the
+    centreline joins the midpoints of the two shorter edges - the caps - and the thickness is
+    the area over that length. Area over length is the definition, and on a trapezoid it is
+    the mean thickness, which is the only single number a tapered wall has.
+
+    A square has four equal edges and no shorter pair; the tie goes to the first pair, so the
+    thickness and the length are both the side and the direction comes from the caps. The
+    check that the choice was a band at all is the one the caller can make: length x thickness
+    has to equal the area the ring encloses.
+    """
+    edges = [math.hypot(ring[(i + 1) % 4][0] - ring[i][0], ring[(i + 1) % 4][1] - ring[i][1])
+             for i in range(4)]
+    # The caps are the opposite pair with the smaller total length. Opposite, not merely
+    # shortest: two adjacent short edges are a corner, and the caps of a band never meet.
+    pairs = sorted(((edges[0] + edges[2], 0, 2), (edges[1] + edges[3], 1, 3)))
+    _span, first, second = pairs[0]
+    middle = [((ring[k][0] + ring[(k + 1) % 4][0]) / 2.0,
+               (ring[k][1] + ring[(k + 1) % 4][1]) / 2.0) for k in (first, second)]
+    length = math.hypot(middle[1][0] - middle[0][0], middle[1][1] - middle[0][1])
+    if length <= 0:
+        return middle, 0.0
+    return middle, _ring_area(ring) / length
+
+
 def _wall_path(points):
     """A wall's centreline, following its outline round every corner it turns.
 
@@ -3402,6 +3443,10 @@ def _wall_path(points):
         ring = ring[:-1]
     if len(ring) < 4:
         return [ring[0], ring[-1]], 0.0
+    if len(ring) == 4:
+        # The common case, and the one the pairing rule below cannot do: a rectangular band's
+        # diagonals share a midpoint. Its own rule is in _quad_path.
+        return _quad_path(ring)
     if len(ring) % 2:
         # An odd outline is not two faces with caps; the longest edge is still the run of the
         # wall, so the centreline is that edge moved in by half its thickness.
