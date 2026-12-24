@@ -1,8 +1,8 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-24T13:39Z",
- "file_count": 1489,
+ "generated_at": "2026-12-24T13:40Z",
+ "file_count": 1491,
  "files": [
   {
    "path": ".github/scripts/about_shot.py",
@@ -437,6 +437,12 @@
    "state": "unclassified"
   },
   {
+   "path": "ci/drawings/make_synthetic_plan.py",
+   "bytes": 3221,
+   "sha256": "96786f432ce67e79d89b6a8d492efd3efb9b658a688590417182e22dc45346fd",
+   "state": "unclassified"
+  },
+  {
    "path": "ci/drawings/manifest.json",
    "bytes": 12118,
    "sha256": "98ee98bbb40f3c093ee9f49b75135422f0a863a01441a7c1680e1cb1912bb86e",
@@ -446,6 +452,12 @@
    "path": "ci/drawings/manifest.local.example.json",
    "bytes": 735,
    "sha256": "84d6e4931ec0abc03fa7ce742efc23b6b0a14d9e54e3ef628c649f72a44c9325",
+   "state": "unclassified"
+  },
+  {
+   "path": "ci/drawings/synthetic-plan-187.dxf",
+   "bytes": 69058,
+   "sha256": "a050b98875d354ab6852417b015199d7f11a54bf9852d77a0d0476c1bd3185ef",
    "state": "unclassified"
   },
   {
@@ -9012,8 +9024,10 @@
   "bridge/mass-report/mass_report.md",
   "ci/check_locks.py",
   "ci/drawings/empty.dxf",
+  "ci/drawings/make_synthetic_plan.py",
   "ci/drawings/manifest.json",
   "ci/drawings/manifest.local.example.json",
+  "ci/drawings/synthetic-plan-187.dxf",
   "ci/dwg-roundtrip.ps1",
   "ci/dwg_roundtrip.py",
   "ci/last-exe-probe.txt",
