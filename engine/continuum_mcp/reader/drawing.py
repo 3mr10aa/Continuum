@@ -346,6 +346,60 @@ def _scaled_prims(prims, factor):
     return out
 
 
+def _geometry_unit_candidates(prims):
+    """What unit the drawing could be in, read from its own size - and only that.
+
+    A file that declares no unit and whose walls decide nothing has no unit at all, and reading
+    it at 1 mm per unit is a silent change of scale: 12-.dwg is drawn in metres, so every wall
+    in it became 0.2 "mm" thick and the 50-600 mm band could never pair one. The measure is the
+    drawing's own size - how far across it is and how long its longest linework runs - because a
+    building is metres across and a table is not. The middle edge is not used: on 12-.dwg the
+    middle of 121,715 edges is 0.014 units, which measures the fill fragments, not the plan.
+
+    Nothing here guesses. When more than one unit gives the drawing a building's size, the file
+    does not say which and no unit is applied.
+    """
+    xs, ys, longest = [], [], 0.0
+    for prim in prims:
+        # The fill the reader generated from a HATCH, the points, the dimensions and the text are
+        # not the drawing's linework.
+        if prim.get("type") in ("hatch_line", "point", "dimension", "text") or prim.get("fill"):
+            continue
+        pts = prim.get("pts") or prim.get("points") or []
+        for q in pts:
+            xs.append(float(q[0]))
+            ys.append(float(q[1]))
+        for a, b in zip(pts, pts[1:]):
+            longest = max(longest, math.hypot(float(b[0]) - float(a[0]), float(b[1]) - float(a[1])))
+    if not xs or longest <= 0.0:
+        return {"chosen": None, "reason": "no_linework_to_measure", "candidates": []}
+    extent = max(max(xs) - min(xs), max(ys) - min(ys))
+    table = {}
+    for name, mm in (("mm", 1.0), ("cm", 10.0), ("inch", 25.4), ("foot", 304.8), ("metre", 1000.0)):
+        extent_m = extent * mm / 1000.0
+        longest_m = longest * mm / 1000.0
+        # A building, a site or a sheet: 5 m to 2 km across, with its longest line in the same
+        # range. A drawing that fits no unit here is not a drawing of a building, and its unit
+        # stays unknown rather than being assumed.
+        qualifies = 5.0 <= extent_m <= 2000.0 and 5.0 <= longest_m <= 2000.0
+        table[name] = {"mm_per_unit": mm, "extent_m": round(extent_m, 3),
+                       "longest_line_m": round(longest_m, 3), "qualifies": qualifies}
+    fitting = [name for name, row in table.items() if row["qualifies"]]
+    if len(fitting) == 1:
+        row = table[fitting[0]]
+        return {"chosen": row["mm_per_unit"], "unit": fitting[0],
+                "reason": (f"{fitting[0]}: the drawing is {row['extent_m']:g} m across with a "
+                           f"{row['longest_line_m']:g} m longest line, and no other unit is a "
+                           f"building's size"),
+                "evidence": table, "extent_m": row["extent_m"],
+                "longest_line_m": row["longest_line_m"]}
+    return {"chosen": None, "candidates": fitting, "evidence": table,
+            "extent_units": round(extent, 3), "longest_line_units": round(longest, 3),
+            "reason": ("no unit gives this drawing a building's size" if not fitting else
+                       f"{len(fitting)} units give this drawing a building's size "
+                       f"({', '.join(fitting)}): the file does not say which")}
+
+
 def _implied_unit_mm(prims, layers, declared):
     """The unit the walls themselves measure, and the runner-up it beat.
 
@@ -496,6 +550,27 @@ def _from_dxf(path: Path) -> Drawing:
         implied = None
     if implied is None and unit_read.get("reason") == "two_units_read_the_same_walls":
         units.update(source="ambiguous_units", unresolved=True)
+    if implied is None and read.get("units_assumed") and not units["unresolved"]:
+        # The header declares nothing and no unit makes walls - which is the case where the old
+        # path read the file at 1 mm per unit without saying so. The drawing's own size is asked
+        # next, and if it does not answer, the model says the unit is unknown instead of
+        # carrying a scale nobody chose.
+        geometry = _geometry_unit_candidates(prims)
+        units["geometry_evidence"] = geometry.get("evidence") or {}
+        units["geometry_candidates"] = geometry.get("candidates") or []
+        if geometry.get("chosen"):
+            factor = geometry["chosen"] / declared
+            prims = _scaled_prims(prims, factor)
+            units.update(applied_mm=geometry["chosen"], source="geometry_extents",
+                         derived_from_extents=True, choice_reason=geometry["reason"],
+                         inferred_unit=geometry.get("unit"),
+                         extent_m=geometry.get("extent_m"),
+                         longest_line_m=geometry.get("longest_line_m"))
+        else:
+            units.update(source="unit_unknown", unit_unknown=True,
+                         choice_reason=geometry.get("reason"),
+                         extent_units=geometry.get("extent_units"),
+                         longest_line_units=geometry.get("longest_line_units"))
     if implied and abs(implied - declared) > 1e-9:
         if read.get("units_assumed"):
             # The file declares no unit at all ($INSUNITS = 0): the walls decide, and the
@@ -518,6 +593,11 @@ def _from_dxf(path: Path) -> Drawing:
         notes.append(
             f"{len(off)} of {len(layers)} layers are switched off in the file (negative colour); "
             "they are read and drawn anyway, because a layer state is a view, not a fact")
+    if units.get("unit_unknown"):
+        notes.append(
+            "the file declares no drawing unit and its own size does not decide one "
+            f"({units.get('choice_reason')}): the numbers on this page are in the file's own "
+            "units, and the unit is unknown")
     if read.get("units_assumed"):
         notes.append("the file declares no drawing unit ($INSUNITS=0); lengths are read as "
                      f"{read['scale_mm']:.0f} mm per unit")
