@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-24T14:13Z",
+ "generated_at": "2026-12-24T14:25Z",
  "root": "continuum",
  "excludes": [
   "MANIFEST.json",
@@ -11,7 +11,7 @@
   "native/*/obj/",
   "native/revit-appbundle/Contents/*.dll"
  ],
- "total_bytes": 30936088,
+ "total_bytes": 30938287,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -3276,8 +3276,8 @@
   },
   {
    "path": "native/tools/make-manifest.py",
-   "bytes": 16795,
-   "sha256": "467f7f5b039a2e229520e5fb9ca353ae6ecb7a5d87e498375f6c3641ab87bad1"
+   "bytes": 18994,
+   "sha256": "83158b8ba76d4949783d35661d093e95cc2c58f288779ad02ca8a239ae174105"
   },
   {
    "path": "native/tools/readme-counts.py",
