@@ -2027,6 +2027,202 @@ def _axis_labels(drawing, axis_layers, grid, max_gap=None):
     return labels
 
 
+# ------------------------------------------------------------------ hatch fills
+#: How much of a fill has to be inside an element before that element claims it. A fill split
+#: between two elements is given to neither: a structural number computed on a guessed owner is
+#: a wrong number that looks reasonable, and "not known" is counted instead.
+FILL_SHARE = 0.90
+#: Below this share no element is even a candidate - the fill is not in an element at all.
+FILL_TOUCH = 0.15
+#: 1 m2 in the model's millimetres. A closed filled region this big that no element claims is a
+#: plate: concrete that carries load, not a legend swatch or a detail.
+FILL_SLAB_AREA = 1.0e6
+#: Samples per side of the box a fill's boundary is measured on. The share is a count of points
+#: inside an element, and the grid is stated so the number can be reproduced.
+FILL_GRID = 16
+
+
+def _fill_area(points):
+    total = 0.0
+    for index in range(len(points)):
+        x1, y1 = points[index]
+        x2, y2 = points[(index + 1) % len(points)]
+        total += x1 * y2 - x2 * y1
+    return abs(total) / 2.0
+
+
+def _fill_inside(point, poly):
+    x, y = point
+    inside = False
+    j = len(poly) - 1
+    for i in range(len(poly)):
+        xi, yi = poly[i]
+        xj, yj = poly[j]
+        if (yi > y) != (yj > y) and x < (xj - xi) * (y - yi) / ((yj - yi) or 1e-12) + xi:
+            inside = not inside
+        j = i
+    return inside
+
+
+def _fills(drawing, walls, plates, columns, slabs):
+    """Every hatch fill attached to the element it fills, and everything else counted.
+
+    A fill is the pattern inside a hatch's boundary. The lines were read (13,078 on 26-3) and
+    then belonged to nothing: the element builders read lines and polys, never `hatch_line`, so
+    a concrete fill was drawn and could not be measured against the wall or the plate it fills.
+
+    The owner is decided by area, not by layer: the boundary of the fill is sampled on a stated
+    grid, and the element that holds at least `FILL_SHARE` of those points takes the fill's
+    lines. Three outcomes are counted separately, because they are three different facts:
+
+    * an element claims the fill - the fill's primitives join the element's `prims`, so the
+      fill is modelled and the element can be measured;
+    * the fill is split between elements (best share under `FILL_SHARE` but at least
+      `FILL_TOUCH`) - it is given to nobody and counted as `ambiguous`: a guessed owner would
+      put a wrong number into a take-off;
+    * the fill is in no element at all and its boundary closes a region of at least
+      `FILL_SLAB_AREA` - the region is a plate, and becomes one: concrete that carries load has
+      to be an element before its fill can belong to it.
+
+    What is left - small fills on legend, detail and insulation layers - is not an element and
+    is counted by layer rather than silently dropped.
+    """
+    regions = ((getattr(drawing, "meta", {}) or {}).get("hatch") or {}).get("regions") or []
+    report = {"regions": len(regions), "lines": 0, "lines_in_element": 0,
+              "lines_in_fill_elements": 0, "lines_in_placed_elements": 0,
+              "ambiguous_regions": 0, "ambiguous_lines": 0, "slabs": 0,
+              "unclaimed_regions": 0, "unclaimed_lines": 0, "lines_without_region": 0,
+              "unclaimed_by_layer": {}, "note": ""}
+    if not regions:
+        return report
+    factor = getattr(drawing, "factor", 1.0) or 1.0
+
+    # The lines each hatch generated, by the hatch that generated them: the one owner the file
+    # states, so no line is guessed into a fill.
+    lines_by_hatch = defaultdict(list)
+    for prim in drawing.prims:
+        if prim.get("type") != "hatch_line":
+            continue
+        owner = prim.get("hatch") or (prim.get("handle") or "").split("/h")[0]
+        if owner:
+            lines_by_hatch[owner].append(prim.get("id"))
+
+    # Candidate footprints: a straight wall and a plate are the space between their two faces,
+    # a column is its box. A curved wall's band is an annulus sector, and a box round it would
+    # claim fills that are in the atrium, so it is not a candidate and what falls there is
+    # counted as unclaimed rather than guessed.
+    candidates = []
+    for element in list(walls) + list(plates):
+        if element.get("kind") == "curved":
+            continue
+        left, right = element.get("face_left"), element.get("face_right")
+        if not left or not right:
+            continue
+        candidates.append((element, [tuple(left[0]), tuple(left[1]),
+                                     tuple(right[1]), tuple(right[0])]))
+    for column in columns:
+        centre, half_w = column.get("center"), (column.get("width") or 0.0) / 2.0
+        half_d = (column.get("depth") or 0.0) / 2.0
+        if not centre or half_w <= 0 or half_d <= 0:
+            continue
+        candidates.append((column, [(centre[0] - half_w, centre[1] - half_d),
+                                    (centre[0] + half_w, centre[1] - half_d),
+                                    (centre[0] + half_w, centre[1] + half_d),
+                                    (centre[0] - half_w, centre[1] + half_d)]))
+
+    def box(points):
+        xs = [p[0] for p in points]
+        ys = [p[1] for p in points]
+        return min(xs), min(ys), max(xs), max(ys)
+
+    unclaimed_layers = defaultdict(int)
+    for region in regions:
+        loops = [[(p[0] * factor, p[1] * factor) for p in loop] for loop in (region.get("loops") or [])]
+        loops = [loop for loop in loops if len(loop) >= 3]
+        if not loops:
+            continue
+        ids = [pid for pid in lines_by_hatch.get(region.get("handle"), []) if pid]
+        report["lines"] += len(ids)
+        boundary = max(loops, key=_fill_area)
+        area = _fill_area(boundary)
+        x0, y0, x1, y1 = box(boundary)
+        samples = []
+        for i in range(FILL_GRID):
+            for j in range(FILL_GRID):
+                point = (x0 + (x1 - x0) * (i + 0.5) / FILL_GRID,
+                         y0 + (y1 - y0) * (j + 0.5) / FILL_GRID)
+                if _fill_inside(point, boundary):
+                    samples.append(point)
+        best, owner = 0.0, None
+        if samples:
+            for element, poly in candidates:
+                ex0, ey0, ex1, ey1 = box(poly)
+                if ex1 < x0 or ex0 > x1 or ey1 < y0 or ey0 > y1:
+                    continue
+                share = sum(1 for p in samples if _fill_inside(p, poly)) / len(samples)
+                if share > best:
+                    best, owner = share, element
+        if owner is not None and best >= FILL_SHARE:
+            owned = owner.setdefault("prims", [])
+            for pid in ids:
+                if pid not in owned:
+                    owned.append(pid)
+            hatched = owner.setdefault("hatch_prims", [])
+            for pid in ids:
+                if pid not in hatched:
+                    hatched.append(pid)
+            owner["hatched"] = True
+            report["lines_in_element"] += len(ids)
+            report["lines_in_placed_elements"] += len(ids)
+            continue
+        if best >= FILL_TOUCH:
+            report["ambiguous_regions"] += 1
+            report["ambiguous_lines"] += len(ids)
+            continue
+        if area >= FILL_SLAB_AREA:
+            # A closed filled region no element claims: the plate itself. Its fill is its own.
+            slab = {"id": f"S{len(slabs) + 1:03d}", "level": "L1", "kind": "slab",
+                    "form": "hatch_fill", "layer": region.get("layer") or "",
+                    "area": round(area, 1), "loops": loops,
+                    "bbox": [round(v, 1) for v in box(boundary)],
+                    "prims": [pid for pid in ids],
+                    "hatch_prims": [pid for pid in ids], "hatched": bool(ids),
+                    "thickness": None, "certainty": "derived"}
+            slabs.append(slab)
+            report["slabs"] += 1
+            report["lines_in_element"] += len(ids)
+            report["lines_in_fill_elements"] += len(ids)
+            continue
+        report["unclaimed_regions"] += 1
+        report["unclaimed_lines"] += len(ids)
+        unclaimed_layers[region.get("layer") or "(no layer)"] += 1
+    # Lines whose hatch carried no boundary at all: there is no region to attribute them to, and
+    # a line that is not counted anywhere is exactly the silence this project refuses. They are
+    # counted here by name, and the count is printed beside the rest.
+    every_line = sum(len(ids) for ids in lines_by_hatch.values())
+    report["lines_without_region"] = every_line - report["lines"]
+    report["unclaimed_by_layer"] = dict(sorted(unclaimed_layers.items(), key=lambda kv: -kv[1]))
+    report["note"] = _fills_note(report)
+    return report
+
+
+def _fills_note(report):
+    """The sentence the frame prints beside the fill count, written once, in Arabic.
+
+    Three numbers, three meanings, and each says what it counted: a fill inside an element, a
+    fill split between elements, and a fill that is not in an element at all. A single number
+    would have to be wrong about two of them.
+    """
+    if not report.get("lines"):
+        return ""
+    return (f"{report['lines']:,} خط تظليل: {report['lines_in_element']:,} جوه عنصر "
+            f"({report['lines_in_placed_elements']:,} في حيوط وأعمدة وبلاطات مرسومة + "
+            f"{report['lines_in_fill_elements']:,} في {report['slabs']} بلاطة من التظليل نفسه)، "
+            f"{report['ambiguous_lines']:,} في {report['ambiguous_regions']} منطقة مقسومة بين "
+            f"عنصرين — مش منسوبة، و{report['unclaimed_lines']:,} في "
+            f"{report['unclaimed_regions']} منطقة صغيرة مش عنصر")
+
+
 def _wall_hatches(drawing, walls):
     """The fill inside each wall, tied to the wall it fills.
 
@@ -2782,10 +2978,7 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
     for prim in drawing.prims:
         if prim.get("id") in dimension_ids:
             used[id(prim)] = "dimension"
-    hatches = _wall_hatches(drawing, walls)
-    for wall in walls:
-        wall["hatch_prims"] = hatches.get(wall["id"], [])
-        wall["hatched"] = bool(wall["hatch_prims"])
+    fills = _fills(drawing, walls, plates, columns, slabs)
     axis_labels = _axis_labels(drawing, axis_layers, grid)
 
     # Coverage: how much of the file has a shape in the model. `unread` counts record types
@@ -2842,6 +3035,15 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
                                   for _sid in (opening.get("symbol") or [])),
         "suspects": len(suspects),
         "slabs": len(slabs),
+        # The fills, counted by what each number counted: lines inside an element, lines split
+        # between two elements and given to neither, and lines in no element at all.
+        "slabs_from_fills": fills["slabs"],
+        "hatch_fill_lines": fills["lines"],
+        "hatch_fill_lines_in_element": fills["lines_in_element"],
+        "hatch_fill_ambiguous_regions": fills["ambiguous_regions"],
+        "hatch_fill_ambiguous_lines": fills["ambiguous_lines"],
+        "hatch_fill_unclaimed_regions": fills["unclaimed_regions"],
+        "hatch_fill_unclaimed_lines": fills["unclaimed_lines"],
         "walls": len(walls),
         # A curved wall is a wall. It is counted apart because its geometry is a ring with two
         # radii, not a pair of straight faces, and folding it in silently would change what every
@@ -2955,6 +3157,10 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         "room_note": getattr(_rooms, "error", None),
         "suspects": suspects,
         "slabs": slabs,
+        # The fill report the counts above come from, with the sentence that says what each
+        # number counted, and the layers the unclaimed fills stand on.
+        "hatch_fills": fills,
+        "hatch_fills_note": fills["note"],
         "ledger": _ledger(drawing, used),
         "wall_height": wall_height,
         "walls_by_geometry": by_geometry,

@@ -719,6 +719,10 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         "stairs": stairs,
         "suspects": plan.get("suspects") or [],
         "slabs": plan.get("slabs") or [],
+        # Every fill attached to the element it fills, and every fill that could not be, with
+        # the sentence that says what each number counted.
+        "hatch_fills": plan.get("hatch_fills") or {},
+        "hatch_fills_note": plan.get("hatch_fills_note") or "",
         "curved_walls": plan["curved_walls"],
         # A room is not drawn as a room: it is closed out of the walls around it, so it is
         # derived, not observed, and it carries that word wherever it is used.
