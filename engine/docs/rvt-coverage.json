@@ -1,6 +1,6 @@
 {
  "schema": "continuum/rvt-coverage/1",
- "generated_at": "2026-12-24T12:54:59Z",
+ "generated_at": "2026-12-24T13:21:43Z",
  "gate": {
   "threshold": 0.9,
   "what_it_decides": "a read is drawn only when at least this share of its solid elements carry their own geometry rather than a bounding box; below it the Core panel says the file has element data but no drawable geometry"
@@ -27,10 +27,17 @@
    "geometry_share_of_read": 0.683465,
    "bounding_boxes": 26,
    "no_shape": 0,
-   "ifc_seconds": 0.2,
-   "total_seconds": 1.24,
+   "ifc_seconds": 0.21,
+   "total_seconds": 1.25,
    "gate": "drawn",
    "headline": "rac2014.rvt (Revit 2014): 460 elements, 434 with their own geometry (94%); 26 drawn from their bounding box. 3 more are hosts whose geometry is in the parts they aggregate. Counted: building elements only - element types, views, sheets, levels, grids, dimensions, annotations, tags and materials are not in this number.",
+   "ifc_sha256": "430bb009b5898c79062efb056d8de6daec729595c8bf2c469561f6d7086b25b1",
+   "drawn_share": 0.9435,
+   "with_real": 434,
+   "with_box": 26,
+   "with_parts": 3,
+   "without_geometry": 0,
+   "parts_note": "an element here has no IfcProductDefinitionShape of its own and aggregates parts that do; it is not counted as an element without geometry, because the geometry is in the model under its parts",
    "cause": {
     "geometry_failures": {
      "the export wrote no body for this element": 26
@@ -60,10 +67,17 @@
    "geometry_share_of_read": 0.663566,
    "bounding_boxes": 16,
    "no_shape": 0,
-   "ifc_seconds": 1.02,
-   "total_seconds": 8.92,
+   "ifc_seconds": 1.05,
+   "total_seconds": 8.83,
    "gate": "drawn",
    "headline": "rac2026.rvt (Revit 2026): 444 elements, 428 with their own geometry (96%); 16 drawn from their bounding box. 12 more are hosts whose geometry is in the parts they aggregate. Counted: building elements only - element types, views, sheets, levels, grids, dimensions, annotations, tags and materials are not in this number.",
+   "ifc_sha256": "3a27b2a70f5241ed69d1332e9cef81acfa76e274b7a93c2f82da4c6b445fffe3",
+   "drawn_share": 0.964,
+   "with_real": 428,
+   "with_box": 16,
+   "with_parts": 12,
+   "without_geometry": 0,
+   "parts_note": "an element here has no IfcProductDefinitionShape of its own and aggregates parts that do; it is not counted as an element without geometry, because the geometry is in the model under its parts",
    "cause": {
     "geometry_failures": {
      "the export wrote no body for this element": 16
@@ -93,10 +107,17 @@
    "geometry_share_of_read": 0.665605,
    "bounding_boxes": 26,
    "no_shape": 0,
-   "ifc_seconds": 0.19,
-   "total_seconds": 1.58,
+   "ifc_seconds": 0.18,
+   "total_seconds": 1.56,
    "gate": "drawn",
    "headline": "rac_forge.rvt (Revit 2017): 444 elements, 418 with their own geometry (94%); 26 drawn from their bounding box. 12 more are hosts whose geometry is in the parts they aggregate. Counted: building elements only - element types, views, sheets, levels, grids, dimensions, annotations, tags and materials are not in this number.",
+   "ifc_sha256": "4a988b490a4416f927f393bfdabd6828e804ff9fd665aa96f33f50f7bf853b64",
+   "drawn_share": 0.9414,
+   "with_real": 418,
+   "with_box": 26,
+   "with_parts": 12,
+   "without_geometry": 0,
+   "parts_note": "an element here has no IfcProductDefinitionShape of its own and aggregates parts that do; it is not counted as an element without geometry, because the geometry is in the model under its parts",
    "cause": {
     "geometry_failures": {
      "the export wrote no body for this element": 26
@@ -126,10 +147,17 @@
    "geometry_share_of_read": 0.941728,
    "bounding_boxes": 0,
    "no_shape": 0,
-   "ifc_seconds": 2.24,
-   "total_seconds": 16.7,
+   "ifc_seconds": 2.3,
+   "total_seconds": 16.39,
    "gate": "drawn",
    "headline": "racadvanced2026.rvt (Revit 2026): 5527 elements, 5527 with their own geometry (100%); 0 drawn from their bounding box. 40 more are hosts whose geometry is in the parts they aggregate. Counted: building elements only - element types, views, sheets, levels, grids, dimensions, annotations, tags and materials are not in this number.",
+   "ifc_sha256": "b320a44c29584f7579493a40be86165d4ffe41b85a6dc0d696747d6bad07945e",
+   "drawn_share": 1.0,
+   "with_real": 5527,
+   "with_box": 0,
+   "with_parts": 40,
+   "without_geometry": 0,
+   "parts_note": "an element here has no IfcProductDefinitionShape of its own and aggregates parts that do; it is not counted as an element without geometry, because the geometry is in the model under its parts",
    "cause": {
     "geometry_failures": {},
     "unsupported_features": [
@@ -157,10 +185,17 @@
    "geometry_share_of_read": 0.948514,
    "bounding_boxes": 0,
    "no_shape": 0,
-   "ifc_seconds": 4.26,
-   "total_seconds": 33.07,
+   "ifc_seconds": 4.23,
+   "total_seconds": 34.32,
    "gate": "drawn",
    "headline": "rmebasic2026.rvt (Revit 2026): 6798 elements, 6798 with their own geometry (100%); 0 drawn from their bounding box. 33 more are hosts whose geometry is in the parts they aggregate. Counted: building elements only - element types, views, sheets, levels, grids, dimensions, annotations, tags and materials are not in this number.",
+   "ifc_sha256": "3e4fbeead1eecfc111d159b3469eb0f6d3dc10c325553d6634326f00fb5db46e",
+   "drawn_share": 1.0,
+   "with_real": 6798,
+   "with_box": 0,
+   "with_parts": 33,
+   "without_geometry": 0,
+   "parts_note": "an element here has no IfcProductDefinitionShape of its own and aggregates parts that do; it is not counted as an element without geometry, because the geometry is in the model under its parts",
    "cause": {
     "geometry_failures": {},
     "unsupported_features": [
@@ -186,10 +221,17 @@
    "geometry_share_of_read": 0.878022,
    "bounding_boxes": 0,
    "no_shape": 0,
-   "ifc_seconds": 0.4,
-   "total_seconds": 3.54,
+   "ifc_seconds": 0.43,
+   "total_seconds": 3.55,
    "gate": "drawn",
    "headline": "rst2026.rvt (Revit 2026): 799 elements, 799 with their own geometry (100%); 0 drawn from their bounding box. 17 more are hosts whose geometry is in the parts they aggregate. Counted: building elements only - element types, views, sheets, levels, grids, dimensions, annotations, tags and materials are not in this number.",
+   "ifc_sha256": "106a320e7873812bea282c82e6140de201212d4b75e5c9c9346f539802eeb048",
+   "drawn_share": 1.0,
+   "with_real": 799,
+   "with_box": 0,
+   "with_parts": 17,
+   "without_geometry": 0,
+   "parts_note": "an element here has no IfcProductDefinitionShape of its own and aggregates parts that do; it is not counted as an element without geometry, because the geometry is in the model under its parts",
    "cause": {
     "geometry_failures": {
      "the export wrote no body for this element": 1
@@ -220,9 +262,16 @@
    "bounding_boxes": 0,
    "no_shape": 0,
    "ifc_seconds": 1.0,
-   "total_seconds": 10.05,
+   "total_seconds": 10.29,
    "gate": "drawn",
    "headline": "rstadvanced2026.rvt (Revit 2026): 916 elements, 916 with their own geometry (100%); 0 drawn from their bounding box. 15 more are hosts whose geometry is in the parts they aggregate. Counted: building elements only - element types, views, sheets, levels, grids, dimensions, annotations, tags and materials are not in this number.",
+   "ifc_sha256": "c12d9c94f03cc0e830f926b3204c019b1c502c75b93726a7ea9fc4496544733c",
+   "drawn_share": 1.0,
+   "with_real": 916,
+   "with_box": 0,
+   "with_parts": 15,
+   "without_geometry": 0,
+   "parts_note": "an element here has no IfcProductDefinitionShape of its own and aggregates parts that do; it is not counted as an element without geometry, because the geometry is in the model under its parts",
    "cause": {
     "geometry_failures": {},
     "unsupported_features": [

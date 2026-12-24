@@ -1,0 +1,40 @@
+{
+ "file": "rst2026.rvt",
+ "sha256": "e7cf23a9627d3ee97ecb9fdf1ce0e34fd582c1d7ed0080fdc00f9e6563375418",
+ "revit_version": 2026,
+ "revit_build": "20250227_1515(x64)",
+ "elements_read": 910,
+ "elements_in_ifc": 817,
+ "elements_with_geometry": 799,
+ "geometry_share_of_ifc": 0.979167,
+ "geometry_share_of_read": 0.878022,
+ "bounding_boxes": 0,
+ "no_shape": 0,
+ "ifc_seconds": 0.43,
+ "total_seconds": 3.55,
+ "gate": "drawn",
+ "headline": "rst2026.rvt (Revit 2026): 799 elements, 799 with their own geometry (100%); 0 drawn from their bounding box. 17 more are hosts whose geometry is in the parts they aggregate. Counted: building elements only - element types, views, sheets, levels, grids, dimensions, annotations, tags and materials are not in this number.",
+ "ifc_sha256": "106a320e7873812bea282c82e6140de201212d4b75e5c9c9346f539802eeb048",
+ "drawn_share": 1.0,
+ "with_real": 799,
+ "with_box": 0,
+ "with_parts": 17,
+ "without_geometry": 0,
+ "parts_note": "an element here has no IfcProductDefinitionShape of its own and aggregates parts that do; it is not counted as an element without geometry, because the geometry is in the model under its parts",
+ "cause": {
+  "geometry_failures": {
+   "the export wrote no body for this element": 1
+  },
+  "unsupported_features": [
+   "revit_levels_to_ifc_storeys",
+   "partial_element_geometry",
+   "revit_compound_assemblies_and_walltype_widths",
+   "floor_slab_extrusion_thickness",
+   "typed_door_window_discrimination_and_host_binding",
+   "schema_field_wall_instances"
+  ],
+  "levels_source": "none read: one level at 0 is assumed, and the drawing says so",
+  "elements_without_geometry": 0,
+  "elements_with_bounding_box_only": 0
+ }
+}

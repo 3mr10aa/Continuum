@@ -433,10 +433,23 @@ def read(path: Path, phase=None, stage: str = "all") -> dict:
     del ifc_text
     reader = step.Reader(keep=GEOMETRY_ENTITIES, path=ifc_path, bounded=True)
     ifc_bytes = ifc_path.stat().st_size
+    # The export's own digest: a coverage number is a statement about specific bytes, and the
+    # IFC is a derived file that a different reader version would write differently.
+    ifc_raw = ifc_path.read_bytes()
+    ifc_sha = hashlib.sha256(ifc_raw).hexdigest()
+    # The header carries the export's own timestamp, so the whole-file digest changes between
+    # runs of the same file. The body - everything from DATA to the end - is the part that
+    # depends only on the model, so it is the one a later run can be compared against.
+    body = ifc_raw.split(b"DATA;", 1)[-1]
+    ifc_sha_body = hashlib.sha256(body).hexdigest()
     timings["ifc_geometry_parse"] = round(time.time() - parsed, 2)
     peaks["parse"] = _peak_mb()
     storeys, contained = _storeys(reader)
-    manifest["ifc"] = {"bytes": ifc_bytes,
+    manifest["ifc"] = {"bytes": ifc_bytes, "sha256": ifc_sha, "sha256_body": ifc_sha_body,
+                       "digest_note": ("the export is not byte-identical between runs - its GUIDs are "
+                                       "regenerated on every export, so both digests change while the "
+                                       "counts do not. They name the bytes read in this run; the .rvt's "
+                                       "sha256 is the reproducible key"),
                        "entities": reader.entity_count,
                        "length_unit": reader.units, "mm_per_unit": reader.to_mm,
                        "storeys": [{"name": n, "elevation": e} for n, e in storeys.values()]}

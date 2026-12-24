@@ -67,6 +67,13 @@ def main(argv=None) -> int:
             "total_seconds": data.get("total_seconds"),
             "gate": data.get("gate") or ("no_verdict" if data.get("error") else None),
             "headline": data.get("headline") or data.get("error"),
+            "ifc_sha256": data.get("ifc_sha256"),
+            "drawn_share": data.get("drawn_share"),
+            "with_real": data.get("elements_with_geometry"),
+            "with_box": data.get("bounding_boxes"),
+            "with_parts": data.get("with_parts"),
+            "without_geometry": (cause or {}).get("elements_without_geometry") if cause else None,
+            "parts_note": data.get("parts_note"),
             "cause": cause,
         })
     if not records:
@@ -97,6 +104,13 @@ def main(argv=None) -> int:
                             "in that file's row")},
         "files": records,
     }
+    # One file per measured file, beside the index: a number that opens a gate has to be
+    # readable on its own, against the bytes it was measured on.
+    per_file = Path(args.out).parent / "rvt-coverage"
+    per_file.mkdir(parents=True, exist_ok=True)
+    for row in records:
+        (per_file / f"{Path(str(row['file'])).stem}.json").write_text(
+            json.dumps(row, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(summary, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")

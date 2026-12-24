@@ -1,0 +1,38 @@
+{
+ "file": "racadvanced2026.rvt",
+ "sha256": "f5fb37129bd1ab56e636469f55f71443630104d713a5d134b27b86f422083ace",
+ "revit_version": 2026,
+ "revit_build": "20250227_1515(x64)",
+ "elements_read": 5869,
+ "elements_in_ifc": 5683,
+ "elements_with_geometry": 5527,
+ "geometry_share_of_ifc": 0.992815,
+ "geometry_share_of_read": 0.941728,
+ "bounding_boxes": 0,
+ "no_shape": 0,
+ "ifc_seconds": 2.3,
+ "total_seconds": 16.39,
+ "gate": "drawn",
+ "headline": "racadvanced2026.rvt (Revit 2026): 5527 elements, 5527 with their own geometry (100%); 0 drawn from their bounding box. 40 more are hosts whose geometry is in the parts they aggregate. Counted: building elements only - element types, views, sheets, levels, grids, dimensions, annotations, tags and materials are not in this number.",
+ "ifc_sha256": "b320a44c29584f7579493a40be86165d4ffe41b85a6dc0d696747d6bad07945e",
+ "drawn_share": 1.0,
+ "with_real": 5527,
+ "with_box": 0,
+ "with_parts": 40,
+ "without_geometry": 0,
+ "parts_note": "an element here has no IfcProductDefinitionShape of its own and aggregates parts that do; it is not counted as an element without geometry, because the geometry is in the model under its parts",
+ "cause": {
+  "geometry_failures": {},
+  "unsupported_features": [
+   "partial_element_geometry",
+   "revit_compound_assemblies_and_walltype_widths",
+   "floor_slab_extrusion_thickness",
+   "door_window_host_wall_binding",
+   "schema_field_wall_instances",
+   "partial_revit_element_parameters"
+  ],
+  "levels_source": "the IFC storeys the export wrote",
+  "elements_without_geometry": 0,
+  "elements_with_bounding_box_only": 0
+ }
+}
