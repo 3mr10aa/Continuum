@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-24T15:00Z",
+ "generated_at": "2026-12-24T15:03Z",
  "root": "continuum",
  "excludes": [
   "MANIFEST.json",
@@ -11,7 +11,7 @@
   "native/*/obj/",
   "native/revit-appbundle/Contents/*.dll"
  ],
- "total_bytes": 31092116,
+ "total_bytes": 31103108,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -476,13 +476,18 @@
   },
   {
    "path": "ci/bundle.sh",
-   "bytes": 5422,
-   "sha256": "16b1b8fe35d425e180e5f1fe5828ee29c15eab15851ffcc6d84c9651b6737a03"
+   "bytes": 6330,
+   "sha256": "82331a8d32f75964349befe19431a675baf654eef563c341661c0a6043df459c"
   },
   {
    "path": "ci/check_locks.py",
    "bytes": 3400,
    "sha256": "00821d39fc1a978f097ce1b2f4f702bd91e8803dd395e39923adff4d508fbd4f"
+  },
+  {
+   "path": "ci/drawing-results.py",
+   "bytes": 9730,
+   "sha256": "78fd3e1ae093b64cb81a9d2a324982f54fbdfdbc3e00fe59e26dd0aec7efe105"
   },
   {
    "path": "ci/drawings/empty.dxf",
@@ -3361,8 +3366,8 @@
   },
   {
    "path": "native/tools/make-manifest.py",
-   "bytes": 18994,
-   "sha256": "83158b8ba76d4949783d35661d093e95cc2c58f288779ad02ca8a239ae174105"
+   "bytes": 19348,
+   "sha256": "35ebdbd85d185ddab24722b28edcadc8f061e017183e38add07fe18f5709c69f"
   },
   {
    "path": "native/tools/readme-counts.py",
