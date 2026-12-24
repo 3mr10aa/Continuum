@@ -18,6 +18,10 @@ DRAWINGS = {
     "26-3": Path("/downloads/26-3-fb5024a9.dxf"),
     "FLOOR": Path("/downloads/FLOOR-835be3c5.dxf"),
     "museum": Path("/downloads/museum-1-ascii-81b8247a.dxf"),
+    # The same hall, as the binary the reader also has to read: two encodings of one drawing are
+    # two chances for a count or an id to disagree, so both are in the map the id test walks.
+    "museum-binary": Path("/downloads/museum-1-binary-457d2bd8.dxf"),
+    "tiny": Path("/downloads/t_binary-7-entities-aaa6398f.dxf"),
     "hall": Path("/downloads/multipurpose-hall-plan-1-100-24-x-15-m-with-stage-and-courts-3e02c603.dxf"),
     "holdout": Path(os.environ["HOLDOUT_DIR"]) if os.environ.get("HOLDOUT_DIR") else None,
 }
