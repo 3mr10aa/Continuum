@@ -21,8 +21,13 @@ import sys
 LIVE = "shell-slint/src/core/geom.rs"
 OTHER = "shell/src/geom.rs"
 
-# What is known to be missing in the module nothing compiles, with the date it was recorded.
+# What is known to be missing in the module nothing compiles, recorded 24 December 2026.
 # Adding a line here is a decision; the check refuses anything it was not told about.
+#
+# THE DEBT'S FATE IS A DECISION OWED, NOT A DEFAULT: `shell/` (proto-iced) is built by nothing
+# and shipped by nothing. Three ways out, and only Amr picks one - delete the crate, generate its
+# geom.rs from the live one, or build it in CI. Until he does, this list holds the debt visible
+# and forbids it growing; when he does, the list shrinks to nothing and the check keeps it there.
 KNOWN = {
     ("Model", "curved_walls"), ("Model", "facades"), ("Model", "pairing"),
     ("Model", "recogniser_rejected"), ("Model", "storeys"),
