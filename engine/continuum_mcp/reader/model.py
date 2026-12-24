@@ -522,7 +522,7 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                      "source": {"layer": w["layer"], "form": "straight"}}
                     for w in other["walls"]]
                 plan["openings"] = [
-                    {"id": o["id"], "kind": o["kind"], "host": o.get("host"), "offset": o.get("offset"),
+                    {"id": o["id"], "kind": o["kind"], "host": o.get("host"), "axis_coordinate_mm": o.get("axis_coordinate_mm"),
                      "width": o["width"], "height": o.get("height", 2100.0), "sill": o.get("sill", 0.0),
                      "level": "L1", "layer": o.get("layer", ""),
                      # The page marks an opening at the point it was drawn at; an opening read
@@ -566,7 +566,7 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                 reach.append((q[0] - x1) * ux + (q[1] - y1) * uy)
         wall["face_span_mm"] = round(max(reach) - min(reach), 1) if reach else wall["span_mm"]
     openings = [{"id": f"{'D' if o['kind'] == 'door' else 'O'}{index:03d}",
-                 "kind": o["kind"], "host": o.get("host"), "offset": o.get("offset"),
+                 "kind": o["kind"], "host": o.get("host"), "axis_coordinate_mm": o.get("axis_coordinate_mm"),
                  "host_type": o.get("host_type"), "station_mm": o.get("station_mm"),
                  "axis_point": o.get("axis_point"), "lateral_mm": o.get("lateral_mm"),
                  "clear_width_mm": o.get("clear_width_mm"),

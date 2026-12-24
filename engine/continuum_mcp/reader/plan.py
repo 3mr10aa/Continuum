@@ -1516,7 +1516,7 @@ def _openings_from_gaps(walls, symbols, min_width=100.0, max_width=4000.0):
                 "center": [round(centre[0], 1), round(centre[1], 1)],
                 "axis_point": [round(centre[0], 1), round(centre[1], 1)],
                 "host": wall.get("id"), "host_type": "wall", "inside_wall": True,
-                "station_mm": round(along, 1), "offset": round(axis, 1),
+                "station_mm": round(along, 1), "axis_coordinate_mm": round(axis, 1),
                 "lateral_mm": round(nearest_across, 1),
                 "source": "symbol_in_wall", "certainty": "observed",
                 "layer": symbol.get("layer") or "", "prims": symbol.get("prims") or [],
@@ -1549,7 +1549,7 @@ def _openings_from_gaps(walls, symbols, min_width=100.0, max_width=4000.0):
                 "center": [round(centre[0], 1), round(centre[1], 1)],
                 "axis_point": [round(centre[0], 1), round(centre[1], 1)],
                 "host": None, "host_type": None, "inside_wall": False,
-                "station_mm": None, "offset": None, "lateral_mm": None,
+                "station_mm": None, "axis_coordinate_mm": None, "lateral_mm": None,
                 "source": "symbol_without_a_wall",
                 # "No wall within its own width" is not the same fact as "no wall anywhere
                 # near": the distance is what tells a reader whether the rule missed a wall it
@@ -1623,7 +1623,7 @@ def _attach_hosts(walls, openings):
                 best = (lateral, wall, station, max(stations) - min(stations))
         if not best:
             opening["host"] = None
-            opening["offset"] = None
+            opening["axis_coordinate_mm"] = None
             opening["host_type"] = None
             opening["station_mm"] = None
             opening["lateral_mm"] = None
@@ -1653,8 +1653,12 @@ def _attach_hosts(walls, openings):
                 ((px - x1) * (-uy) + (py - y1) * ux) for px, py in jamb_pts)
         opening["host"] = wall["id"]
         opening["host_type"] = "plate" if wall["id"].startswith("P") else "wall"
-        opening["offset"] = round(station, 1)
+        # The station is a distance along the wall; the axis coordinate is where the wall sits
+        # in the drawing. One field holding both is how a wall at x=38,425 was drawn 38,425 mm
+        # long: the shell read the coordinate as a station.
         opening["station_mm"] = round(station, 1)
+        opening["axis_coordinate_mm"] = round(
+            wall["start"][1] if abs(wall["start"][1] - wall["end"][1]) < 1.0 else wall["start"][0], 1)
         opening["axis_point"] = [round(x1 + ux * station, 1), round(y1 + uy * station, 1)]
         opening["lateral_mm"] = round(lateral, 1)
         opening["clear_width_mm"] = round(span if span > 1.0 else (opening.get("width") or 0.0), 1)
