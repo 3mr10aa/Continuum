@@ -42,9 +42,18 @@ if ! git fsck --full >/tmp/bundle-fsck.log 2>&1; then
 fi
 
 # Guard 3: no other git process is writing in this tree while the bundle is read.
-if pgrep -f "git (gc|repack|fetch|merge)" >/dev/null 2>&1; then
-  echo "refusing to bundle: a git process is running (gc/repack/fetch/merge)" >&2
-  pgrep -af "git (gc|repack|fetch|merge)" >&2
+# Only a process actually named git counts: matching the whole command line found this script's
+# own text the first time it was run, and a guard that fires on itself is a guard that gets
+# commented out.
+running=""
+for pid in $(pgrep -x git 2>/dev/null || true); do
+  cmd="$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null || true)"
+  case "$cmd" in
+    *" gc"*|*" repack"*|*" fetch"*|*" merge"*) running="$running $pid:$cmd" ;;
+  esac
+done
+if [ -n "$running" ]; then
+  echo "refusing to bundle: a git process is running (gc/repack/fetch/merge):$running" >&2
   exit 4
 fi
 
