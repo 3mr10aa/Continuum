@@ -970,6 +970,15 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                     f"{_bands['closed_at_both_ends']} of them are closed at both ends by a line "
                     f"crossing both faces. A rule that chose walls out of that many candidates "
                     f"would be inventing them")
+                # The sheet's own words, when it has them: "vertical section" is the reason there
+                # are no plan walls, and it is the file's statement rather than the reader's.
+                _identity = (drawing.meta or {}).get("identity") or {}
+                if _identity.get("shows"):
+                    _title = _identity.get("sheet_title") or _identity.get("project") or ""
+                    _detail += (f". The sheet's own title block says it is "
+                                f"{', '.join(_identity['shows'])}"
+                                + (f" ({_title})" if _title else "")
+                                + ", so there are no plan walls in it to find")
             plan.setdefault("band_evidence", _bands)
         plan["walls_zero_reason"] = {"reason": _code, "detail": _detail,
                                      "recogniser": "programs/autodesk/tools/model.py",
