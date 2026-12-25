@@ -1012,19 +1012,31 @@ def _wall_lengths(walls, openings, facades=None):
         if not host:
             continue
         hosted.setdefault(host, []).append(opening)
+    short_of_measure = []
     def sums(group):
         run = sum((w.get("length") or 0.0) for w in group)
         glass = 0.0
         solid = 0.0
         count = 0
+        unmeasured = 0
         for w in group:
             inside = hosted.get(w.get("id"), [])
-            cut = sum((o.get("width") or 0.0) for o in inside)
+            # An opening whose width is not measured is not a zero-width opening: nothing is
+            # subtracted for it, and the wall that carries it is named as short of measure. A
+            # `None` summed as 0.0 is a value in the place of an absence, the same defect as a
+            # wall extruded to 3,000 mm nobody read.
+            measured = [o for o in inside if o.get("width") is not None]
+            missing = [o for o in inside if o.get("width") is None]
+            if missing:
+                short_of_measure.append(w.get("id"))
+            unmeasured += len(missing)
+            cut = sum((o.get("width") or 0.0) for o in measured)
             glass += cut
             solid += (w.get("length") or 0.0) - cut
             count += len(inside)
         return {"walls": len(group), "solid": round(solid, 1), "through_openings": round(run, 1),
-                "openings": count, "opening_length": round(glass, 1)}
+                "openings": count, "opening_length": round(glass, 1),
+                "openings_unmeasured": unmeasured}
     interior = [w for w in (walls or ()) if w.get("form") != "facade"]
     facade = [w for w in (walls or ()) if w.get("form") == "facade"]
     curved = list(facades or ())
@@ -1070,6 +1082,12 @@ def _wall_lengths(walls, openings, facades=None):
                                   + out["curved"]["through_openings"], 1),
         "note": ("curved has no separate solid length: its arc is one run, so it is counted once "
                  "in both columns"),
+    }
+    out["walls_short_of_measure"] = {
+        "count": len(short_of_measure),
+        "walls": sorted(set(short_of_measure)),
+        "why": ("the wall carries an opening whose width is not measured: its solid length is "
+                "not claimed, because nothing is subtracted for an unmeasured opening"),
     }
     out["unhosted_openings"] = {
         "count": sum(1 for o in openings or () if not o.get("host")),
