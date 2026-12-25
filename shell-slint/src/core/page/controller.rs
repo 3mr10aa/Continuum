@@ -453,6 +453,28 @@ impl Controller {
         let started = std::time::Instant::now();
         let frame = raster::solid_frame(width, height, &args);
         if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+            // Every element the model states, against the quads that came back with its id.
+            // An element that goes into the renderer and never reaches a face is a silent
+            // zero: four stairs were handed over and none was drawn, and nothing said so.
+            // Counted per kind, by name, for every kind - not only the stairs.
+            {
+                let mut by_kind: std::collections::BTreeMap<String, (usize, usize)> =
+                    std::collections::BTreeMap::new();
+                let mut silent: Vec<String> = Vec::new();
+                for el in &self.page.sheet.as_ref().map(|s| &s.model.elements).cloned().unwrap_or_default() {
+                    let quads = scene.quad_ids.iter().filter(|q| **q == el.id).count();
+                    let key = if el.kind_ar.is_empty() { el.kind_en.clone() } else { el.kind_ar.clone() };
+                    let e = by_kind.entry(key).or_insert((0, 0));
+                    e.0 += 1;
+                    if quads > 0 { e.1 += 1; } else if silent.len() < 12 { silent.push(el.id.clone()); }
+                }
+                let total: usize = by_kind.values().map(|v| v.0).sum();
+                let drawn: usize = by_kind.values().map(|v| v.1).sum();
+                eprintln!(
+                    "page-solid-elements: total={total} drawn={drawn} silent={} by_kind={:?} first_silent={:?}",
+                    total - drawn, by_kind, silent
+                );
+            }
             // What the solid drew, from the things themselves: the groups in the scene, the
             // faces they hold, the levels, and how long the frame took. A number that says
             // "3D works" is not a number; these are.
