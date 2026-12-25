@@ -1386,9 +1386,13 @@ def build_model(path, wall_height: float | None = None, svg_path: str | None = N
                                                 "center": o.get("center"),
                                                 "handles": o.get("prim_handles") or []}
                                                for o in _loose]}
+    # The run through the openings is the extent, corner zones and all: 1,042,277.3 solid plus
+    # 182,080 of openings plus 27,760 of facade corner is 1,252,117.3, and the 1,224,357.3 that
+    # left the corners out would be read as wall length with 27,760 mm missing from it.
     counts["wall_length_through_openings_mm"] = round(
         (counts.get("wall_length_solid_mm") or 0.0)
-        + sum(o.get("width") or 0.0 for o in _on_a_wall), 1)
+        + sum(o.get("width") or 0.0 for o in _on_a_wall)
+        + ((counts.get("facade_corner_zone") or {}).get("length_mm") or 0.0), 1)
     counts["solids"] = len(walls) + len(plates) + len(openings) + len(columns) + len(stairs)
     # Nothing may fall between the three lists: a primitive in none of them was dropped, and
     # a model with a dropped primitive is refused, not accepted with a note.

@@ -4777,6 +4777,47 @@ def _recognise(drawing, wall_height: float | None = None) -> dict:
     counts["facade_pitches_mm"] = sorted(_pitches)
     counts["facade_solid_ratio"] = (round(_panel_length / _extent, 3) if _extent else None)
     counts["facade_lines"] = {f"{k[0]}@{k[1]:g}": len(v) for k, v in _facade_by_line.items()}
+    # The gaps between the panels, and what is in each: a window, or nothing. The four 6,940 mm
+    # gaps are the corners - the drawing puts nothing in them, and a corner is not a gap in a
+    # wall. Named, because "facade_extent minus the panels minus the windows" is a subtraction
+    # nobody can check against the drawing.
+    _glazed = 0.0
+    _corner_zones = []
+    for key, spans in _facade_by_line.items():
+        spans.sort()
+        for index in range(len(spans) - 1):
+            gap_from, gap_to = spans[index][1], spans[index + 1][0]
+            if gap_to - gap_from <= 0.0:
+                continue
+            window = None
+            for opening in openings:
+                if opening.get("kind") != "window":
+                    continue
+                center = opening.get("center") or (0.0, 0.0)
+                along, across = (center[0], center[1]) if key[0] == "H" else (center[1], center[0])
+                if gap_from - 1.0 <= along <= gap_to + 1.0 and abs(across - key[1]) <= 600.0:
+                    window = opening
+                    break
+            if window is not None:
+                _glazed += gap_to - gap_from
+            else:
+                _corner_zones.append({"line": f"{key[0]}@{key[1]:g}",
+                                      "from_mm": round(gap_from, 1), "to_mm": round(gap_to, 1),
+                                      "length_mm": round(gap_to - gap_from, 1),
+                                      "state": "nothing_drawn"})
+    counts["facade_glazed_mm"] = round(_glazed, 1)
+    counts["facade_corner_zone"] = {"count": len(_corner_zones),
+                                    "length_mm": round(sum(z["length_mm"]
+                                                           for z in _corner_zones), 1),
+                                    "named": _corner_zones}
+    counts["facade_solid_mm"] = _panel_length
+    # The run through the openings is the extent, corners and all: a facade that stops 6,940 mm
+    # short at each corner is not the building's facade. 1,224,357.3 was the solid plus the
+    # openings, and it left the four corner zones out - 27,760 mm a reader would have taken for
+    # wall length.
+    counts["wall_length_through_openings_mm"] = round(counts["walls_total"]["length_mm"]
+                                                      + _through
+                                                      + counts["facade_corner_zone"]["length_mm"], 1)
     out = {
         "walls": walls,
         "axis_walls": axis_walls,
