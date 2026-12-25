@@ -5644,6 +5644,12 @@ jobs:
           exit 0
 
       - name: GATE - a real drawing is drawn, on both routes, on every version band
+        # Runs even when an earlier step is red. Without this line the gate inherits success(),
+        # and on 25 December a 503 fetching a whisper sample clip skipped it entirely: the run
+        # went red at the voice step and the drawing was never photographed. The gate is the
+        # question this workflow exists to answer, so it answers even when something else broke.
+        # If the build itself failed there is no exe and the gate throws by name, not by skip.
+        if: always()
         # The gate Amr asked for on 19 December, after a build reported 21,404 elements decoded,
         # 265 classes, 0 unknown - and drew nothing. Elements are not shapes, and "the data was
         # read, the geometry is pending" is the sentence that let it ship. This step is not

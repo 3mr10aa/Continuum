@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-25T05:15Z",
+ "generated_at": "2026-12-25T05:32Z",
  "root": "continuum",
  "excludes": [
   "MANIFEST.json",
@@ -11,7 +11,7 @@
   "native/*/obj/",
   "native/revit-appbundle/Contents/*.dll"
  ],
- "total_bytes": 41071746,
+ "total_bytes": 41072243,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -321,8 +321,8 @@
   },
   {
    "path": ".github/workflows/build-windows.yml",
-   "bytes": 493266,
-   "sha256": "dd77b23ce06ec6df8a7beac38d43d77b2f0d60cc51d83335fb376cd20a1b9c27"
+   "bytes": 493763,
+   "sha256": "70cf7c45793f0d65661343136110a192467bddbdff24a14493617c122a1b00de"
   },
   {
    "path": ".github/workflows/engine-tests.yml",
