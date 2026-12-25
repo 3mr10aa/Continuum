@@ -290,3 +290,60 @@ def test_every_check_carries_a_sentence_a_person_can_read(tmp_path, monkeypatch)
         assert check["said"].strip(), check["name"]
         assert check["state"] in ("ok", "warn", "fail")
         assert not check["said"].strip().startswith("{"), f"{check['name']} answered with JSON"
+
+
+# -- the two lines that described another thing (25 December) -------------------------------
+
+def test_the_model_line_names_the_chosen_tier_not_the_configuration_default(tmp_path, monkeypatch):
+    """The check read the default and told Amr "0.6B" while the 1.7B was answering.
+
+    Decision under test: the model named is the one this machine chose, so a change of
+    choice changes the sentence. The default is what the choice falls back to, not what
+    the line reports.
+    """
+    from continuum_mcp import app_surface as surface_module
+    from continuum_mcp.local_runtime import write_choice
+
+    settings_with(tmp_path, monkeypatch, local_models_dir=tmp_path / "models",
+                  local_model="qwen3-0.6b-q4_k_m")
+    (tmp_path / "models").mkdir(parents=True, exist_ok=True)
+    write_choice(tmp_path / "models", "qwen3-1.7b-q4_k_m")
+    seen = {}
+
+    def fake_rows(models_dir, selected=None, **_kwargs):
+        seen["selected"] = selected
+        return [{"id": selected,
+                 "display": "Qwen3 1.7B" if "1.7" in str(selected) else "Qwen3 0.6B",
+                 "downloaded": True}]
+
+    monkeypatch.setattr(surface_module, "model_rows", fake_rows)
+    surface, _data, _log = build(tmp_path, keys=FakeKeys(providers=()))
+    out = surface.selfcheck()
+    model = next(check for check in out["checks"] if check["name"] == "model")
+    assert seen["selected"] == "qwen3-1.7b-q4_k_m"
+    assert "1.7B" in model["said"]
+    assert "0.6B" not in model["said"]
+
+
+def test_no_saved_key_is_not_reported_as_a_danger(tmp_path, monkeypatch):
+    """A zero and a warning in one sentence contradict each other.
+
+    Decision under test: the plaintext warning belongs to a store that holds a key. With
+    nothing saved the line states the zero and stops.
+    """
+    settings_with(tmp_path, monkeypatch, local_models_dir=tmp_path / "models")
+    surface, _data, _log = build(tmp_path, keys=FakeKeys(providers=(), protection="plaintext-fallback"))
+    out = surface.selfcheck()
+    keys = next(check for check in out["checks"] if check["name"] == "keys")
+    assert keys["state"] == "ok"
+    assert "خطر" not in keys["said"]
+    assert "مفيش مفتاح محفوظ" in keys["said"]
+
+
+def test_one_saved_key_in_plaintext_is_still_a_danger(tmp_path, monkeypatch):
+    settings_with(tmp_path, monkeypatch, local_models_dir=tmp_path / "models")
+    surface, _data, _log = build(tmp_path, keys=FakeKeys(providers=["groq"], protection="plaintext-fallback"))
+    out = surface.selfcheck()
+    keys = next(check for check in out["checks"] if check["name"] == "keys")
+    assert keys["state"] == "warn"
+    assert "خطر" in keys["said"] and "1 مفتاح" in keys["said"]

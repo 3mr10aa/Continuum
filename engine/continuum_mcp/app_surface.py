@@ -457,10 +457,17 @@ class AppSurface:
                 add("keys", "fail", f"مش قادر أقرأ مخزن المفاتيح: {_one_line(exc, 120)}.")
 
         local = []
+        # The tier the person chose, not the tier the configuration defaults to. On 25
+        # December this line read `settings.local_model` - the default - and the check told
+        # Amr "Qwen3 0.6B" while the 1.7B was the model answering him. A number on the screen
+        # that describes another thing is worse than no number: he decides from this line.
+        chosen = str(self.settings.local_model)
         try:
+            from .local_runtime import read_choice
             models_dir = resolve_local_dir(Path(str(self.settings.local_models_dir)),
                                            default=DEFAULT_MODELS_DIR, name="models")
-            local = [row for row in model_rows(models_dir, selected=str(self.settings.local_model))
+            chosen = read_choice(models_dir, chosen)
+            local = [row for row in model_rows(models_dir, selected=chosen)
                      if row.get("downloaded")]
         except Exception:
             local = []
@@ -484,10 +491,16 @@ class AppSurface:
                     "مفيش موديل جاهز: مفيش مفتاح مزوّد ومفيش موديل محلي. ضيف مفتاح من صفحة "
                     "المفاتيح أو نزّل الموديل المحلي من الإعدادات.")
             plain = protection.lower().startswith("plain")
-            if plain:
+            if plain and saved:
                 add("keys", "warn",
                     f"{len(saved)} مفتاح محفوظ من غير تشفير ({protection})، وده خطر: أي برنامج "
                     "على الجهاز يقدر يقراهم.", providers=saved, protection=protection)
+            elif plain and not saved:
+                # A zero and a warning in one sentence is a contradiction: with nothing saved
+                # there is nothing to read. The fact is stated, the alarm waits for a key.
+                add("keys", "ok",
+                    f"مفيش مفتاح محفوظ، فمفيش حاجة تتقرا من المخزن ({protection}).",
+                    providers=saved, protection=protection)
             else:
                 add("keys", "ok",
                     (f"{len(saved)} مفتاح محفوظ ومشفّر" if saved else "مفيش مفاتيح محفوظة، والمخزن جاهز")
