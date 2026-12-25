@@ -67,6 +67,12 @@ impl Controller {
     /// Open exactly the reader answer supplied by the engine or the bundled demo.
     pub fn open(&mut self, answer: &Value, sheet: &str) -> Result<(), PageError> {
         self.page.open(answer, sheet)?;
+        // The frame harness opens the record by name rather than by clicking: the table is a
+        // screen, and a screen that can only be reached by a mouse is a screen no photograph
+        // proves.
+        if std::env::var("PROTO_CORE_PROFILE").is_ok() {
+            self.page.set_tab(super::Tab::Profile);
+        }
         self.active_exec = None;
         self.active_tool = None;
         self.gesture_start = None;
@@ -545,6 +551,93 @@ impl Controller {
     /// The record the shell draws, from the page's own sheet: every element by number, kind
     /// and level, with its fields under it. The shell's panel already exists; what changes is
     /// where the rows come from - the page's model, not a second copy of it in the old Core.
+    /// The engineering table: every element the model holds, grouped by the type the reader gave
+    /// it, with the numbers the record carries and a mark on every element the reader found
+    /// outside its type's range.
+    ///
+    /// Main's order of 25 December: the table lives in the page, not in a file beside it, and Amr
+    /// reads it before he looks at the drawing. Every number here is a field of the record; a type
+    /// with no element in the file is not printed as a zero, it is not printed at all.
+    pub fn table_rows(&self) -> Vec<crate::core::Row> {
+        let Some(sheet) = self.page.sheet.as_ref() else { return Vec::new() };
+        let all = super::record::rows(sheet);
+        let range_of = |kind: &str| sheet.model.ranges.iter().find(|r| r.kind_en == kind);
+        let outside: std::collections::HashMap<&str, &str> = sheet
+            .model
+            .range_rows
+            .iter()
+            .map(|r| (r.id.as_str(), r.suggested.as_str()))
+            .collect();
+        let order: [(&str, &str, &str); 8] = [
+            ("Wall", "حيطة", "wall"),
+            ("Column", "عمود", "column"),
+            ("Beam", "كمرة", "beam"),
+            ("Opening", "فتحة", ""),
+            ("Slab", "بلاطة", ""),
+            ("Stair", "سلم", ""),
+            ("Foundation", "أساس", ""),
+            ("Room", "غرفة", ""),
+        ];
+        let mut out: Vec<crate::core::Row> = Vec::new();
+        let mut elements = 0usize;
+        for (en, ar, key) in order {
+            let group: Vec<&super::record::ElementRow> =
+                all.iter().filter(|r| r.kind_en == en).collect();
+            if group.is_empty() {
+                continue;
+            }
+            // The heading says how many, and how many of those are not what they were called.
+            let mut head = String::new();
+            if en == "Opening" {
+                for (k, name) in [("door", "باب"), ("window", "شباك")] {
+                    if let Some(r) = range_of(k) {
+                        head.push_str(&format!("{} {name} بره المدى من {} · ", r.out_of_range, r.count));
+                    }
+                }
+            } else if !key.is_empty() {
+                if let Some(r) = range_of(key) {
+                    head.push_str(&format!("{} بره المدى من {}", r.out_of_range, r.count));
+                }
+            }
+            if head.is_empty() {
+                head = format!("{} عنصر", group.len());
+            }
+            out.push(crate::core::Row {
+                kind: 0,
+                a: format!("{ar} · {}", group.len()),
+                b: head,
+                c: en.to_string(),
+                tint: 8,
+            });
+            for e in group {
+                // The numbers, each with its label: a column of bare numbers is not a table.
+                let b = e
+                    .fields
+                    .iter()
+                    .take(3)
+                    .map(|(k, v)| format!("{k} {v}"))
+                    .collect::<Vec<_>>()
+                    .join(" · ");
+                let c = match outside.get(e.id.as_str()) {
+                    Some(sug) => format!("بره المدى ← {sug}"),
+                    None => e.level.clone(),
+                };
+                out.push(crate::core::Row { kind: 1, a: e.id.clone(), b, c, tint: 1 });
+                elements += 1;
+            }
+        }
+        if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+            eprintln!(
+                "page-table: rows={} elements={} types={} outside_rows={}",
+                out.len(),
+                elements,
+                out.iter().filter(|r| r.kind == 0).count(),
+                sheet.model.range_rows.len()
+            );
+        }
+        out
+    }
+
     pub fn profile_rows_for_shell(&self) -> Vec<crate::core::Row> {
         // The record is one element, not a dump of every field of every element: Amr's
         // decision of 12 December - a double click opens the element in Profile. The rows are
@@ -585,6 +678,12 @@ impl Controller {
                     tint: 3,
                 }];
             }
+        }
+        // No element picked: the card is the whole table. The card used to open on the first
+        // element of the record whatever was picked, which is a profile of something nobody
+        // chose; Main's order of 25 December puts the table here instead.
+        if wanted.is_none() {
+            return self.table_rows();
         }
         let Some(sel) = picked.or_else(|| all.iter().find(is_element)) else {
             return Vec::new();

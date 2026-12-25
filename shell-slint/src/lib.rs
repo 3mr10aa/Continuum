@@ -8480,6 +8480,11 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
     ui.set_core_3d(c.mode_3d);
     ui.set_core_solid(c.solid);
     ui.set_core_details(c.details);
+    // The frame harness opens the record by name: the table is a screen, and a screen reachable
+    // only by a mouse is a screen no photograph proves. Same flag the record button sets.
+    if std::env::var("PROTO_CORE_PROFILE").is_ok() && c.page_runtime.page.has_drawing() {
+        c.profile = true;
+    }
     ui.set_core_profile(c.profile);
     ui.set_core_clock(c.clock);
     let levels: Vec<CoreLevel> = c

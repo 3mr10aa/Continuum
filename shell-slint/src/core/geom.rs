@@ -242,6 +242,16 @@ pub struct ElementRec {
 /// that type, how many sit inside the range an element of that type has, and how many do not. A
 /// 2,250 mm "door" is the gap between two walls and a 600 mm "wall" is a shear wall: an element
 /// outside its type's range is not silently written as the type it was called.
+/// One element the reader found outside its type's range: which field missed, by how much, the
+/// range it missed, and the type it looks like instead. The table marks the element with this, so
+/// a 2,250 mm "door" is not read as a door.
+#[derive(Debug, Clone, Default)]
+pub struct RangeRow {
+    pub id: String,
+    pub suggested: String,
+    pub fields: Vec<(String, f32, f32, f32)>,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct RangeCount {
     pub kind_en: String,
@@ -281,6 +291,8 @@ pub struct Model {
     /// The strip prints those counts, so an out-of-range element is named on the screen instead
     /// of being written as the type it was called.
     pub ranges: Vec<RangeCount>,
+    /// The elements themselves, one row per element outside its range.
+    pub range_rows: Vec<RangeRow>,
     pub schema: String,
     pub units: String,
     pub levels: Vec<Level>,

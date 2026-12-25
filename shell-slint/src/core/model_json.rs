@@ -1,7 +1,7 @@
 //! canonical-bim/1 JSON -> geom::Model. The only file that knows the wire
 //! format, so a schema change touches one place.
 
-use super::geom::{Beam, Column, CurvedWall, ElementRec, Facade, Foundation, Level, Model, Opening, RangeCount, Room, Stair, Wall};
+use super::geom::{Beam, Column, CurvedWall, ElementRec, Facade, Foundation, Level, Model, Opening, RangeCount, RangeRow, Room, Stair, Wall};
 use serde_json::Value;
 
 fn f(v: &Value, key: &str, default: f32) -> f32 {
@@ -93,6 +93,34 @@ pub fn parse(v: &Value) -> Result<Model, String> {
                 in_range: o.get("in_range").and_then(|x| x.as_u64()).unwrap_or(0) as usize,
                 out_of_range: o.get("out_of_range").and_then(|x| x.as_u64()).unwrap_or(0) as usize,
             });
+            if let Some(rows) = o.get("rows").and_then(|x| x.as_array()) {
+                for row in rows {
+                    let mut rr = RangeRow {
+                        id: s(row, "id"),
+                        suggested: s(row, "suggested_type"),
+                        fields: Vec::new(),
+                    };
+                    if let Some(bad) = row.get("outside_range").and_then(|x| x.as_array()) {
+                        for b in bad {
+                            let rng = b.get("range").and_then(|x| x.as_array());
+                            let (lo, hi) = match rng {
+                                Some(a) if a.len() >= 2 => (
+                                    a[0].as_f64().unwrap_or(0.0) as f32,
+                                    a[1].as_f64().unwrap_or(0.0) as f32,
+                                ),
+                                _ => (0.0, 0.0),
+                            };
+                            rr.fields.push((
+                                s(b, "field"),
+                                b.get("value").and_then(|x| x.as_f64()).unwrap_or(0.0) as f32,
+                                lo,
+                                hi,
+                            ));
+                        }
+                    }
+                    m.range_rows.push(rr);
+                }
+            }
         }
     }
     if let Some(levels) = v.get("levels").and_then(|x| x.as_array()) {
