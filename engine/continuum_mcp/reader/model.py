@@ -1124,6 +1124,17 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                  "leaves": list(o.get("leaves") or []) + [f"L{position:03d}" for position, leaf in
                             enumerate(plan.get("opening_leaves") or [], start=1)
                             if leaf.get("opening_index") == index],
+                 # Why an opening has no wall, carried into the payload: the count of 8 on 26-3
+                 # is a fact a reader of the model has to be able to explain without opening a
+                 # report - the nearest wall, how far it is, and which of the two situations it
+                 # is in. Null on an opening that is hosted, because there is nothing to explain.
+                 # Carried only on an opening that is still unhosted when the model is built: a
+                 # window that found a curtain wall after the reason was written would otherwise
+                 # carry "no wall to host it" beside a host.
+                 "nearest_wall": None if o.get("host") else o.get("nearest_wall"),
+                 "nearest_wall_distance_mm": None if o.get("host") else o.get("nearest_wall_distance_mm"),
+                 "wall_linework_nearby": None if o.get("host") else o.get("wall_linework_nearby"),
+                 "host_absent_reason": None if o.get("host") else o.get("host_absent_reason"),
                  "source": {"layer": o["layer"], "symbol": o.get("symbol")}}
                 for index, o in enumerate(plan["openings"], start=1)]
     columns = [{"id": f"C{index:03d}", "level": "L1", "center": c["center"],

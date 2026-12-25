@@ -59,6 +59,10 @@ BAND_SUPPORT = 0.02      # a gap is a thickness the drawing uses at 2% of the la
 WALL_THICKNESS_MIN = 50.0
 WALL_THICKNESS_MAX = 1000.0
 MIN_OVERLAP = 300.0  # mm: how much of the two faces must run together
+# How far a wall line can be from an unhosted opening and still be the reason it is unhosted:
+# 26-3's eight unhosted doors are 602-3,896 mm from the nearest wall, and the four furthest have
+# no wall line at all within 2,500 mm. The number is the reach of a room, not of a door.
+UNHOSTED_LINEWORK_MM = 2500.0
 MIN_WALL = 450.0     # mm: shortest wall body
 MERGE_GAP = 20.0     # mm: collinear bodies this close are one wall
 
@@ -3288,6 +3292,37 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         ux, uy = (wx2 - wx1) / span, (wy2 - wy1) / span
         ax, ay = opening.get("axis_point") or (0.0, 0.0)
         opening["station_mm"] = round((ax - wx1) * ux + (ay - wy1) * uy, 1)
+    # Why an opening has no wall, said in the payload and not only in a report. Eight doors in
+    # 26-3 carry no host, and a reader of the model can see the empty field and not the reason:
+    # four are drawn where the file has no wall line at all, and four stand 602-1,540 mm from a
+    # wall too short to hold them. Each one now carries the nearest wall, the distance to it, and
+    # which of the two situations it is in, so the count of 8 explains itself.
+    wall_segments = [(wall["start"], wall["end"], wall["id"]) for wall in walls
+                     if wall.get("start") and wall.get("end")]
+    wall_linework = [prim for prim in drawing.prims
+                     if (drawing.layers.get(prim.get("layer")) or {}).get("role") == "wall"]
+    for opening in openings:
+        if opening.get("host"):
+            continue
+        centre = opening.get("center") or opening.get("axis_point") or (0.0, 0.0)
+        distance, nearest = _nearest_segment(centre, wall_segments)
+        near = sum(1 for prim in wall_linework
+                   if any(math.hypot(q[0] - centre[0], q[1] - centre[1]) <= UNHOSTED_LINEWORK_MM
+                          for q in (prim.get("pts") or ()) if len(q) >= 2))
+        opening["nearest_wall"] = nearest
+        opening["nearest_wall_distance_mm"] = None if distance is None else round(distance, 1)
+        opening["wall_linework_within_mm"] = UNHOSTED_LINEWORK_MM
+        opening["wall_linework_nearby"] = near
+        if nearest is None:
+            opening["host_absent_reason"] = "the drawing has no wall to host it"
+        elif near == 0:
+            opening["host_absent_reason"] = (
+                f"no wall linework within {UNHOSTED_LINEWORK_MM:g} mm of it: the nearest wall "
+                f"({nearest}) is {distance:.0f} mm away")
+        else:
+            opening["host_absent_reason"] = (
+                f"the nearest wall ({nearest}) is {distance:.0f} mm away and this opening is not "
+                "drawn in it")
     curtain = _curtain_segments(building)
     for leaf in opening_leaves:
         if (leaf.get("kind") or "").lower() != "window":
