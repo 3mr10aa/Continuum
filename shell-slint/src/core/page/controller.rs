@@ -300,8 +300,10 @@ impl Controller {
                 if sh.pts.len() == 1 { label_one_pt += 1; } else { label_many_pt += 1; }
                 if sh.height <= 0.0 { label_no_h += 1; }
             }
+            let one_model = ink.iter().filter(|s| !s.label.is_empty() && s.pts.len() == 1 && s.space == "model").count();
+            let one_paper = ink.iter().filter(|s| !s.label.is_empty() && s.pts.len() == 1 && s.space == "paper").count();
             eprintln!(
-                "page-text: labelled={with_label} one_point={label_one_pt} many_points={label_many_pt} no_height={label_no_h} ink={}",
+                "page-text: labelled={with_label} one_point={label_one_pt} model={one_model} paper={one_paper} many_points={label_many_pt} no_height={label_no_h} ink={}",
                 ink.len(),
             );
             eprintln!(
@@ -312,6 +314,36 @@ impl Controller {
                 labels.len(),
                 kept,
                 outside,
+            );
+        }
+        if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+            // The paper: is it drawn at all, and does it reach a pixel? A shape in the list is
+            // not a pixel. The band is the outer edge of the frame the page is fitted to, where
+            // the sheet's own border sits; ink there is the border, and zero there is a border
+            // that never drew.
+            let mut ranks = [0usize; 9];
+            for sh in ink.iter().filter(|s| s.space == "paper") {
+                ranks[(sh.rank as usize).min(8)] += 1;
+            }
+            let (w, h) = (frame.width as usize, frame.height as usize);
+            let mut ink_px = 0usize;
+            for i in (0..frame.rgba.len()).step_by(4) {
+                if frame.rgba[i + 3] > 150 { ink_px += 1; }
+            }
+            let band = (w / 40).max(2);
+            let mut band_px = 0usize;
+            for y in 0..h {
+                for x in 0..w {
+                    let edge = x < band || x + band >= w || y < band || y + band >= h;
+                    if edge && frame.rgba[(y * w + x) * 4 + 3] > 150 { band_px += 1; }
+                }
+            }
+            eprintln!(
+                "page-paper: paper_shapes={} ranks={:?} closed={} ink_px={} band_px={} frame={}x{}",
+                ink.iter().filter(|s| s.space == "paper").count(),
+                ranks,
+                ink.iter().filter(|s| s.space == "paper" && s.closed).count(),
+                ink_px, band_px, w, h,
             );
         }
         Some((frame, labels))
