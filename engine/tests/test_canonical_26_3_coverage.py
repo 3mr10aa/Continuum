@@ -26,7 +26,15 @@ CANONICAL = Path(os.environ.get("CONTINUUM_CANONICAL_DWG", "/downloads/26-3.dwg"
 
 # The floor is the reading on 25 December, after a HATCH record became a region that owns the fill
 # it drew: 2,609 before that, 5,890 after, 670 before any of the ties were carried. It may rise.
-FLOOR = 5890
+#
+# It came down by 4 once, and the 4 are named: a layer now supplies the thicknesses it repeats
+# instead of falling back to a fixed range, seven walls that only the fallback could justify stopped
+# being walls, and the four primitives they alone carried - P00377, P00459, P04160, P04161 - moved
+# from `in_a_body` to `not_in_a_body`. `primitives` did not move (10,735 before and after) and the
+# identity held (5,890 + 4,845 = 5,886 + 4,849 = 10,735), so nothing was lost and nothing was
+# invented: four primitives changed owner to nobody. A floor that is lowered without that account
+# is a number that follows the work instead of guarding it.
+FLOOR = 5886
 
 
 @pytest.mark.skipif(not CANONICAL.exists(),

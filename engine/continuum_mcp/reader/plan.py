@@ -52,7 +52,12 @@ BAND_FLOOR = 20.0        # mm: nothing thinner than this is a wall body
 BAND_CEILING = 3000.0    # mm: nothing thicker than this is a wall body
 BAND_TOL = 0.06          # a thickness repeats within 6% of itself
 BAND_SUPPORT = 0.02      # a gap is a thickness the drawing uses at 2% of the layer's gaps
-BAND_MAX_RATIO = 8.0     # a band wider than this says the layer has no thickness at all
+# A wall's thickness is a set of values the layer repeats, not a range: a layer with a 200 mm
+# partition and a 600 mm wall has two thicknesses, and a range spanning them also spans the 400 mm
+# nothing sits at. The values are guarded one by one instead - a partition thinner than 50 mm is a
+# drafting artefact, and a wall thicker than a metre is a distance between two walls.
+WALL_THICKNESS_MIN = 50.0
+WALL_THICKNESS_MAX = 1000.0
 MIN_OVERLAP = 300.0  # mm: how much of the two faces must run together
 MIN_WALL = 450.0     # mm: shortest wall body
 MERGE_GAP = 20.0     # mm: collinear bodies this close are one wall
@@ -169,11 +174,22 @@ def _thickness_band(segs):
     supported = [cluster for cluster in clusters if len(cluster) >= need]
     if not supported:
         return None
-    lo = min(cluster[0] for cluster in supported) * (1.0 - BAND_TOL)
-    hi = max(cluster[-1] for cluster in supported) * (1.0 + BAND_TOL)
-    if lo <= 0 or hi / lo > BAND_MAX_RATIO:
+    # The thicknesses the layer uses, each guarded on its own. A range from the thinnest to the
+    # thickest was rejected whole whenever a drafting artefact (a double line 35 mm apart) or a
+    # distance between two walls (2,260 mm) passed the support test - and on 26-3 that threw away
+    # the 600 mm and the 150 mm the layer repeats most often.
+    values = []
+    for cluster in supported:
+        value = round(cluster[0], 1)
+        if not (WALL_THICKNESS_MIN <= value <= WALL_THICKNESS_MAX):
+            continue
+        if any(abs(value - seen) <= seen * BAND_TOL for seen in values):
+            continue
+        values.append(value)
+    if not values:
         return None
-    return {"lo": round(lo, 1), "hi": round(hi, 1), "thicknesses": len(supported),
+    values.sort()
+    return {"values": values, "thicknesses": len(values),
             "supported": sum(len(cluster) for cluster in supported), "gaps": len(gaps),
             "source": "measured from this layer's own face pairs"}
 
@@ -212,14 +228,17 @@ def _bodies(segs, bands=None, allow_fallback=True, refused=None):
             # walls from the guess; 26-3 has 5,316 and reads 187 walls, 171 of them from it.
             if not allow_fallback:
                 continue
-            band = {"lo": T_MIN, "hi": T_MAX}
+            band = {"lo": T_MIN, "hi": T_MAX, "values": None}
         index_list.sort(key=lambda i: segs[i]["off"])
         for pos, i in enumerate(index_list):
             first = segs[i]
             for j in index_list[pos + 1:]:
                 second = segs[j]
                 thickness = second["off"] - first["off"]
-                if thickness > band["hi"]:
+                if band.get("values"):
+                    if thickness > max(band["values"]) * (1.0 + BAND_TOL):
+                        break
+                elif thickness > band["hi"]:
                     break
                 if thickness <= 0.0:
                     # Two faces at the same offset are a pair with no separation between them.
@@ -227,7 +246,11 @@ def _bodies(segs, bands=None, allow_fallback=True, refused=None):
                     if refused is not None:
                         refused["no_separation"] = refused.get("no_separation", 0) + 1
                     continue
-                if thickness < band["lo"]:
+                if band.get("values"):
+                    if not any(abs(thickness - value) <= value * BAND_TOL
+                               for value in band["values"]):
+                        continue
+                elif thickness < band["lo"]:
                     continue
                 a, b = max(first["a"], second["a"]), min(first["b"], second["b"])
                 if b - a < MIN_OVERLAP:
@@ -3383,7 +3406,9 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         # Which layers derived a thickness from their own faces, and which fell back to the
         # fixed band. The band is where walls come from: a layer that derived none and a layer
         # that derived a wide one are two different readings of the same drawing.
-        "thickness_bands": {layer: {"lo_mm": band["lo"], "hi_mm": band["hi"],
+        "thickness_bands": {layer: {"values_mm": band.get("values"),
+                                    "lo_mm": min(band["values"]) if band.get("values") else None,
+                                    "hi_mm": max(band["values"]) if band.get("values") else None,
                                     "gaps": band["gaps"], "supported": band["supported"],
                                     "source": band["source"]}
                             for layer, band in sorted(thickness_bands.items())},
