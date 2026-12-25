@@ -1075,6 +1075,7 @@ def _wall_lengths(walls, openings, facades=None):
     # The totals are added here, by the code that owns the rows, and not by whoever is reading
     # them: on 25 December two people added the same column in their heads in the same hour and
     # both got it wrong. A total that is typed is a defect waiting to happen; this one is summed.
+    out["openings_are"] = "inside_the_wall"
     out["totals"] = {
         "solid": round(out["interior"]["solid"] + out["facade"]["solid"]
                        + out["curved"]["through_openings"], 1),

@@ -621,6 +621,35 @@ impl Controller {
                 tint: 7,
             });
         }
+        // The four rows the reader states, printed as it states them: a wall, a facade and an arc
+        // are not one number, and a total nobody summed in code is how two people added the same
+        // column wrong in the same hour. `solid` is the ink, `through` is the wall.
+        let iso = super::state::PageState::isolated;
+        for (name, walls, solid, through, openings, opening_len) in sheet.model.wall_lengths.iter() {
+            if *walls == 0 {
+                continue;
+            }
+            out.push(crate::core::Row {
+                kind: 0,
+                a: format!("{} · {}", name, iso(*walls)),
+                b: format!(
+                    "صلب {} مم · خلال الفتحات {} مم · {} فتحة {} مم",
+                    iso(*solid as usize), iso(*through as usize), iso(*openings), iso(*opening_len as usize)
+                ),
+                c: String::new(),
+                tint: 9,
+            });
+        }
+        if !sheet.model.openings_are.is_empty() {
+            out.push(crate::core::Row {
+                kind: 0,
+                a: format!("الفتحات ممثّلة: {}", sheet.model.openings_are),
+                b: "الصلب = الحبر بعد خصم الفتحات المستضافة · خلال الفتحات = الحيطة كاملة"
+                    .to_string(),
+                c: String::new(),
+                tint: 9,
+            });
+        }
         for (en, ar, key) in order {
             let group: Vec<&super::record::ElementRow> =
                 all.iter().filter(|r| r.kind_en == en).collect();

@@ -123,6 +123,29 @@ pub fn parse(v: &Value) -> Result<Model, String> {
             }
         }
     }
+    m.openings_are = v
+        .get("wall_lengths")
+        .and_then(|w| w.get("openings_are"))
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string();
+    if let Some(lengths) = v.get("wall_lengths").and_then(|x| x.as_object()) {
+        for (name, row) in lengths {
+            if !row.is_object() {
+                continue;
+            }
+            let n = |k: &str| row.get(k).and_then(|x| x.as_f64()).unwrap_or(0.0) as f32;
+            m.wall_lengths.push((
+                name.clone(),
+                row.get("walls").and_then(|x| x.as_u64()).unwrap_or(0) as usize,
+                n("solid"),
+                n("through_openings"),
+                row.get("openings").and_then(|x| x.as_u64()).unwrap_or(0) as usize,
+                n("opening_length"),
+            ));
+        }
+        m.wall_lengths.sort_by(|a, b| a.0.cmp(&b.0));
+    }
     m.storey_height = v
         .get("storey_height_mm")
         .or_else(|| v.get("model").and_then(|m| m.get("storey_height_mm")))

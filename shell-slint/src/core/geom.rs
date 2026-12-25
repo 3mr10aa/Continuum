@@ -305,6 +305,12 @@ pub struct Model {
     /// for once, written here, and every wall is built from it as `height_source: declared`.
     /// Nothing is derived from an elevation mark: a candidate is shown, never built on.
     pub storey_height: Option<f32>,
+    /// The wall length in the two senses the reader states, and the facade in its parts:
+    /// (walls, solid, through openings, openings, opening length) per row. Kept as the numbers
+    /// the engine printed, so the page repeats them instead of adding its own.
+    pub wall_lengths: Vec<(String, usize, f32, f32, usize, f32)>,
+    /// How the reader represents an opening: inside the wall or as a gap between two walls.
+    pub openings_are: String,
     pub walls: Vec<Wall>,
     pub facades: Vec<Facade>,
     pub curved_walls: Vec<CurvedWall>,
