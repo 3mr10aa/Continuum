@@ -3358,7 +3358,12 @@ def _concrete_areas(drawing):
                       "sheet": _sheet_of,
                       "space": _space_of,
                       "pattern": region.get("pattern"),
+                      # The exact area and the printed one: a total summed over rounded rows
+                      # is off by the rounding of every row, and 650.7 against 650.9 read as a
+                      # disagreement about the drawing when it was a disagreement about where
+                      # the rounding happened. Sum `area_exact`; print `area`.
                       "area": round(twice_area, 1),
+                      "area_exact": twice_area,
                       "area_unit": "drawing units squared",
                       "boundary": loops,
                       # A record that states no boundary is a fill with nothing to be the fill

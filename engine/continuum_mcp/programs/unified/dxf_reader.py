@@ -815,8 +815,6 @@ class _Expander:
                     {"handle": base["handle"], "layer": base["layer"],
                      "lines_drawn": len(lines), "limit": HATCH_LINES_PER_HATCH})
                 region["lines_capped_at"] = HATCH_LINES_PER_HATCH
-            if lines:
-                return
         elif not info["solid"] and loops:
             # The budget ran out: this fill's lines were never generated, and before this line
             # the drawing said nothing about them - 5,001 lines in and 8,077 missing, with
@@ -824,6 +822,11 @@ class _Expander:
             # counted is an absent value written as a measured one.
             self.hatch_counts["fills_left_without_lines"] += 1
             region["lines_not_generated"] = "the line budget was already spent when this fill was read"
+        # The boundary is drawn geometry and the fill is what it fills: two claims about the same
+        # loop, and neither repeats the other. Returning here once the pattern's lines were
+        # generated left the boundary out - with the line budget unset every patterned fill draws
+        # its lines, so five boundaries on 26-3's concrete layers stopped being primitives and
+        # sheet A01 read one item short of its own drawing.
         for index, loop in enumerate(loops):
             self.emit({**base, "type": "poly", "pts": loop, "fill": bool(info["solid"]),
                        "handle": f"{base['handle']}/b{index}"})
