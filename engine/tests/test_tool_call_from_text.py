@@ -35,3 +35,24 @@ class ToolCallFromTextTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ToolNameOnlyTest(unittest.TestCase):
+    """A reply that is only an offered tool's name is a call to it."""
+
+    NAMES = ["dwg.inspect", "diag.selfcheck", "run.status"]
+
+    def test_the_bare_name_the_1_7b_answered_with_is_a_call(self):
+        from continuum_mcp.http_api import tool_call_from_name
+        got = tool_call_from_name("diag.selfcheck", self.NAMES)
+        self.assertEqual(got["function"]["name"], "diag.selfcheck")
+        self.assertEqual(json.loads(got["function"]["arguments"]), {})
+
+    def test_a_name_inside_a_sentence_is_not_a_call(self):
+        from continuum_mcp.http_api import tool_call_from_name
+        self.assertEqual(tool_call_from_name("شغّلت diag.selfcheck وكل حاجة تمام", self.NAMES), {})
+
+    def test_a_word_that_is_not_an_offered_tool_is_not_a_call(self):
+        from continuum_mcp.http_api import tool_call_from_name
+        self.assertEqual(tool_call_from_name("تم", self.NAMES), {})
+        self.assertEqual(tool_call_from_name("", self.NAMES), {})

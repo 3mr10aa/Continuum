@@ -533,6 +533,24 @@ def tool_call_from_text(text: str) -> dict:
                          "arguments": json.dumps(args, ensure_ascii=False)}}
 
 
+def tool_call_from_name(text: str, names) -> dict:
+    """A reply that is nothing but the name of one of the offered tools, read as a call.
+
+    The same failure as the call written as JSON, one step further: the 1.7B answered
+    `diag.selfcheck` - the name alone, no arguments - and that word reached the chat as
+    the answer on 25 December. A whole reply that is exactly one offered tool's name is a
+    request to run it; anything with a sentence around it is not, so it is left alone.
+    """
+    raw = str(text or "").strip().strip("`").strip()
+    if not raw or len(raw) > 64 or "\n" in raw or " " in raw:
+        return {}
+    offered = {str(n) for n in (names or ())}
+    if raw not in offered:
+        return {}
+    return {"id": "namecall-%d" % (abs(hash(raw)) % (10 ** 10)), "type": "function",
+            "function": {"name": raw, "arguments": "{}"}}
+
+
 def fallback_chain(app, body: dict, already: set, failed_provider: str = "") -> list[dict]:
     """The models to try after one fails, in order, each once, at most MAX_FALLBACKS of them.
 
@@ -3065,7 +3083,8 @@ class ApiServer:
                                 if held:
                                     _held_text = "".join(held)
                                     held = []
-                                    if not tool_call_from_text(_held_text):
+                                    if not (tool_call_from_text(_held_text)
+                                            or tool_call_from_name(_held_text, surface.names())):
                                         emit("delta", {"text": _held_text})
                                     else:
                                         emit("log", {"event": "tool_call_as_text_held",
@@ -3076,7 +3095,8 @@ class ApiServer:
                                 if not pending and str(text or "").strip():
                                     # The call arrived as words. It is still a call: run it and
                                     # go round again rather than printing it as the answer.
-                                    _as_call = tool_call_from_text(text)
+                                    _as_call = (tool_call_from_text(text)
+                                                or tool_call_from_name(text, surface.names()))
                                     if _as_call:
                                         app.run_log.append({"event": "tool_call_as_text",
                                                             "tool": _as_call["function"]["name"]})
@@ -3259,7 +3279,9 @@ class ApiServer:
                         except Exception as exc:  # noqa: BLE001 - the answer is already written
                             app.run_log.append({"event": "turn_not_remembered",
                                                 "error": f"{type(exc).__name__}: {exc}"})
-                        if str(text or "").strip() and surface is not None and tool_call_from_text(text):
+                        if (str(text or "").strip() and surface is not None
+                                and (tool_call_from_text(text)
+                                     or tool_call_from_name(text, surface.names()))):
                             # Every round ended with the model still asking for a tool. The
                             # person gets a sentence about what happened, never the JSON.
                             app.run_log.append({"event": "answer_refused_tool_json",
