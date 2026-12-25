@@ -440,6 +440,7 @@ FACADE_GAP_MAX_MM = 800.0       # mm: further than this the partner is another e
 FACADE_OVERLAP_MIN_MM = 1000.0  # mm: a partner shorter than this alongside is a mullion
 FACADE_OVERLAP_SHARE = 0.9      # the partner must run alongside 90% of the shorter of the two
 FACADE_ANGLE_TOL_DEG = 1.0      # a partner that is not parallel is not a face of the same wall
+FACADE_EDGE_TOL_MM = 1000.0     # mm: a facade face stands on the building's outer boundary
 
 
 def _facade_walls(segs, walls, roles, partner_segs):
@@ -480,7 +481,11 @@ def _facade_walls(segs, walls, roles, partner_segs):
             continue
         partners.setdefault((seg["o"], round(seg["off"], 1)), []).append(seg)
     facade, unpaired = [], []
+    interior_rejected = []
     alternatives = 0
+    # The building's own boundary, from the wall layers: the two extreme offsets of their faces.
+    offsets = [seg["off"] for seg in segs]
+    boundary = (min(offsets), max(offsets)) if offsets else None
     for seg in segs:
         if roles.get(seg["layer"]) != "wall":
             continue
@@ -495,6 +500,18 @@ def _facade_walls(segs, walls, roles, partner_segs):
         # walls out of a horizontal face and a vertical mullion whose offsets happened to be
         # close - the tests caught it before the number reached anyone.
         other = seg["o"]
+        # A facade stands on the building's envelope. A concrete face in the middle of the plan
+        # with a steel line inside it is a wall and its reinforcement, not a curtain wall - and a
+        # rule that cannot tell them apart turns the reinforcement into a second wall. The
+        # boundary is measured from the wall layers' own extent, so it is the drawing's, not a
+        # number typed here. What it rejects is named, with its coordinates.
+        if boundary and not (abs(seg["off"] - boundary[0]) <= FACADE_EDGE_TOL_MM
+                             or abs(seg["off"] - boundary[1]) <= FACADE_EDGE_TOL_MM):
+            interior_rejected.append({"layer": seg["layer"], "axis": seg["o"],
+                                      "from_mm": round(seg["a"], 1), "to_mm": round(seg["b"], 1),
+                                      "at_mm": round(seg["off"], 1),
+                                      "handle": str((seg.get("prim") or {}).get("handle") or "")})
+            continue
         found = []
         for offset in range(int(seg["off"] - FACADE_GAP_MAX_MM), int(seg["off"] + FACADE_GAP_MAX_MM) + 1):
             for partner in partners.get((other, float(offset)), ()):
@@ -515,22 +532,51 @@ def _facade_walls(segs, walls, roles, partner_segs):
         found.sort(key=lambda pair: pair[0])
         gap, partner = found[0]
         alternatives += len(found) - 1
+        # The wall is the strip the two faces share, not the longer of them. A primary face runs
+        # past several short partners - a facade panel between two mullions is 1,460 mm inside a
+        # 9,860 mm face - and taking the primary's length closes the gap between panels and
+        # reports a wall where the drawing has a mullion. The intersection is the wall.
+        lo = max(seg["a"], partner["a"])
+        hi = min(seg["b"], partner["b"])
+        if hi <= lo:
+            continue
         if seg["o"] == "H":
-            start = [round(seg["a"], 1), round(seg["off"], 1)]
-            end = [round(seg["b"], 1), round(seg["off"], 1)]
+            start = [round(lo, 1), round(seg["off"], 1)]
+            end = [round(hi, 1), round(seg["off"], 1)]
+            face_left = [[round(lo, 1), round(seg["off"], 1)], [round(hi, 1), round(seg["off"], 1)]]
+            face_right = [[round(lo, 1), round(partner["off"], 1)], [round(hi, 1), round(partner["off"], 1)]]
         else:
-            start = [round(seg["off"], 1), round(seg["a"], 1)]
-            end = [round(seg["off"], 1), round(seg["b"], 1)]
+            start = [round(seg["off"], 1), round(lo, 1)]
+            end = [round(seg["off"], 1), round(hi, 1)]
+            face_left = [[round(seg["off"], 1), round(lo, 1)], [round(seg["off"], 1), round(hi, 1)]]
+            face_right = [[round(partner["off"], 1), round(lo, 1)], [round(partner["off"], 1), round(hi, 1)]]
         facade.append({
             "id": f"F{len(facade) + 1:03d}", "layer": seg["layer"], "form": "facade",
             "certainty": "derived", "start": start, "end": end,
-            "length": round(length, 1), "thickness": round(gap, 1),
+            "length": round(hi - lo, 1), "thickness": round(gap, 1),
+            "face_left": face_left, "face_right": face_right, "axis": [start, end],
             "partner_layer": partner["layer"],
             "partner_handle": str((partner.get("prim") or {}).get("handle") or ""),
             "prims": [p for p in (prim_id, (partner.get("prim") or {}).get("id")) if p],
             "source": "a wall-layer face paired with a face on a layer that is not a wall",
         })
+    seen, merged = set(), 0
+    unique = []
+    for wall in facade:
+        key = (tuple(wall["start"]), tuple(wall["end"]), wall["thickness"], wall["partner_layer"])
+        if key in seen:
+            merged += 1
+            continue
+        seen.add(key)
+        unique.append(wall)
+    for index, wall in enumerate(unique, start=1):
+        wall["id"] = f"F{index:03d}"
+    facade = unique
     counts = {"facade_walls_formed": len(facade),
+              "duplicate_walls_merged": merged,
+              "interior_pair_rejected": {"count": len(interior_rejected),
+                                         "named": interior_rejected[:50],
+                                         "named_truncated_to": 50 if len(interior_rejected) > 50 else None},
               "partner_alternatives_dropped": alternatives,
               "face_unpaired": {"count": len(unpaired), "named": unpaired[:50],
                                 "named_truncated_to": 50 if len(unpaired) > 50 else None}}
@@ -4187,8 +4233,7 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
     _door_placed = sum(1 for s in _door_symbols if s.get("id") in _placed_ids)
     _window_placed = sum(1 for s in _window_symbols if s.get("id") in _placed_ids)
     counts = {
-        "door_symbols": len(_door_symbols),
-        "window_symbols_read": len(_window_symbols),
+        "door_symbols": len(_door_symbols),        "window_symbols_read": len(_window_symbols),
         "door_symbols_placed": _door_placed,
         "window_symbols_placed": _window_placed,
         "doors_unmatched": sum(1 for s in _door_symbols if s.get("id") not in _placed_ids),
@@ -4398,6 +4443,11 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         "unpaired_ink": _unpaired_ink(segs, bodies, thickness_bands),
         **coverage,
     }
+    # The pairing's own counters, which `_facade_walls` computed and the payload never carried:
+    # how many walls the pairing formed, how many duplicates it merged, how many interior pairs it
+    # refused, and how many alternatives it dropped. A wall built by a rule with no count of what
+    # the rule did is a number nobody can check.
+    counts.update(facade_counts)
     return {
         "walls": walls,
         "axis_walls": axis_walls,
