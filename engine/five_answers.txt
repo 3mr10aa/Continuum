@@ -1,0 +1,5 @@
+q1 ANSWER 'the file does not exist. please provide the correct path to the opened drawing.'
+q2 ANSWER ''
+q3 ANSWER 'المتر هو وحدة قياس طول تساوي 1000 مم، بينما المليمتر هو وحدة قياس طول تساوي 1 مم.'
+q4 ANSWER ''
+q5 ANSWER 'أنا أقوم بفحص سريع وتحديد المشكلة. المشكلة تكمن في أن النموذج لا يحتوي على مستويات (levels) ويتطلب إعادة توليد باستخدام `geometry_to_model` للحصول على تنسيق معياري.'

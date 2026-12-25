@@ -149,3 +149,30 @@ class PayloadRuntimeTests(unittest.TestCase):
             status = runtime.prepare(wait=True)
             self.assertEqual(status["state"], "failed")
             self.assertIn("downloads are turned off", status["error"])
+
+
+class ContextLadderTest(unittest.TestCase):
+    """The manifest's context is a ceiling; the machine decides the number that starts.
+
+    On 25 December the 1.7B was pinned at 8192 on a 1,992 MiB machine, llama-server
+    aborted with "failed to fit model into system memory", and the chat showed an
+    internal connection error. The ladder is the decision: try the ceiling, then step
+    down, and record the number that actually started.
+    """
+
+    def _runtime(self, context):
+        from pathlib import Path
+        from continuum_mcp.local_runtime import LocalRuntime
+        return LocalRuntime(model="qwen3-1.7b-q4_k_m", models_dir=Path("/tmp/none-models"),
+                            llama_dir=Path("/tmp/none-llama"), binary="", threads=0,
+                            context=context, gpu_layers=0, allow_download=False,
+                            start_timeout=1, idle_seconds=0, runlog=None)
+
+    def test_the_ceiling_is_tried_first_and_the_floor_is_last(self):
+        self.assertEqual(self._runtime(8192)._context_ladder(), [8192, 4096, 2048])
+
+    def test_a_small_ceiling_is_not_raised(self):
+        self.assertEqual(self._runtime(2048)._context_ladder(), [2048])
+
+    def test_a_ceiling_below_the_floor_does_not_invent_a_bigger_one(self):
+        self.assertEqual(self._runtime(1024)._context_ladder(), [1024])
