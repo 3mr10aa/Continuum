@@ -11232,13 +11232,20 @@ fn core_show_answer(
                                     let dim_read = dims.and_then(|d| d.get("read")).and_then(|x| x.as_i64());
                                     let dim_unread = dims.and_then(|d| d.get("unread")).and_then(|x| x.as_i64());
                                     c.status = trf(
-                                        format!("الملف بدائيات {prims} · مرسوم {drawn}"),
+                                        format!("الملف بدائيات {} · مرسوم {}",
+                                                crate::core::page::state::PageState::isolated(prims),
+                                                crate::core::page::state::PageState::isolated(drawn)),
                                         format!("file primitives {prims} · drawn {drawn}"),
                                     ).to_string();
                                     match (unread, dim_read, dim_unread) {
                                         (Some(u), Some(dr), Some(du)) => c.add_reason(trf(
-                                            format!("{u} مش مرسوم{} · الأبعاد {dr} مقروءة · {du} مش مرسومة",
-                                                    if said.is_empty() { String::new() } else { format!(" ({said})") }),
+                                            // Every number isolated, the sentence's own: this line
+                                            // was refused by the isolation gate on every frame.
+                                            format!("{} مش مرسوم{} · الأبعاد {} مقروءة · {} مش مرسومة",
+                                                    crate::core::page::state::PageState::isolated(u),
+                                                    if said.is_empty() { String::new() } else { format!(" ({said})") },
+                                                    crate::core::page::state::PageState::isolated(dr),
+                                                    crate::core::page::state::PageState::isolated(du)),
                                             format!("{u} not drawn{} · dimensions {dr} read · {du} not drawn",
                                                     if said.is_empty() { String::new() } else { format!(" ({said})") }),
                                         )),
