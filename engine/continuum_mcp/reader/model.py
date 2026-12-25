@@ -978,6 +978,26 @@ def _levels_from_the_drawing(prims, declared_storeys) -> tuple[list, dict]:
     return levels, report
 
 
+def _element_handles(drawing, *groups):
+    """The file's own handles for each element's primitives, and on the element itself.
+
+    `prims` is the reader's name for a primitive ("P04838"): stable across reads, and not the
+    drawing's. The DXF handle (group code 5, "C0394") is what a person can search for in AutoCAD
+    and what a schedule can be audited against, so every element carries the handles of its own
+    primitives under `handles`, and the map of all of them is returned for a caller that wants
+    one lookup instead of a walk.
+    """
+    by_id = {p.get("id"): p.get("handle") for p in getattr(drawing, "prims", ()) or ()}
+    out = {}
+    for group in groups:
+        for element in group or ():
+            ids = list(element.get("prims") or ())
+            handles = [by_id[i] for i in ids if by_id.get(i)]
+            element["handles"] = handles
+            out[element.get("id")] = handles
+    return out
+
+
 def build_model(path, wall_height: float | None = None, svg_path: str | None = None,
                 pdf_scale: float | None = None, keep: bool = False,
                 svg3d_path: str | None = None):
@@ -1558,6 +1578,12 @@ def build_model(path, wall_height: float | None = None, svg_path: str | None = N
                          "unit_unknown": bool((drawing.meta.get("units_detail") or {}).get("unit_unknown")),
                          "geometry_candidates": (drawing.meta.get("units_detail") or {}).get("geometry_candidates"),
                          "choice_reason": (drawing.meta.get("units_detail") or {}).get("choice_reason")},
+        # The file's own names for the primitives of every element, so a wall in the model can be
+        # pointed at the line in the drawing: the DXF handle (group code 5), not the reader's own
+        # `prims` sequence. A quantity schedule is only auditable when a number can be traced back
+        # to a line, and `prims` ("P04838") is the reader's name for a primitive, not the file's.
+        "handles": _element_handles(drawing, walls, openings, columns, plates,
+                                    plan.get("beams") or [], plan.get("curved_walls") or [], stairs),
         "counts": counts,
         "ledger": plan["ledger"],
         "layers": {name: {"role": state.get("role"), "off": state.get("off", False),
