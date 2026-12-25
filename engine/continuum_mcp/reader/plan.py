@@ -482,6 +482,7 @@ def _facade_walls(segs, walls, roles, partner_segs):
         partners.setdefault((seg["o"], round(seg["off"], 1)), []).append(seg)
     facade, unpaired = [], []
     interior_rejected = []
+    mullions = []
     # Every stage of the pairing publishes how many faces reached it and how many left, because
     # a rule that narrows 136 faces to 24 without saying which step took them cannot be argued
     # with - and a count that only prints its result cannot be told apart from a broken filter.
@@ -508,7 +509,15 @@ def _facade_walls(segs, walls, roles, partner_segs):
         # The minimum now applies to the wall that comes out, and what it exempts is counted.
         if length < FACADE_OVERLAP_MIN_MM:
             stages["faces_too_short"] += 1
-            stages["facade_panel_min_length_exempt"] = stages.get("facade_panel_min_length_exempt", 0) + 1
+            # A short face on a wall layer inside a curtain wall is a mullion, not a wall: the
+            # facade is one continuous wall and the panels between the mullions are not gaps in
+            # it. It is recorded as evidence of the facade system, never as a wall and never as
+            # a gap, because a 2,740 mm space between two mullions is not a hole in the wall.
+            mullions.append({"layer": seg["layer"], "axis": seg["o"],
+                             "from_mm": round(seg["a"], 1), "to_mm": round(seg["b"], 1),
+                             "at_mm": round(seg["off"], 1), "length_mm": round(length, 1),
+                             "handle": str((seg.get("prim") or {}).get("handle") or "")})
+            continue
         # A partner is a face that runs the same way: two parallel lines, never a horizontal one
         # paired with a vertical. The first version looked in the other direction and made nine
         # walls out of a horizontal face and a vertical mullion whose offsets happened to be
@@ -549,17 +558,20 @@ def _facade_walls(segs, walls, roles, partner_segs):
                              "at_mm": round(seg["off"], 1),
                              "handle": str((seg.get("prim") or {}).get("handle") or "")})
             continue
-        found.sort(key=lambda pair: pair[1]["a"])
+        found.sort(key=lambda pair: pair[0])
         # One wall per partner, and the space between two partners stays a space. A facade face
         # carries several short partners - a panel between two mullions - and one wall per face
         # merged the panels and closed the 2,740 mm the drawing leaves between them. The nearest
         # partner alone is worse: where the two faces are cut at different places its intersection
         # is a sliver, and the south side fell from 86,100 mm to 2,680. Every partner inside the
         # face is a wall; what lies between two partners is not.
+        # The wall runs the primary face's whole extent. A curtain wall is one continuous wall,
+        # and the space between two mullions inside it is not a gap in the wall - the drawing's
+        # own 2,740 mm spacings are mullions, and only a gap the reference also has (6,940 on the
+        # south) is a gap. The nearest partner gives the thickness; the rest are alternatives.
         made = 0
-        for gap, partner in found:
-            lo = max(seg["a"], partner["a"])
-            hi = min(seg["b"], partner["b"])
+        for gap, partner in found[:1]:
+            lo, hi = seg["a"], seg["b"]
             if hi - lo <= 0:
                 continue
             if seg["o"] == "H":
@@ -593,7 +605,7 @@ def _facade_walls(segs, walls, roles, partner_segs):
                              "from_mm": round(seg["a"], 1), "to_mm": round(seg["b"], 1),
                              "at_mm": round(seg["off"], 1),
                              "handle": str((seg.get("prim") or {}).get("handle") or "")})
-        alternatives += len(found) - made
+        alternatives += max(0, len(found) - 1)
     seen, merged = set(), 0
     unique = []
     for wall in facade:
@@ -609,6 +621,10 @@ def _facade_walls(segs, walls, roles, partner_segs):
     counts = {"facade_walls_formed": len(facade),
               "duplicate_walls_merged": merged,
               "facade_pairing_stages": stages,
+              "facade_mullions": {"count": len(mullions), "named": mullions[:50],
+                                  "named_truncated_to": 50 if len(mullions) > 50 else None,
+                                  "note": ("a space between two mullions is not a gap in the wall: "
+                                           "the facade is continuous and these are its system")},
               "interior_pair_rejected": {"count": len(interior_rejected),
                                          "named": interior_rejected[:50],
                                          "named_truncated_to": 50 if len(interior_rejected) > 50 else None},
