@@ -3193,6 +3193,22 @@ class ApiServer:
                                 _intent_read = {**_intent_read, "answer_from": "model"}
                             for i in range(0, len(text), 120):
                                 emit("delta", {"text": text[i:i + 120]})
+                        # Which tool the question called, and which tool the answer came from.
+                        # On 25 December a question about the drawing routed to dwg.inspect and
+                        # the model answered from diag.selfcheck - the last tool it had seen - so
+                        # the reply was healthy and about nothing that was asked. Both names are
+                        # printed on the turn, and a difference is recorded as a defect instead of
+                        # passing as an answer.
+                        if _intent_read:
+                            _asked_tool = str(_intent_read.get("tool") or "")
+                            _answered_tool = next(
+                                (str(s.get("tool")) for s in reversed(audit) if s.get("said")), "")
+                            if _asked_tool and _answered_tool and _asked_tool != _answered_tool:
+                                app.run_log.append({"event": "answer_tool_mismatch",
+                                                    "asked": _asked_tool,
+                                                    "answered": _answered_tool})
+                                emit("log", {"event": "answer_tool_mismatch",
+                                             "asked": _asked_tool, "answered": _answered_tool})
                         if finish_reason in ("length", "max_tokens"):
                             emit("log", {"event": "reply_cut_short", "finish_reason": finish_reason,
                                          "chars_delivered": len(text)})
