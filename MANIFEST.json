@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-25T04:44Z",
+ "generated_at": "2026-12-25T04:45Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -8411,8 +8411,8 @@
   },
   {
    "path": "shell-slint/src/core/mod.rs",
-   "bytes": 82838,
-   "sha256": "5782873e2d63a0f62c44a8c6f6e6953c8cbe441228caaffd63b44a8483248368",
+   "bytes": 83930,
+   "sha256": "c1baf794a1a068af368fba6a02ea263ddf4228c734ae886239d728b8ef4e45f0",
    "state": "unclassified"
   },
   {

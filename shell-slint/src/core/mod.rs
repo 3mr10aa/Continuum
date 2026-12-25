@@ -495,7 +495,7 @@ impl Core {
         let room_note = if model.rooms.is_empty() {
             String::new()
         } else {
-            " · الغرف: مفيش هندسة على الصفحة دي (حيوط وفتحات بس)".to_string()
+            "الغرف: مفيش هندسة على الصفحة دي (حيوط وفتحات بس)".to_string()
         };
         // A facade opening is not cut out of a wall and was not drawn at all; it is drawn as a
         // pane now, so the header says how many of those there are instead of leaving them out
@@ -515,30 +515,50 @@ impl Core {
         } else {
             String::new()
         };
-        let facade_note = if facade_openings > 0 {
-            format!(" · {facade_openings} فتحة واجهة (مش في حيطة)")
-        } else {
-            String::new()
-        };
-        self.status += &format!(
-            "{}{} · {drawn_openings} من {} فتحة في الموديل{facade_note}{unqualified_note} · {} عمود · {} كمرة · {} سلم · {} أساس · {} غرفة{}",
-            if solid_walls > 0 {
-                format!("{} حائط في الموديل{}", solid_walls,
-                        if curved_n > 0 { format!(" (منهم {curved_n} قوس)") } else { String::new() })
-            } else {
-                String::new()
-            },
-            if lines_n == 1 { " · 1 خط (مسقط) بسماكة ٠".to_string() }
-            else if lines_n > 1 { format!(" · {lines_n} خطوط (مسقط) بسماكة ٠") }
-            else { " · 0 خط".to_string() },
-            model.openings.len(),
-            model.columns.len(),
-            model.beams.len(),
-            model.stairs.len(),
-            model.foundations.len(),
-            model.rooms.len(),
-            room_note
-        );
+        // What the header says is what is there. A zero is not news: "0 عمود · 0 كمرة · 0 سلم"
+        // on a drawing with no columns is three words that tell a person nothing, on the line he
+        // reads first. So a segment is written only when it counts something - with one
+        // exception: a record the reader called a wall that is not one is always named, with its
+        // reason, because that count is what keeps the header honest about the file and the page.
+        let mut parts: Vec<String> = Vec::new();
+        if solid_walls > 0 {
+            parts.push(format!("{} حائط في الموديل{}", solid_walls,
+                if curved_n > 0 { format!(" (منهم {curved_n} قوس)") } else { String::new() }));
+        }
+        match lines_n {
+            0 => {}
+            1 => parts.push("1 خط (مسقط) بسماكة ٠".to_string()),
+            n => parts.push(format!("{n} خطوط (مسقط) بسماكة ٠")),
+        }
+        if drawn_openings > 0 {
+            parts.push(format!("{drawn_openings} من {} فتحة في الموديل", model.openings.len()));
+        }
+        if facade_openings > 0 {
+            parts.push(format!("{facade_openings} فتحة واجهة (مش في حيطة)"));
+        }
+        if unqualified > 0 {
+            let first = model
+                .walls_unqualified
+                .first()
+                .map(|(id, why)| format!("، أولها {id} ({why})"))
+                .unwrap_or_default();
+            parts.push(format!("{unqualified} سجل اتسمّى حيطة ومش حيطة{first}"));
+        }
+        for (count, one, many) in [
+            (model.columns.len(), "عمود", "أعمدة"),
+            (model.beams.len(), "كمرة", "كمرات"),
+            (model.stairs.len(), "سلم", "سلالم"),
+            (model.foundations.len(), "أساس", "أساسات"),
+        ] {
+            if count > 0 {
+                parts.push(format!("{count} {}", if count == 1 { one } else { many }));
+            }
+        }
+        if !model.rooms.is_empty() {
+            parts.push(format!("{} غرفة", model.rooms.len()));
+            parts.push(room_note.clone());
+        }
+        self.status += &parts.join(" · ");
         self.status.push_str(&height_note);
         if let Some(note) = refusal {
             self.reason = note;
