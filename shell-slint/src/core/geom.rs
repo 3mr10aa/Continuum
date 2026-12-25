@@ -1936,7 +1936,16 @@ pub struct SheetShape {
     pub space: String,
 }
 
-pub const PLAN_CUT_HEIGHT: f32 = 1200.0;
+/// The height the plan is cut at, in millimetres - and it is an assumption, not a reading.
+///
+/// No sheet in the corpus states the height a plan is cut at, and a plan still has to be cut
+/// somewhere: that is what makes a door a hole in a wall instead of a wall drawn solid across
+/// its own opening. A constant called `PLAN_CUT_HEIGHT` reads like a fact taken from the file,
+/// and every time this number appeared on a page or in a log it was read as one. Main's order
+/// of 25 December: the name carries the truth - `plan_cut_height_assumed` - and the panel
+/// prints it with the word "assumed" beside it, so nobody mistakes it for a measurement.
+#[allow(non_upper_case_globals)]
+pub const plan_cut_height_assumed: f32 = 1200.0;
 
 /// Shoelace area in square millimetres, always positive.
 pub fn polygon_area(p: &[[f32; 2]]) -> f32 {
@@ -2080,7 +2089,7 @@ pub fn build_plan(model: &Model, level: &str) -> Vec<PlanShape> {
                 continue;
             };
             match o.sill {
-                Some(sill) if sill >= PLAN_CUT_HEIGHT => continue,
+                Some(sill) if sill >= plan_cut_height_assumed => continue,
                 Some(_) => {}
                 None => drawn_sill_unstated += 1,
             }
@@ -2222,10 +2231,15 @@ pub fn build_plan(model: &Model, level: &str) -> Vec<PlanShape> {
         let total = openings_drawn + not_placed_missing + not_placed_outside
             + openings_host_not_wall + not_placed_no_size;
         eprintln!(
-            "plan_summary: walls_drawn={} (straight {walls_drawn} + curved {curved_drawn}; {} wall records cut by {} openings) openings_total={total} drawn={openings_drawn} beyond_body={not_placed_outside} facade={openings_on_facade} dead_reference={openings_dead_reference} no_host={not_placed_missing} no_measured_size={not_placed_no_size} sill_unstated={drawn_sill_unstated}",
+            "plan_summary: walls_drawn={} (straight {walls_drawn} + curved {curved_drawn}; {} wall records cut by {} openings) openings_total={total} drawn={openings_drawn} beyond_body={not_placed_outside} facade={openings_on_facade} dead_reference={openings_dead_reference} no_host={not_placed_missing} no_measured_size={not_placed_no_size} sill_unstated={drawn_sill_unstated} plan_cut_height_assumed={:.0}",
             walls_drawn + curved_drawn,
             model.walls.len() + model.curved_walls.len(),
-            openings_drawn
+            openings_drawn,
+            // The one number on this line that did not come from the file, printed last and
+            // with the word "assumed" in its name. Every other number here counts something
+            // the drawing stated; this one states what the cut was made at, and it is the
+            // app's decision, so it says so where the other numbers say what they counted.
+            plan_cut_height_assumed
         );
     }
     // Stairs: the flight's own rectangle, cut at plan height, and the going so

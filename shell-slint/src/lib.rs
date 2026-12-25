@@ -8635,6 +8635,24 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
                 )
             );
         }
+        // The cut height, said as what it is: the app's decision, not the sheet's fact. Every
+        // other number in this sentence is counted from the drawing; this one is the only
+        // premise in it, and a plan that drew a door as a hole because the app cut at 1.2 m
+        // must not leave a person thinking the file said so. It appears on the plan only,
+        // because the plan is the page it applies to.
+        reason = joined(
+            reason,
+            trf(
+                format!(
+                    "مقطوع على {:.0} مم — افتراض، الرسمة مش بتقول ارتفاع القطع",
+                    core::geom::plan_cut_height_assumed
+                ),
+                format!(
+                    "cut at {:.0} mm - assumed, the sheet does not state a plan cut height",
+                    core::geom::plan_cut_height_assumed
+                )
+            )
+        );
     }
     // Two lines, because they are two different things: the counters are numbers a person
     // reads at a glance and they keep a line of their own, and the reason is a sentence that
