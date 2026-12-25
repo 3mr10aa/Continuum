@@ -1151,6 +1151,8 @@ fn engineer_text(key: &str, value: &str) -> (String, String) {
         "inside_wall" => "داخل الحيطة",
         "leaves" => "المصراع",
         "symbol" => "الرمز",
+        "axis_point" => "نقطة المحور",
+        "axis_coordinate_mm" => "الإحداثي على المحور",
         "gap_between" => "الفتحة بين الحياط",
         other => other,
     };
@@ -1177,6 +1179,21 @@ fn engineer_text(key: &str, value: &str) -> (String, String) {
                 super::state::PageState::isolated(format!("{:.0}", mm))
             ),
             Err(_) => value.to_string(),
+        }
+    } else if key == "type" || key == "النوع" || key == "kind" {
+        // The kind of an element is written in the file's own word. A door is «باب» on the
+        // screen; `door` is a value a program reads, not a word a person is shown.
+        match value.trim() {
+            "door" => "باب".to_string(),
+            "window" => "شباك".to_string(),
+            "wall" => "حيطة".to_string(),
+            "column" => "عمود".to_string(),
+            "slab" => "بلاطة".to_string(),
+            "stair" => "سلّم".to_string(),
+            "pier" => "دعامة".to_string(),
+            "space" => "فراغ".to_string(),
+            "" => "—".to_string(),
+            other => other.to_string(),
         }
     } else if key == "cut_by" {
         // What happened to this opening in its wall, in a sentence: a token like `no_gap` is a
