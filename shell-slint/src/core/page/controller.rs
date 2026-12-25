@@ -580,6 +580,10 @@ impl Controller {
         ];
         let mut out: Vec<crate::core::Row> = Vec::new();
         let mut elements = 0usize;
+        // The types are the groups this loop printed, not every header-coloured row: the two
+        // explanation lines above a group are not types, and counting them as one was a second
+        // number wearing the name of the first.
+        let mut types = 0usize;
         // Why a size is missing, said once above the table. A dash repeated on 227 rows is not an
         // explanation, and a volume filled in with an invented height is the defect this whole
         // round exists to remove: a size the drawing does not state is "مش ممكن" with its reason.
@@ -615,6 +619,7 @@ impl Controller {
             if group.is_empty() {
                 continue;
             }
+            types += 1;
             // The heading says how many, and how many of those are not what they were called.
             // The summary block: what an engineer reads before any element row. A count alone is
             // not a quantity, so the block carries the spread, the total length, the area the
@@ -668,9 +673,22 @@ impl Controller {
                 }
             }
             if en == "Wall" && !sheet.model.curved_walls.is_empty() {
-                parts.insert(0, format!("{} حيطة مستقيمة · {} منحنية مش داخلة في الكميات",
-                    super::state::PageState::isolated(group.len()),
-                    super::state::PageState::isolated(sheet.model.curved_walls.len())));
+                // A line of its own, above the header: the wall summary already fills the panel,
+                // and the extra clause pushed its last words off the left edge. Nothing the row
+                // said is lost, and nothing is added to a count that is not a wall.
+                let iso = super::state::PageState::isolated;
+                out.push(crate::core::Row {
+                    kind: 0,
+                    a: format!(
+                        "حيطة: {} مستقيمة · {} منحنية",
+                        iso(group.len()),
+                        iso(sheet.model.curved_walls.len())
+                    ),
+                    b: "الكميات تحت للمستقيمة بس؛ المنحنية موجودة في الموديل ومش داخلة في الطول ولا المساحة"
+                        .to_string(),
+                    c: String::new(),
+                    tint: 7,
+                });
                 if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
                     eprintln!("wall_table_scope: straight={} curved_excluded={}",
                         group.len(), sheet.model.curved_walls.len());
@@ -732,7 +750,7 @@ impl Controller {
                 "page-table: rows={} elements={} types={} outside_rows={}",
                 out.len(),
                 elements,
-                out.iter().filter(|r| r.kind == 0).count(),
+                types,
                 sheet.model.range_rows.len()
             );
         }
