@@ -109,6 +109,17 @@ def counters_for(frame):
     return None
 
 
+# A frame with no case in the manifest cannot be held to a content rule, and asking it for walls
+# is not a neutral default: on 24 December 2026 a slab drawing - 465 brick-sized blocks, a column
+# grid, 46 hatches and 4 incidental wall faces - was measured against "walls above zero", which
+# passes on a drawing that has almost none and would pass on a text table that had a few. So an
+# unnamed frame is held to what the frame itself proves: ink that differs from the empty canvas,
+# and enough of it to be a drawing. Nothing is claimed about what the file contains, because
+# nothing measured it.
+UNNAMED_RULE = ("a drawing with no case in the manifest - the frame must show ink, and the gate "
+                "claims nothing about what the file contains")
+
+
 def expectation_for(frame, manifest_path):
     """What the manifest says the drawing in this frame contains, and where it said it.
 
@@ -120,7 +131,8 @@ def expectation_for(frame, manifest_path):
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         from drawing_gate import Failure, expectation
     except Exception as error:  # noqa: BLE001 - the reason is the answer
-        return "the default rule", {"walls": "above_zero"}, f"the gate's rule could not be read: {error}"
+        return (UNNAMED_RULE, {"walls": "any"},
+                f"the gate's rule could not be read: {error}")
     stem = frame[:-4] if frame.lower().endswith(".png") else frame
     sidecar = stem + ".case"
     named = ""
@@ -130,7 +142,7 @@ def expectation_for(frame, manifest_path):
     try:
         manifest = json.load(open(manifest_path, encoding="utf-8"))
     except Exception as error:  # noqa: BLE001
-        return "the default rule", {"walls": "above_zero"}, f"no manifest at {manifest_path}: {error}"
+        return UNNAMED_RULE, {"walls": "any"}, f"no manifest at {manifest_path}: {error}"
     for case in manifest.get("cases") or []:
         leaf = os.path.basename(str(case.get("file") or case.get("path") or ""))
         if leaf and (leaf == base or os.path.splitext(leaf)[0] in base):
@@ -138,8 +150,8 @@ def expectation_for(frame, manifest_path):
                 name, rule = expectation(case)
                 return name, rule, ""
             except Failure as failure:
-                return "the default rule", {"walls": "above_zero"}, str(failure)
-    return "the default rule", {"walls": "above_zero"}, f"{base} is not a case in {manifest_path}"
+                return UNNAMED_RULE, {"walls": "any"}, str(failure)
+    return UNNAMED_RULE, {"walls": "any"}, f"{base} is not a case in {manifest_path}"
 
 
 def plan_for(frame):
@@ -279,6 +291,7 @@ def main():
         total = sum(values.values()) if values else None
         rule_name, rule, rule_note = expectation_for(path, manifest_path)
         no_walls = str(rule.get("walls")) == "zero"
+        any_walls = str(rule.get("walls")) == "any"
         if rule_note:
             print(f"    rule: {rule_name} ({rule_note})")
         else:
@@ -296,7 +309,11 @@ def main():
                                f"{MIN_COVERAGE * 100:.1f}%)")
             if shapes < MIN_SHAPES:
                 reasons.append(f"frame shows no drawing (shapes {shapes} under {MIN_SHAPES})")
-            if no_walls:
+            if any_walls:
+                # No case, no claim: the coverage and shape floors above are the whole rule, and
+                # the counters are printed beside the verdict for the person reading it.
+                pass
+            elif no_walls:
                 # The manifest says this file has no walls: the frame must show the drawing, and
                 # zero counters is the answer the file earns, not a failure.
                 if total > 0:

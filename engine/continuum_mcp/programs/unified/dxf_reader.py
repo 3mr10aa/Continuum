@@ -1122,6 +1122,86 @@ def binary_to_ascii(data: bytes) -> str:
     return "".join(out)
 
 
+# What a drawing is drawn at, when the file does not say. 1.0 is not a reading of a file with
+# no unit in it - it is the reader deciding millimetres on the file's behalf, and on SLAB.DWG
+# that decision put a 60 x 36 metre sheet at 60 x 36 millimetres: 4,131 primitives drew, all
+# 235 words fell under one pixel (text_height_mm 0.1, text_too_small 235 of 235), and the page
+# came out 0 mm wide. So the unit is inferred from three independent measurements of the file
+# itself, and the basis and the confidence travel with the answer. A stated unit still wins,
+# and a file whose own numbers fit no unit keeps the caller's default instead of being forced
+# into one on a coin toss.
+_UNIT_CANDIDATES = ((1.0, "mm"), (1000.0, "m"), (10.0, "cm"), (25.4, "in"), (304.8, "ft"))
+
+
+def _rect_module(entities):
+    """The smallest repeated closed-rectangle side, in drawing units.
+
+    A brick, a block, a tile and a column are the same shape on the page, and their size is
+    the drawing's module: 200 x 400 mm on a structural drawing, 600 x 600 on a ceiling plan.
+    Unlike the extents it does not change with how much of the site the sheet covers, so it is
+    the measurement that tells metres from inches on a file that states neither.
+    """
+    sizes = []
+    for e in entities:
+        if e.get("type") != "poly" or not e.get("closed"):
+            continue
+        pts = e.get("pts") or ()
+        if len(pts) not in (4, 5):
+            continue
+        ring = pts[:4]
+        short = min(math.hypot(ring[(i + 1) % 4][0] - ring[i][0],
+                               ring[(i + 1) % 4][1] - ring[i][1]) for i in range(4))
+        if short > 0:
+            sizes.append(short)
+    if len(sizes) < 20:
+        return None
+    sizes.sort()
+    # The fifth-percentile size, not the smallest one: a single hairline rectangle is an
+    # artefact, and dozens of the same size are a module.
+    return sizes[max(0, len(sizes) // 20)]
+
+
+def _infer_units(entities, extents, fallback):
+    """The file's unit, read from the file, with the basis and the confidence that chose it."""
+    lo = extents.get("extmin") or [None, None]
+    hi = extents.get("extmax") or [None, None]
+    span = None
+    if None not in lo and None not in hi:
+        span = max(abs(hi[0] - lo[0]), abs(hi[1] - lo[1])) or None
+    heights = sorted(h for h in (e.get("height") or 0.0
+                                 for e in entities if e.get("type") == "text") if h)
+    text = heights[len(heights) // 2] if heights else None
+    module = _rect_module(entities)
+    # Each check asks the same question of a different part of the file: is the drawing this
+    # big in this unit? A building or a sheet spans 200 mm to 3 km; a model's text stands 30 mm
+    # to 5 m; a brick, block or column module is 30 mm to 1,200 mm. A unit has to satisfy the
+    # checks it has evidence for - at least two - and beat every other unit outright.
+    checks = (("extent", span, 200.0, 3000000.0),
+              ("text", text, 30.0, 5000.0),
+              ("module", module, 150.0, 1200.0))
+    scored = []
+    for scale, name in _UNIT_CANDIDATES:
+        passed, notes = [], []
+        for key, value, low, high in checks:
+            if value is None:
+                continue
+            mm = value * scale
+            if low <= mm <= high:
+                passed.append(key)
+            notes.append(f"{key}={mm:.4g}mm")
+        scored.append((len(passed), scale, name, passed, notes))
+    scored.sort(key=lambda s: s[0], reverse=True)
+    best = scored[0]
+    if best[0] < 2 or (len(scored) > 1 and scored[1][0] == best[0]):
+        basis = "; ".join(f"{name} would make {', '.join(notes)}"
+                          for _, _, name, _, notes in scored)
+        return fallback, f"no unit fits the file's own numbers - {basis}", "low"
+    _, scale, name, passed, notes = best
+    basis = (f"{name} from the file's own numbers: {', '.join(notes)}"
+             f" - {len(passed)} of {len(notes)} checks agree ({', '.join(passed)})")
+    return scale, basis, "high" if best[0] == len(best[4]) else "medium"
+
+
 def read_dxf(path, unitless_mm: float = 1.0) -> dict:
     path = Path(path)
     if path.stat().st_size > MAX_BYTES:
@@ -1424,6 +1504,11 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
         # No $INSUNITS, but the file says it is metric: millimetres, and the reason is recorded
         # rather than left as an assumption with no source.
         scale = 1.0
+        units_basis, units_confidence = "$MEASUREMENT says metric, so millimetres", "medium"
+    if scale is None:
+        scale, units_basis, units_confidence = _infer_units(expander.out, extents, unitless_mm)
+    elif not assumed:
+        units_basis, units_confidence = f"$INSUNITS={insunits} states it", "high"
     scale = scale or unitless_mm
     # A sheet is not drawn in the model's unit. Paper space is already in paper units (mm for
     # $PLOTPAPERUNITS=1), and multiplying it by the model scale a second time put a 1,643 mm
@@ -1463,6 +1548,7 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
             "neither, so their fills are missing from the model")
     return {"file": path.name, "sha256": digest, "insunits": insunits, "binary": binary,
             "measurement": measurement, "units_assumed": assumed, "scale_mm": scale,
+            "units_basis": units_basis, "units_confidence": units_confidence,
             "extmin": extents.get("extmin"), "extmax": extents.get("extmax"),
             "paper_scale_mm": paper_scale,
             "plot_paper_units": plot_paper_units,
@@ -1538,7 +1624,8 @@ def summarize(drawing: dict) -> dict:
     for e in drawing["entities"]:
         layers[e["layer"]] = layers.get(e["layer"], 0) + 1
         kinds[e["type"]] = kinds.get(e["type"], 0) + 1
-    return {k: drawing[k] for k in ("file", "sha256", "insunits", "units_assumed", "scale_mm", "unsupported")} | {
+    return {k: drawing[k] for k in ("file", "sha256", "insunits", "units_assumed", "scale_mm",
+                                    "units_basis", "units_confidence", "unsupported")} | {
         "entity_count": len(drawing["entities"]), "layers": dict(sorted(layers.items())), "types": kinds}
 
 
