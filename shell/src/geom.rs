@@ -54,6 +54,9 @@ pub struct Opening {
     pub width: f32,
     pub height: f32,
     pub sill: f32,
+    /// Where the opening sits on the plan, as the reader states it. Carried here so the two
+    /// trees describe the same record; nothing in this crate reads it.
+    pub center: Option<[f32; 2]>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -138,6 +141,9 @@ pub struct Model {
     pub stairs: Vec<Stair>,
     pub foundations: Vec<Foundation>,
     pub rooms: Vec<Room>,
+    /// Records the file calls walls that do not meet the minimum a wall has to meet. Carried so
+    /// the two trees describe the same record; nothing in this crate reads it.
+    pub walls_unqualified: Vec<(String, String)>,
 }
 
 impl Model {
