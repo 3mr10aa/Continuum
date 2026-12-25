@@ -39,6 +39,10 @@ pub struct SheetCounts {
     pub layers: usize,
     /// Single points: block references and dimension dots, drawn as marks.
     pub marks: usize,
+    /// Primitives set aside as helper marks: a single open segment whose two ends meet nothing
+    /// else in the file. They are not drawn and they are not deleted - the count says how many,
+    /// and the reason is shape, never the layer the line happens to sit on.
+    pub helpers: usize,
 }
 
 /// One drawing, read once.
@@ -456,10 +460,64 @@ impl Sheet {
 
         let words = ink.iter().filter(|s| s.rank == 8 && !s.label.is_empty()).count();
         let marks = ink.iter().filter(|s| s.pts.len() == 1 && s.label.is_empty()).count();
-        let mut names: Vec<&str> = ink.iter().map(|s| s.layer.as_str()).collect();
+        // Owned, not borrowed: the helper pass below edits a shape's layer, and a list of borrowed
+        // layer names would hold the sheet still while it is being changed.
+        let mut names: Vec<String> = ink.iter().map(|s| s.layer.clone()).collect();
         names.sort_unstable();
         names.dedup();
+        // A helper mark is a line, not a member, and the difference is shape: Main's rule of
+        // 25 December. The file's construction lines are single open segments whose two ends meet
+        // nothing else - the steel reference line 26-3 draws across the building is one of them,
+        // and it sat on `a_bu_steel_hb`, a steel layer, so a rule about layers drew it as steel.
+        // A wall's face is also an open segment, but its ends meet the faces beside it at the
+        // corners, which is what makes it part of a member. Nothing is deleted: the primitive
+        // stays in the sheet, is counted, and is simply not drawn.
+        let helpers = {
+            const CELL: f32 = 50.0;
+            let cell = |p: [f32; 2]| ((p[0] / CELL).floor() as i32, (p[1] / CELL).floor() as i32);
+            let mut grid: std::collections::HashMap<(i32, i32), Vec<(usize, [f32; 2])>> =
+                std::collections::HashMap::new();
+            for (i, sh) in ink.iter().enumerate() {
+                for q in &sh.pts {
+                    grid.entry(cell(*q)).or_default().push((i, *q));
+                }
+            }
+            let meets = |i: usize, p: [f32; 2]| -> bool {
+                let (cx, cy) = cell(p);
+                for dx in -1..=1 {
+                    for dy in -1..=1 {
+                        if let Some(list) = grid.get(&(cx + dx, cy + dy)) {
+                            for (j, q) in list {
+                                if *j != i
+                                    && (q[0] - p[0]).abs() <= 1.0
+                                    && (q[1] - p[1]).abs() <= 1.0
+                                {
+                                    return true;
+                                }
+                            }
+                        }
+                    }
+                }
+                false
+            };
+            // The indices first, the edit after: the grid is borrowed while it is read, and the
+            // shapes are edited only once nothing is looking at them.
+            let marks: Vec<usize> = (0..ink.len())
+                .filter(|i| ink[*i].pts.len() == 2 && !ink[*i].closed)
+                .filter(|i| {
+                    let (a, b) = (ink[*i].pts[0], ink[*i].pts[1]);
+                    !meets(*i, a) && !meets(*i, b)
+                })
+                .collect();
+            let set_aside = marks.len();
+            drop(grid);
+            for i in marks {
+                ink[i].layer = String::new();
+            }
+            set_aside
+        };
         let counts = SheetCounts {
+            helpers,
             ink: ink.len(),
             plan: plan.len(),
             dims,
