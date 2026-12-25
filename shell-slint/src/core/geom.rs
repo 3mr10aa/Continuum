@@ -1253,6 +1253,10 @@ pub enum LevelSource {
     Plan,
     /// An elevation mark in a detail block on the same sheet: provisional, and the page says so.
     DetailMarks,
+    /// The storeys the drawing's own elevation list states. A mark in a block is one note; the
+    /// storey list is the drawing's schedule of floors, and a wall between two of them has a
+    /// height the file states. Named apart from `DetailMarks` for exactly that reason.
+    Storeys,
 }
 
 impl LevelSource {
@@ -1261,6 +1265,7 @@ impl LevelSource {
         match self {
             LevelSource::Plan => "storey_from_plan_levels",
             LevelSource::DetailMarks => "storey_from_detail_marks",
+            LevelSource::Storeys => "storey_from_the_drawing",
         }
     }
     pub fn provisional(self) -> bool { matches!(self, LevelSource::DetailMarks) }
@@ -1312,7 +1317,7 @@ pub fn derived_levels(model: &Model) -> Vec<(String, f32, String, LevelSource)> 
             continue;
         }
         let id = format!("L{}", out.len() + 1);
-        out.push((id, h, label(h), LevelSource::DetailMarks));
+        out.push((id, h, label(h), LevelSource::Storeys));
     }
     out.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
     out
@@ -1426,6 +1431,7 @@ pub fn build_scene(model: &Model) -> Scene {
     let mut walls_height_provisional = 0usize;
     let mut walls_height_own = 0usize;
     let mut walls_height_unstated = 0usize;
+    let mut walls_height_storeys = 0usize;
     let mut facade_storey_stated = 0usize;
     let mut facade_storey_provisional = 0usize;
     let mut facade_height_unknown = 0usize;
@@ -1757,11 +1763,14 @@ pub fn build_scene(model: &Model) -> Scene {
         // invent, and it used to be 3,000 mm.
         let mut wall_height: Option<f32> = None;
         let mut height_source = "unstated";
+        let mut height_top: Option<f32> = None;
         if let Some((top, src)) = storey_above(&derived, base) {
             if top - base > 1.0 {
                 wall_height = Some(top - base);
+                height_top = Some(top);
                 height_source = src.as_str();
-                if src.provisional() { walls_height_provisional += 1; }
+                if src == LevelSource::Storeys { walls_height_storeys += 1; }
+                else if src.provisional() { walls_height_provisional += 1; }
                 else { walls_height_stated += 1; }
             }
         }
@@ -1785,6 +1794,22 @@ pub fn build_scene(model: &Model) -> Scene {
             walls_height_unstated += 1;
             continue;
         };
+        // The two levels the height was measured between, on the wall itself: a number without
+        // the pair it came from is a number nobody can check.
+        if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+            let to = height_top.and_then(|t| {
+                derived.iter().find(|(_, e, _, _)| (*e - t).abs() < 0.5)
+            });
+            eprintln!(
+                "wall_height: {} from={} to={} base={:.0} top={:.0} source={}",
+                w.id,
+                w.level,
+                to.map(|(id, _, label, _)| format!("{id} {}", label)).unwrap_or_else(|| "-".to_string()),
+                base,
+                height_top.unwrap_or(0.0),
+                height_source
+            );
+        }
         let mut storey_wall = w.clone();
         storey_wall.height = Some(wall_height);
         let mut pushed_here = 0usize;
@@ -1905,11 +1930,12 @@ pub fn build_scene(model: &Model) -> Scene {
         let traced = s.regions.iter().filter(|r| r.source == "face_trace").count();
         let envelope = s.regions.iter().filter(|r| r.source != "face_trace").count();
         eprintln!(
-            "scene3d: curved_walls_in_model={} curved_walls_unbounded={} walls_unqualified={} facade_openings_drawn={} facade_openings_unplaced={} walls_in_model={} wall_records={} walls_boxed={} wall_boxes={} void_boxes={} closed_regions={} floor_regions_traced={} envelope_regions={} slab_quads={} openings_in_model={} openings_hosted_on_these_walls={} openings_cut={} opening_height_unstated={} wall_height_source=storey_from_plan_levels:{} storey_from_detail_marks:{} stated_in_the_wall_record:{} unstated:{} wall_height_unknown={} facade_height=storey_from_plan_levels:{} storey_from_detail_marks:{} unknown:{} no_window_band:{} curved_height_unknown={} column_height_unknown={} scene_max_z={:.0} scene_min_z={:.0}",
+            "scene3d: curved_walls_in_model={} curved_walls_unbounded={} walls_unqualified={} facade_openings_drawn={} facade_openings_unplaced={} walls_in_model={} wall_records={} walls_boxed={} wall_boxes={} void_boxes={} closed_regions={} floor_regions_traced={} envelope_regions={} slab_quads={} openings_in_model={} openings_hosted_on_these_walls={} openings_cut={} opening_height_unstated={} wall_height_source=storey_from_plan_levels:{} storey_from_detail_marks:{} stated_in_the_wall_record:{} unstated:{} storey_from_the_drawing:{} wall_height_unknown={} facade_height=storey_from_plan_levels:{} storey_from_detail_marks:{} unknown:{} no_window_band:{} curved_height_unknown={} column_height_unknown={} scene_max_z={:.0} scene_min_z={:.0}",
             model.curved_walls.len(), curved_unbounded, model.walls_unqualified.len(), facade_openings_drawn, facade_openings_unplaced, model.walls.len(), joined.len(), walls_with_boxes, wall_boxes, void_boxes, s.regions.len(), traced, envelope, slab_quads,
             model.openings.len(), hosted_seen, void_boxes,
             model.openings.iter().filter(|o| o.height.is_none() && o.width.is_some()).count(),
             walls_height_stated, walls_height_provisional, walls_height_own, walls_height_unstated,
+            walls_height_storeys,
             heights_unknown,
             facade_storey_stated, facade_storey_provisional, facade_height_unknown, facade_band_missing,
             curved_height_unknown, columns_height_unknown,
