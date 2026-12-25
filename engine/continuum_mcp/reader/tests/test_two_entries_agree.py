@@ -32,9 +32,10 @@ MODEL_ONLY = {
     # about which storey a wall stands on, so it cannot publish a count per level. `model.py`
     # adds these two after the plan's own counters are made (model.py:1490-1493). They are
     # documented here as model-only, and this line is the condition: if anything ever reads
-    # `walls_by_level` or `level_unknown` out of the plan, the plan has to publish them and these
-    # two names come off this list. Checked on 25 December: no consumer anywhere in the tree.
-    "walls_by_level", "level_unknown",
+    # `walls_by_level`, `level_unknown` or `level_sources` out of the plan, the plan has to
+    # publish them and these names come off this list. Checked on 25 December: no consumer
+    # anywhere in the tree. `level_sources` is the third of the same family (model.py:1494).
+    "walls_by_level", "level_unknown", "level_sources",
 }
 
 
