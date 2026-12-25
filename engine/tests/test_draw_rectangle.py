@@ -64,9 +64,43 @@ def test_a_side_of_zero_is_refused_by_name():
         raise AssertionError("a zero side was drawn")
 
 
-def test_it_is_on_the_chat_surface():
-    from continuum_mcp.agent.chat_tools import CHAT_TOOL_ALLOW
-    assert "draw.rectangle" in CHAT_TOOL_ALLOW
+def test_it_is_off_the_fixed_surface_and_still_runs_by_name():
+    """Off the surface is not gone.
+
+    It is 1,134 characters - a fifth of the surface for one verb - so it left the list a small
+    model is offered every message. What must not leave is the name: a sentence that states a
+    size reaches it through the catalogue, and a call by that name still runs. Both halves are
+    checked, because the failure mode is a tool that is removed from the surface and then
+    answers `unknown_tool` for a sentence the program understands.
+    """
+    from continuum_mcp.agent.chat_tools import CHAT_TOOL_ALLOW, chat_catalogue
+    from continuum_mcp.agent.intent import detect, run
+
+    assert "draw.rectangle" not in CHAT_TOOL_ALLOW, "it came back onto the fixed surface"
+    assert "draw.rectangle" in chat_catalogue().names(), "it left the catalogue too"
+
+    class _App:
+        def chat_tools(self):
+            from continuum_mcp.agent.chat_tools import chat_registry
+            return chat_registry()
+
+        def chat_catalogue(self):
+            return chat_catalogue()
+
+    plan = detect("ارسم مستطيل 6x4 متر في Core")
+    assert plan and plan.get("tool") == "draw.rectangle", plan
+    out = run(_App(), plan)
+    assert out.get("handled") is True, out
+    result = out.get("result") or {}
+    assert result.get("error") != "unknown_tool", out
+    # The tool's own answer, wrapped in the envelope execute_call returns. The tool returns a
+    # JSON string, so the envelope carries a string that holds a string: decoded twice here, and
+    # the second decode is what the intent path does before it reads a size.
+    payload = json.loads(result["content"])
+    if isinstance(payload, str):
+        payload = json.loads(payload)
+    assert payload["size_mm"] == [6000.0, 4000.0], out
+    assert payload["converted_from"] == "متر", out   # the word the sentence used, kept
 
 
 def test_a_session_tool_writes_the_model_and_touches_none_of_the_persons_files():

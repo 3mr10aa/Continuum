@@ -486,6 +486,9 @@ jobs:
         # working-directory changes - and "No such file" reads like a broken tree.
         run: bash "${{ github.workspace }}/.github/scripts/cargo-check.sh"
 
+      - name: The engine's dependencies, for the suite the gate below runs
+        run: bash "${{ github.workspace }}/ci/install-engine-deps.sh"
+
       - name: The pre-merge gate
         # It was a script nobody ran: the only gate that decides whether a tree is ready, and no
         # job called it, so it reported green on the laptop and the CI never saw it. Same script,

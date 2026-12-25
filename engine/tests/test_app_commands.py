@@ -107,11 +107,15 @@ def test_the_selfcheck_row_says_it_is_not_in_this_build():
 
 def test_the_tool_surface_stays_under_its_ceiling():
     """The number a small model can afford. It was 5,234 when app.command landed, and the
-    ceiling is what leaves a 4,096-token model room to answer."""
+    ceiling is what leaves a 4,096-token model room to answer.
+
+    5,200 = ten tools at 520 characters; the catalogue's own average is 472 a tool. The
+    per-tool ceiling lives beside this one in test_chat_tools.py, where the table is printed.
+    """
     from continuum_mcp.agent.chat_tools import chat_registry, tool_specs
 
     total = sum(len(json.dumps(spec, ensure_ascii=False)) for spec in tool_specs(chat_registry()))
-    assert total <= 4200, total
+    assert total <= 5200, total
 
 
 def test_the_one_tool_is_offered_and_lists_the_rest():

@@ -396,14 +396,20 @@ def run(app, plan: dict, *, session_id: str = "") -> dict:
     # person says «نفّذ». Running read_drawing here from one sentence skipped the gate the ticket
     # work exists to keep - a build is a write, and a write runs on a yes.
     registry = app.chat_tools()
+    # What the model is *offered* every message is the short list; what a sentence may *reach*
+    # is the whole catalogue. `draw.rectangle` came off the fixed surface to keep the context
+    # budget, and a sentence that states a size still runs it - so the name is resolved and the
+    # call is made against the catalogue. Resolving against the short list would answer
+    # `unknown_tool` for a tool the program has, which is the failure this comment exists for.
+    catalogue = app.chat_catalogue() if hasattr(app, "chat_catalogue") else registry
     # The plan names a preference; the registry decides. A name that is not there is refused
     # here, with the names that are, rather than at the call with a stack of internals.
     resolved = resolve_tool(str(plan.get("intent") or ""), str(plan.get("kind") or ""),
-                            registry.names())
+                            catalogue.names())
     if resolved is None:
         return {"handled": True, "asked": False, "result": {"error": "unknown_tool"},
                 "said": (f"مفيش أداة اسمها «{plan.get('tool')}» في البرنامج، فمفيش حاجة اتنفّذت. "
-                         f"اللي موجود: {', '.join(sorted(registry.names()))}.")}
+                         f"اللي موجود: {', '.join(sorted(catalogue.names()))}.")}
     plan = dict(plan, tool=resolved)
     # A rectangle stated in words writes nothing of the person's: it lands in the application's
     # own session model, which is a draft, so it runs on the message that asked for it. A build
@@ -413,7 +419,7 @@ def run(app, plan: dict, *, session_id: str = "") -> dict:
         # file and the operation, and the next message is the answer.
         return {"handled": True, "said": plan["question"], "result": {}, "asked": True}
     call = {"function": {"name": plan["tool"], "arguments": json.dumps(plan["arguments"])}}
-    out = execute_call(registry, call, allow_writes=bool(plan.get("confirmed")))
+    out = execute_call(catalogue, call, allow_writes=bool(plan.get("confirmed")))
     # A tool that asks before it writes asks a second time, from inside. The questions the
     # message already answered are answered; the rest go to the person with their ticket.
     body = _body(out)
@@ -427,7 +433,7 @@ def run(app, plan: dict, *, session_id: str = "") -> dict:
         again = dict(plan.get("arguments") or {})
         again["ticket"] = body.get("ticket")
         again["answers"] = answers
-        out = execute_call(registry, {"function": {"name": plan["tool"],
+        out = execute_call(catalogue, {"function": {"name": plan["tool"],
                                                    "arguments": json.dumps(again)}},
                            allow_writes=True)
     said = _say(plan, out)

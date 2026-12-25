@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-25T06:46Z",
+ "generated_at": "2026-12-25T07:02Z",
  "root": "continuum",
  "excludes": [
   "MANIFEST.json",
@@ -11,7 +11,7 @@
   "native/*/obj/",
   "native/revit-appbundle/Contents/*.dll"
  ],
- "total_bytes": 41081698,
+ "total_bytes": 41088129,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -321,8 +321,8 @@
   },
   {
    "path": ".github/workflows/build-windows.yml",
-   "bytes": 493763,
-   "sha256": "70cf7c45793f0d65661343136110a192467bddbdff24a14493617c122a1b00de"
+   "bytes": 493909,
+   "sha256": "b8f2be3729110a6c2cd68d7c351f1e8062ba33febc727870a10946b99145e3c4"
   },
   {
    "path": ".github/workflows/engine-tests.yml",
@@ -570,6 +570,11 @@
    "sha256": "9f014b89c6067d7b559dc8a6e3d8fec732cea62f25e82f68eb12f667e51d0019"
   },
   {
+   "path": "ci/install-engine-deps.sh",
+   "bytes": 829,
+   "sha256": "d7f23c6f2921662f80d15bf76d73b02ad4de7cafac498485f04add3f7a8d4712"
+  },
+  {
    "path": "ci/last-exe-probe.txt",
    "bytes": 21,
    "sha256": "a28fb39e6e2f30d7a0634dd3d216a28578ea3110b084b9a7c6485d66cf749564"
@@ -806,8 +811,8 @@
   },
   {
    "path": "engine/continuum_mcp/agent/chat_tools.py",
-   "bytes": 33018,
-   "sha256": "c44dcc9056f3af76206af531e1ed108287bf1dc75a9a02e488b60531a6a6a7cf"
+   "bytes": 33081,
+   "sha256": "159eddad739e3148261e3577fc84126197892ce5d73e758d6e3a03a92b539c90"
   },
   {
    "path": "engine/continuum_mcp/agent/code_mode.py",
@@ -816,8 +821,8 @@
   },
   {
    "path": "engine/continuum_mcp/agent/intent.py",
-   "bytes": 30153,
-   "sha256": "cb0f4d2ffad752845839a822ae5b1cf43a140a6e8fc3b11e0edd81038d0518fb"
+   "bytes": 30710,
+   "sha256": "23c662927454ba81261286e1eeab6a1fafeeb0a2e572e91f84f294e8b1330940"
   },
   {
    "path": "engine/continuum_mcp/agent/local_model.py",
@@ -2571,8 +2576,8 @@
   },
   {
    "path": "engine/tests/test_app_commands.py",
-   "bytes": 4807,
-   "sha256": "7b00742769738b8a6035d7c0d7ae1afb2602b36647eb86d4054aa61772f3d9ab"
+   "bytes": 4995,
+   "sha256": "38612d267e6d8dc57f0ea28af8db2628f313fd3bd4df7b3664135c7b9d4dd531"
   },
   {
    "path": "engine/tests/test_app_surface.py",
@@ -2676,8 +2681,8 @@
   },
   {
    "path": "engine/tests/test_chat_tools.py",
-   "bytes": 8103,
-   "sha256": "201b395ddce56a0a130561b90e8c6a015d6c09580eb39db9d7234b973754ba7c"
+   "bytes": 8587,
+   "sha256": "5bebb1b43d35bcd2036d9ea800c9ffd9c63761e13b4aa049d9954415cec110e0"
   },
   {
    "path": "engine/tests/test_client_disconnect.py",
@@ -2686,8 +2691,8 @@
   },
   {
    "path": "engine/tests/test_code_mode.py",
-   "bytes": 27207,
-   "sha256": "3dbb560fbfebaa5dcf355c94640f1f0b0c78fb0a63c2de9f59084a3311c6ae8e"
+   "bytes": 27189,
+   "sha256": "f03825d5f75d7dc134a37298b9bf9a4a13702400ea749ffabe8d49a11e5c46ea"
   },
   {
    "path": "engine/tests/test_concurrency_edges.py",
@@ -2726,8 +2731,8 @@
   },
   {
    "path": "engine/tests/test_draw_rectangle.py",
-   "bytes": 4199,
-   "sha256": "3a01e24f165fb62cd66f6d2ffbebf90e33407ecac1a69484808f3f4f6e788514"
+   "bytes": 5951,
+   "sha256": "1c9180119f1215c3575a30eb126bb724c4d6259bab7025dc99e4444b923e145c"
   },
   {
    "path": "engine/tests/test_drawing_attachments.py",
@@ -2913,6 +2918,11 @@
    "path": "engine/tests/test_module_behaviour_inventory.py",
    "bytes": 4446,
    "sha256": "71a6efc97988627b44fa5bc5214fb65b6e99fef28aac781d0f916b2bb1288df5"
+  },
+  {
+   "path": "engine/tests/test_no_duplicate_dict_keys.py",
+   "bytes": 2430,
+   "sha256": "58fb67badbef5da4e5d42bb15841d7ebb04927d973d675ec831c348f33e307f2"
   },
   {
    "path": "engine/tests/test_offline_route.py",
