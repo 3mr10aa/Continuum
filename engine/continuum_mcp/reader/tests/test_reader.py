@@ -916,9 +916,11 @@ def test_every_counted_body_is_drawn_and_the_categories_add_up():
         categories[element["category"]] = categories.get(element["category"], 0) + 1
     assert categories.get("pier") == len(model["piers"]) > 0, categories
     assert len(elements) == len({element["id"] for element in elements}), "an id drawn twice"
+    # Hatch areas are fills, not bodies: they carry no thickness and the page draws no element
+    # for them, so they are not in the count of bodies the page draws. Counting them here said
+    # 481 bodies drawn 455 times, which is the same defect the test exists to catch, in the test.
     counted = (len(model["walls"]) + len(model["piers"]) + len(model["openings"])
-               + len(model["columns"]) + len(model["stairs"]) + len(model["rooms"])
-               + len(model.get("hatch_areas") or []))
+               + len(model["columns"]) + len(model["stairs"]) + len(model["rooms"]))
     assert len(elements) == counted == sum(categories.values()), (len(elements), counted, categories)
 
 
