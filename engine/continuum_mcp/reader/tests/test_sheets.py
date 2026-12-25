@@ -260,7 +260,7 @@ def test_the_sheets_reach_the_root_of_the_payload_next_to_the_layouts():
     # A copy, not a second source: the values are the meta's own, and the reader that builds them
     # is the one under `meta`. Identity is not asserted: a cached answer is a JSON round trip.
     assert read["sheets"] == read["model"]["meta"]["sheets"], "the root is a copy, meta is the source"
-    assert read["sheets"]["count"] == 4, read["sheets"]["count"]
+    assert read["sheets"]["count"] == 5, read["sheets"]["count"]
     assert read["sheets"]["sheets"][0]["paper"] == "A1", read["sheets"]["sheets"][0]
     assert read["sheets"]["sheets"][0]["views"], read["sheets"]["sheets"][0]
 
@@ -353,3 +353,19 @@ def test_every_sheet_on_26_3_is_its_own_layout_and_its_frame_is_that_layouts():
             assert sheet["layout"] == "AA4-F04-C01_100", sheet
             continue
         assert by_id[sheet["frame"]] == sheet["layout"], sheet
+
+
+@pytest.mark.needs_drawing("26-3")
+def test_the_app_path_reads_the_same_sheets_as_the_direct_call():
+    """The reader was right and the caller threw it away: `drawing.py` passed an empty meta to
+    `sheets`, so the layout with no frame could not be named and the app reported 4 sheets where
+    the reader reported 5. One file, two paths, one number."""
+    from continuum_mcp.core_geometry import read_drawing
+    from continuum_mcp.reader import open_drawing
+
+    app = read_drawing("/downloads/26-3-fb5024a9.dxf")
+    direct = sheets(open_drawing("/downloads/26-3-fb5024a9.dxf"), 1000.0)
+    assert direct["count"] == 5, direct["count"]
+    assert app["sheets"]["count"] == direct["count"], (app["sheets"]["count"], direct["count"])
+    assert [(s["layout"], s["frame"]) for s in app["sheets"]["sheets"]] == \
+           [(s["layout"], s["frame"]) for s in direct["sheets"]], app["sheets"]["sheets"]
