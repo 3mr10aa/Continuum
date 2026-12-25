@@ -21,5 +21,7 @@ def test_draw_items_keep_space_and_element_separate_from_line_weight():
     drawing = SimpleNamespace(layers={"wall": {"lineweight": 70}},
                               prims=[dict(prim, space="paper"), dict(prim, space=""), prim])
     items = draw_items(drawing, {"walls": [{"id": "w1", "prims": ["p1"], "thickness": 200}]})
-    assert [item["sp"] for item in items] == ["paper", "", "model"]
+    assert [(item["sp"], item["space_source"]) for item in items] == [
+        ("paper", "read"), ("", "read"), ("model", "default")
+    ]
     assert all(item["eid"] == "w1" and item["w"] == 0.7 and "thickness" not in item for item in items)

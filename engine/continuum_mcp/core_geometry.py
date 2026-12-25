@@ -830,11 +830,11 @@ def draw_items(drawing, model=None) -> list[dict]:
         weight = state.get("lineweight", -3)
         weight = float(weight) / 100.0 if isinstance(weight, int) and weight > 0 else 0.0
         pts = prim.get("pts") or []
-        space = prim.get("space")
-        if not isinstance(space, str):
-            space = "model"
+        stated_space = prim.get("space")
+        space, space_source = ((stated_space, "read") if isinstance(stated_space, str)
+                               else ("model", "default"))
         if prim.get("type") in ("line", "poly", "hatch_line") and len(pts) >= 2:
-            items.append({"k": kind, "sp": space,
+            items.append({"k": kind, "sp": space, "space_source": space_source,
                           "eid": element_of.get(prim.get("id")),
                           # The primitive this item was drawn from. Without it a sheet's item count
                           # is a number nothing can point at: 485 items against 589 primitives on
@@ -854,7 +854,7 @@ def draw_items(drawing, model=None) -> list[dict]:
                 items[-1]["closed"] = prim["closed"]
         elif prim.get("type") == "circle" and prim.get("center"):
             cx, cy = prim["center"]
-            items.append({"k": kind, "sp": space,
+            items.append({"k": kind, "sp": space, "space_source": space_source,
                           "eid": element_of.get(prim.get("id")),
                           # The primitive this item was drawn from. Without it a sheet's item count
                           # is a number nothing can point at: 485 items against 589 primitives on
@@ -879,7 +879,7 @@ def draw_items(drawing, model=None) -> list[dict]:
             if number in ("", "<>") and prim.get("measure"):
                 number = f"{(prim.get('measure') or 0.0):.0f}"
             if not _line_already_drawn(start, end):
-                entry = {"k": "dimension", "sp": space,
+                entry = {"k": "dimension", "sp": space, "space_source": space_source,
                          "eid": element_of.get(prim.get("id")),
                           # The primitive this item was drawn from. Without it a sheet's item count
                           # is a number nothing can point at: 485 items against 589 primitives on
@@ -905,7 +905,7 @@ def draw_items(drawing, model=None) -> list[dict]:
             if not text:
                 continue
             at = pts[0] if pts else (0.0, 0.0)
-            items.append({"k": "text", "sp": space,
+            items.append({"k": "text", "sp": space, "space_source": space_source,
                           "eid": element_of.get(prim.get("id")),
                           # The primitive this item was drawn from. Without it a sheet's item count
                           # is a number nothing can point at: 485 items against 589 primitives on

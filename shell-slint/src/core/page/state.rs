@@ -280,6 +280,18 @@ impl PageState {
                 .collect();
             eprintln!("layers_off: count={} names={}", names.len(), names.join(", "));
         }
+        if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+            use super::sheet::SpaceSource;
+            let mut counts = [0usize; 4];
+            for source in &sheet.space_sources {
+                counts[match source {
+                    SpaceSource::Read => 0, SpaceSource::Default => 1,
+                    SpaceSource::Unreported => 2, SpaceSource::Generated => 3,
+                }] += 1;
+            }
+            eprintln!("sheet_space_source: ink={} read={} default={} unreported={} generated={}",
+                sheet.ink.len(), counts[0], counts[1], counts[2], counts[3]);
+        }
         let solid = View3D::new(&sheet.scene, sheet.levels.len());
         let margin = if sheet.ink.is_empty() { 0.86 } else { 0.99 };
         self.view2d = View2D::default();

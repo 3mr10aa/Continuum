@@ -42,6 +42,26 @@ pub struct SheetCounts {
 }
 
 /// One drawing, read once.
+/// Provenance is separate from the space used to render a primitive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpaceSource {
+    Read,
+    Default,
+    Unreported,
+    Generated,
+}
+
+impl SpaceSource {
+    fn from_draw(item: &Value) -> Self {
+        match item.get("space_source").and_then(Value::as_str) {
+            Some("read") if item.get("sp").is_some_and(Value::is_string) => Self::Read,
+            Some("default") => Self::Default,
+            _ if item.get("sp").is_some_and(Value::is_string) => Self::Unreported,
+            _ => Self::Default,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Sheet {
     pub name: String,
@@ -72,6 +92,8 @@ pub struct Sheet {
     pub ink_box: ([f32; 2], [f32; 2]),
     /// The drawing itself, primitive by primitive.
     pub ink: Vec<SheetShape>,
+    /// One source for each item in `ink`; only the engine marks a wire value as read.
+    pub space_sources: Vec<SpaceSource>,
     /// The primitives the drawing puts on the paper itself (`sp == "paper"`), which is what
     /// the page is fitted to. `ink` keeps every primitive it draws, model-space included, so
     /// nothing that reads it changes meaning; this is the subset the old Core screen used for
@@ -275,6 +297,7 @@ impl Sheet {
         };
 
         let mut ink: Vec<SheetShape> = Vec::new();
+        let mut space_sources = Vec::new();
         let mut eid: Vec<String> = Vec::new();
         let mut dims = 0usize;
         let mut mismatch = 0usize;
@@ -371,6 +394,7 @@ impl Sheet {
                         }
                     }
                     ink.push(shape);
+                    space_sources.push(SpaceSource::from_draw(item));
                     eid.push(
                         item.get("eid")
                             .and_then(|x| x.as_str())
@@ -430,6 +454,7 @@ impl Sheet {
                 let colour = if bad { [0.98, 0.72, 0.30] } else { [0.60, 0.84, 0.97] };
                 let mid = [(pts[0][0] + pts[1][0]) * 0.5, (pts[0][1] + pts[1][1]) * 0.5];
                 eid.push(String::new());
+                space_sources.push(SpaceSource::Generated);
                 ink.push(SheetShape {
                     pts: pts.clone(),
                     color: colour,
@@ -443,6 +468,7 @@ impl Sheet {
                     space: "page".to_string(),
                 });
                 eid.push(String::new());
+                space_sources.push(SpaceSource::Generated);
                 ink.push(SheetShape {
                     pts: vec![mid],
                     color: colour,
@@ -581,6 +607,8 @@ impl Sheet {
                 let g = |i: usize| pb.get(i).and_then(|x| x.as_f64()).unwrap_or(0.0) as f32;
                 let (x0, y0, x1, y1) = (g(0), g(1), g(2), g(3));
                 if x1 > x0 && y1 > y0 {
+                    eid.push(String::new());
+                    space_sources.push(SpaceSource::Generated);
                     ink.push(SheetShape {
                         pts: vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]],
                         color: [0.85, 0.85, 0.85],
@@ -665,6 +693,7 @@ impl Sheet {
             levels,
             plan,
             ink,
+            space_sources,
             paper_ink,
             eid,
             roles,
@@ -974,7 +1003,7 @@ mod tests {
                             "face_right": [[0, -100], [3000, -100]] }]
             },
             "draw": [
-                { "k": "wall_face", "t": "line", "lay": "A-WALL", "eid": "w1", "sp": "model", "w": 0.7, "p": [[0, 0], [3000, 0]] },
+                { "k": "wall_face", "t": "line", "lay": "A-WALL", "eid": "w1", "sp": "model", "space_source": "read", "w": 0.7, "p": [[0, 0], [3000, 0]] },
                 { "k": "axis", "t": "line", "lay": "A-AXIS", "p": [[0, -500], [3000, -500]] }
             ],
             "annotation": [{ "p": [[0, 0], [3000, 0]], "stated_mm": 3000 }]
@@ -984,6 +1013,10 @@ mod tests {
         assert_eq!(sheet.eid[0], "w1", "the wall primitive names its wall");
         assert_eq!(sheet.eid[1], "", "a primitive with no element says so with nothing");
         assert_eq!(sheet.ink[0].space, "model");
+        assert_eq!(sheet.space_sources.len(), sheet.ink.len());
+        assert_eq!(sheet.space_sources[0], SpaceSource::Read);
+        assert_eq!(sheet.space_sources[1], SpaceSource::Default);
+        assert_eq!(SpaceSource::from_draw(&serde_json::json!({"sp": "paper"})), SpaceSource::Unreported);
         assert_eq!(sheet.ink[0].weight, 0.7);
         assert_eq!(sheet.model.walls[0].thickness, 200.0);
     }

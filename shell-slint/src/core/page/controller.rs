@@ -667,6 +667,15 @@ impl Controller {
                     outside_said = format!("{}", r.out_of_range);
                 }
             }
+            if en == "Wall" && !sheet.model.curved_walls.is_empty() {
+                parts.insert(0, format!("{} حيطة مستقيمة · {} منحنية مش داخلة في الكميات",
+                    super::state::PageState::isolated(group.len()),
+                    super::state::PageState::isolated(sheet.model.curved_walls.len())));
+                if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+                    eprintln!("wall_table_scope: straight={} curved_excluded={}",
+                        group.len(), sheet.model.curved_walls.len());
+                }
+            }
             out.push(crate::core::Row {
                 kind: 0,
                 a: format!("{ar} · {}", group.len()),
