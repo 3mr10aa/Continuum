@@ -941,9 +941,12 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
             }
             // A shape that does not close into a face is a face's line, not a face: filling a
             // curved wall's ring draws a disc where the drawing has a 400 mm band.
-            let fill = if kind == PlanKind::Wall { 0.546 } else { 0.70 };
-            if s.closed {
-                buf.fill_poly(&pts, C_WALL, fill * k);
+            // A wall is drawn by its faces, not filled. Filled, four walls that outline a slab
+            // paint a block over the whole drawing and the plan reads as paper stacked on paper -
+            // the defect Amr saw on SLAB.DXF. A column is small enough to fill without covering
+            // anything that is not a column.
+            if kind == PlanKind::Column && s.closed {
+                buf.fill_poly(&pts, C_WALL, 0.70 * k);
             }
             buf.outline(&pts, C_EDGE, lw, 0.95);
         }

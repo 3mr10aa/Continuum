@@ -465,6 +465,10 @@ impl Core {
         // number are curved, because "187 walls" over a drawing with a curved wall in it is a
         // number that leaves out one of the things on the page.
         let curved_n = model.curved_walls.len();
+        // A wall of no thickness is a line, and saying "4 walls" over four lines is a name that
+        // promises a body the drawing does not have. Same rule as a wall read as a column.
+        let lines_n = model.walls.iter().filter(|w| w.thickness <= 0.0).count();
+        let solid_walls = model.walls.len() + curved_n - lines_n;
         // What the page draws, not what the file holds: 73 of 109 openings reach the plan and
         // the other 36 are named on the counters. A header saying "109" over a drawing with 73
         // doors in it sends the reader looking for 36 doors that are not there.
@@ -473,21 +477,69 @@ impl Core {
             .iter()
             .filter(|s| matches!(s.kind, geom::PlanKind::Door | geom::PlanKind::Window))
             .count();
-        // Every number names the set it counts, on the same line. Three different sets reach the
-        // header - what the model accepted, what the file declares, and what a second recogniser
-        // offered and this one refused - and a screen that prints 0 beside 2 beside 24 without
-        // saying which is which reads as a contradiction rather than as three answers.
+        // Every number names the set it counts, on the same line. Four different sets reach the
+        // header - what the model accepted as a wall, what the file declares, what was drawn on
+        // the page, and what a record called a wall without being one - and a screen that prints
+        // 0 beside 2 beside 24 without saying which is which reads as a contradiction rather
+        // than as four answers.
+        // A room is drawn as its label only: the plan strokes walls and openings. A room with no
+        // geometry on the page is named as that, because an area written on an empty page reads
+        // like a drawing that is there.
+        // A height the drawing never stated is shown where the other numbers are shown, with
+        // the word that makes it an assumption rather than a reading.
+        let height_note = if model.walls.iter().all(|w| w.height <= 1.0) && !model.walls.is_empty() {
+            format!(" · ارتفاع الحيطة {} مم (افتراضي، مش من الرسمة)", geom::WALL_HEIGHT_ASSUMED_MM as i64)
+        } else {
+            String::new()
+        };
+        let room_note = if model.rooms.is_empty() {
+            String::new()
+        } else {
+            " · الغرف: مفيش هندسة على الصفحة دي (حيوط وفتحات بس)".to_string()
+        };
+        // A facade opening is not cut out of a wall and was not drawn at all; it is drawn as a
+        // pane now, so the header says how many of those there are instead of leaving them out
+        // of every number on the screen.
+        let facade_openings = model.openings.iter().filter(|o| o.host_type == "facade").count();
+        // A record the reader called a wall that has no thickness, no height or no faces is not
+        // drawn as a wall. It is counted here with its reason, so setting it aside never reads as
+        // the element not being in the file.
+        let unqualified = model.walls_unqualified.len();
+        let unqualified_note = if unqualified > 0 {
+            let first = model
+                .walls_unqualified
+                .first()
+                .map(|(id, why)| format!("، أولها {id} ({why})"))
+                .unwrap_or_default();
+            format!(" · {unqualified} سجل اتسمّى حيطة ومش حيطة{first}")
+        } else {
+            String::new()
+        };
+        let facade_note = if facade_openings > 0 {
+            format!(" · {facade_openings} فتحة واجهة (مش في حيطة)")
+        } else {
+            String::new()
+        };
         self.status += &format!(
-            "{} حائط{} في الموديل · {drawn_openings} من {} فتحة · {} عمود · {} كمرة · {} سلم · {} أساس · {} غرفة",
-            model.walls.len() + curved_n,
-            if curved_n > 0 { format!(" (منهم {curved_n} قوس)") } else { String::new() },
+            "{}{} · {drawn_openings} من {} فتحة في الموديل{facade_note}{unqualified_note} · {} عمود · {} كمرة · {} سلم · {} أساس · {} غرفة{}",
+            if solid_walls > 0 {
+                format!("{} حائط في الموديل{}", solid_walls,
+                        if curved_n > 0 { format!(" (منهم {curved_n} قوس)") } else { String::new() })
+            } else {
+                String::new()
+            },
+            if lines_n == 1 { " · 1 خط (مسقط) بسماكة ٠".to_string() }
+            else if lines_n > 1 { format!(" · {lines_n} خطوط (مسقط) بسماكة ٠") }
+            else { " · 0 خط".to_string() },
             model.openings.len(),
             model.columns.len(),
             model.beams.len(),
             model.stairs.len(),
             model.foundations.len(),
-            model.rooms.len()
+            model.rooms.len(),
+            room_note
         );
+        self.status.push_str(&height_note);
         if let Some(note) = refusal {
             self.reason = note;
         }

@@ -156,6 +156,79 @@ def _path_in(text: str) -> str:
     return bare.group(1) if bare else ""
 
 
+# A shape and a size, in the words people write them. The unit is not optional: "6x4" read as
+# millimetres is a thousand times smaller than "6x4 متر", and a drawing at the wrong scale looks
+# right on screen. A size with no unit is not read as millimetres - it is asked about.
+_SHAPES = (
+    ("rectangle", (r"\bمستطيل\b", r"\brectangle\b", r"\brect\b")),
+    ("square", (r"\bمربع\b", r"\bsquare\b")),
+    ("circle", (r"\bدايرة\b", r"\bدائرة\b", r"\bcircle\b")),
+    ("line", (r"\bخط\b", r"\bline\b")),
+)
+_UNIT_MM = (
+    ("متر", 1000.0), ("م", 1000.0), ("m", 1000.0),
+    ("سم", 10.0), ("cm", 10.0),
+    ("مم", 1.0), ("mm", 1.0),
+)
+_PAIR = re.compile(r"(\d+(?:[.,]\d+)?)\s*(?:x|×|\*)\s*(\d+(?:[.,]\d+)?)\s*(متر|مم|سم|cm|mm|m)?")
+_ONE = re.compile(r"(\d+(?:[.,]\d+)?)\s*(متر|مم|سم|cm|mm|m)")
+
+
+def _mm(value: str, unit: str) -> float:
+    for name, factor in _UNIT_MM:
+        if unit == name:
+            return float(value.replace(",", ".")) * factor
+    raise KeyError(unit)
+
+
+def _names_a_shape(text: str) -> bool:
+    return any(re.search(p, text.lower() if p.isascii() else str(text or ""))
+               for _name, patterns in _SHAPES for p in patterns)
+
+
+def stated_geometry(text: str) -> dict | None:
+    """The shape and the size a sentence states, in millimetres, or None.
+
+    The numbers that were read are returned beside the numbers that were computed: `said` is the
+    sentence's own words and `size_mm` is what they came to, so a misread of 6x4 m as 6x4 mm is
+    visible on the screen instead of being drawn silently at a thousandth of the size.
+    """
+    lowered = str(text or "").lower()
+    shape = None
+    for name, patterns in _SHAPES:
+        if any(re.search(p, lowered if p.isascii() else text) for p in patterns):
+            shape = name
+            break
+    if shape is None:
+        return None
+    pair = _PAIR.search(text)
+    if pair and pair.group(3):
+        a = _mm(pair.group(1), pair.group(3))
+        b = _mm(pair.group(2), pair.group(3))
+        said = f"{pair.group(1)}x{pair.group(2)} {pair.group(3)}"
+        unit = pair.group(3)
+    else:
+        one = _ONE.search(text)
+        if one is None:
+            return None
+        a = b = _mm(one.group(1), one.group(2))
+        said = f"{one.group(1)} {one.group(2)}"
+        unit = one.group(2)
+    size = [round(a, 3), round(b, 3)]
+    return {"shape": shape, "size_mm": size, "said": said, "unit": unit,
+            "said_mm": f"{size[0]:g} x {size[1]:g} mm"}
+
+
+def _ring(shape: str, size: list) -> list:
+    """The closed plan ring a stated size draws, in millimetres, from the origin."""
+    w, h = float(size[0]), float(size[1])
+    if shape in ("rectangle", "square"):
+        return [[0.0, 0.0], [w, 0.0], [w, h], [0.0, h], [0.0, 0.0]]
+    if shape == "line":
+        return [[0.0, 0.0], [w, 0.0]]
+    return []  # a circle is not a ring of points; it is refused rather than approximated
+
+
 def detect(message: str, *, attachment_path: str = "", open_drawing: str = "") -> dict | None:
     """The intent in one message, or None when it is not one of ours.
 
@@ -176,6 +249,24 @@ def detect(message: str, *, attachment_path: str = "", open_drawing: str = "") -
     # The drawing the Core page has open is the drawing the sentence is about when it names none
     # of its own: «ارسم موديل» on a screen showing a plan is that plan, and asking which one is a
     # question with one answer.
+    # A sentence that states its own shape and size is not asking which drawing: the geometry
+    # is in the words. The numbers are read here, in millimetres, and carried in the plan so the
+    # screen can show what was read before anything is drawn.
+    stated = stated_geometry(text)
+    if stated is None and _names_a_shape(text):
+        # A shape was named and a size was not read with a unit. Asking for the unit is the
+        # difference between 6x4 m and 6x4 mm - a thousand times, and both look like a rectangle.
+        return {"intent": "build", "kind": "ask", "path": "", "open_drawing": False,
+                "tool": "draw.rectangle", "writes": True, "arguments": {},
+                "question": "المقاس كام، وبإيه؟ (مثال: 6x4 متر، أو 6000x4000 مم)"}
+    if stated is not None:
+        return {"intent": "build", "kind": "words", "path": "", "open_drawing": False,
+                "tool": "draw.rectangle", "writes": True,
+                "geometry": stated, "ring": _ring(stated["shape"], stated["size_mm"]),
+                "arguments": {"width_mm": stated["size_mm"][0], "height_mm": stated["size_mm"][1],
+                              "at_mm": [0.0, 0.0], "unit": stated["unit"],
+                              "said": stated["said"]},
+                "said_mm": stated["said_mm"]}
     from_open = False
     if not path and open_drawing:
         path = str(open_drawing)
@@ -191,7 +282,7 @@ def detect(message: str, *, attachment_path: str = "", open_drawing: str = "") -
         for intent, patterns in _VERBS:
             if intent == "build" and any(re.search(p, lowered if p.isascii() else text) for p in patterns):
                 return {"intent": "build", "kind": "ask", "path": "", "open_drawing": False,
-                        "tool": "core_geometry", "writes": True, "arguments": {},
+                        "tool": "geometry_to_model", "writes": True, "arguments": {},
                         "question": "ارسم موديل من أنهي رسمة؟ ابعت الرسمة مع الرسالة، أو افتحها في النواة."}
         return None
     for intent, patterns in _VERBS:
@@ -202,10 +293,11 @@ def detect(message: str, *, attachment_path: str = "", open_drawing: str = "") -
         if any(re.search(p, lowered if p.isascii() else text) for p in patterns):
             spec = _TOOLS[intent]
             args = _arguments(intent, path)
-            # The run log names the route that ran. A build goes through the Core page's own
-            # reader, not through geometry_to_model, and a log line that says otherwise is a
-            # number nobody can check against what happened.
-            tool = "core_geometry" if intent == "build" else spec["tool"]
+            # The run log names the route that ran, and the name has to be one that exists: this
+            # said "core_geometry", a tool the registry does not have, so a confirmed build died
+            # on unknown_tool after the person had already said «نفّذ». A build turns the
+            # drawing's entities into a canonical model through geometry_to_model.
+            tool = "geometry_to_model" if intent == "build" else spec["tool"]
             return {"intent": intent, "tool": tool,
                     # A build is a write and it is gated as one: it puts a model on the Core
                     # page from a drawing the person named, and the person says «نفّذ» before it
@@ -245,6 +337,30 @@ def _is_drawing(path: str) -> bool:
     return str(path or "").lower().endswith(_DRAWING_EXTENSIONS)
 
 
+# The tools a plan may run, in the order they are preferred. A name written here is a
+# preference, not a fact: it is resolved against the registry that will execute it, so a tool
+# renamed in the registry is found by its next name, and a tool that is gone is refused by name
+# before anything is called. Measured on 24 December: this file named "core_geometry", a tool the
+# registry does not have, and a build the person had already confirmed died on unknown_tool.
+_TOOL_CANDIDATES = {
+    "build": ("geometry_to_model", "core_geometry"),
+    "inspect": ("dwg.inspect",),
+    "verify": ("model_verify",),
+    "export": ("model_to_dxf",),
+    "words": ("draw.rectangle",),
+}
+
+
+def resolve_tool(intent: str, kind: str, names) -> str | None:
+    """The tool this plan will actually run, or None when the registry has none of them."""
+    wanted = _TOOL_CANDIDATES.get(kind if kind == "words" else intent, ())
+    have = set(names or ())
+    for name in wanted:
+        if name in have:
+            return name
+    return None
+
+
 def _arguments(intent: str, path: str) -> dict:
     if intent == "inspect":
         return {"dwg_path": path}
@@ -280,21 +396,98 @@ def run(app, plan: dict, *, session_id: str = "") -> dict:
     # person says «نفّذ». Running read_drawing here from one sentence skipped the gate the ticket
     # work exists to keep - a build is a write, and a write runs on a yes.
     registry = app.chat_tools()
-    if plan.get("writes") and not plan.get("confirmed"):
+    # The plan names a preference; the registry decides. A name that is not there is refused
+    # here, with the names that are, rather than at the call with a stack of internals.
+    resolved = resolve_tool(str(plan.get("intent") or ""), str(plan.get("kind") or ""),
+                            registry.names())
+    if resolved is None:
+        return {"handled": True, "asked": False, "result": {"error": "unknown_tool"},
+                "said": (f"مفيش أداة اسمها «{plan.get('tool')}» في البرنامج، فمفيش حاجة اتنفّذت. "
+                         f"اللي موجود: {', '.join(sorted(registry.names()))}.")}
+    plan = dict(plan, tool=resolved)
+    # A rectangle stated in words writes nothing of the person's: it lands in the application's
+    # own session model, which is a draft, so it runs on the message that asked for it. A build
+    # from a drawing still asks, because that one writes the person's file.
+    if plan.get("writes") and not plan.get("confirmed") and plan.get("kind") != "words":
         # The gate: nothing that changes a file runs from one message. The question names the
         # file and the operation, and the next message is the answer.
         return {"handled": True, "said": plan["question"], "result": {}, "asked": True}
     call = {"function": {"name": plan["tool"], "arguments": json.dumps(plan["arguments"])}}
     out = execute_call(registry, call, allow_writes=bool(plan.get("confirmed")))
+    # A tool that asks before it writes asks a second time, from inside. The questions the
+    # message already answered are answered; the rest go to the person with their ticket.
+    body = _body(out)
+    if body.get("status") == "needs_answers":
+        answers = answers_from_the_words(body.get("questions") or [], plan)
+        if answers is None:
+            asked = "; ".join(str(q.get("question") or q.get("id") or "") for q in body.get("questions") or [])
+            return {"handled": True, "asked": True, "result": body,
+                    "said": f"الأداة سألت سؤال مش في كلامك، فمفيش حاجة اتنفّذت: {asked} "
+                            f"(رقم الطلب {body.get('ticket')})."}
+        again = dict(plan.get("arguments") or {})
+        again["ticket"] = body.get("ticket")
+        again["answers"] = answers
+        out = execute_call(registry, {"function": {"name": plan["tool"],
+                                                   "arguments": json.dumps(again)}},
+                           allow_writes=True)
     said = _say(plan, out)
     answer = {"handled": True, "said": said, "result": out, "asked": False}
     # A drawing the engine just wrote is a drawing the window can show. The path is the one
     # the plan wrote - derived from the attachment the person sent, never from a model's
     # sentence - and it is sent only when that file is really there.
+    if plan.get("kind") == "words" and out.get("ok"):
+        # The model the tool just wrote is the drawing the window can show, and the path comes
+        # from the tool's own answer - never from a sentence.
+        shown = ""
+        try:
+            body = out.get("result")
+            if isinstance(body, str):
+                body = json.loads(body)
+            shown = str((body or {}).get("path") or "")
+        except Exception:  # noqa: BLE001 - a path that cannot be read is not shown
+            shown = ""
+        if shown and os.path.isfile(shown):
+            answer["ui"] = {"action": "open_drawing", "value": shown}
     written = str(plan["arguments"].get("dxf_path") or "")
     if plan["intent"] == "export" and out.get("ok") and written and os.path.isfile(written):
         answer["ui"] = {"action": "open_drawing", "value": written}
     return answer
+
+
+def _body(out: dict) -> dict:
+    """The tool's own JSON body, whichever way it came back."""
+    content = (out or {}).get("result") if isinstance(out, dict) else None
+    if content is None:
+        content = (out or {}).get("content") if isinstance(out, dict) else None
+    if isinstance(content, str):
+        try:
+            content = json.loads(content)
+        except Exception:  # noqa: BLE001 - not JSON is not an answer
+            return {}
+    return content if isinstance(content, dict) else {}
+
+
+def answers_from_the_words(questions: list, plan: dict) -> dict | None:
+    """The answers the person's own message already gave, or None when one question is not one.
+
+    A tool that asks before it writes asks with a kind. `confirm` on a value the message itself
+    carried - the drawing the person opened or attached - is a question the message answered, so
+    it is answered. Anything else - a choice, a value nobody stated, a kind this does not know -
+    is not answered here: it goes to the person with its ticket, because an agent that answers
+    its own questions turns the gate into decoration.
+    """
+    known = dict(plan.get("arguments") or {})
+    if plan.get("path"):
+        known.setdefault("entities_path", plan["path"])
+        known.setdefault("dwg_path", plan["path"])
+    answers: dict = {}
+    for q in questions or []:
+        qid = str(q.get("id") or "")
+        kind = str(q.get("kind") or "")
+        if kind != "confirm" or qid not in known:
+            return None
+        answers[qid] = True
+    return answers or None
 
 
 def _say(plan: dict, out: dict) -> str:
@@ -336,6 +529,12 @@ def _say(plan: dict, out: dict) -> str:
     if plan["intent"] == "verify":
         return "فحصت الموديل، والنتيجة في التفاصيل."
     if plan["intent"] == "build":
+        if plan.get("kind") == "words":
+            g = plan.get("geometry") or {}
+            size = g.get("size_mm") or [0, 0]
+            area = round(float(size[0]) * float(size[1]) / 1e6, 3)
+            return (f"رسمت مستطيل {size[0]:g} × {size[1]:g} مم (زي ما كتبت: {g.get('said', '')})، "
+                    f"والمساحة {area:g} م². الرسمة على المسقط.")
         return "بنيت الموديل من الرسمة."
     if plan["intent"] == "export":
         return f"كتبت الملف: {plan['arguments'].get('dxf_path', '')}"
