@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-25T04:38Z",
+ "generated_at": "2026-12-25T04:44Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -827,8 +827,8 @@
   },
   {
    "path": "engine/continuum_mcp/agent/chat_tools.py",
-   "bytes": 30142,
-   "sha256": "9dce8abf9cb7bf0c0c83f783d0e5903cfd6e647ee13acb7673b7b838e61d6bf7",
+   "bytes": 33018,
+   "sha256": "c44dcc9056f3af76206af531e1ed108287bf1dc75a9a02e488b60531a6a6a7cf",
    "state": "unclassified"
   },
   {
@@ -839,8 +839,8 @@
   },
   {
    "path": "engine/continuum_mcp/agent/intent.py",
-   "bytes": 20043,
-   "sha256": "ae473938f088e5b79b9754338fd8c4ec01e3e507b5c5f114288ca2bd8935c503",
+   "bytes": 30153,
+   "sha256": "cb0f4d2ffad752845839a822ae5b1cf43a140a6e8fc3b11e0edd81038d0518fb",
    "state": "unclassified"
   },
   {
@@ -863,8 +863,8 @@
   },
   {
    "path": "engine/continuum_mcp/agent/policy.py",
-   "bytes": 639,
-   "sha256": "1953febb73b84f183e83ef256fd626b12e7c48dd587090f31d584e01e9002452",
+   "bytes": 927,
+   "sha256": "c1d6e02c7ff656274e3dc8d59fb9aa8b403ea5c5a559a7361e199bd12a216a01",
    "state": "unclassified"
   },
   {
@@ -887,8 +887,8 @@
   },
   {
    "path": "engine/continuum_mcp/agent/tool_classes.py",
-   "bytes": 7348,
-   "sha256": "3a0a51a6b4dd33758bbd29df3c437eb94f536d4762e347b1693e3a3996bc6a90",
+   "bytes": 7833,
+   "sha256": "3a86449b0dab7be0e4c4c22f96406953e6ae4ca9876cb3eea5bd9bceb6511324",
    "state": "unclassified"
   },
   {
@@ -1613,8 +1613,8 @@
   },
   {
    "path": "engine/continuum_mcp/programs/autodesk/gate.py",
-   "bytes": 7746,
-   "sha256": "17a5f6a615bc4107b802ecdb962d21d5361a857ac4be3a39f7200d2d36e4798f",
+   "bytes": 8096,
+   "sha256": "d8e885a2ed45cb26bc1f9ded366fec550ec1aacfad2c215c2e5ebeea6534c67c",
    "state": "unclassified"
   },
   {
@@ -2399,8 +2399,8 @@
   },
   {
    "path": "engine/continuum_mcp/server.py",
-   "bytes": 60769,
-   "sha256": "a1ddb31a1823ccdfeb0623a594478523779e3348950ba89b9128ac10501377be",
+   "bytes": 63431,
+   "sha256": "c72fd08f89cb5fc89753bf27608b1bc0a46213cedfd0811dcb4abb958cdacb1c",
    "state": "unclassified"
   },
   {
@@ -3130,6 +3130,12 @@
    "state": "unclassified"
   },
   {
+   "path": "engine/tests/test_draw_rectangle.py",
+   "bytes": 3233,
+   "sha256": "afcad76751e0b3168bc79a31746b52f8f5bd760cf40bd0ec80ed113fceebc68d",
+   "state": "unclassified"
+  },
+  {
    "path": "engine/tests/test_drawing_attachments.py",
    "bytes": 2711,
    "sha256": "6f834f6a3ce2847b4ff1307122e88c2af946fb316851a272dfee56dae7b4639a",
@@ -3265,6 +3271,12 @@
    "path": "engine/tests/test_intent_read_is_reported.py",
    "bytes": 14837,
    "sha256": "0945dbcee35b9c7791c68988f4f18755039feba8b70eaeb1c02dc4a28b0478e1",
+   "state": "unclassified"
+  },
+  {
+   "path": "engine/tests/test_intent_stated_geometry.py",
+   "bytes": 2746,
+   "sha256": "662cee66336ab270afc33ad454e7b5822db464cc148b8378d01ccb016425ba47",
    "state": "unclassified"
   },
   {
@@ -8393,26 +8405,26 @@
   },
   {
    "path": "shell-slint/src/core/geom.rs",
-   "bytes": 106796,
-   "sha256": "b037b16a2e1162181823f56c8e7b9f1d7e32dd3957c309774871128027cf2dc2",
+   "bytes": 116828,
+   "sha256": "418a828627ddbf402037119953f8d207e4e2def1206cbd3440594622353c763a",
    "state": "unclassified"
   },
   {
    "path": "shell-slint/src/core/mod.rs",
-   "bytes": 79862,
-   "sha256": "98e7573ad202542c1e6807eef952bd30be49839ad808c4cd9988a00c3d597d51",
+   "bytes": 82838,
+   "sha256": "5782873e2d63a0f62c44a8c6f6e6953c8cbe441228caaffd63b44a8483248368",
    "state": "unclassified"
   },
   {
    "path": "shell-slint/src/core/model_json.rs",
-   "bytes": 12462,
-   "sha256": "a6d08e6a0e7d080bb275f2534c22977ea12f76bdf122cb68ca4f9bea80c17d03",
+   "bytes": 14083,
+   "sha256": "d890760df8d01076a081af3cbb24f3bf0ac118e9e2f86b28826d97335294d258",
    "state": "unclassified"
   },
   {
    "path": "shell-slint/src/core/raster.rs",
-   "bytes": 58300,
-   "sha256": "3bae6b48c89f6d5c77fe48e51e6944e1ad976e41344561f9c9eb893c8c28e058",
+   "bytes": 58592,
+   "sha256": "ffda98422c06df6a654acd93bbf89521218f676af21c628aedc87e686ecc1fac",
    "state": "unclassified"
   },
   {
@@ -8429,8 +8441,8 @@
   },
   {
    "path": "shell-slint/src/lib.rs",
-   "bytes": 1068965,
-   "sha256": "a2cd062a2e10fccc88a2fe422fe6159b7c4beab4c135ae6b0b21877de66bffb1",
+   "bytes": 1069694,
+   "sha256": "0efc9869814624a5de1ace6a08fb4ca9f1539cf40dc3bd9475e546beae472dc9",
    "state": "unclassified"
   },
   {
@@ -9946,6 +9958,7 @@
   "engine/tests/test_da_record.py",
   "engine/tests/test_data_files.py",
   "engine/tests/test_definitions.py",
+  "engine/tests/test_draw_rectangle.py",
   "engine/tests/test_drawing_attachments.py",
   "engine/tests/test_drawing_geometry_reaches_the_model.py",
   "engine/tests/test_dwg_inspect_route.py",
@@ -9969,6 +9982,7 @@
   "engine/tests/test_intent_layer_is_wired.py",
   "engine/tests/test_intent_open_drawing.py",
   "engine/tests/test_intent_read_is_reported.py",
+  "engine/tests/test_intent_stated_geometry.py",
   "engine/tests/test_key_lifecycle.py",
   "engine/tests/test_keyless.py",
   "engine/tests/test_local_agent.py",
