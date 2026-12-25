@@ -80,6 +80,22 @@ pub struct CurvedWall {
     pub r_outer: f32,
     pub thickness: f32,
     pub layer: String,
+    /// How much of the circle is built. A ring's centre and radius say where the circle is, not
+    /// how much of it exists; these three are the extent the drawing states, and on 26-3 all
+    /// three are absent for WC01.
+    pub start: Option<[f32; 2]>,
+    pub end: Option<[f32; 2]>,
+    pub length: Option<f32>,
+}
+
+impl CurvedWall {
+    /// A curved wall with no start, no end and no length has no extent: it is a centre and a
+    /// radius. Drawing it as a whole ring is a decision, not a reading - WC01 has radius 13,100
+    /// and no extent, and a full ring of it is the 26 m body that stood in the middle of the
+    /// frame. Such a wall is refused by name and counted, never drawn.
+    pub fn extent_known(&self) -> bool {
+        (self.start.is_some() && self.end.is_some()) || self.length.map(|l| l > 0.0).unwrap_or(false)
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -1425,7 +1441,19 @@ pub fn build_scene(model: &Model) -> Scene {
     // The walls the drawing states as arcs. A ring is the same wall all the way round: it is
     // run out in segments fine enough that the circle reads as a circle at the size it is
     // drawn, and the count is the circle's, not a cap.
+    let mut curved_unbounded = 0usize;
     for cw in &model.curved_walls {
+        if !cw.extent_known() {
+            curved_unbounded += 1;
+            s.refusals.push(Refusal {
+                code: "curved_wall_without_extent".into(),
+                element: cw.id.clone(),
+                detail: format!(
+                    "curved_wall {} states centre ({:.0}, {:.0}) and radius {:.0} mm but no start, no end and no length; no body is built",
+                    cw.id, cw.center[0], cw.center[1], cw.radius),
+            });
+            continue;
+        }
         let r = cw.radius.max(1.0);
         let steps = ((r * 6.283 / 250.0).ceil() as u32).clamp(24, 720);
         let base = 0.0f32;
@@ -1572,8 +1600,8 @@ pub fn build_scene(model: &Model) -> Scene {
         let traced = s.regions.iter().filter(|r| r.source == "face_trace").count();
         let envelope = s.regions.iter().filter(|r| r.source != "face_trace").count();
         eprintln!(
-            "scene3d: walls_unqualified={} facade_openings_drawn={} facade_openings_unplaced={} walls_in_model={} wall_records={} walls_boxed={} wall_boxes={} void_boxes={} closed_regions={} floor_regions_traced={} envelope_regions={} slab_quads={} openings_in_model={} openings_hosted_on_these_walls={} openings_cut={} wall_height_unknown={}x{}mm",
-            model.walls_unqualified.len(), facade_openings_drawn, facade_openings_unplaced, model.walls.len(), joined.len(), walls_with_boxes, wall_boxes, void_boxes, s.regions.len(), traced, envelope, slab_quads,
+            "scene3d: curved_walls_in_model={} curved_walls_unbounded={} walls_unqualified={} facade_openings_drawn={} facade_openings_unplaced={} walls_in_model={} wall_records={} walls_boxed={} wall_boxes={} void_boxes={} closed_regions={} floor_regions_traced={} envelope_regions={} slab_quads={} openings_in_model={} openings_hosted_on_these_walls={} openings_cut={} wall_height_unknown={}x{}mm",
+            model.curved_walls.len(), curved_unbounded, model.walls_unqualified.len(), facade_openings_drawn, facade_openings_unplaced, model.walls.len(), joined.len(), walls_with_boxes, wall_boxes, void_boxes, s.regions.len(), traced, envelope, slab_quads,
             model.openings.len(), hosted_seen, void_boxes, heights_unknown, WALL_HEIGHT_ASSUMED_MM);
         for r in &s.refusals {
             eprintln!("refusal: {} {} {}", r.code, r.element, r.detail);
@@ -2007,6 +2035,9 @@ pub fn build_plan(model: &Model, level: &str) -> Vec<PlanShape> {
     // wall short and the comparison with his own drawing is wrong without anyone noticing.
     let mut curved_drawn = 0usize;
     for cw in &model.curved_walls {
+        if !cw.extent_known() {
+            continue;
+        }
         let (ri, ro) = if cw.r_outer > cw.r_inner && cw.r_inner > 0.0 {
             (cw.r_inner, cw.r_outer)
         } else {
@@ -2274,6 +2305,9 @@ mod tests {
             r_outer: 13300.0,
             thickness: 400.0,
             layer: "a_bu_concrete_s".into(),
+            start: Some([0.0, 0.0]),
+            end: Some([0.0, 1000.0]),
+            length: None,
         });
         let s = build_scene(&m);
         assert!(s.quad_ids.iter().any(|id| id == "FA001"), "the facade is in the scene");

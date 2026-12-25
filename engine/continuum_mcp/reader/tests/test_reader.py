@@ -43,7 +43,10 @@ DRAWING = Path("/downloads/26-3-fb5024a9.dxf")
 # A curved wall is one wall with two faces: 26-3's two rings at r=12900 and r=13300 are 400 mm
 # apart, and counting them as two walls is how the previous line said 187 while the drawing has
 # 186. `walls_total` is the number to compare with a person's own wall count.
-INTERNAL_BASELINE = {"walls": 185, "curved_walls": 1, "walls_total": 186,
+# 24 Dec: `walls` 185 -> 187 and `walls_total` 186 -> 188 when the wall bodies were extended to
+# cover their own openings. The two that appeared are W015 and W040: both are drawn walls with a
+# face pair, and before the extension the openings hosted on them pointed at ids no wall carried.
+INTERNAL_BASELINE = {"walls": 187, "curved_walls": 1, "walls_total": 188,
                      "doors": 77, "windows": 32, "openings": 109, "symbols_placed": 119,
                      "columns": 99, "stairs": 4, "plates": 20}
 # Amr's own reading of 26-3, from /downloads/openings-877f75fc.csv and his reference render.
@@ -312,7 +315,11 @@ def test_levels_are_marks_and_floors_and_rooms_are_counted_both_ways():
     marks = model["elevations"]
     assert sum(row["marks"] for row in marks) == 80
     assert len(marks) == 7
-    assert [round(row["value_mm"], 2) for row in marks] == [-0.2, 0.0, 0.2, 16.4, 16.5, 17.9, 18.0]
+    # The drawing writes its levels in metres - "+-0.00", "+16.43", "+17.93" - and the field is
+    # named value_mm, so they are millimetres here. They used to be left as metres under that
+    # name, and the shell received 0.2-7.7 where it expected 200-7660.
+    assert [round(row["value_mm"], 2) for row in marks] == [
+        -200.0, 0.0, 200.0, 16430.0, 16500.0, 17930.0, 18000.0]
     assert model["floor_levels"]["levels"] == []
     assert "no layer" in model["floor_levels"]["reason"]
     assert model["rooms_total"] == 3
@@ -856,3 +863,59 @@ def test_a_facade_of_identical_windows_is_not_a_schedule():
 
     openings = [_window(1400.0, -46475.0 + 4200.0 * i, 46475.0) for i in range(7)]
     assert _legend_items(openings) == []
+
+
+@pytest.mark.needs_drawing("26-3")
+def test_the_wall_form_sentence_counts_the_walls_that_are_there():
+    """The sentence and the list say one number, and what left the list is still named.
+
+    On 08-.dwg the form's sentence said "118 walls, each paired from two faces" beside a list of
+    109: the count was written before the piers were taken out and never rewritten, so one output
+    carried two numbers for one thing and the sentence was false about the nine that left.
+    """
+    model = build_model(str(DRAWING))
+    assert model["wall_form"] == "two_faces"
+    said = int(model["wall_form_reason"].split()[0])
+    assert said == len(model["walls"]), (said, len(model["walls"]))
+    # Taken out is not gone: every pier is carried by id, and none of them is still a wall.
+    assert model["piers"], "26-3 takes piers out of the walls, so the field must carry them"
+    wall_ids = {wall["id"] for wall in model["walls"]}
+    assert not ({pier["id"] for pier in model["piers"]} & wall_ids)
+    assert f"{len(model['piers'])} more bodies" in model["wall_form_reason"]
+
+
+@pytest.mark.needs_drawing("26-3")
+def test_every_counted_body_is_drawn_and_the_categories_add_up():
+    """The page and the table carry one number: every body counted is an element, once.
+
+    A pier leaves the wall count because it is not a wall. While it left the drawing too, 26-3
+    counted 13 bodies the page never drew, and 08-.dwg 9 - a screen that disagrees with the
+    numbers is what the gate exists to catch.
+    """
+    model = build_model(str(DRAWING))
+    elements = model["elements"]
+    categories = {}
+    for element in elements:
+        categories[element["category"]] = categories.get(element["category"], 0) + 1
+    assert categories.get("pier") == len(model["piers"]) > 0, categories
+    assert len(elements) == len({element["id"] for element in elements}), "an id drawn twice"
+    counted = (len(model["walls"]) + len(model["piers"]) + len(model["openings"])
+               + len(model["columns"]) + len(model["stairs"]) + len(model["rooms"])
+               + len(model.get("slabs") or []))
+    assert len(elements) == counted == sum(categories.values()), (len(elements), counted, categories)
+
+
+@pytest.mark.needs_drawing("26-3")
+def test_a_curved_wall_has_ends_and_a_length_or_a_named_reason():
+    """A curved wall with a radius and three nulls is a cylinder waiting to happen: WC01 had a
+    centre at the origin, a 13.1 m radius and no start, end or length, and a renderer drew a
+    body across the frame. The arc it was drawn with gives the extent; when it cannot, the reason
+    travels with the null."""
+    model = build_model(str(DRAWING))
+    curved = model["curved_walls"]
+    assert curved, "26-3 carries a curved wall"
+    for wall in curved:
+        if wall.get("start") and wall.get("end") and wall.get("length"):
+            assert wall["length"] > 0
+            continue
+        assert wall.get("extent_reason"), wall

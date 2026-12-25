@@ -44,12 +44,12 @@ def _wall_pieces(wall, openings, height):
     length = math.hypot(wx2 - wx1, wy2 - wy1) or 1.0
     holes = []
     for opening in openings:
-        if opening.get("host") != wall["id"] or opening.get("offset") is None:
+        if opening.get("host") != wall["id"] or opening.get("station_mm") is None:
             continue
         width = float(opening.get("width") or 0.0)
         if width <= 0:
             continue
-        centre = float(opening["offset"])
+        centre = float(opening["station_mm"])
         s0, s1 = max(0.0, centre - width / 2.0), min(length, centre + width / 2.0)
         if s1 - s0 < 1.0:
             continue

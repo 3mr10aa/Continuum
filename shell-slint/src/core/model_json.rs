@@ -22,6 +22,14 @@ fn quad4(v: &Value, key: &str) -> [f32; 4] {
     out
 }
 
+/// A point the file may not state at all. An absent point is absent, not (0, 0): a curved
+/// wall's start is unknown when the file does not give it, and the shell says so.
+fn opt_pair(v: &Value, k: &str) -> Option<[f32; 2]> {
+    let a = v.get(k)?.as_array()?;
+    if a.len() < 2 { return None; }
+    Some([a[0].as_f64()? as f32, a[1].as_f64()? as f32])
+}
+
 fn pair(v: &Value, key: &str) -> [f32; 2] {
     let a = v.get(key).and_then(|x| x.as_array());
     match a {
@@ -152,6 +160,11 @@ pub fn parse(v: &Value) -> Result<Model, String> {
                 r_outer: f(c, "r_outer", 0.0),
                 thickness: f(c, "thickness", 0.0),
                 layer: s(c, "layer"),
+                // Absent, not zero: a curved wall with no start, no end and no length has no
+                // extent, and the shell refuses it by name instead of drawing a whole ring.
+                start: opt_pair(c, "start"),
+                end: opt_pair(c, "end"),
+                length: c.get("length").and_then(|x| x.as_f64()).map(|x| x as f32),
             });
         }
     }

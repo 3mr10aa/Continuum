@@ -51,8 +51,12 @@ def _heights(texts):
                 value = float(match.group(1).replace(",", ".").replace("±", "").replace("+", "").replace(" ", ""))
             except (TypeError, ValueError):
                 continue
-            if kind != "level":
-                value *= 1000.0        # "7 m" is metres; the model is millimetres
+            # Every height on a drawing is written in metres - "±0.00", "+16.43", "7 m" - and
+            # this field is named value_mm, so every one of them is converted here. A level was
+            # the exception, and that is how the model came to hold -0.2 and 16.4 under a name
+            # that promises millimetres: the shell received 0.2-7.7 where it expected 200-7660,
+            # a thousand times too small, and nothing in the field said so.
+            value *= 1000.0
             found.append({"kind": kind, "value_mm": round(value, 1), "text": body,
                           "layer": text.get("layer") or "",
                           "at": [round(v, 1) for v in
@@ -145,6 +149,65 @@ def _origin_suspects(prims):
     return found
 
 
+def _reader_identity() -> dict:
+    """Which reader produced this model: the version, and the commit it was built from.
+
+    A number without the code that made it is not comparable with another number: the same file
+    read by two commits gives two counts, and nothing in the model said which one it was.
+    """
+    import os
+    import subprocess
+    from pathlib import Path
+    version = "1.0"
+    commit = os.environ.get("CONTINUUM_READER_COMMIT")
+    if not commit:
+        try:
+            commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"],
+                                    cwd=str(Path(__file__).resolve().parents[3]),
+                                    capture_output=True, text=True, timeout=2).stdout.strip() or None
+        except Exception:  # noqa: BLE001 - a missing git is not a reading failure
+            commit = None
+    return {"reader_version": version, "reader_commit": commit}
+
+
+def _coverage_verdict(drawing, walls, openings, columns, stairs, rooms, slabs) -> dict:
+    """How much of the file reached a body, and what did not, by layer and by type.
+
+    Nothing here is a threshold: a primitive either belongs to a body the model carries or it does
+    not, and every primitive that does not is counted under the layer and type it sits on.
+    """
+    carried = set()
+    for collection in (walls, openings, columns, stairs, rooms, slabs):
+        for item in collection or ():
+            carried.update(item.get("prims") or [])
+            # A door's drawing is its symbol: the leaves are primitives the file carries, and a
+            # body that names them owns them.
+            carried.update(item.get("symbol") or [])
+            carried.update(item.get("leaves") or [])
+    # The sheet is not the building, and the two counts must not be read as one: paper-space
+    # primitives are the sheet's own linework, they are named here, and they are not part of the
+    # model-space total the ledger divides. On 26-3 that was 22,910 against 20,549 - the same file
+    # counted twice under one name.
+    paper = [prim for prim in drawing.prims if prim.get("space") == "paper"]
+    model_space = [prim for prim in drawing.prims if prim.get("space") != "paper"]
+    missing = [prim for prim in model_space if prim.get("id") not in carried]
+    by_layer = defaultdict(lambda: defaultdict(int))
+    for prim in missing:
+        by_layer[prim.get("layer") or ""][prim.get("type") or "unknown"] += 1
+    layers = [{"layer": name, "primitives": sum(kinds.values()),
+               "types": dict(sorted(kinds.items(), key=lambda kv: -kv[1]))}
+              for name, kinds in by_layer.items()]
+    layers.sort(key=lambda row: -row["primitives"])
+    total = len(model_space)
+    return {"primitives": total, "scope": "model space", "paper_space_primitives": len(paper),
+            "in_a_body": total - len(missing), "not_in_a_body": len(missing),
+            "complete": not missing,
+            "reason": None if not missing else
+                      (f"{len(missing)} of {total} primitives are on no body the model carries; "
+                       f"they are counted by layer and type in `not_in_a_body_by_layer`"),
+            "not_in_a_body_by_layer": layers}
+
+
 def _unclassified(drawing) -> list:
     """Layers no rule named, with how much of the drawing sits on them.
 
@@ -152,24 +215,35 @@ def _unclassified(drawing) -> list:
     spot: a drawing in a language the rules do not know reads as zero walls with no reason.
     """
     counts = defaultdict(int)
+    kinds = defaultdict(lambda: defaultdict(int))
     for prim in drawing.prims:
         counts[prim["layer"]] += 1
+        kinds[prim["layer"]][prim.get("type") or "unknown"] += 1
     rows = []
     for name, state in drawing.layers.items():
         if (state or {}).get("role") not in (None, "other"):
             continue
-        rows.append({"layer": name, "primitives": counts.get(name, 0)})
+        # What is on the layer, not only how much: "35 primitives" says nothing a person can
+        # check, "35 primitives: 29 line, 6 poly" says whether the layer holds furniture, a fill
+        # pattern, or a wall drawn in a way no rule knows.
+        rows.append({"layer": name, "primitives": counts.get(name, 0),
+                     "types": dict(sorted(kinds.get(name, {}).items(), key=lambda kv: -kv[1]))})
     rows.sort(key=lambda row: -row["primitives"])
     return rows
 
 
-def _contract_elements(model: dict) -> list:
+def _contract_elements(model: dict, unit: str = "mm") -> list:
     """The same elements in the shape the platform's contract asks for.
 
     One vocabulary for what a thing is (category), the polygon a wall occupies (footprint,
     built from the two faces the reader already paired - never from the axis plus a thickness
     it did not measure), and the numbers under the names the contract uses. Nothing here is
     recomputed: every value is the one the reading produced, renamed and shaped.
+
+    `unit` is the unit those numbers are in. A file that declares no unit and whose own size does
+    not decide one keeps its numbers - a reading that produced 0.2 produced 0.2 - and each element
+    says `unit: unit_unknown` beside them. The number is not nulled: null reads as "there is no
+    thickness", which is a different and false claim, and a blank in a table reads as zero.
     """
     def point(value):
         if not value or len(value) < 2:
@@ -196,6 +270,33 @@ def _contract_elements(model: dict) -> list:
             "footprint_reason": reason,
             "geometry": {"axis": wall.get("axis"), "face_left": left, "face_right": right},
             "source": wall.get("source"), "certainty": wall.get("certainty"),
+            "unit": unit,
+        })
+    # A pier left the wall count because it is not a wall. It is still a body the drawing carries,
+    # and a body the table counts while the page does not draw it is a screen that disagrees with
+    # the numbers - the failure the gate exists to catch. It is drawn here under its own name and
+    # not folded back into the walls it left, so the sum of the categories is the element count.
+    for pier in model.get("piers") or ():
+        left, right = pier.get("face_left"), pier.get("face_right")
+        footprint = None
+        reason = pier.get("thickness_reason") or "no_faces"
+        if left and right and len(left) >= 2 and len(right) >= 2:
+            ring = [point(left[0]), point(left[-1]), point(right[-1]), point(right[0])]
+            if all(ring) and len({tuple(p) for p in ring}) >= 3:
+                footprint = ring
+                reason = None
+        elements.append({
+            "id": pier.get("id"), "category": "pier",
+            "properties": {"thickness": pier.get("thickness"),
+                           "start": point(pier.get("start")), "end": point(pier.get("end")),
+                           "length": pier.get("length"), "height": pier.get("height"),
+                           "layer": pier.get("layer"), "form": pier.get("form"),
+                           "taken_out_of": "walls: shorter than twice its own thickness"},
+            "footprint": footprint,
+            "footprint_reason": reason,
+            "geometry": {"axis": pier.get("axis"), "face_left": left, "face_right": right},
+            "source": pier.get("source"), "certainty": pier.get("certainty"),
+            "unit": unit,
         })
     for opening in model.get("openings") or ():
         elements.append({
@@ -210,6 +311,7 @@ def _contract_elements(model: dict) -> list:
             "footprint_reason": "an opening is a hole in a wall, not a solid of its own",
             "geometry": {"center": point(opening.get("center")), "axis": opening.get("axis")},
             "source": opening.get("source"), "certainty": opening.get("certainty"),
+            "unit": unit,
         })
     for column in model.get("columns") or ():
         elements.append({
@@ -219,6 +321,7 @@ def _contract_elements(model: dict) -> list:
             "footprint": column.get("outline") or None,
             "footprint_reason": None if column.get("outline") else "no_outline_read",
             "source": column.get("source"), "certainty": column.get("certainty"),
+            "unit": unit,
         })
     for stair in model.get("stairs") or ():
         elements.append({
@@ -228,6 +331,7 @@ def _contract_elements(model: dict) -> list:
             "footprint": stair.get("outline") or None,
             "footprint_reason": None if stair.get("outline") else "no_outline_read",
             "source": stair.get("source"), "certainty": stair.get("certainty"),
+            "unit": unit,
         })
     for room in model.get("rooms") or ():
         boundary = room.get("boundary") or []
@@ -238,6 +342,7 @@ def _contract_elements(model: dict) -> list:
             "footprint": [point(p) for p in boundary] if len(boundary) >= 3 else None,
             "footprint_reason": None if len(boundary) >= 3 else "no_closed_boundary",
             "source": "derived", "certainty": room.get("certainty"),
+            "unit": unit,
         })
     for slab in model.get("slabs") or ():
         elements.append({
@@ -246,6 +351,7 @@ def _contract_elements(model: dict) -> list:
             "footprint": [point(p) for p in (slab.get("pts") or [])] or None,
             "footprint_reason": None, "source": slab.get("source"),
             "certainty": slab.get("certainty"),
+            "unit": unit,
         })
     return elements
 
@@ -449,6 +555,107 @@ def _walls_are_structure(walls, min_walls: int = 1) -> tuple[bool, str]:
     return True, f"{len(walls)} walls, {agree} at one thickness, {joined} joined"
 
 
+def _curved_walls_with_length(curved_walls):
+    """A curved wall carries the length of its arc, and the angle it was measured over.
+
+    A schedule of quantities stops at a curved wall that has two radii and a thickness and no
+    length: r and theta are both in the file, and the length is r x theta. The sweep is stated
+    with where it came from - a ring that closes on itself sweeps 360 degrees, and that is a
+    reading of the drawing (it is closed), not an assumption about it.
+    """
+    out = []
+    for wall in curved_walls or []:
+        item = dict(wall)
+        sweep = item.get("sweep_deg")
+        source = item.get("sweep_source")
+        if sweep is None:
+            if item.get("closed") or item.get("closed_ring"):
+                sweep, source = 360.0, "closed_ring"
+            elif (item.get("arcs") or 0) >= 3 and (item.get("faces") or 0) == 2:
+                # Two faces, each drawn as three arcs or more, with no angle stated anywhere: a
+                # ring that closes on itself. Four arcs make the full circle on 26-3's WC01.
+                sweep, source = 360.0, "closed_ring_of_arcs"
+            elif item.get("start_deg") is not None and item.get("end_deg") is not None:
+                sweep, source = (float(item["end_deg"]) - float(item["start_deg"])) % 360.0, "stated_angles"
+            else:
+                sweep, source = None, "not_stated"
+        item["sweep_deg"] = sweep
+        item["sweep_source"] = source
+        r_inner, r_outer = item.get("r_inner"), item.get("r_outer")
+        if sweep is not None and r_inner is not None and r_outer is not None:
+            radius = (float(r_inner) + float(r_outer)) / 2.0
+            item["radius_mm"] = round(radius, 1)
+            item["arc_length_mm"] = round(radius * math.radians(float(sweep)), 1)
+        else:
+            item["arc_length_mm"] = None
+        out.append(item)
+    return out
+
+
+def face_span_of(wall, prims_by_id):
+    """The span of the faces a wall was read from, and how many hatch lines were left out.
+
+    A hatch line is fill the reader generated from a HATCH, not a face of the wall. One of them
+    runs past the wall's own line - on the merged tree W020 carries a hatch line from 18,440 to
+    19,022.9 on a_bu_concrete_xxx-u1, which made face_span_mm 6,722.9 instead of 6,140 - so the
+    face span is measured from the faces only, and every one left out is counted. A filter that
+    says nothing is how that number reached a test with nothing in the output naming its cause.
+    """
+    (x1, y1), (x2, y2) = wall["start"], wall["end"]
+    dx, dy = x2 - x1, y2 - y1
+    axis_length = math.hypot(dx, dy) or 1.0
+    ux, uy = dx / axis_length, dy / axis_length
+    reach = []
+    ignored = 0
+    for prim_id in wall.get("prims") or ():
+        prim = prims_by_id.get(prim_id) or {}
+        if prim.get("type") == "hatch_line":
+            ignored += 1
+            continue
+        for q in prim.get("pts") or ():
+            reach.append((q[0] - x1) * ux + (q[1] - y1) * uy)
+    span = round(max(reach) - min(reach), 1) if reach else round(wall.get("length") or 0.0, 1)
+    return span, ignored
+
+
+def _band_evidence(drawing) -> dict:
+    """How many bands a drawing offers: parallel pairs, and how many are closed at both ends.
+
+    A wall is a pair of parallel faces closed at both ends by a cap that crosses both of them.
+    Counting only the pairs is not enough - 12-.dwg offers 95,148 of them - and counting only a
+    perpendicular line somewhere inside the overlap is worse, because any line in the drawing
+    sits inside any span. The cap has to span the two faces itself.
+    """
+    from . import plan as _plan
+
+    segs = _plan._segments(drawing, {prim.get("layer") for prim in drawing.prims
+                                     if prim.get("layer")})
+    by_orientation = {}
+    for seg in segs:
+        by_orientation.setdefault(seg["o"], []).append(seg)
+    pairs = capped = 0
+    for orientation, group in by_orientation.items():
+        group.sort(key=lambda seg: seg["off"])
+        others = by_orientation.get("V" if orientation == "H" else "H", ())
+        for index, first in enumerate(group):
+            for second in group[index + 1:]:
+                gap = second["off"] - first["off"]
+                if gap < 50:
+                    continue
+                if gap > 600:
+                    break
+                lo, hi = max(first["a"], second["a"]), min(first["b"], second["b"])
+                if hi - lo < 0.5 * min(first["b"] - first["a"], second["b"] - second["a"]):
+                    continue
+                pairs += 1
+                ends = sum(1 for cap in others
+                           if lo - 1 <= cap["off"] <= hi + 1
+                           and cap["a"] <= first["off"] + 1 and cap["b"] >= second["off"] - 1)
+                if ends >= 2:
+                    capped += 1
+    return {"segments": len(segs), "pairs_50_600_mm": pairs, "closed_at_both_ends": capped}
+
+
 def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                 pdf_scale: float | None = None, keep: bool = False,
                 svg3d_path: str | None = None):
@@ -479,6 +686,7 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         # worse of the two answers. The model says which one drew it.
         from ..programs.autodesk.tools import model as autodesk_model
 
+        fallback = {}
         try:
             # The two readers name the same shapes differently - one says "line", the other
             # "LINE" - and a recogniser fed the wrong names finds nothing and blames the file.
@@ -487,8 +695,32 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
             other = autodesk_model.recognize(
                 [{**dict(prim), "type": names.get(str(prim.get("type")).lower(), str(prim.get("type")).upper())}
                  for prim in model_only.prims])
-        except Exception:
+        except Exception as exc:  # a reader that fails is a fact, not a silence
             other = {}
+            fallback = {"failed": f"{type(exc).__name__}: {exc}"}
+        if other:
+            fallback.update({"segments_read": other.get("segments_read"),
+                             "layers_searched": other.get("layers_searched"),
+                             "walls_read": len(other.get("walls") or ())})
+        if other.get("walls"):
+            # The file-level test first: a drawing with hundreds of walls and no dimension
+            # primitive anywhere is a lattice, not a building. example_r13 (a table of slats)
+            # read 603 walls this way; 26-3 carries 5,316 dimension primitives. The wall-level
+            # structural test below is the second net, and the model-level refusal the third.
+            _dims = sum(1 for prim in drawing.prims
+                        if (drawing.layers.get(prim.get("layer")) or {}).get("role") == "dimension")
+            if len(other["walls"]) > 50 and _dims == 0:
+                plan["recogniser_rejected"] = {
+                    "recogniser": "programs/autodesk/tools/model.py",
+                    "source": "fallback",
+                    "walls": len(other["walls"]),
+                    "reason": "walls_without_a_dimension_anywhere",
+                    "detail": (f"{len(other['walls'])} walls from a file with no dimension "
+                               f"primitive: a lattice, a grid or a hatch, not a building")}
+                drawing.notes.append(
+                    f"{len(other['walls'])} walls were read by the fallback and refused: the "
+                    f"file carries no dimension primitive")
+                other = {}
         if other.get("walls"):
             _ok, _why = _walls_are_structure(other["walls"])
             if not _ok:
@@ -518,7 +750,7 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                      "source": {"layer": w["layer"], "form": "straight"}}
                     for w in other["walls"]]
                 plan["openings"] = [
-                    {"id": o["id"], "kind": o["kind"], "host": o.get("host"), "offset": o.get("offset"),
+                    {"id": o["id"], "kind": o["kind"], "host": o.get("host"), "axis_coordinate_mm": o.get("axis_coordinate_mm"),
                      "width": o["width"], "height": o.get("height", 2100.0), "sill": o.get("sill", 0.0),
                      "level": "L1", "layer": o.get("layer", ""),
                      # The page marks an opening at the point it was drawn at; an opening read
@@ -549,8 +781,53 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
               "hatched": bool(w.get("hatch_prims")), "certainty": "observed",
               "source": {"layer": w["layer"], "form": w["form"]}}
              for w in plan["walls"]]
+    # The bodies taken out of the walls as piers, in the same shape as a wall: the page draws them
+    # under their own category, so the screen and the table carry one number between them.
+    piers = [{"id": w["id"], "level": "L1", "start": w["start"], "end": w["end"],
+              "axis": w.get("axis"), "face_left": w.get("face_left"),
+              "face_right": w.get("face_right"),
+              "thickness": w["thickness"], "height": wall_height, "layer": w["layer"],
+              "form": w.get("form"), "path": w.get("path") or [w["start"], w["end"]],
+              "length": w.get("length") or math.hypot(w["end"][0] - w["start"][0],
+                                                      w["end"][1] - w["start"][1]),
+              "prims": w.get("prims") or [], "certainty": "observed",
+              "source": {"layer": w["layer"], "form": w.get("form")}}
+             for w in (plan.get("piers") or [])]
+    # A record's span and the span of the lines it was read from are two numbers, and on 26-3
+    # the record is shorter than its own line on 101 of 185 walls: the body takes one face's
+    # extent - the shorter of the two - while the other face of the same wall runs past it
+    # (W180: faces 3,525 and 7,200, body 3,525). Neither number is dropped - `span_mm` is the
+    # body, `face_span_mm` is the longest line it was read from.
+    # A wall outside the drawing's own stated extent is named, not dropped from a coverage figure
+    # that quietly measures the header instead of the drawing. The header extent is in the file's
+    # declared units and the walls are in millimetres, so the extent is scaled to match them.
+    _hdr_min, _hdr_max = drawing.meta.get("extmin"), drawing.meta.get("extmax")
+    _unit_scale = drawing.meta.get("scale_mm") or 1.0
+    if _hdr_min and _hdr_max and None not in list(_hdr_min) + list(_hdr_max):
+        _x0, _y0 = _hdr_min[0] * _unit_scale, _hdr_min[1] * _unit_scale
+        _x1, _y1 = _hdr_max[0] * _unit_scale, _hdr_max[1] * _unit_scale
+        _outside = []
+        for wall in walls:
+            points = [wall.get("start"), wall.get("end")] + list(wall.get("path") or ())
+            points = [point for point in points if point]
+            if points and not any(_x0 - 1 <= point[0] <= _x1 + 1 and _y0 - 1 <= point[1] <= _y1 + 1
+                                  for point in points):
+                _outside.append({"id": wall["id"], "layer": wall.get("layer")})
+        plan["walls_outside_header_extent"] = {"count": len(_outside),
+                                              "named": _outside[:20],
+                                              "extent_mm": [round(_x1 - _x0, 1), round(_y1 - _y0, 1)]}
+    else:
+        plan["walls_outside_header_extent"] = {"count": None,
+                                              "reason": "the file states no extent in its header"}
+    _prims_by_id = {prim.get("id"): prim for prim in drawing.prims if prim.get("id")}
+    _ignored_hatch_lines = 0
+    for wall in walls:
+        wall["span_mm"] = round(wall.get("length") or 0.0, 1)
+        wall["face_span_mm"], ignored = face_span_of(wall, _prims_by_id)
+        wall["face_span_ignored_hatch_lines"] = ignored
+        _ignored_hatch_lines += ignored
     openings = [{"id": f"{'D' if o['kind'] == 'door' else 'O'}{index:03d}",
-                 "kind": o["kind"], "host": o.get("host"), "offset": o.get("offset"),
+                 "kind": o["kind"], "host": o.get("host"), "axis_coordinate_mm": o.get("axis_coordinate_mm"),
                  "host_type": o.get("host_type"), "station_mm": o.get("station_mm"),
                  "axis_point": o.get("axis_point"), "lateral_mm": o.get("lateral_mm"),
                  "clear_width_mm": o.get("clear_width_mm"),
@@ -559,6 +836,10 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                  "sill": 0.0 if o["kind"] == "door" else 900.0,
                  "center": o["center"], "layer": o["layer"], "symbol": o.get("symbol"),
                  "gap_between": o.get("gap_between"),
+                 # What cuts this opening. The gap measured in the wall lines is the opening
+                 # itself; a symbol with no gap in front of it is not a cut and is named so
+                 # rather than counted as a hole nobody can find in the drawing.
+                 "cut_by": "gap" if o.get("gap_between") else "no_gap",
                  "opening_source": o.get("source"),
                  "prims": o.get("prims") or [], "certainty": "observed",
                  # The leaves that fill this opening, by the same index the leaves carry: a
@@ -614,7 +895,7 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         if prim["type"] == "text":
             texts.append({"id": prim.get("id"), "text": prim.get("text") or "",
                           "at": [round(pts[0][0], 1), round(pts[0][1], 1)] if pts else None,
-                          "height": prim.get("height"), "rotation": prim.get("rotation"),
+                          "height_mm": prim.get("height"), "rotation_deg": prim.get("rotation"),
                           "layer": prim["layer"], "role": role,
                           # Which space the word belongs to, and which sheet: the page draws a
                           # sheet, and a word with no space on it is a word the page can only
@@ -655,6 +936,37 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
     # form and shipped five in its count. A number on a page that disagrees with the model under
     # it is worse than no number.
     counts["walls"] = len(walls)
+    # A curved wall is a wall: 26-3 has 185 straight walls and one curved one, and a reader that
+    # prints `walls: 185` alone says a wall is missing. Both numbers are on the page, named.
+    counts["walls_including_curved"] = len(walls) + len(plan.get("curved_walls") or [])
+    # An opening is inside the wall it is hosted on, or it is not - and both numbers are on the
+    # page. A page that draws a wall solid through its own door says nothing about why.
+    _wall_span = {wall["id"]: (wall.get("length") or 0.0) for wall in walls}
+    _inside, _outside = [], []
+    for opening in openings:
+        host = opening.get("host")
+        if host not in _wall_span or opening.get("station_mm") is None:
+            continue
+        station = opening["station_mm"]
+        (_inside if -0.5 <= station <= _wall_span[host] + 0.5 else _outside).append(opening["id"])
+    # Five places an opening can be, and their sum is every opening: inside the body of the wall
+    # it is hosted on, beyond that body, on a facade (a curtain wall is not a wall body - no
+    # thickness, no axis), on an id no wall carries, or on nothing at all. Each is named so the
+    # page can say why 109 openings do not all draw as 109 holes.
+    _facade = [opening["id"] for opening in openings
+               if opening.get("host") in ("curtain_wall", "facade")
+               or opening.get("host_type") in ("facade", "curtain_wall")]
+    _facade_set = set(_facade)
+    counts["openings_inside_wall_body"] = len([i for i in _inside if i not in _facade_set])
+    counts["openings_station_beyond_body"] = len([i for i in _outside if i not in _facade_set])
+    counts["openings_station_beyond_body_ids"] = [i for i in _outside if i not in _facade_set]
+    counts["openings_hosted_on_facade"] = len(_facade)
+    counts["openings_host_missing"] = len([opening["id"] for opening in openings
+                                           if opening.get("host") and opening["id"] not in _facade_set
+                                           and opening.get("host") not in _wall_span
+                                           and opening.get("station_mm") is None])
+    counts["openings_with_no_host"] = len([opening["id"] for opening in openings
+                                           if not opening.get("host")])
     counts["openings"] = len(openings)
     counts["doors"] = sum(1 for o in openings if o["kind"] == "door")
     counts["windows"] = sum(1 for o in openings if o["kind"] == "window")
@@ -678,8 +990,116 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
     # a model with a dropped primitive is refused, not accepted with a note.
     named = modelled | {t["id"] for t in texts} | {l["id"] for l in lines}
     counts["dropped"] = sum(1 for prim in drawing.prims if prim.get("id") not in named)
-    counts["openings_without_host"] = sum(1 for o in openings if not o["host"])
+    # (The count of openings with no host at all is `openings_with_no_host`, set with the other
+    # four places an opening can be. This one was a second name for the same number.)
 
+    counts["walls_refused_from_the_fallback_band"] = 0
+    # A model with hundreds of walls and not one opening, room or dimension is not a building:
+    # it is a table, a grid, or a hatch turned into lines. R13 (a LibreDWG sample) read 603 walls
+    # from 1,547 primitives and nothing else - the thickness band found a real range in the
+    # table's evenly spaced slats and paired every two of them. A wrong wall is invisible; a
+    # refused drawing is not.
+    # Only a model that came from the second recogniser is refused on this rule: a drawing whose
+    # walls the reader's own face pairs found may be a structural plan with no openings at all,
+    # and refusing it would throw away a correct reading. The source is on the record.
+    if ((counts.get("walls") or 0) > 50 and not counts.get("openings")
+            and not counts.get("rooms_total")
+            and plan.get("wall_form") == "fallback_two_faces"):
+        counts["walls_before_refusal"] = counts["walls"]
+        counts["walls"] = 0
+        plan["recogniser_rejected"] = {
+            "recogniser": "reader/plan.py",
+            "source": "fallback",
+            "walls": counts["walls_before_refusal"],
+            "reason": "walls_without_a_single_opening",
+            "detail": (f"{counts['walls_before_refusal']} walls, 0 openings and 0 rooms from "
+                       f"{counts.get('prims_total')} primitives: a drawing of a building has "
+                       f"openings or rooms; a table, a grid or a hatch has neither")}
+        # The walls the fallback guessed at, kept as a number so the refusal says what it
+        # refused rather than leaving a silent zero.
+        _band_layers_refused = set((plan.get("counts") or {}).get("thickness_bands") or {})
+        counts["walls_refused_from_the_fallback_band"] = sum(
+            1 for wall in walls if wall.get("layer") not in _band_layers_refused)
+        walls = []
+        plates = []
+        drawing.notes.append(
+            f"{counts['walls_before_refusal']} walls were read and refused: no opening, room or "
+            f"dimension anywhere in the file")
+
+    # Where the walls came from, named: a layer that derived a thickness from its own faces, or
+    # the conservative fixed band the reader falls back to. On 26-3, 16 walls come from the one
+    # layer that derives a band and 171 from two that do not - so the fallback is load-bearing
+    # for a real drawing, and a rule that refused it outright would leave 16 walls of 187.
+    _band_layers = set((plan.get("counts") or {}).get("thickness_bands") or {})
+    counts["walls_from_a_derived_band"] = sum(1 for wall in walls
+                                              if wall.get("layer") in _band_layers)
+    counts["walls_from_the_fallback_band"] = sum(1 for wall in walls
+                                                 if wall.get("layer") not in _band_layers)
+    counts["face_span_ignored_hatch_lines"] = _ignored_hatch_lines
+    if not plan.get("walls") and not plan.get("recogniser_rejected"):
+        # A zero is not an answer. "Nothing to build" over a drawing full of lines is the one
+        # thing the reader is not allowed to say, and saying it with no reason beside it is how
+        # three of Amr's own files came back clean and empty. The cause is named from what was
+        # read: no linework at all, linework only on layers named for walls that pair into no
+        # face, or every layer searched and no two faces found.
+        _linework = sum(1 for prim in drawing.prims if prim.get("type") in ("line", "poly"))
+        _segments = fallback.get("segments_read")
+        _searched = fallback.get("layers_searched") or "not read"
+        if not _linework:
+            _code = "no_linework_in_the_file"
+            _detail = (f"the file carries {len(drawing.prims)} primitives and not one line or "
+                       f"polyline: there is nothing here to be a wall")
+        elif _segments == 0:
+            _code = "no_linework_on_a_wall_layer"
+            _detail = (f"the file carries {_linework} lines and polylines and the fallback "
+                       f"recogniser was given none of them: it searched {_searched}")
+        else:
+            _code = "no_two_faces_pair_into_a_wall"
+            _detail = (f"the fallback recogniser was given {_segments} segments from {_searched} "
+                       f"and paired none of them into a wall; {_linework} lines and polylines are "
+                       f"in the file, so this is a drawing it could not pair, not an empty one")
+        # A drawing that offers no band at all is a different fact from a drawing the recogniser
+        # could not pair, and the two are told apart by measuring the bands rather than by
+        # describing the attempt. On 12-.dwg: 2,275 axis-aligned segments over twenty layers give
+        # 95,148 pairs 50 to 600 mm apart, and 22 of those are closed at both ends by a line that
+        # crosses both faces. Ninety-five thousand candidates with twenty-two survivors is not a
+        # rule - any rule that picked walls out of them would be inventing them - so the drawing
+        # is refused by name, with the numbers that say why.
+        if _segments:
+            try:
+                _bands = _band_evidence(drawing)
+            except Exception as exc:  # noqa: BLE001 - a measurement that fails must not hide the zero
+                _bands = {"error": f"{type(exc).__name__}: {exc}"}
+            if (_bands.get("pairs_50_600_mm") is not None
+                    and _bands.get("closed_at_both_ends") is not None
+                    and _bands["closed_at_both_ends"] <= max(50, 0.01 * _bands["pairs_50_600_mm"])):
+                _code = "walls_not_drawn_as_bands"
+                _detail = (
+                    f"the drawing does not draw walls as a band between two faces: "
+                    f"{_bands['segments']} axis-aligned segments over every layer give "
+                    f"{_bands['pairs_50_600_mm']} pairs 50 to 600 mm apart, and only "
+                    f"{_bands['closed_at_both_ends']} of them are closed at both ends by a line "
+                    f"crossing both faces. A rule that chose walls out of that many candidates "
+                    f"would be inventing them")
+                # The sheet's own words, when it has them: "vertical section" is the reason there
+                # are no plan walls, and it is the file's statement rather than the reader's.
+                _identity = (drawing.meta or {}).get("identity") or {}
+                if _identity.get("shows"):
+                    _title = _identity.get("sheet_title") or _identity.get("project") or ""
+                    _detail += (f". The sheet's own title block says it is "
+                                f"{', '.join(_identity['shows'])}"
+                                + (f" ({_title})" if _title else "")
+                                + ", so there are no plan walls in it to find")
+            plan.setdefault("band_evidence", _bands)
+        plan["walls_zero_reason"] = {"reason": _code, "detail": _detail,
+                                     "recogniser": "programs/autodesk/tools/model.py",
+                                     "segments_read": _segments, "layers_searched": _searched,
+                                     **({"fallback_failed": fallback["failed"]}
+                                        if fallback.get("failed") else {})}
+        drawing.notes.append(f"0 walls: {_detail}")
+    counts["walls_zero_reason"] = (plan.get("walls_zero_reason") or {}).get("reason")
+    counts["layers_seen"] = sorted({prim.get("layer") for prim in drawing.prims
+                                    if prim.get("layer")})
     heights = _heights(texts)
     model = {
         "schema": SCHEMA,
@@ -696,6 +1116,11 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         "storeys": plan.get("storeys") or [],
         "storeys_on_paper": plan.get("storeys_on_paper") or [],
         "walls": walls,
+        # A body shorter than twice its own thickness is a pier, not a wall, and it leaves the
+        # wall count. Leaving is not disappearing: the walls taken out are carried here by id and
+        # geometry, because a body removed from a count without a name is the same defect as a
+        # primitive that passes unread. The form's own sentence points at this field.
+        "piers": piers,
         "plates": plates,
         # The envelope. A curtain wall is not a wall body: it is a stack of parallel lines -
         # glazing, mullion, steel, insulation, facing - and the reader pairs it into one surface
@@ -706,6 +1131,7 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         # drawing's walls take: two faces, one axis, or none at all.
         "axis_walls": plan.get("axis_walls") or [],
         "wall_form": plan.get("wall_form"),
+        "walls_zero_reason": plan.get("walls_zero_reason"),
         "wall_form_reason": plan.get("wall_form_reason"),
         "plot_scale": plan.get("plot_scale") or {"factor": 1.0},
         "openings": openings,
@@ -736,6 +1162,7 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         "hatch_fills": plan.get("hatch_fills") or {},
         "hatch_fills_note": plan.get("hatch_fills_note") or "",
         "curved_walls": plan["curved_walls"],
+        "curved_walls": _curved_walls_with_length(plan["curved_walls"]),
         # A room is not drawn as a room: it is closed out of the walls around it, so it is
         # derived, not observed, and it carries that word wherever it is used.
         # Heights written on the drawing: a level marker ("+18.00"), a clear height ("7 m clear"),
@@ -767,10 +1194,12 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         # The same elements in the platform's contract shape: one category from its list, the
         # wall's own footprint from its two faces, and the numbers under its names.
         "elements": _contract_elements({
-            "walls": walls, "openings": openings, "columns": columns, "stairs": stairs,
+            "walls": walls, "piers": piers, "openings": openings, "columns": columns,
+            "stairs": stairs,
             "rooms": [dict(room, id=room.get("id") or f"R{index:03d}")
                       for index, room in enumerate(plan["rooms"], start=1)],
-            "slabs": plan.get("slabs") or []}),
+            "slabs": plan.get("slabs") or []},
+            unit=("unit_unknown" if (drawing.meta.get("units_detail") or {}).get("unit_unknown") else "mm")),
         "units_detail": {"length": "mm",
                          "source": {"file_header": "declared", "geometry": "derived",
                                     "conflict": "unresolved", "ambiguous": "unknown"}.get(
@@ -784,7 +1213,14 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                          "unresolved": bool((plan.get("plot_scale") or {}).get("units_unresolved")),
                          "declared_mm": (plan.get("plot_scale") or {}).get("units_declared_mm"),
                          "applied_mm": (plan.get("plot_scale") or {}).get("units_applied_mm"),
-                         "evidence": (drawing.meta.get("units_detail") or {}).get("evidence")},
+                         "evidence": (drawing.meta.get("units_detail") or {}).get("evidence"),
+                         # A count is a count in any unit; a length is not. When the unit is
+                         # unknown the numbers a person reads must not carry a unit nobody
+                         # chose - 12-.dwg read at 1 mm per unit is 0.19 m across and 193 m
+                         # across, and only one of those can be written down, so neither is.
+                         "unit_unknown": bool((drawing.meta.get("units_detail") or {}).get("unit_unknown")),
+                         "geometry_candidates": (drawing.meta.get("units_detail") or {}).get("geometry_candidates"),
+                         "choice_reason": (drawing.meta.get("units_detail") or {}).get("choice_reason")},
         "counts": counts,
         "ledger": plan["ledger"],
         "layers": {name: {"role": state.get("role"), "off": state.get("off", False),
@@ -803,12 +1239,26 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         # A layer the reader could not name is not silently "other": it is listed with what it
         # carries, so an unknown naming convention shows up as a number instead of a zero.
         "unclassified_layers": _unclassified(drawing),
+        # Whether the bodies the page draws are the whole drawing or a part of it. A plan whose
+        # walls are read and whose furniture, casework, floor and fill are not is not a complete
+        # reading, and it says so by name instead of presenting eleven bodies as the building.
+        "coverage_verdict": _coverage_verdict(drawing, walls, openings, columns, stairs,
+                                              plan["rooms"], plan.get("slabs") or []),
+        "reader": _reader_identity(),
         # Which layers the walls were read from, and whether the names or the geometry found
         # them: a layer named for walls that carries none is a fact the sheet has to show.
         "walls_by_geometry": plan.get("walls_by_geometry") or {},
         # Which rule found each of those layers: a capped face pair, or faces that run together
         # without caps. A layer read by the second rule is a weaker reading and says so.
         "walls_by_geometry_rule": plan.get("walls_by_geometry_rule") or {},
+        # An empty rule map here was read as "the geometry found no wall". It is not that: the
+        # rule only looks at layers the names did not claim, so a drawing whose walls sit on a
+        # layer called A-WALL reads its walls by face pairing and leaves this map empty. The scope
+        # travels with the field, because the number was read as evidence it is not.
+        "walls_by_geometry_scope": (
+            "layers the names did not claim: a layer named for walls is read by the face-pair "
+            "rule, so an empty map here means no unnamed layer carried walls, not that no wall "
+            "was found"),
         "wall_layer_warnings": plan.get("wall_layer_warnings") or [],
         # The wall layers the plan left out on purpose, with how many walls each holds: an
         # exclusion that is not counted is a disappearance, and 168 walls went that way on 26-3.
@@ -817,6 +1267,14 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         # page said "no walls" over a file another recogniser called five walls, and the
         # reason belongs where a person can read it.
         "recogniser_rejected": plan.get("recogniser_rejected"),
+        # A wall outside the drawing's own stated extent, counted and named, or null with the
+        # reason when the file states no extent. Carried into the model here because the model is
+        # assembled from named keys, not from the plan dict: written into the plan alone it was
+        # never in the answer at all.
+        "walls_outside_header_extent": plan.get("walls_outside_header_extent"),
+        # What the bands measured, when there were no walls to show: the numbers behind the
+        # refusal, so a reader can check the count instead of trusting the sentence.
+        "band_evidence": plan.get("band_evidence"),
         "layers_used": plan.get("layers_used") or {},
         # A zero is not an answer. Each one carries the line that says what was looked at.
         "zero_notes": _zero_notes(drawing, plan, counts, heights),

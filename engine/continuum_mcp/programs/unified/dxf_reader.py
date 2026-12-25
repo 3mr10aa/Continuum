@@ -567,17 +567,6 @@ class _Expander:
                 self.unsupported[r.kind] = self.unsupported.get(r.kind, 0) + 1
                 self.unsupported_records.append({"kind": r.kind, "handle": r.first(5, "").strip()})
                 continue
-                e = self._block_layer(_primitive(r), layer)
-                if e is not None:
-                    e["space"] = "paper"
-                    # A record on the sheet is read like any other: the sheet's own text and the
-                    # legend's circles are part of the drawing, so they are counted as read.
-                    self.read_by_kind[r.kind] = self.read_by_kind.get(r.kind, 0) + 1
-                    self.emit(e)
-                    continue
-                self.unsupported[r.kind] = self.unsupported.get(r.kind, 0) + 1
-                self.unsupported_records.append({"kind": r.kind, "handle": r.first(5, "").strip()})
-                continue
             if r.kind == "HATCH":
                 self.hatch(r, transform, parent, layer)
                 continue
@@ -858,11 +847,56 @@ def records_of_text(text: str) -> dict:
     return counts
 
 
-def _decode(raw: bytes) -> str:
+#: The codepages a DXF header can declare, by the name AutoCAD writes in $DWGCODEPAGE.
+CODEPAGES = {
+    "ANSI_1250": "cp1250", "ANSI_1251": "cp1251", "ANSI_1252": "cp1252",
+    "ANSI_1253": "cp1253", "ANSI_1254": "cp1254", "ANSI_1255": "cp1255",
+    "ANSI_1256": "cp1256", "ANSI_1257": "cp1257", "ANSI_1258": "cp1258",
+    "ANSI_874": "cp874", "ANSI_932": "cp932", "ANSI_936": "gbk",
+    "ANSI_949": "cp949", "ANSI_950": "cp950", "DOS437": "cp437",
+    "DOS850": "cp850", "DOS852": "cp852", "DOS866": "cp866",
+    "UTF8": "utf-8", "UTF-8": "utf-8",
+}
+
+
+def declared_codepage(raw: bytes) -> str | None:
+    """The codepage the file itself declares, or None when it declares none."""
+    head = raw[:400000]
+    marker = b"$DWGCODEPAGE"
+    at = head.find(marker)
+    if at < 0:
+        return None
+    lines = head[at:at + 200].split(b"\r\n")
+    for index, line in enumerate(lines[:-2]):
+        if line.strip() == marker and lines[index + 1].strip() == b"3":
+            return lines[index + 2].strip().decode("ascii", "replace") or None
+    return None
+
+
+def decode_with_name(raw: bytes) -> tuple[str, str]:
+    """The file's text, and the decoder that produced it.
+
+    Every non-UTF-8 drawing used to be decoded as cp1256 - "older Arabic drawings" - and that
+    is a guess applied to every file: 26-3 declares ANSI_1252 and its Vietnamese "NGÀY THÁNG"
+    arrived as "NGہY THءNG", Arabic letters standing in for Vietnamese ones. Text decoded into
+    the wrong alphabet reads as text, which is worse than text left unread, because nothing on
+    the page says it is wrong.
+
+    So the decoder comes from the file: UTF-8 when the bytes are UTF-8, else the codepage the
+    header declares, and only when it declares none is the AutoCAD default - cp1252 - used. The
+    name travels with the answer so a wrong alphabet can be seen rather than guessed at.
+    """
     try:
-        return raw.decode("utf-8-sig")
+        return raw.decode("utf-8-sig"), "utf-8"
     except UnicodeDecodeError:
-        return raw.decode("cp1256", errors="replace")  # older Arabic drawings
+        pass
+    declared = (declared_codepage(raw) or "").upper()
+    encoding = CODEPAGES.get(declared, "cp1252")
+    return raw.decode(encoding, errors="replace"), encoding
+
+
+def _decode(raw: bytes) -> str:
+    return decode_with_name(raw)[0]
 
 
 def _converter_version(tool: str) -> str:
@@ -1019,7 +1053,16 @@ def binary_to_ascii(data: bytes) -> str:
     position = len(BINARY_DXF_SENTINEL)
     code_size = 1
     if head > 0:
-        if data[head - 2:head] == b"\x00\x00":
+        # Which width the codes are written in is decided by what follows the first record's
+        # string, not by what precedes the code: the sentinel itself ends with 0x00, so a
+        # one-byte stream has 00 00 there too and every narrow file was read as a wide one -
+        # the drawing then came back with no entities at all. After the NUL that ends
+        # "SECTION", a wide stream puts the next code's second byte, and that byte is 0x00
+        # because no code in a section boundary is above 255.
+        string_end = data.find(b"\x00", head)
+        wide = (string_end > 0 and string_end + 2 < len(data)
+                and data[string_end + 1] != 0x00 and data[string_end + 2] == 0x00)
+        if wide:
             code_size = 2
             position = head - 2
         else:
@@ -1097,11 +1140,12 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
     # string, and holding all three at once is what a 2 GB machine cannot do. The record
     # counts are taken in the one pass that reads them, instead of decoding the whole file a
     # second time for the count.
-    text = _decode(raw)
+    text, text_decoder = decode_with_name(raw)
     del raw, original
     counted = {} if converted else None
     structural = {"BLOCK", "ENDBLK", "SECTION", "ENDSEC", "EOF", "TABLE", "ENDTAB", "CLASS"}
     insunits, section, blocks = 0, None, {}
+    extents = {}
     # What a file carries and what it draws are two different numbers, and a count that
     # conflates them reads as loss. A block definition is a stencil: its records are defined,
     # not placed. Only an INSERT in ENTITIES puts one on the drawing, and those are counted
@@ -1152,6 +1196,16 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
                             plot_paper_units = int(value.strip())
                         except ValueError:
                             plot_paper_units = 1
+                    elif variable in ("$EXTMIN", "$EXTMAX") and code in (10, 20):
+                        # The drawing's own extents, as the header states them. They are the
+                        # drawing's size; the primitives' bounding box is not, once a block is
+                        # expanded at its own insertion point far from the origin - on 26-3 the
+                        # header says 131,822.6 by 151,448.8 mm and the expanded primitives span
+                        # 9,472,727, and the second number is where the blocks sit, not how big
+                        # the drawing is.
+                        slot = "extmin" if variable == "$EXTMIN" else "extmax"
+                        pair = extents.setdefault(slot, [None, None])
+                        pair[0 if code == 10 else 1] = float(value.strip())
                     elif variable == "$MEASUREMENT" and code == 70:
                         # $MEASUREMENT is the file's own statement about the system it was drawn
                         # in: 1 is metric, 0 is imperial. It is not a unit - metric could be
@@ -1409,6 +1463,7 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
             "neither, so their fills are missing from the model")
     return {"file": path.name, "sha256": digest, "insunits": insunits, "binary": binary,
             "measurement": measurement, "units_assumed": assumed, "scale_mm": scale,
+            "extmin": extents.get("extmin"), "extmax": extents.get("extmax"),
             "paper_scale_mm": paper_scale,
             "plot_paper_units": plot_paper_units,
             "entities": expander.out, "exit_code": EXIT_READ,
@@ -1444,6 +1499,7 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
             # A DWG is decoded by dwg2dxf first, so these are the converter's records, not the
             # DWG container's: the container declares no per-type count of its own.
             "records": dict(sorted(counted.items())) if counted is not None else None,
+            "text_decoder": text_decoder,
             "records_source": (f"converted DXF from dwg2dxf ({_converter_version(shutil.which('dwg2dxf') or 'dwg2dxf')})"
                                if converted else "the file itself"),
             "expansion": {"max_depth": expander.max_depth, "blocks_expanded": expander.expanded,
