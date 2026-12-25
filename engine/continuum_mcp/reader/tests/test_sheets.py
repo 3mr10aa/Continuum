@@ -141,3 +141,104 @@ def test_a_file_of_four_sheets_has_no_size_of_its_own():
     read = identity(_drawing(prims))
     assert read["sheet_size"] is None, read
     assert "the file holds 4 sheets" in read["sheet_size_reason"], read
+
+
+def _viewport(cx: float, cy: float, w: float, h: float, custom: float) -> dict:
+    return {"type": "viewport", "layer": "VP", "pts": [[cx, cy]],
+            "paper_center_mm": [cx, cy], "paper_width_mm": w, "paper_height_mm": h,
+            "model_view_center_mm": [cx, cy], "model_view_height_mm": h / custom,
+            "custom_scale_paper_to_model": custom}
+
+
+def test_the_scale_that_covers_the_largest_area_is_the_primary_and_the_rest_are_named():
+    """Three scales written in one title-block column and two windows on the sheet: the primary is
+    the one whose window covers more of the paper, and the scale with no window keeps its name and
+    no area rather than a made-up one."""
+    drawing = _drawing([
+        _frame(0.0, 0.0, 796.0, 558.0),
+        _text("1:1", (700.0, 40.0)), _text("1:100", (700.0, 30.0)), _text("1:200", (700.0, 20.0)),
+        _wall(20.0, 20.0, 300.0, 200.0),
+        _viewport(200.0, 300.0, 300.0, 200.0, 10.0),   # 1:100, 60,000 mm2
+        _viewport(500.0, 300.0, 200.0, 100.0, 5.0),    # 1:200, 20,000 mm2
+    ])
+    read = sheets(drawing, 1000.0)["sheets"][0]
+    assert read["scale"] == "1:100", read
+    assert "337568" not in (read["scale_source"] or ""), read
+    assert read["scale_source"].startswith("the viewports' own scale"), read
+    others = {row["scale"]: row["paper_area_mm2"] for row in read["scale_others"]}
+    assert others == {"1:200": 20000.0, "1:1": None}, read
+
+
+def test_two_scales_covering_the_same_area_have_no_primary_and_say_why():
+    drawing = _drawing([
+        _frame(0.0, 0.0, 796.0, 558.0),
+        _text("1:100", (700.0, 30.0)), _text("1:200", (700.0, 20.0)),
+        _wall(20.0, 20.0, 300.0, 200.0),
+        _viewport(200.0, 300.0, 300.0, 200.0, 10.0),   # 60,000 mm2
+        _viewport(500.0, 300.0, 300.0, 195.0, 5.0),    # 58,500 mm2: within 10 percent
+    ])
+    read = sheets(drawing, 1000.0)["sheets"][0]
+    assert read["scale"] is None, read
+    assert "two scales cover the same area" in read["scale_reason"], read
+    assert "within 10 percent" in read["scale_reason"], read
+
+
+def test_a_window_bigger_than_the_sheet_is_not_a_view_of_the_sheet():
+    """Every layout carries a viewport of its own, larger than the paper. Counting it would make the
+    layout the biggest view on every sheet."""
+    drawing = _drawing([
+        _frame(0.0, 0.0, 796.0, 558.0),
+        _text("1:100", (700.0, 30.0)), _text("1:200", (700.0, 20.0)),
+        _wall(20.0, 20.0, 300.0, 200.0),
+        _viewport(398.0, 279.0, 1057.0, 610.0, 10.0),
+        _viewport(200.0, 300.0, 300.0, 200.0, 5.0),
+    ])
+    read = sheets(drawing, 1000.0)["sheets"][0]
+    assert read["scale"] == "1:200", read
+    others = {row["scale"]: row["paper_area_mm2"] for row in read["scale_others"]}
+    assert others["1:100"] is None, read
+
+
+def test_a_sheet_says_where_it_sits_and_not_only_how_big_it_is():
+    drawing = _drawing([_frame(1000.0, 2000.0, 400.0, 277.0), _text("1:100", (1050.0, 2050.0)),
+                        _wall(1020.0, 2020.0, 1300.0, 2200.0)])
+    read = sheets(drawing)["sheets"][0]
+    assert read["frame_box_mm"] == [1000.0, 2000.0, 1400.0, 2277.0], read
+
+
+def test_width_is_the_side_along_x_and_orientation_says_which_way_the_sheet_lies():
+    """Width is the horizontal side and height the vertical, in the sheet's own axes. Sorting the
+    two numbers is how a landscape sheet and a portrait sheet become the same answer, and how a
+    sheet gets drawn turned ninety degrees."""
+    landscape = sheets(_drawing([_frame(0.0, 0.0, 400.0, 277.0), _text("1:100", (50.0, 50.0)),
+                                 _wall(20.0, 20.0, 300.0, 200.0)]))["sheets"][0]
+    portrait = sheets(_drawing([_frame(0.0, 0.0, 277.0, 400.0), _text("1:100", (50.0, 50.0)),
+                                _wall(20.0, 20.0, 200.0, 300.0)]))["sheets"][0]
+    assert (landscape["paper"], landscape["paper_width_mm"], landscape["paper_height_mm"],
+            landscape["paper_orientation"]) == ("A3", 420.0, 297.0, "landscape"), landscape
+    assert (portrait["paper"], portrait["paper_width_mm"], portrait["paper_height_mm"],
+            portrait["paper_orientation"]) == ("A3", 297.0, 420.0, "portrait"), portrait
+
+
+def test_a_sheet_carries_its_own_windows_so_the_shell_does_not_read_them_from_elsewhere():
+    drawing = _drawing([
+        _frame(0.0, 0.0, 796.0, 558.0), _text("1:100", (700.0, 30.0)),
+        _wall(20.0, 20.0, 300.0, 200.0),
+        _viewport(200.0, 300.0, 300.0, 200.0, 10.0),
+    ])
+    sheet = sheets(drawing, 1000.0)["sheets"][0]
+    assert len(sheet["views"]) == 1, sheet
+    view = sheet["views"][0]
+    assert view["scale"] == "1:100", view
+    for key in ("paper_center_mm", "paper_width_mm", "paper_height_mm",
+                "custom_scale_paper_to_model", "model_view_center_mm",
+                "model_view_height_mm", "view_twist_deg"):
+        assert key in view, (key, view)
+    assert "views_reason" not in sheet, sheet
+
+
+def test_a_sheet_with_no_window_says_so_instead_of_carrying_an_empty_list():
+    sheet = sheets(_drawing([_frame(0.0, 0.0, 400.0, 277.0), _text("1:100", (50.0, 50.0)),
+                             _wall(20.0, 20.0, 300.0, 200.0)]))["sheets"][0]
+    assert sheet["views"] == [], sheet
+    assert "no viewport" in sheet["views_reason"], sheet

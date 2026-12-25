@@ -125,13 +125,16 @@ def _paper_for(box, marks, mm_per_unit):
     """
     if mm_per_unit is None:
         return {"paper": None, "paper_width_mm": None, "paper_height_mm": None,
-                "paper_source": None,
+                "paper_orientation": None, "paper_source": None,
                 "paper_reason": (f"the frame measures {box[2] - box[0]:.1f} x "
                                  f"{box[3] - box[1]:.1f} units and nothing in the file says what "
                                  f"a unit is worth on paper, so no size in millimetres follows")}
     best = None
     measured = _measured_paper(box, marks)
     if measured:
+        # The sheet's own axes: width is the side along x, height the side along y. A list of two
+        # numbers sorted small-to-large is how a landscape sheet and a portrait sheet become the
+        # same two numbers, and how a sheet gets drawn turned ninety degrees.
         width, height = ((measured[2] - measured[0]) * mm_per_unit,
                          (measured[3] - measured[1]) * mm_per_unit)
         short, long_ = sorted((width, height))
@@ -144,6 +147,7 @@ def _paper_for(box, marks, mm_per_unit):
         if off <= _PAPER_TOLERANCE_MM:
             return {"paper": name, "paper_width_mm": round(width, 1),
                     "paper_height_mm": round(height, 1),
+                    "paper_orientation": _orientation(width, height),
                     "paper_source": best["source"], "paper_reason": None}
     for margin in _MARGINS_MM:
         width = (box[2] - box[0]) * mm_per_unit + 2 * margin
@@ -160,13 +164,76 @@ def _paper_for(box, marks, mm_per_unit):
     if best["off"] <= _PAPER_TOLERANCE_MM:
         return {"paper": best["name"], "paper_width_mm": round(best["width"], 1),
                 "paper_height_mm": round(best["height"], 1),
+                "paper_orientation": _orientation(best["width"], best["height"]),
                 "paper_source": best["source"], "paper_reason": None}
     name, off, iso_short, iso_long = _closest_iso(*sorted((best["width"], best["height"])))
     return {"paper": "no_iso_match", "paper_width_mm": round(best["width"], 1),
             "paper_height_mm": round(best["height"], 1),
+            "paper_orientation": _orientation(best["width"], best["height"]),
             "paper_source": best["source"],
             "paper_reason": (f"closest is {name} ({iso_short:.0f} x {iso_long:.0f} mm), "
                              f"{off:.1f} mm off, from {best['source']}")}
+
+
+def _orientation(width: float, height: float) -> str:
+    """Which way the sheet lies, from the two sides as the sheet draws them.
+
+    The long side is the sheet's own: 26-3's crosses are 841.00 mm apart along x and 594.00 mm
+    along y, so the sheet is landscape in the file. The field is stated, not left for a reader to
+    infer by comparing two numbers that may be in either order.
+    """
+    if abs(width - height) <= 1.0:
+        return "square"
+    return "landscape" if width > height else "portrait"
+
+
+def _view_scales(box, viewports, units_mm, labels):
+    """The area each scale covers on one sheet, measured from the viewports themselves.
+
+    A viewport carries the scale it shows and the size of the window it shows it in, so the area a
+    scale covers on the sheet is read, not guessed from the labels: 26-3 writes 1:1, 1:100 and
+    1:200 in one title-block column with no rectangle separating the views they name, and a rule
+    that tied an entity to its nearest label would be inventing an answer there.
+
+    A layout's own viewport is larger than the paper and is not a view of the sheet, so a window
+    that does not fit inside the frame is not counted. Two layers drawing the same window are one
+    view, not two.
+    """
+    if not units_mm:
+        return [], []
+    x0, y0, x1, y1 = box
+    rows, counted = {}, []
+    for prim in viewports:
+        width, height = prim.get("paper_width_mm"), prim.get("paper_height_mm")
+        centre = prim.get("paper_center_mm") or (prim.get("pts") or [None])[0]
+        custom = prim.get("custom_scale_paper_to_model")
+        if not (width and height and centre and custom):
+            continue
+        cx, cy = centre[0], centre[1]
+        if not (x0 - 2.0 <= cx - width / 2 and cx + width / 2 <= x1 + 2.0
+                and y0 - 2.0 <= cy - height / 2 and cy + height / 2 <= y1 + 2.0):
+            continue
+        scale = f"1:{round(units_mm / custom)}"
+        if labels and scale not in labels:
+            continue
+        key = (round(cx, 1), round(cy, 1), round(width, 1), round(height, 1), scale)
+        if key in rows:
+            continue
+        rows[key] = {"scale": scale, "paper_area_mm2": round(width * height, 1)}
+        counted.append({"scale": scale,
+                        "paper_center_mm": [round(cx, 3), round(cy, 3)],
+                        "paper_width_mm": round(width, 3), "paper_height_mm": round(height, 3),
+                        "custom_scale_paper_to_model": custom,
+                        "model_view_center_mm": prim.get("model_view_center_mm"),
+                        "model_view_height_mm": prim.get("model_view_height_mm"),
+                        "view_twist_deg": prim.get("view_twist_deg")})
+    out = {}
+    for row in rows.values():
+        slot = out.setdefault(row["scale"], {"scale": row["scale"], "paper_area_mm2": 0.0,
+                                            "views": 0})
+        slot["paper_area_mm2"] = round(slot["paper_area_mm2"] + row["paper_area_mm2"], 1)
+        slot["views"] += 1
+    return sorted(out.values(), key=lambda row: (-row["paper_area_mm2"], row["scale"])), counted
 
 
 def _mm_per_unit(width: float, height: float, denominator):
@@ -315,7 +382,7 @@ def _line_rectangles(drawing, frame_layers: set, tolerance: float = 2.0) -> int:
     return len(boxes)
 
 
-def sheets(drawing) -> dict:
+def sheets(drawing, units_mm=None) -> dict:
     """The paper the file was printed on, one sheet at a time.
 
     A file can hold more than one sheet - 08-.dwg holds two, side by side in model space - and the
@@ -329,6 +396,7 @@ def sheets(drawing) -> dict:
                     if (state or {}).get("role") == "frame"}
     read = _identity_core(drawing)
     marks = _registration_marks(drawing)
+    viewports = [prim for prim in drawing.prims if prim.get("type") == "viewport"]
     candidates = []
     for prim in drawing.prims:
         if prim.get("layer") not in frame_layers or not prim.get("closed"):
@@ -377,7 +445,12 @@ def sheets(drawing) -> dict:
                  "frame_width_mm": (None if mm_per_unit is None
                                     else round(frame["width"] * factor, 1)),
                  "frame_height_mm": (None if mm_per_unit is None
-                                     else round(frame["height"] * factor, 1))}
+                                     else round(frame["height"] * factor, 1)),
+                 # Where the sheet sits, in millimetres: a size alone does not say where the
+                 # content goes, and a sheet drawn at the origin is a different drawing.
+                 "frame_box_mm": (None if mm_per_unit is None else
+                                  [round(x0 * factor, 1), round(y0 * factor, 1),
+                                   round(x1 * factor, 1), round(y1 * factor, 1)])}
         if not points:
             sheet.update({"drawn_width_mm": None, "drawn_height_mm": None,
                           "scale": None, "scale_reason": "nothing is drawn inside this frame",
@@ -390,6 +463,44 @@ def sheets(drawing) -> dict:
         sheet["drawn_width_mm"] = round(drawn[0] * factor, 1)
         sheet["drawn_height_mm"] = round(drawn[1] * factor, 1)
         sheet["scale_unit_source"] = unit_source
+        views, windows = _view_scales(frame["box"], viewports, units_mm, distinct)
+        sheet["views"] = windows
+        if not windows:
+            # A sheet with no window is a sheet with nothing to draw in it, and that is a fact
+            # about the file worth naming: it is not an empty list for the shell to guess about.
+            sheet["views_reason"] = ("no viewport on this sheet has a window that fits inside "
+                                     "its frame")
+        if len(distinct) != 1 and views:
+            primary = views[0]
+            runner = views[1] if len(views) > 1 else None
+            if runner and (primary["paper_area_mm2"] - runner["paper_area_mm2"]) \
+                    < 0.10 * primary["paper_area_mm2"]:
+                sheet["scale"] = None
+                sheet["scale_reason"] = (
+                    f"two scales cover the same area: {primary['scale']} "
+                    f"({primary['paper_area_mm2']:.0f} mm2 in {primary['views']} view(s)) and "
+                    f"{runner['scale']} ({runner['paper_area_mm2']:.0f} mm2 in "
+                    f"{runner['views']} view(s)), within 10 percent")
+                sheet.update(paper)
+                sheets_out.append(sheet)
+                continue
+            others = [row for row in views if row["scale"] != primary["scale"]]
+            for label in distinct:
+                if label != primary["scale"] and not any(row["scale"] == label for row in others):
+                    # A scale the sheet writes and no view on it carries: named, with no area,
+                    # rather than dropped or given an area it does not have.
+                    others.append({"scale": label, "paper_area_mm2": None, "views": 0})
+            sheet["scale"] = primary["scale"]
+            sheet["scale_reason"] = None
+            sheet["scale_source"] = (
+                f"the viewports' own scale and paper area: {primary['scale']} covers "
+                f"{primary['paper_area_mm2']:.0f} mm2 on the sheet in {primary['views']} view(s)")
+            sheet["scale_others"] = sorted(others,
+                                           key=lambda row: (-(row["paper_area_mm2"] or 0.0),
+                                                            row["scale"]))
+            sheet.update(paper)
+            sheets_out.append(sheet)
+            continue
         if len(distinct) != 1:
             sheet["scale"] = None
             sheet["scale_reason"] = ("no scale is written inside this frame" if not distinct
