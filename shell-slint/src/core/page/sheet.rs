@@ -829,7 +829,7 @@ mod tests {
 
     #[test]
     fn the_demo_is_a_drawing_with_a_plan_and_a_solid() {
-        let sheet = Sheet::from_answer(&demo()).expect("the demo reads");
+        let sheet = Sheet::from_answer(&demo(), "").expect("the demo reads");
         assert!(!sheet.model.elements.is_empty());
         assert!(sheet.has_solid());
         assert!(!sheet.levels.is_empty());
@@ -840,7 +840,7 @@ mod tests {
     #[test]
     fn a_file_with_no_geometry_and_no_sheet_is_refused_rather_than_drawn() {
         let empty = serde_json::json!({ "schema": "canonical-bim/1", "elements": [] });
-        let e = Sheet::from_answer(&empty).expect_err("refused");
+        let e = Sheet::from_answer(&empty, "").expect_err("refused");
         assert_eq!(e.code, "no_geometry");
     }
 
@@ -850,7 +850,7 @@ mod tests {
             "schema": "canonical-bim/1", "elements": [],
             "sheets": ["AA4-F04-A01_100"]
         });
-        let sheet = Sheet::from_answer(&only_sheet).expect("a sheet is a page");
+        let sheet = Sheet::from_answer(&only_sheet, "").expect("a sheet is a page");
         assert_eq!(sheet.counts.ink, 0);
         assert!(sheet.levels.is_empty());
     }
@@ -869,7 +869,7 @@ mod tests {
                 { "p": [[0, 0], [3000, 0]], "stated_mm": 3200, "measured_mm": 3000, "stated_mismatch": true }
             ]
         });
-        let sheet = Sheet::from_answer(&answer).expect("reads");
+        let sheet = Sheet::from_answer(&answer, "").expect("reads");
         assert_eq!(sheet.counts.dims, 2);
         assert_eq!(sheet.counts.mismatch, 1);
         let warnings = sheet.ink.iter().filter(|s| s.color == [0.98, 0.72, 0.30]).count();
@@ -891,7 +891,7 @@ mod tests {
             ],
             "annotation": [{ "p": [[0, 0], [3000, 0]], "stated_mm": 3000 }]
         });
-        let sheet = Sheet::from_answer(&answer).expect("reads");
+        let sheet = Sheet::from_answer(&answer, "").expect("reads");
         assert_eq!(sheet.ink.len(), sheet.eid.len(), "one id per primitive, always");
         assert_eq!(sheet.eid[0], "w1", "the wall primitive names its wall");
         assert_eq!(sheet.eid[1], "", "a primitive with no element says so with nothing");

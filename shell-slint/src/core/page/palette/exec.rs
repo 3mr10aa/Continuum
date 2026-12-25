@@ -600,7 +600,7 @@ mod tests {
             serde_json::from_str(crate::core::DEMO_JSON).unwrap_or(serde_json::Value::Null);
         let mut p = PageState::default();
         p.set_view(900.0, 520.0);
-        p.open(&value).expect("the demo opens");
+        p.open(&value, "").expect("the demo opens");
         p
     }
 
@@ -620,7 +620,7 @@ mod tests {
         ]);
         let mut p = PageState::default();
         p.set_view(900.0, 520.0);
-        p.open(&v).expect("the demo with ink opens");
+        p.open(&v, "").expect("the demo with ink opens");
         p
     }
 
@@ -820,6 +820,8 @@ mod tests {
             pts: vec![[0.0, 0.0], [1.0, 0.0]],
             color: [0.0, 0.0, 0.0],
             weight: 0.0,
+            id: String::new(),
+            space: "page".to_string(),
             closed: false,
             rank: 3,
             label: String::new(),

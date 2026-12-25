@@ -756,7 +756,7 @@ mod tests {
     fn opening_a_drawing_fits_both_cameras_and_states_its_numbers() {
         let mut p = PageState::default();
         assert!(!p.has_drawing());
-        p.open(&demo()).expect("the demo opens");
+        p.open(&demo(), "").expect("the demo opens");
         assert!(p.has_drawing());
         assert_eq!(p.tab, Tab::Plan);
         assert_eq!(p.panel, Panel::Full);
@@ -769,7 +769,7 @@ mod tests {
     #[test]
     fn a_refused_read_leaves_the_drawing_that_was_already_open() {
         let mut p = PageState::default();
-        p.open(&demo()).expect("the demo opens");
+        p.open(&demo(), "").expect("the demo opens");
         let before = p.status.clone();
         p.fail(PageError::from_reader("not_found", "there is no file at C:/x.dwg"));
         assert!(p.has_drawing());
@@ -804,7 +804,7 @@ mod tests {
     #[test]
     fn closing_the_page_keeps_its_shape_for_the_next_drawing() {
         let mut p = PageState::default();
-        p.open(&demo()).expect("opens");
+        p.open(&demo(), "").expect("opens");
         p.open_section(Section::Layers);
         p.set_tab(Tab::Solid);
         p.close();

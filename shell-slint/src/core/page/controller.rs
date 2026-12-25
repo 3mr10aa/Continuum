@@ -591,7 +591,7 @@ mod tests {
     #[test]
     fn opening_the_bundled_demo_creates_a_real_page_and_a_read_log_entry() {
         let mut c = Controller::new();
-        c.open(&demo()).expect("the bundled canonical model is readable");
+        c.open(&demo(), "").expect("the bundled canonical model is readable");
         assert!(c.page.has_drawing());
         assert_eq!(c.log.counts().0, 1);
         assert!(!c.page.counts_line().is_empty());
@@ -600,11 +600,11 @@ mod tests {
     #[test]
     fn shortcut_and_palette_number_resolve_to_the_same_executor() {
         let mut by_shortcut = Controller::new();
-        by_shortcut.open(&demo()).unwrap();
+        by_shortcut.open(&demo(), "").unwrap();
         let tool = Controller::tools().iter().find(|t| t.ready.exec() == "ex_zoom_in").unwrap();
         let a = by_shortcut.shortcut(tool.key);
         let mut by_number = Controller::new();
-        by_number.open(&demo()).unwrap();
+        by_number.open(&demo(), "").unwrap();
         let b = by_number.run_tool(tool.n);
         assert_eq!(a, b);
         assert!(matches!(a, CommandResult::Done { .. }));
@@ -613,7 +613,7 @@ mod tests {
     #[test]
     fn pressing_the_same_palette_tool_twice_does_not_close_its_section() {
         let mut c = Controller::new();
-        c.open(&demo()).unwrap();
+        c.open(&demo(), "").unwrap();
         let tool = Controller::tools().iter().find(|t| t.ready.exec() == "ex_zoom_in").unwrap();
         c.run_tool(tool.n);
         assert_eq!(c.page.section, Some(tool.section));
@@ -624,7 +624,7 @@ mod tests {
     #[test]
     fn a_zoom_command_changes_the_camera_and_writes_a_log_line() {
         let mut c = Controller::new();
-        c.open(&demo()).unwrap();
+        c.open(&demo(), "").unwrap();
         let before = c.page.view2d.zoom;
         let tool = Controller::tools().iter().find(|t| t.ready.exec() == "ex_zoom_in").unwrap();
         let result = c.run_tool(tool.n);
@@ -636,7 +636,7 @@ mod tests {
     #[test]
     fn blocked_rows_return_their_exact_reason_and_do_not_activate_an_executor() {
         let mut c = Controller::new();
-        c.open(&demo()).unwrap();
+        c.open(&demo(), "").unwrap();
         let line = Controller::tools().iter().find(|t| t.en == "Line").unwrap();
         let expected = line.ready.why();
         let result = c.run_tool(line.n);
@@ -648,7 +648,7 @@ mod tests {
     #[test]
     fn ambiguous_command_prefix_is_reported_without_running_a_nearby_tool() {
         let mut c = Controller::new();
-        c.open(&demo()).unwrap();
+        c.open(&demo(), "").unwrap();
         let result = c.submit("zo");
         match result {
             CommandResult::Ambiguous { keys, .. } => assert!(keys.len() > 1),
@@ -660,7 +660,7 @@ mod tests {
     #[test]
     fn every_declared_executor_has_a_real_dispatch_arm_and_never_falls_through_to_missing() {
         let mut c = Controller::new();
-        c.open(&demo()).unwrap();
+        c.open(&demo(), "").unwrap();
         for tool in Controller::tools().iter().filter(|t| t.ready.runs()) {
             let result = c.run_executor(tool.ready.exec()).expect("executor must be in the table");
             assert!(!matches!(result, Outcome::Missing(_)), "{} / {} has no dispatch", tool.n, tool.en);
@@ -670,7 +670,7 @@ mod tests {
     #[test]
     fn rasterizer_returns_nonempty_rgba_from_the_opened_model_in_both_views() {
         let mut c = Controller::new();
-        c.open(&demo()).unwrap();
+        c.open(&demo(), "").unwrap();
         let (plan, _labels) = c.render_plan(640, 420).expect("plan frame");
         assert_eq!(plan.rgba.len(), 640 * 420 * 4);
         assert!(plan.rgba.iter().any(|byte| *byte != 0));

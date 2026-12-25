@@ -210,7 +210,7 @@ mod tests {
 
     fn demo() -> Sheet {
         let v: Value = serde_json::from_str(crate::core::DEMO_JSON).unwrap();
-        Sheet::from_answer(&v).expect("the demo reads")
+        Sheet::from_answer(&v, "").expect("the demo reads")
     }
 
     #[test]

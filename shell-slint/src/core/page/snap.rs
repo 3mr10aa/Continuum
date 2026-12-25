@@ -292,6 +292,7 @@ mod tests {
             id: id.to_string(),
             label: String::new(),
             step: 0.0,
+            closed: true,
         }
     }
 
@@ -307,6 +308,7 @@ mod tests {
             id: id.to_string(),
             label: String::new(),
             step: 0.0,
+            closed: true,
         }
     }
 
@@ -411,6 +413,7 @@ mod tests {
                 id: "B-1".to_string(),
                 label: String::new(),
                 step: 0.0,
+                closed: false,
             },
         ];
         let mut modes = Modes::none();
