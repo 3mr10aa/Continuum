@@ -1652,6 +1652,13 @@ slint::slint! {
         // and then covered: every picture was squeezed by the part nobody could see.
         property <length> panel-w: 200px;
         property <length> col-w: root.width - 224px - root.panel-w - root.hist-span - root.pal-w;
+        // The table's column, when the record is open: the drawing keeps the rest of the page.
+        // Amr's order of 25 December - the drawing and the table on one screen, because a table
+        // without a drawing is numbers and a drawing without a table is a picture.
+        // A fixed column, not a share of the page: Main's rule of 25 December - the table takes
+        // 350-400 px and the drawing takes the rest and re-fits to it. A share made the table eat
+        // half the screen and the drawing shrink into what was left.
+        property <length> table-w: 380px;
         // The wall the chat's own controls live on: inside the chat's area, at its left
         // edge, so nothing sits above the chat and nothing is tucked into a bottom corner.
         property <length> wall-w: 136px;
@@ -3824,9 +3831,11 @@ slint::slint! {
                 TouchArea { clicked => { root.core_sheet(-1); } }
             }
             // The drawing: the buffer the rasteriser filled, at the size it was given.
-            if root.core-has-model && !root.core-profile && !root.core-clock : core-canvas := Rectangle {
-                x: !root.is-rtl ? root.col-x + 176px : root.col-x;
-                y: 100px; width: root.col-w - 176px; height: parent.height - 124px;
+            if root.core-has-model && !root.core-clock : core-canvas := Rectangle {
+                x: !root.is-rtl ? root.col-x + 176px : root.col-x + (root.core-profile ? root.table-w : 0px);
+                y: 100px;
+                width: root.col-w - 176px - (root.core-profile ? root.table-w : 0px);
+                height: parent.height - 124px;
                 background: transparent;
                 changed width => { root.core_size(self.width / 1px, self.height / 1px); }
                 changed height => { root.core_size(self.width / 1px, self.height / 1px); }
@@ -3947,7 +3956,10 @@ slint::slint! {
             if root.core-has-model && root.core-profile : Rectangle {
                 // The card is the size of what it holds: a panel with a thousand pixels of
                 // nothing under it reads as a page that is missing its other half.
-                x: root.col-x; y: 100px + root.core-reason-h; width: root.col-w;
+                // Beside the drawing, not over it: right of the page in Arabic, left in English,
+                // and the drawing takes the rest of the width.
+                x: !root.is-rtl ? root.col-x : root.col-x + root.col-w - root.table-w;
+                y: 100px + root.core-reason-h; width: root.table-w;
                 height: Math.min(parent.height - 124px - root.core-reason-h, root.core-card-h);
                 border-radius: 14px; background: rail; border-width: 1px; border-color: #ffffff1f;
                 ScrollView {
