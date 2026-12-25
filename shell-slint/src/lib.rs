@@ -585,6 +585,9 @@ slint::slint! {
         in property <bool> core-solid: true;
         in property <bool> core-details;
         in property <bool> core-profile;
+        // The clean frame: the drawing alone, at the window's full size. Main's order of
+        // 25 December - the frame Amr reads carries no panel, no rail, no strip and no header.
+        in property <bool> core-clean;
         in property <bool> core-clock;
         in property <bool> core-detail-open;
         in property <[CoreLevel]> core-levels;
@@ -4034,6 +4037,23 @@ slint::slint! {
                             if !row.head : TouchArea { clicked => { root.core_row_pick(i); } }
                         }
                     }
+                }
+            }
+
+            // The clean frame. It is declared here, after the page's own furniture, because in
+            // this tree the last thing declared is the thing on top: one overlay covers the rail,
+            // the panel, the strip and the header, instead of each of them having to be switched
+            // off and one of them being forgotten. The drawing asks for the window's own size, so
+            // the fit is a fit of the whole window and the ratio is kept.
+            if root.core-clean && root.core-has-model : Rectangle {
+                x: 0; y: 0; width: root.width; height: root.height;
+                background: #0e1219ff;
+                changed width => { root.core_size(self.width / 1px, self.height / 1px); }
+                changed height => { root.core_size(self.width / 1px, self.height / 1px); }
+                init => { root.core_size(self.width / 1px, self.height / 1px); }
+                Image {
+                    x: 0; y: 0; width: parent.width; height: parent.height;
+                    source: root.core-img; image-fit: fill;
                 }
             }
 
@@ -8528,6 +8548,7 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
     if std::env::var("PROTO_CORE_PROFILE").is_ok() && c.page_runtime.page.has_drawing() {
         c.profile = true;
     }
+    ui.set_core_clean(std::env::var("PROTO_CORE_CLEAN").is_ok());
     ui.set_core_profile(c.profile);
     ui.set_core_clock(c.clock);
     let levels: Vec<CoreLevel> = c
