@@ -10568,6 +10568,7 @@ fn core_show_answer(
             if let Some(pb) = sh.get("frame_box_mm").and_then(|x| x.as_array()) {
                 let g = |i: usize| pb.get(i).and_then(|x| x.as_f64()).unwrap_or(0.0) as f32;
                 let (x0, y0, x1, y1) = (g(0), g(1), g(2), g(3));
+                let (fx0, fy0, fx1, fy1) = (x0, y0, x1, y1);
                 if x1 > x0 && y1 > y0 {
                     c.sheet.push(core::geom::SheetShape {
                         pts: vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]],
@@ -10585,6 +10586,67 @@ fn core_show_answer(
                         if sh2.pts.iter().any(|q| q[0] < x0 || q[0] > x1 || q[1] < y0 || q[1] > y1) {
                             outside += 1;
                         }
+                    }
+                    // The viewport is the joint between the two spaces: the drawing's primitives
+                    // are in model millimetres and the sheet is in paper millimetres. Drawn side
+                    // by side at one scale, a 95 m drawing sits in the corner of an 800 mm frame.
+                    // The sheet states the joint - the window's centre on the paper, its centre
+                    // in the model, and the height of each - so the transform is read, not made
+                    // up. `paper` shapes are the sheet's own furniture and are left alone.
+                    if let Some(v0) = sh.get("views").and_then(|x| x.as_array()).and_then(|a| a.first()) {
+                        let arr2 = |k: &str| v0.get(k).and_then(|x| x.as_array()).map(|a| [
+                            a.first().and_then(|x| x.as_f64()).unwrap_or(0.0) as f32,
+                            a.get(1).and_then(|x| x.as_f64()).unwrap_or(0.0) as f32]);
+                        let num = |k: &str| v0.get(k).and_then(|x| x.as_f64()).map(|x| x as f32);
+                        if let (Some(pc), Some(ph), Some(mc), Some(mh)) = (arr2("paper_center_mm"), num("paper_height_mm"), arr2("model_view_center_mm"), num("model_view_height_mm")) {
+                            if ph > 0.0 && mh > 0.0 {
+                                let metres = mh < 1000.0;
+                                let u = if metres { 1000.0f32 } else { 1.0f32 };
+                                let k = ph / (mh * u);
+                                let centre = [mc[0] * u, mc[1] * u];
+                                let mut moved = 0usize;
+                                for s2 in c.sheet.iter_mut() {
+                                    if s2.space != "model" { continue; }
+                                    for p in s2.pts.iter_mut() {
+                                        p[0] = pc[0] + (p[0] - centre[0]) * k;
+                                        p[1] = pc[1] + (p[1] - centre[1]) * k;
+                                    }
+                                    s2.space = "paper".to_string();
+                                    moved += 1;
+                                }
+                                #[cfg(feature = "frames")]
+                                if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+                                    let (mut bx0, mut by0, mut bx1, mut by1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+                                    for s2 in c.sheet.iter().filter(|s| s.id != "paper" && s.id != "frame" && s.id != "title_block") {
+                                        for p in &s2.pts {
+                                            bx0 = bx0.min(p[0]); by0 = by0.min(p[1]);
+                                            bx1 = bx1.max(p[0]); by1 = by1.max(p[1]);
+                                        }
+                                    }
+                                    eprintln!("viewport: paper_c=({:.1},{:.1}) paper_h={:.1} model_c=({:.1},{:.1}) model_h={:.1} unit={} k={:.6} moved={} drawing_box=({:.1},{:.1})..({:.1},{:.1}) frame=({:.1},{:.1})..({:.1},{:.1})",
+                                              pc[0], pc[1], ph, mc[0], mc[1], mh, if metres { "metres" } else { "mm" }, k, moved,
+                                              bx0, by0, bx1, by1, fx0, fy0, fx1, fy1);
+                                }
+                            }
+                        }
+                    }
+                    // Which space each drawn primitive says it is in. On 26-3 the geometry lives
+                    // inside blocks, and a transform built on "model space" would be built on an
+                    // assumption: the count is printed before anything is moved.
+                    #[cfg(feature = "frames")]
+                    if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+                        let mut model = 0usize; let mut paper = 0usize; let mut other = 0usize;
+                        let mut kinds: std::collections::BTreeMap<String, usize> = Default::default();
+                        for s2 in c.sheet.iter() {
+                            match s2.space.as_str() {
+                                "model" => model += 1,
+                                "paper" => paper += 1,
+                                "" => { other += 1; *kinds.entry("(absent)".to_string()).or_default() += 1; }
+                                k => { other += 1; *kinds.entry(k.to_string()).or_default() += 1; }
+                            }
+                        }
+                        eprintln!("space_census: model={} paper={} other={} kinds={:?}",
+                                  model, paper, other, kinds);
                     }
                     #[cfg(feature = "frames")]
                     if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
