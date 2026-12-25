@@ -2004,6 +2004,15 @@ pub fn build_scene(model: &Model) -> Scene {
     }
 
     #[cfg(feature = "frames")]
+    if model.storey_height.is_none() && !model.walls.is_empty() {
+        // One line for the project, not the same refusal once per wall: what is missing is one
+        // field, so the state is named once with the number of walls it covers.
+        s.refusals.push(Refusal {
+            code: "storey_height_not_declared".into(),
+            element: format!("{}", model.walls.len()),
+            detail: "the drawing states no storey height; one field declares it for the project".into(),
+        });
+    }
     if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
         // `closed_regions` used to be one number for two things: the faces the walls actually
         // close, and the envelope the facades make when they close nothing. They are counted
@@ -2011,15 +2020,6 @@ pub fn build_scene(model: &Model) -> Scene {
         // built says why instead of reading as a level with no rooms.
         let traced = s.regions.iter().filter(|r| r.source == "face_trace").count();
         let envelope = s.regions.iter().filter(|r| r.source != "face_trace").count();
-        if model.storey_height.is_none() && !model.walls.is_empty() {
-            // One line for the project, not the same refusal once per wall: what is missing is
-            // one field, so the state is named once with the number of walls it covers.
-            s.refusals.push(Refusal {
-                code: "storey_height_not_declared".into(),
-                element: format!("{}", model.walls.len()),
-                detail: "the drawing states no storey height; one field declares it for the project".into(),
-            });
-        }
         eprintln!(
             "scene3d: curved_walls_in_model={} curved_walls_unbounded={} walls_unqualified={} facade_openings_drawn={} facade_openings_unplaced={} walls_in_model={} wall_records={} walls_boxed={} wall_boxes={} void_boxes={} closed_regions={} floor_regions_traced={} envelope_regions={} slab_quads={} openings_in_model={} openings_hosted_on_these_walls={} openings_cut={} opening_height_unstated={} wall_height_source=storey_from_plan_levels:{} storey_from_detail_marks:{} stated_in_the_wall_record:{} unstated:{} storey_from_the_drawing:{} declared:{} wall_height_unknown={} facade_height=storey_from_plan_levels:{} storey_from_detail_marks:{} unknown:{} no_window_band:{} curved_height_unknown={} column_height_unknown={} scene_max_z={:.0} scene_min_z={:.0}",
             model.curved_walls.len(), curved_unbounded, model.walls_unqualified.len(), facade_openings_drawn, facade_openings_unplaced, model.walls.len(), joined.len(), walls_with_boxes, wall_boxes, void_boxes, s.regions.len(), traced, envelope, slab_quads,
@@ -2871,27 +2871,46 @@ mod tests {
     }
 
     #[test]
-    fn a_wall_runs_to_the_next_level_the_drawing_states() {
-        // A drawing that states two levels says how tall the storey is. A 3 m wall under a
-        // 16.5 m storey is a stub inside a glass box, and the number 3000 is the model's guess
-        // for a file that says nothing, not a reading of this one. The two levels are levels of
-        // the plan: an elevation mark in a detail block is a candidate, and since Main's rule of
-        // 25 December nothing is built to a candidate.
+    fn two_printed_levels_do_not_build_a_wall() {
+        // Main's decision of 25 December, second round: two levels a drawing prints are not a
+        // storey. On 26-3 the level marks give 0 to 16.50 (the whole building) and 16.50 to
+        // 17.93 (1,430 mm, a slab soffit), and neither is a wall height. So the same model that
+        // used to build a 16.5 m wall now builds none, and the state is named once with the
+        // number of walls it covers - not a refusal per wall and not a silent zero.
+        let mut m = Model::default();
+        m.levels.push(Level { id: "L1".into(), name: "Ground".into(), elevation: 0.0 });
+        m.levels.push(Level { id: "L2".into(), name: "1".into(), elevation: 16500.0 });
+        for (id, a, b) in [("W1", [0.0, 0.0], [6000.0, 0.0]), ("W2", [6000.0, 0.0], [6000.0, 4000.0])] {
+            m.walls.push(Wall { id: id.into(), level: "L1".into(), start: a, end: b,
+                                thickness: 200.0, height: None });
+        }
+        let s = build_scene(&m);
+        let built = s.wall_heights.len();
+        assert_eq!(built, 0, "a body was built from two printed levels");
+        let said: Vec<&str> = s.refusals.iter()
+            .filter(|r| r.code == "storey_height_not_declared")
+            .map(|r| r.element.as_str())
+            .collect();
+        assert_eq!(said.len(), 1, "the state is named once, not once per wall: {said:?}");
+        assert_eq!(said[0], m.walls.len().to_string(), "the line counts the walls it covers");
+        assert_eq!(built, 0, "a body was built from two printed levels");
+    }
+
+    #[test]
+    fn a_declared_storey_height_builds_every_wall() {
+        // The other half of the decision: one number declared for the project builds every wall,
+        // and each one says the height came from that declaration.
         let mut m = sample();
         m.levels.push(Level { id: "L2".into(), name: "1".into(), elevation: 16500.0 });
+        m.storey_height = Some(4000.0);
         let s = build_scene(&m);
-        // A wall's own quads, by the element they name: the level's wire box is drawn in the
-        // same colour and would otherwise be the tallest thing in the scene.
-        let mut top = f32::MIN;
-        for (i, id) in s.quad_ids.iter().enumerate() {
-            if id != "W1" {
-                continue;
-            }
-            for v in &s.vertices[i * 4..i * 4 + 4] {
-                top = top.max(v.pos[2]);
-            }
+        assert_eq!(s.wall_heights.len(), m.walls.len(),
+                   "not every wall was built: {} of {}", s.wall_heights.len(), m.walls.len());
+        for (id, base, top, _, _) in &s.wall_heights {
+            assert!((top - base - 4000.0).abs() < 0.5, "wall {id} is {} mm tall", top - base);
         }
-        assert!(top >= 16499.0 && top <= 16501.0, "wall top at {top}");
+        assert!(s.refusals.iter().all(|r| r.code != "storey_height_not_declared"),
+                "a declared height still reports the state as missing");
     }
 
     fn side(id: &str, a: [f32; 2], b: [f32; 2]) -> Facade {
