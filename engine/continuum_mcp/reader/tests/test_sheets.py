@@ -375,3 +375,49 @@ def test_the_app_path_reads_the_same_sheets_as_the_direct_call():
     assert app["sheets"]["count"] == direct["count"], (app["sheets"]["count"], direct["count"])
     assert [(s["layout"], s["frame"]) for s in app["sheets"]["sheets"]] == \
            [(s["layout"], s["frame"]) for s in direct["sheets"]], app["sheets"]["sheets"]
+
+
+def _mm_box(prim: dict) -> list:
+    xs = [point[0] for point in prim["pts"]]
+    ys = [point[1] for point in prim["pts"]]
+    return [round(min(xs), 1), round(min(ys), 1), round(max(xs), 1), round(max(ys), 1)]
+
+
+@pytest.mark.needs_drawing("26-3")
+def test_every_sheets_frame_box_is_its_own_frame_elements_box():
+    """One box per sheet, from one source: the frame's. On 25 December the page drew the sheet on
+    `frame_box_mm` and the boundary on the element's own box, and the two were 28 mm apart."""
+    from continuum_mcp.reader import Refusal, open_drawing
+
+    try:
+        drawing = open_drawing("/downloads/26-3.dwg")
+    except Refusal as refusal:
+        pytest.skip(f"no DWG converter on this machine: {refusal.code}")
+    read = sheets(drawing, 1000.0)
+    assert read["count"] == 5, read["count"]
+    by_id = {prim.get("id"): prim for prim in drawing.prims}
+    for sheet in read["sheets"]:
+        assert sheet["frame"], sheet
+        assert sheet["frame_box_mm"] == _mm_box(by_id[sheet["frame"]]), sheet
+
+
+@pytest.mark.needs_drawing("26-3")
+def test_the_sheet_index_row_carries_the_sheets_own_box_and_paper():
+    """Two numbers for one sheet is how the boundary and the paper disagree. The row carries the
+    sheet's, and the layout record's own numbers are kept beside them under their own names."""
+    from continuum_mcp.core_geometry import read_drawing
+
+    payload = read_drawing("/downloads/26-3-fb5024a9.dxf")
+    by_layout = {sheet["layout"]: sheet for sheet in payload["sheets"]["sheets"]}
+    rows = [row for row in payload["sheet_index"] if row["name"] in by_layout]
+    assert rows, payload["sheet_index"]
+    for row in rows:
+        sheet = by_layout[row["name"]]
+        assert row["frame_box_mm"] == sheet["frame_box_mm"], row
+        assert (row["paper_width_mm"], row["paper_height_mm"]) == \
+               (sheet["paper_width_mm"], sheet["paper_height_mm"]), row
+        assert row["paper_orientation"] == sheet["paper_orientation"], row
+        # The layout record says the other thing, and it says it under its own name.
+        assert (row["layout_paper_width_mm"], row["layout_paper_height_mm"]) != \
+               (row["paper_width_mm"], row["paper_height_mm"]) or \
+               row["layout_paper_width_mm"] is None, row
