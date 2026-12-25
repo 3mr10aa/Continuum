@@ -5806,94 +5806,11 @@ jobs:
           if (Test-Path $report) {
             $drawn = @((Get-Content $report -Raw | ConvertFrom-Json).cases | Where-Object { $_.page.ok })
           }
-          if ($drawn.Count -gt 0) {
-            Add-Type -AssemblyName System.Windows.Forms
-            try { Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction Stop } catch { "Set-DisplayResolution did not run: $($_.Exception.Message)" }
-            Start-Sleep -Seconds 3
-            python -m pip install --quiet pillow
-            if ($LASTEXITCODE -ne 0) { throw "pillow did not install" }
-
-            # The empty canvas: the same app and build with a drawing this repository owns whose
-            # ENTITIES section is empty. "No file at all" leaves the page's own sample plan on the
-            # screen, and a frame measured against that is measured against another drawing.
-            $emptyStarted = Get-Date
-            python .github/scripts/core_shot.py $exe plan ci/drawings/empty.dxf --baseline
-            if ($LASTEXITCODE -ne 0) { throw "GATE FAILED: the empty canvas could not be photographed, so no frame has anything to be compared against (exit $LASTEXITCODE)" }
-            $empty = @(Get-ChildItem -Recurse $env:RUNNER_TEMP -Filter 'core-plan-window.png' |
-                       Where-Object { $_.LastWriteTime -gt $emptyStarted } | Sort-Object LastWriteTime | Select-Object -Last 1)
-            if ($empty.Count -eq 0) { throw "GATE FAILED: no frame was written for the empty canvas" }
-            Copy-Item $empty[0].FullName (Join-Path 'out' 'gate-baseline.png') -Force
-            $emptyCounters = @(Get-ChildItem -Recurse $env:RUNNER_TEMP -Filter 'core-plan-counters.txt' |
-                               Where-Object { $_.LastWriteTime -gt $emptyStarted } | Sort-Object LastWriteTime | Select-Object -Last 1)
-            $emptyLine = 'none printed by the app'
-            if ($emptyCounters.Count -gt 0) {
-              Copy-Item $emptyCounters[0].FullName (Join-Path 'out' 'gate-baseline.counters') -Force
-              $emptyLine = (Get-Content (Join-Path 'out' 'gate-baseline.counters') -Raw).Trim()
-            }
-            # The unit decision for the empty canvas too: the baseline's own reading, so the two
-            # frames are compared knowing what each one was told its size was.
-            $emptyUnits = @(Get-ChildItem -Recurse $env:RUNNER_TEMP -Filter 'core-plan-units.txt' |
-                            Where-Object { $_.LastWriteTime -gt $emptyStarted } | Sort-Object LastWriteTime | Select-Object -Last 1)
-            $emptyUnitsLine = 'none printed by the app'
-            if ($emptyUnits.Count -gt 0) {
-              Copy-Item $emptyUnits[0].FullName (Join-Path 'out' 'gate-baseline.units') -Force
-              $emptyUnitsLine = (Get-Content (Join-Path 'out' 'gate-baseline.units') -Raw).Trim()
-            }
-            Write-Host ("gate baseline: gate-baseline.png {0} bytes - the same build with nothing open, counters: {1}, units: {2}" -f (Get-Item (Join-Path 'out' 'gate-baseline.png')).Length, $emptyLine, $emptyUnitsLine)
-            $frames = @()
-            foreach ($case in $drawn) {
-              $leaf = Split-Path $case.file -Leaf
-              Write-Host "photographing $($case.acad_version): $leaf"
-              $started = Get-Date
-              python .github/scripts/core_shot.py $exe plan $case.file
-              if ($LASTEXITCODE -ne 0) { throw "GATE FAILED on the screen, page route, $($case.acad_version), ${leaf}: the model drew and the page did not (exit $LASTEXITCODE)" }
-              $shot = @(Get-ChildItem -Recurse $env:RUNNER_TEMP -Filter 'core-plan-window.png' |
-                        Where-Object { $_.LastWriteTime -gt $started } | Sort-Object LastWriteTime | Select-Object -Last 1)
-              if ($shot.Count -eq 0) { throw "GATE FAILED: no frame was written for $($case.acad_version), $leaf" }
-              $name = "gate-$($case.acad_version)-$([System.IO.Path]::GetFileNameWithoutExtension($leaf)).png"
-              Copy-Item $shot[0].FullName (Join-Path 'out' $name) -Force
-              $frames += (Join-Path 'out' $name)
-              Write-Host ("gate frame: {0} {1} bytes" -f $name, (Get-Item (Join-Path 'out' $name)).Length)
-              # The counters the app printed for this same frame, from the same process. The gate
-              # refuses a frame without them instead of reading the picture as an empty drawing.
-              $caseCounters = @(Get-ChildItem -Recurse $env:RUNNER_TEMP -Filter 'core-plan-counters.txt' |
-                                Where-Object { $_.LastWriteTime -gt $started } | Sort-Object LastWriteTime | Select-Object -Last 1)
-              $counterPath = Join-Path 'out' (([System.IO.Path]::GetFileNameWithoutExtension($name)) + '.counters')
-              if ($caseCounters.Count -gt 0) {
-                Copy-Item $caseCounters[0].FullName $counterPath -Force
-                Write-Host ("gate counters: {0} {1}" -f $name, (Get-Content $counterPath -Raw).Trim())
-              } else {
-                Set-Content -Path $counterPath -Value '' -Encoding utf8
-                Write-Host ("gate counters: {0} none printed by the app" -f $name)
-              }
-              # The plan's own numbers, for a frame that draws a mark instead of a drawing: span,
-              # centre, the plan's own box and the wall lengths, from the app, for this frame.
-              $casePlan = @(Get-ChildItem -Recurse $env:RUNNER_TEMP -Filter 'core-plan-plan.txt' |
-                            Where-Object { $_.LastWriteTime -gt $started } | Sort-Object LastWriteTime | Select-Object -Last 1)
-              $planPath = Join-Path 'out' (([System.IO.Path]::GetFileNameWithoutExtension($name)) + '.plan')
-              if ($casePlan.Count -gt 0) {
-                Copy-Item $casePlan[0].FullName $planPath -Force
-                Write-Host ("gate plan: {0} {1}" -f $name, (Get-Content $planPath -Raw).Trim())
-              } else {
-                Set-Content -Path $planPath -Value '' -Encoding utf8
-                Write-Host ("gate plan: {0} none printed by the app" -f $name)
-              }
-              # The unit the page read this drawing in, with the numbers the decision used: an
-              # undeclared drawing's size comes from a rule, so the frame says which rule and
-              # which numbers, next to the frame it applies to.
-              $caseUnits = @(Get-ChildItem -Recurse $env:RUNNER_TEMP -Filter 'core-plan-units.txt' |
-                             Where-Object { $_.LastWriteTime -gt $started } | Sort-Object LastWriteTime | Select-Object -Last 1)
-              $unitsPath = Join-Path 'out' (([System.IO.Path]::GetFileNameWithoutExtension($name)) + '.units')
-              if ($caseUnits.Count -gt 0) {
-                Copy-Item $caseUnits[0].FullName $unitsPath -Force
-                Write-Host ("gate units: {0} {1}" -f $name, (Get-Content $unitsPath -Raw).Trim())
-              } else {
-                Set-Content -Path $unitsPath -Value '' -Encoding utf8
-                Write-Host ("gate units: {0} none printed by the app" -f $name)
-              }
-              "gate: $($case.acad_version) $leaf drawn and photographed, $name" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
-            }
-          }
+          python .github/scripts/gate_photo.py --exe $exe --report $report --out out --baseline ci/drawings/empty.dxf
+          if ($LASTEXITCODE -ne 0) { throw "GATE FAILED: the frames could not be photographed - the line above names which one and why" }
+          $frames = @()
+          $frameList = Join-Path $env:RUNNER_TEMP 'gate-frames.txt'
+          if (Test-Path $frameList) { $frames = @(Get-Content $frameList | Where-Object { $_ }) }
           if (-not $engine.HasExited) { Stop-Process -Id $engine.Id -Force -ErrorAction SilentlyContinue }
 
           # The verdict is the picture, not the route. A route that answers with walls is not a
