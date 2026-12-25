@@ -450,7 +450,28 @@ impl Controller {
             .filter_map(|(i, hidden)| if *hidden { Some(i) } else { None })
             .collect::<Vec<_>>();
         let args = self.page.solid_args(scene, &elevs, &hidden);
-        Some(raster::solid_frame(width, height, &args))
+        let started = std::time::Instant::now();
+        let frame = raster::solid_frame(width, height, &args);
+        if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+            // What the solid drew, from the things themselves: the groups in the scene, the
+            // faces they hold, the levels, and how long the frame took. A number that says
+            // "3D works" is not a number; these are.
+            let verts = scene.vertices.len();
+            let quads = scene.quad_face.len();
+            let ids: usize = scene.quad_ids.iter().filter(|s| !s.is_empty()).count();
+            let hidden_n = hidden.len();
+            let mut ink_px = 0usize;
+            for i in (0..frame.rgba.len()).step_by(4) {
+                if frame.rgba[i + 3] > 8 { ink_px += 1; }
+            }
+            eprintln!(
+                "page-solid: vertices={verts} quads={quads} named={ids} levels={} hidden={hidden_n} px={ink_px} ms={} frame={}x{}",
+                elevs.len(),
+                started.elapsed().as_millis(),
+                frame.width, frame.height,
+            );
+        }
+        Some(frame)
     }
 
     /// Pick a model element on the active view. The 2D picker is the renderer's own plan
