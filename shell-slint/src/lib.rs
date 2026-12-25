@@ -9977,6 +9977,33 @@ fn core_show_answer(
                                     });
                                     println!("core view at load: {}", if three { "3d" } else { "2d" });
                                 }
+                                // The icon tab, set where the drawing lands for the same
+                                // reason: a load puts the page back on the plan with the
+                                // record closed, so a tab chosen before the load is a tab the
+                                // load closes. The row count is printed because a panel with no
+                                // rows and a panel that is not there look the same in a picture.
+                                #[cfg(feature = "frames")]
+                                if let Ok(t) = std::env::var("PROTO_CORE_TAB") {
+                                    match t.trim() {
+                                        "profile" => {
+                                            c.profile = true;
+                                            c.clock = false;
+                                            println!(
+                                                "page-tab: profile rows={}",
+                                                c.page_runtime.profile_rows_for_shell().len()
+                                            );
+                                        }
+                                        "clock" => {
+                                            c.clock = true;
+                                            c.profile = false;
+                                            println!(
+                                                "page-tab: clock rows={}",
+                                                c.page_runtime.log.entries.len()
+                                            );
+                                        }
+                                        other => eprintln!("page-tab: '{other}' is not a tab the page has"),
+                                    }
+                                }
                             }
                             Err(e) => eprintln!(
                                 "GATE FAIL: the page did not take the drawing ({e:?}) - the canvas must not keep an older frame"

@@ -66,6 +66,26 @@ for i in $(seq 1 90); do
   grep -q "^page: sheet" /downloads/app1.log && break
   sleep 1
 done
+# A panel with no rows and a panel that is not there look the same in a picture, so a frame
+# asked for a tab is only taken when the tab says how many rows it has - and not at all when
+# that number is zero.
+if [ -n "${PROTO_CORE_TAB:-}" ]; then
+  for i in $(seq 1 30); do
+    grep -q "^page-tab:" /downloads/app1.log && break
+    sleep 1
+  done
+  if ! grep -q "^page-tab:" /downloads/app1.log; then
+    echo "REFUSE: a tab was asked for and the page never said it opened one. No frame."
+    kill $APID $XPID $EPID 2>/dev/null
+    exit 7
+  fi
+  ROWS=$(grep -m1 "^page-tab:" /downloads/app1.log | sed -E 's/.*rows=([0-9]+).*/\1/')
+  if [ "${ROWS:-0}" -le 0 ]; then
+    echo "REFUSE: the tab opened with ${ROWS:-0} rows - an empty panel is not a frame. No frame."
+    kill $APID $XPID $EPID 2>/dev/null
+    exit 8
+  fi
+fi
 for i in $(seq 1 60); do
   grep -qE "^solid_frame:|^space_scales:|^plan args:" /downloads/app1.log && break
   sleep 1
