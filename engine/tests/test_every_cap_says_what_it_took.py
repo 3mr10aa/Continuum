@@ -41,8 +41,14 @@ def test_the_coverage_buckets_are_all_published_and_add_up():
 
 def test_every_wall_that_carries_the_number_is_named():
     counts = _payload()["counts"]
-    assert counts["walls_with_openings_beyond_their_end"] == 55, counts
-    assert len(counts["walls_with_openings_beyond_their_end_named"]) == 55, counts
+    # 55 -> 83 when a facade wall stopped being a panel: the wall runs the primary face's whole
+    # extent, so an opening that used to land inside the neighbouring panel now lands past this
+    # wall's end. The count moving with the rule is expected; what the test protects is that every
+    # wall it counts is named, so the two numbers are asserted against each other as well as
+    # against the reading.
+    named = counts["walls_with_openings_beyond_their_end_named"]
+    assert counts["walls_with_openings_beyond_their_end"] == len(named), counts
+    assert len(named) == 83, len(named)
 
 
 def test_the_thicknesses_the_bounds_refused_are_listed_with_their_gaps():
