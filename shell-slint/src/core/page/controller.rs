@@ -536,6 +536,53 @@ impl Controller {
         Some(frame)
     }
 
+    /// The record the shell draws, from the page's own sheet: every element by number, kind
+    /// and level, with its fields under it. The shell's panel already exists; what changes is
+    /// where the rows come from - the page's model, not a second copy of it in the old Core.
+    pub fn profile_rows_for_shell(&self) -> Vec<crate::core::Row> {
+        let Some(sheet) = self.page.sheet.as_ref() else { return Vec::new() };
+        let mut out = Vec::new();
+        let mut level_now = String::new();
+        for row in super::record::rows(sheet) {
+            if row.level != level_now {
+                level_now = row.level.clone();
+                out.push(crate::core::Row {
+                    kind: 0,
+                    a: level_now.clone(),
+                    b: String::new(),
+                    c: String::new(),
+                    tint: 8,
+                });
+            }
+            out.push(crate::core::Row {
+                kind: 1,
+                a: row.id.clone(),
+                b: row.kind_ar.clone(),
+                c: row.level.clone(),
+                tint: match row.kind_en.as_str() {
+                    "wall" => 1,
+                    "column" => 2,
+                    "opening" => 3,
+                    "beam" => 4,
+                    "stair" => 5,
+                    "foundation" => 6,
+                    "room" => 7,
+                    _ => 0,
+                },
+            });
+            for (name, value) in &row.fields {
+                out.push(crate::core::Row {
+                    kind: 2,
+                    a: name.clone(),
+                    b: value.clone(),
+                    c: String::new(),
+                    tint: 0,
+                });
+            }
+        }
+        out
+    }
+
     /// Pick a model element on the active view. The 2D picker is the renderer's own plan
     /// geometry picker; source-only drawing ink is not assigned an invented hit-test here.
     pub fn pick_pixels(&mut self, x: f32, y: f32) -> bool {

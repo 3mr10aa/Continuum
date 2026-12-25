@@ -8303,7 +8303,13 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
     ui.set_core_sheet_line(slint::SharedString::from(line));
     ui.set_core_sheet_i(c.sheet_i as i32);
 
-    let rows = core_rows(&c.profile_rows());
+    // The record comes from the page's own model when the page has the drawing: one source
+    // for the elements, not the page's list and a second one in the old Core.
+    let rows = if c.page_runtime.page.has_drawing() {
+        core_rows(&c.page_runtime.profile_rows_for_shell())
+    } else {
+        core_rows(&c.profile_rows())
+    };
     ui.set_core_rows(slint::ModelRc::new(slint::VecModel::from(rows)));
     // The Clock view includes both the model/engine record and the Core page's own
     // read/tool/refusal log. The controller remains the source of truth for tool events.
