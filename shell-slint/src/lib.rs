@@ -8699,6 +8699,14 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
     // person can read. Both numbers are this frame's, so zooming changes them - and a number
     // that is missing from the plan is never missing from the sentence either.
     let mut reason = c.reason.clone();
+    if let Some((off, total)) = c.page_runtime.page.file_off_exception() {
+        let off = core::page::state::PageState::isolated(off);
+        let total = core::page::state::PageState::isolated(total);
+        reason = joined(trf(
+            format!("{off} من {total} طبقة مقفولة في الملف؛ تجاهلنا العلامة لأنها ممكن تكون أثر التحويل"),
+            format!("Ignored off flags for {off} of {total} layers; they may come from conversion"),
+        ), reason);
+    }
     if !c.mode_3d {
         let words = c.text_readable + c.text_real;
         // The strip's own numbers, in the log, on the frame they belong to: a number on screen

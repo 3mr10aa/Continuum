@@ -928,6 +928,12 @@ impl PageState {
     /// and said nothing to an engineer. Every number here is counted from what the page holds,
     /// every one carries its name, and a name that is not in the record is not written: there
     /// is no opening count and no level count on this page yet, so neither is claimed.
+    pub fn file_off_exception(&self) -> Option<(usize, usize)> {
+        let s = self.sheet.as_ref()?;
+        ignore_off_flags(s.file_off_count, s.file_layer_count)
+            .then_some((s.file_off_count, s.file_layer_count))
+    }
+
     pub fn counts_line(&self) -> String {
         let Some(s) = self.sheet.as_ref() else { return "مفيش رسمة".to_string() };
         let c = s.counts;
@@ -949,10 +955,6 @@ impl PageState {
             format!("{} طبقة", Self::counted(c.layers)),
             format!("{} مستوى", Self::counted(self.levels().len())),
         ];
-        if ignore_off_flags(s.file_off_count, s.file_layer_count) {
-            parts.insert(0, format!("اتجاهلنا علامة قفل الطبقات: {} من {} مقفولة في الملف، ممكن يكون أثر التحويل",
-                Self::counted(s.file_off_count), Self::counted(s.file_layer_count)));
-        }
         // The bodies the solid view has, counted from the scene the page holds - and when there
         // are none, the reason on the same line. A page that read a drawing and built nothing
         // used to leave the reader to work out why; "مفيش رسمة" was worse than wrong, it said the
