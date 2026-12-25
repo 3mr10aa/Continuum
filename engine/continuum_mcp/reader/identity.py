@@ -125,7 +125,7 @@ def _paper_for(box, marks, mm_per_unit):
     """
     if mm_per_unit is None:
         return {"paper": None, "paper_width_mm": None, "paper_height_mm": None,
-                "paper_orientation": None, "paper_source": None,
+                "paper_orientation": None, "paper_box": None, "paper_source": None,
                 "paper_reason": (f"the frame measures {box[2] - box[0]:.1f} x "
                                  f"{box[3] - box[1]:.1f} units and nothing in the file says what "
                                  f"a unit is worth on paper, so no size in millimetres follows")}
@@ -140,6 +140,7 @@ def _paper_for(box, marks, mm_per_unit):
         short, long_ = sorted((width, height))
         name, off, _, _ = _closest_iso(short, long_)
         best = {"width": width, "height": height, "name": name, "off": off,
+                "box": measured,
                 "source": (f"the registration crosses at the sheet's corners, "
                            f"{width:.2f} x {height:.2f} mm apart")}
         # A measurement that lands on a sheet size is the answer: the border below is a guess that
@@ -148,6 +149,7 @@ def _paper_for(box, marks, mm_per_unit):
             return {"paper": name, "paper_width_mm": round(width, 1),
                     "paper_height_mm": round(height, 1),
                     "paper_orientation": _orientation(width, height),
+                    "paper_box": best["box"],
                     "paper_source": best["source"], "paper_reason": None}
     for margin in _MARGINS_MM:
         width = (box[2] - box[0]) * mm_per_unit + 2 * margin
@@ -155,7 +157,9 @@ def _paper_for(box, marks, mm_per_unit):
         short, long_ = sorted((width, height))
         name, off, _, _ = _closest_iso(short, long_)
         if best is None or off < best["off"] - 0.001:
+            grown = margin / mm_per_unit      # the margin is millimetres; the box is in units
             best = {"width": width, "height": height, "name": name, "off": off,
+                    "box": (box[0] - grown, box[1] - grown, box[2] + grown, box[3] + grown),
                     "source": (f"the frame {(box[2] - box[0]) * mm_per_unit:.1f} x "
                                f"{(box[3] - box[1]) * mm_per_unit:.1f} mm plus a "
                                f"{margin:.0f} mm border")}
@@ -165,11 +169,13 @@ def _paper_for(box, marks, mm_per_unit):
         return {"paper": best["name"], "paper_width_mm": round(best["width"], 1),
                 "paper_height_mm": round(best["height"], 1),
                 "paper_orientation": _orientation(best["width"], best["height"]),
+                "paper_box": best["box"],
                 "paper_source": best["source"], "paper_reason": None}
     name, off, iso_short, iso_long = _closest_iso(*sorted((best["width"], best["height"])))
     return {"paper": "no_iso_match", "paper_width_mm": round(best["width"], 1),
             "paper_height_mm": round(best["height"], 1),
             "paper_orientation": _orientation(best["width"], best["height"]),
+            "paper_box": best["box"],
             "paper_source": best["source"],
             "paper_reason": (f"closest is {name} ({iso_short:.0f} x {iso_long:.0f} mm), "
                              f"{off:.1f} mm off, from {best['source']}")}
@@ -439,8 +445,16 @@ def sheets(drawing, units_mm=None) -> dict:
         distinct = sorted({c["scale"] for c in scales}, key=lambda v: int(v.split(":")[1]))
         denominator = int(distinct[0].split(":")[1]) if len(distinct) == 1 else None
         mm_per_unit, unit_source = _mm_per_unit(frame["width"], frame["height"], denominator)
-        paper = _paper_for(frame["box"], marks, mm_per_unit)
         factor = mm_per_unit if mm_per_unit is not None else 1.0
+        paper = _paper_for(frame["box"], marks, mm_per_unit)
+        # The paper's own bounds, in the same space as `frame_box_mm` and through the same
+        # conversion: a paper box in one space and a frame box in another is a sheet drawn
+        # somewhere the drawing never put it. The four registration crosses are the sheet's four
+        # corners, so this is the bounds, not a single anchor point.
+        box = paper.pop("paper_box", None)
+        paper["paper_box_mm"] = (None if (box is None or mm_per_unit is None) else
+                                 [round(box[0] * factor, 1), round(box[1] * factor, 1),
+                                  round(box[2] * factor, 1), round(box[3] * factor, 1)])
         sheet = {"frame": frame["id"],
                  "frame_width_mm": (None if mm_per_unit is None
                                     else round(frame["width"] * factor, 1)),

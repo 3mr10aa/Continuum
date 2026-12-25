@@ -263,3 +263,23 @@ def test_the_sheets_reach_the_root_of_the_payload_next_to_the_layouts():
     assert read["sheets"]["count"] == 4, read["sheets"]["count"]
     assert read["sheets"]["sheets"][0]["paper"] == "A1", read["sheets"]["sheets"][0]
     assert read["sheets"]["sheets"][0]["views"], read["sheets"]["sheets"][0]
+
+
+def test_the_paper_has_bounds_in_the_same_space_as_the_frame():
+    """A size without a place is a sheet drawn at the origin. The paper's box is the paper's own
+    corners in the file's coordinates, converted exactly like the frame's box, so the two can be
+    drawn in one space."""
+    framed = [_frame(1000.0, 2000.0, 400.0, 277.0), _text("1:100", (1050.0, 2050.0)),
+              _wall(1020.0, 2020.0, 1300.0, 2200.0)]
+    by_marks = sheets(_drawing(framed + _marks(990.0, 1990.0, 1410.0, 2287.0)))["sheets"][0]
+    by_border = sheets(_drawing(framed))["sheets"][0]
+    assert by_marks["paper_box_mm"] == [990.0, 1990.0, 1410.0, 2287.0], by_marks
+    assert by_border["paper_box_mm"] == [990.0, 1990.0, 1410.0, 2287.0], by_border
+    assert "registration crosses" in by_marks["paper_source"], by_marks
+    assert "border" in by_border["paper_source"], by_border
+    for read in (by_marks, by_border):
+        box, frame = read["paper_box_mm"], read["frame_box_mm"]
+        assert frame[0] >= box[0] and frame[1] >= box[1], read
+        assert frame[2] <= box[2] and frame[3] <= box[3], read
+        assert (round(box[2] - box[0], 1), round(box[3] - box[1], 1)) == \
+            (read["paper_width_mm"], read["paper_height_mm"]), read
