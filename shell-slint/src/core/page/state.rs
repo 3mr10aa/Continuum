@@ -751,21 +751,39 @@ impl PageState {
         Ok(())
     }
 
-    /// The numbers the page states about what it is showing. Every one is counted from what
-    /// is drawn, never repeated from the answer as a claim.
+    /// A count as an engineer reads it: grouped in thousands, and isolated left-to-right.
+    fn counted<T: std::fmt::Display>(value: T) -> String {
+        let digits = value.to_string();
+        let mut out = String::new();
+        for (i, ch) in digits.chars().rev().enumerate() {
+            if i > 0 && i % 3 == 0 && ch.is_ascii_digit() { out.push(','); }
+            out.push(ch);
+        }
+        let grouped: String = out.chars().rev().collect();
+        format!("\u{2066}{grouped}\u{2069}")
+    }
+
+    /// The numbers the page states about what it is showing: counters with names, not a
+    /// sentence. Main's order of 25 December - the line read "5104 بداية مش على الصفحة 1509"
+    /// and said nothing to an engineer. Every number here is counted from what the page holds,
+    /// every one carries its name, and a name that is not in the record is not written: there
+    /// is no opening count and no level count on this page yet, so neither is claimed.
     pub fn counts_line(&self) -> String {
         let Some(s) = self.sheet.as_ref() else { return "مفيش رسمة".to_string() };
         let c = s.counts;
-        let n = |v: usize| Self::isolated(v);
-        let mut line = format!("{} بدائي · {} شكل بلان · {} بعد", n(c.ink), n(c.plan), n(c.dims));
+        let mut parts = vec![
+            format!("{} كيان", Self::counted(c.ink)),
+            format!("{} شكل بلان", Self::counted(c.plan)),
+            format!("{} بعد", Self::counted(c.dims)),
+            format!("{} طبقة", Self::counted(c.layers)),
+        ];
         if c.mismatch > 0 {
-            line.push_str(&format!(" · {} مش مطابق", n(c.mismatch)));
+            parts.push(format!("{} مش مطابق", Self::counted(c.mismatch)));
         }
-        line.push_str(&format!(" · {} طبقة", n(c.layers)));
         if let Some(ms) = self.read_ms {
-            line.push_str(&format!(" · قرأ في {} مللي", Self::isolated(ms)));
+            parts.push(format!("قرأ في {} مللي", Self::counted(ms)));
         }
-        line
+        parts.join(" · ")
     }
 
     /// What the layers are doing, when they are doing something.

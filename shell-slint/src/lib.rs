@@ -3474,23 +3474,27 @@ slint::slint! {
             // The counters: numbers only, on a line of their own, in a place that does not move
             // when a drawing has more to say. A reason written on this line pushed them off the
             // window on the files that need explaining most.
+            // The strip is as tall as what it says, and what it says wraps. It used to be one
+            // elided line, so a long sentence was cut at the window's edge and the numbers that
+            // fell off were the ones the file needed explaining most: "5104 بداية مش على الصفحة
+            // 1509" with its end missing. Cutting is not an answer; a second line is.
             Text {
-                x: root.col-x; y: 30px; width: root.col-w;
+                x: root.col-x; y: 28px; width: root.col-w; height: 30px;
                 text: root.core-demo
                     ? (root.lang == "en" ? "demo project · demonstration data, not from an engine and not a measurement" : "مشروع تجريبي · بيانات للعرض، مش من محرك ومش قياس")
                     : root.core-status;
                 color: root.core-demo ? #e9c46aff : root.dim; font-size: 10.5px;
-                horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap; overflow: clip;
             }
             // The reason: what the counters mean, and why a zero is a zero. It has its own line
             // and its own width, so a long sentence is cut at the window's edge instead of
             // cutting a number out of the line above it.
             Text {
-                x: root.col-x; y: 44px; width: root.col-w;
+                x: root.col-x; y: 60px; width: root.col-w; height: 28px;
                 text: root.core-status-reason;
                 visible: root.core-status-reason != "";
                 color: #ffffff8c; font-size: 9.5px;
-                horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap; overflow: clip;
             }
 
             // The capsule: 3D and 2D, and beside it in the plan the one control that

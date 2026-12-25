@@ -575,7 +575,11 @@ impl Controller {
             // the merged body, and the wall that is drawn is 8.40. The drawn length comes from
             // the faces and the merged span gets its own name below, so the panel shows the
             // wall that exists and not the body it was merged from.
-            ("الهندسة", &["thickness", "width", "height", "axis", "path", "bbox", "area_mm2"]),
+            // `path` is not here either: the path is the merged body's line, the same span as
+            // `length`, and a third row about it read as a third fact about the wall. Its place
+            // is the log. What the panel keeps is the axis with its two points, the length of the
+            // faces that are drawn, and one line naming the merged span.
+            ("الهندسة", &["thickness", "width", "height", "axis", "bbox", "area_mm2"]),
             ("الطبقة", &["layer", "الطبقة"]),
             ("التظليل والأوجه", &["hatched", "face_left", "face_right", "face_span_mm", "الأرقام"]),
         ];
@@ -672,7 +676,7 @@ impl Controller {
                 if let Some(line) = endpoints_disagree(&sel.fields) {
                     out.push(crate::core::Row {
                         kind: 1,
-                        a: "المحور والمسار".to_string(),
+                        a: "المدى المدمج".to_string(),
                         b: line,
                         c: String::new(),
                         tint: 0,
@@ -959,10 +963,9 @@ fn endpoints_disagree(fields: &[(String, String)]) -> Option<String> {
     if (axis - path).abs() < 0.005 { return None; }
     let n = super::state::PageState::isolated;
     Some(format!(
-        "المحور {} م والمدى المدمج {} م والفرق {} م",
-        n(format!("{:.2}", axis)),
+        "المدى المدمج {} م (منه {} مش مرسومة)",
         n(format!("{:.2}", path)),
-        n(format!("{:.2}", (axis - path).abs()))
+        n(format!("{:.2}", (path - axis).abs()))
     ))
 }
 
@@ -1113,8 +1116,9 @@ mod the_record_reads_the_numbers_it_was_given {
             ("path".to_string(), "-29700 -21000 -19050 -21000".to_string()),
         ];
         let line = super::endpoints_disagree(&fields).expect("8.40 against 10.65 is a disagreement");
-        assert!(line.contains("8.40") && line.contains("10.65") && line.contains("2.25"), "{line}");
+        assert!(line.contains("10.65") && line.contains("2.25"), "{line}");
         assert!(line.contains("المدى المدمج"), "the merged span is named for what it is: {line}");
+        assert!(line.contains("مش مرسومة"), "the part that is not drawn is said: {line}");
         super::super::state::PageState::display_gate(&line).unwrap();
         let same = vec![
             ("axis".to_string(), "-29700 -21000 -21300 -21000".to_string()),
