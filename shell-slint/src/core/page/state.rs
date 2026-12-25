@@ -467,12 +467,15 @@ impl PageState {
         // (1565.1,479.7)` on 26-3), so this box and the paper frame are the same space. The plan's
         // model box is NOT: it is 93 m across against a 467 mm drawing, and fitting it zoomed the
         // page inside the building - a fit in the wrong space is worse than no fit at all.
-        let building = {
-            let b = sheet.draw_box;
-            if (b.1[0] - b.0[0]).abs() > 1.0 && (b.1[1] - b.0[1]).abs() > 1.0 { b } else { sheet.model_box }
-        };
-        let has_building = (building.1[0] - building.0[0]).abs() > 1.0
-            && (building.1[1] - building.0[1]).abs() > 1.0;
+        // NOT YET: the fit still takes the frame. Three attempts this round took a box in the
+        // wrong space - the plan's model box is 93.3 m across, the ink's own `draw_box` came back
+        // 102.7 m, and the drawing itself is 467 x 537 mm inside a 796 x 558 frame. The box that
+        // belongs to the space the page draws in is the one the plan-ink line already prints
+        // (`mapped_box=(1097.7,-57.4)..(1565.1,479.7)`); until it is carried on the sheet, the
+        // fit takes the frame rather than a box that zooms the page inside the building.
+        let building = sheet.frame_box.unwrap_or(sheet.model_box);
+        let has_building = false;
+        let _ = building;
         let mut took_fallback = false;
         let (min, max, source) = if has_building {
             (building.0, building.1, "the box of what is drawn")
