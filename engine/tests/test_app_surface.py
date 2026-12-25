@@ -347,3 +347,27 @@ def test_one_saved_key_in_plaintext_is_still_a_danger(tmp_path, monkeypatch):
     keys = next(check for check in out["checks"] if check["name"] == "keys")
     assert keys["state"] == "warn"
     assert "خطر" in keys["said"] and "1 مفتاح" in keys["said"]
+
+
+def test_the_chosen_tier_wins_when_every_tier_is_downloaded(tmp_path, monkeypatch):
+    """Both files on disk, and the line still named the 0.6B: it took the first row.
+
+    Decision under test: the row named is the chosen one, whatever order the list is in.
+    """
+    from continuum_mcp import app_surface as surface_module
+    from continuum_mcp.local_runtime import write_choice
+
+    settings_with(tmp_path, monkeypatch, local_models_dir=tmp_path / "models",
+                  local_model="qwen3-0.6b-q4_k_m")
+    (tmp_path / "models").mkdir(parents=True, exist_ok=True)
+    write_choice(tmp_path / "models", "qwen3-1.7b-q4_k_m")
+
+    def fake_rows(models_dir, selected=None, **_kwargs):
+        return [{"id": "qwen3-0.6b-q4_k_m", "display": "Qwen3 0.6B", "downloaded": True},
+                {"id": "qwen3-1.7b-q4_k_m", "display": "Qwen3 1.7B", "downloaded": True}]
+
+    monkeypatch.setattr(surface_module, "model_rows", fake_rows)
+    surface, _data, _log = build(tmp_path, keys=FakeKeys(providers=()))
+    out = surface.selfcheck()
+    model = next(check for check in out["checks"] if check["name"] == "model")
+    assert "1.7B" in model["said"] and "0.6B" not in model["said"]

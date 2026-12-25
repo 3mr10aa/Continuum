@@ -469,6 +469,11 @@ class AppSurface:
             chosen = read_choice(models_dir, chosen)
             local = [row for row in model_rows(models_dir, selected=chosen)
                      if row.get("downloaded")]
+            # The chosen row, not the first downloaded one: model_rows lists every tier and
+            # marks the chosen one, and `local[0]` was the 0.6B while the 1.7B answered.
+            chosen_rows = [row for row in local if str(row.get("id") or "") == chosen]
+            if chosen_rows:
+                local = chosen_rows + [row for row in local if row not in chosen_rows]
         except Exception:
             local = []
 
