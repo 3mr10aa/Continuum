@@ -10000,6 +10000,32 @@ fn core_show_answer(
                             }
                             println!("paper layouts: {} distinct {:?} no_layout={} selected={:?}",
                                      per.len(), per, nop, sheet_name);
+                            // Which sheet each frame says it belongs to, by name: the frames
+                            // overlap in coordinates, so this is the only line that can say
+                            // whether a border on the page is this page's border.
+                            if let Some(list) = v.get("draw").and_then(|x| x.as_array()) {
+                                for item in list {
+                                    let lay = item.get("layout").and_then(|x| x.as_str()).unwrap_or("");
+                                    let l = item.get("l").and_then(|x| x.as_str()).unwrap_or("");
+                                    if l != "P-KT-FRAME" {
+                                        continue;
+                                    }
+                                    let id = item.get("id").and_then(|x| x.as_str())
+                                        .or_else(|| item.get("pid").and_then(|x| x.as_str()))
+                                        .unwrap_or("");
+                                    let boxs = item.get("p").and_then(|x| x.as_array()).map(|pts| {
+                                        let (mut a, mut b, mut c2, mut d) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+                                        for q in pts {
+                                            let Some(pair) = q.as_array() else { continue };
+                                            let f = |i: usize| pair.get(i).and_then(|x| x.as_f64()).unwrap_or(0.0) as f32;
+                                            a = a.min(f(0)); b = b.min(f(1));
+                                            c2 = c2.max(f(0)); d = d.max(f(1));
+                                        }
+                                        (a, b, c2, d)
+                                    });
+                                    println!("frame owner: id={:?} layout={:?} box={:?}", id, lay, boxs);
+                                }
+                            }
                         }
                         if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
                             println!("build: sheet_i={} name={:?} layout={} sheet_before={} sheets={} paper_other_sheet={}",
