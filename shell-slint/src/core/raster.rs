@@ -1125,8 +1125,14 @@ pub fn solid_frame(width: u32, height: u32, args: &SolidArgs) -> Frame {
     }
     // The fit is the view the page opens with; the person's zoom is applied on top of
     // it, and the pivot is theirs too once they have zoomed at a point.
+    let fitted = cam.distance;
     cam.distance = (cam.distance * args.zoom).max(1.0);
     cam.target = args.target;
+    #[cfg(feature = "frames")]
+    if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+        eprintln!("raster_cam: fitted={:.0}mm zoom={:.4} after_zoom={:.0}mm target=({:.0}, {:.0}, {:.0}) fov={:.0}",
+                  fitted, args.zoom, cam.distance, cam.target[0], cam.target[1], cam.target[2], cam.fov_deg);
+    }
     let m = cam.view_proj(width as f32, height as f32);
     let mut qs = quads(args, &m, w as f32, h as f32);
     // Painter's order, far to near: the faces are see-through, so what is behind has
