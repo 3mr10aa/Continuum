@@ -38,6 +38,153 @@ _SHOWS = (
 _SHEETS = (("A4", 210.0, 297.0), ("A3", 297.0, 420.0), ("A2", 420.0, 594.0),
            ("A1", 594.0, 841.0), ("A0", 841.0, 1189.0))
 
+#: The border a sheet carries around its drawing area. The paper is the frame plus this margin on
+#: every side, and the widths here are the ones files use in practice: the answer names the one it
+#: took, so a 20 mm border and a 10 mm border are two answers rather than a guess between them.
+_MARGINS_MM = (10.0, 15.0, 20.0, 25.0)
+
+#: A paper is called by its ISO name when both sides are within this many millimetres of it. Past
+#: that the file keeps "no_iso_match" and the answer says which size it came closest to and by how
+#: much: "closest is A1, 5.0 mm off" is something a person can act on; "no match" alone is not.
+_PAPER_TOLERANCE_MM = 3.0
+
+
+def _registration_marks(drawing) -> list:
+    """Where two short lines cross: the registration crosses at a sheet's four corners.
+
+    A sheet is printed with a cross outside each corner of the drawing frame, and the crosses are
+    the paper's own edge - measured, not inferred from a border width. Each cross is two short
+    lines, 2 to 80 mm, so a wall or a border line is not one, and only a crossing counts.
+    """
+    verticals, horizontals = [], []
+    for prim in drawing.prims:
+        if prim.get("type") != "line":
+            continue
+        pts = prim.get("pts") or []
+        if len(pts) < 2:
+            continue
+        (ax, ay), (bx, by) = pts[0], pts[1]
+        length = ((bx - ax) ** 2 + (by - ay) ** 2) ** 0.5
+        if length < 2.0 or length > 80.0:
+            continue
+        if abs(ax - bx) < 0.01:
+            verticals.append((ax, min(ay, by), max(ay, by)))
+        elif abs(ay - by) < 0.01:
+            horizontals.append((ay, min(ax, bx), max(ax, bx)))
+    marks = []
+    for x, y0, y1 in verticals:
+        for y, x0, x1 in horizontals:
+            if x0 - 0.5 <= x <= x1 + 0.5 and y0 - 0.5 <= y <= y1 + 0.5:
+                marks.append((x, y))
+    return marks
+
+
+def _measured_paper(box, marks, reach: float = 100.0):
+    """The paper the registration crosses draw around one frame, or None.
+
+    One cross sits outside each corner of the frame, so each corner's quadrant holds that corner's
+    cross and the four of them are the paper. The farthest mark in a quadrant is the one taken: a
+    mark close to the corner is a title-block tick, and the paper's corner is the one at the
+    outside. A quadrant with no mark is not measured, and the frame-plus-border path answers.
+    """
+    x0, y0, x1, y1 = box
+    corners = []
+    for sx, sy in ((-1, -1), (1, -1), (-1, 1), (1, 1)):
+        near = []
+        for mx, my in marks:
+            dx = (x0 - mx) if sx < 0 else (mx - x1)
+            dy = (y0 - my) if sy < 0 else (my - y1)
+            if dx <= 0 or dy <= 0:
+                continue
+            if max(dx, dy) > reach:
+                continue
+            near.append((max(dx, dy), mx, my))
+        if not near:
+            return None
+        near.sort()
+        corners.append((near[-1][1], near[-1][2]))
+    xs = [corner[0] for corner in corners]
+    ys = [corner[1] for corner in corners]
+    return (min(xs), min(ys), max(xs), max(ys))
+
+
+def _closest_iso(short: float, long_: float):
+    """The ISO size nearest a measured paper, and how far off it is in millimetres."""
+    best = min(_SHEETS, key=lambda s: max(abs(short - s[1]), abs(long_ - s[2])))
+    return best[0], max(abs(short - best[1]), abs(long_ - best[2])), best[1], best[2]
+
+
+def _paper_for(box, marks, mm_per_unit):
+    """The paper one frame was printed on: its size in millimetres, its name, and the witness.
+
+    The paper does not depend on the scale. A sheet that carries a plan at 1:100 and a detail at
+    1:1 is one sheet, and the views inside it are not the sheet: a sheet's size is its size
+    whatever is drawn on it. Two witnesses, in order: the registration crosses at its corners,
+    which are the paper's own edge; and failing those, the frame plus a border of the widths
+    files use. Whichever lands closer is the answer, and the answer says which one it was.
+    """
+    if mm_per_unit is None:
+        return {"paper": None, "paper_width_mm": None, "paper_height_mm": None,
+                "paper_source": None,
+                "paper_reason": (f"the frame measures {box[2] - box[0]:.1f} x "
+                                 f"{box[3] - box[1]:.1f} units and nothing in the file says what "
+                                 f"a unit is worth on paper, so no size in millimetres follows")}
+    best = None
+    measured = _measured_paper(box, marks)
+    if measured:
+        width, height = ((measured[2] - measured[0]) * mm_per_unit,
+                         (measured[3] - measured[1]) * mm_per_unit)
+        short, long_ = sorted((width, height))
+        name, off, _, _ = _closest_iso(short, long_)
+        best = {"width": width, "height": height, "name": name, "off": off,
+                "source": (f"the registration crosses at the sheet's corners, "
+                           f"{width:.2f} x {height:.2f} mm apart")}
+        # A measurement that lands on a sheet size is the answer: the border below is a guess that
+        # can match an ISO size by luck, and luck does not outrank the paper's own edge.
+        if off <= _PAPER_TOLERANCE_MM:
+            return {"paper": name, "paper_width_mm": round(width, 1),
+                    "paper_height_mm": round(height, 1),
+                    "paper_source": best["source"], "paper_reason": None}
+    for margin in _MARGINS_MM:
+        width = (box[2] - box[0]) * mm_per_unit + 2 * margin
+        height = (box[3] - box[1]) * mm_per_unit + 2 * margin
+        short, long_ = sorted((width, height))
+        name, off, _, _ = _closest_iso(short, long_)
+        if best is None or off < best["off"] - 0.001:
+            best = {"width": width, "height": height, "name": name, "off": off,
+                    "source": (f"the frame {(box[2] - box[0]) * mm_per_unit:.1f} x "
+                               f"{(box[3] - box[1]) * mm_per_unit:.1f} mm plus a "
+                               f"{margin:.0f} mm border")}
+    # The size keeps the sheet's own orientation: a 841 x 594 sheet is landscape, and reporting it
+    # as 594 x 841 turns a landscape sheet into a portrait one.
+    if best["off"] <= _PAPER_TOLERANCE_MM:
+        return {"paper": best["name"], "paper_width_mm": round(best["width"], 1),
+                "paper_height_mm": round(best["height"], 1),
+                "paper_source": best["source"], "paper_reason": None}
+    name, off, iso_short, iso_long = _closest_iso(*sorted((best["width"], best["height"])))
+    return {"paper": "no_iso_match", "paper_width_mm": round(best["width"], 1),
+            "paper_height_mm": round(best["height"], 1),
+            "paper_source": best["source"],
+            "paper_reason": (f"closest is {name} ({iso_short:.0f} x {iso_long:.0f} mm), "
+                             f"{off:.1f} mm off, from {best['source']}")}
+
+
+def _mm_per_unit(width: float, height: float, denominator):
+    """How many paper millimetres one frame unit is worth, and the evidence for it.
+
+    The frame layer either draws the sheet itself - 26-3's frames are 796 and 558 units, a sheet,
+    not a model, so a unit there is a paper millimetre - or it draws the model with a frame around
+    it, and then the scale written in the frame is what turns model units into paper.
+    """
+    if 150.0 <= width <= 1300.0 and 150.0 <= height <= 1300.0:
+        return 1.0, (f"the frame layer draws the sheet itself: {width:.1f} x {height:.1f} units "
+                     f"is a sheet, not a model, so one unit is one paper millimetre")
+    if denominator:
+        return 1.0 / denominator, (f"the frame is drawn around the model in model units, and the "
+                                   f"scale written in it, 1:{denominator:g}, is what turns model "
+                                   f"units into paper millimetres")
+    return None, None
+
 
 def _has_arabic(text: str) -> bool:
     return any("\u0600" <= char <= "\u06ff" for char in text)
@@ -180,7 +327,8 @@ def sheets(drawing) -> dict:
     """
     frame_layers = {name for name, state in (drawing.layers or {}).items()
                     if (state or {}).get("role") == "frame"}
-    read = identity(drawing)
+    read = _identity_core(drawing)
+    marks = _registration_marks(drawing)
     candidates = []
     for prim in drawing.prims:
         if prim.get("layer") not in frame_layers or not prim.get("closed"):
@@ -218,56 +366,51 @@ def sheets(drawing) -> dict:
         points = [q for prim in drawing.prims if prim.get("layer") not in frame_layers
                   for q in (prim.get("pts") or ())
                   if x0 <= q[0] <= x1 and y0 <= q[1] <= y1]
-        if not points:
-            sheets_out.append({"frame": frame["id"], "size_mm": None,
-                               "scale": None, "scale_reason": "nothing is drawn inside this frame",
-                               "paper": "no_iso_match",
-                               "paper_width_mm": None, "paper_height_mm": None})
-            continue
-        xs = [q[0] for q in points]; ys = [q[1] for q in points]
-        drawn = (max(xs) - min(xs), max(ys) - min(ys))
         scales = [c for c in (read.get("scale_candidates") or [])
                   if c.get("at") and x0 <= c["at"][0] <= x1 and y0 <= c["at"][1] <= y1]
         distinct = sorted({c["scale"] for c in scales}, key=lambda v: int(v.split(":")[1]))
-        if len(distinct) != 1:
-            sheets_out.append({
-                "frame": frame["id"],
-                "frame_width_mm": round(frame["width"], 1),
-                "frame_height_mm": round(frame["height"], 1),
-                "drawn_width_mm": round(drawn[0], 1),
-                "drawn_height_mm": round(drawn[1], 1),
-                "scale": None,
-                "scale_reason": ("no scale is written inside this frame" if not distinct
-                                 else f"more than one scale inside this frame: {', '.join(distinct)}"),
-                "paper": "no_iso_match",
-                "paper_width_mm": None, "paper_height_mm": None})
+        denominator = int(distinct[0].split(":")[1]) if len(distinct) == 1 else None
+        mm_per_unit, unit_source = _mm_per_unit(frame["width"], frame["height"], denominator)
+        paper = _paper_for(frame["box"], marks, mm_per_unit)
+        factor = mm_per_unit if mm_per_unit is not None else 1.0
+        sheet = {"frame": frame["id"],
+                 "frame_width_mm": (None if mm_per_unit is None
+                                    else round(frame["width"] * factor, 1)),
+                 "frame_height_mm": (None if mm_per_unit is None
+                                     else round(frame["height"] * factor, 1))}
+        if not points:
+            sheet.update({"drawn_width_mm": None, "drawn_height_mm": None,
+                          "scale": None, "scale_reason": "nothing is drawn inside this frame",
+                          "scale_unit_source": unit_source})
+            sheet.update(paper)
+            sheets_out.append(sheet)
             continue
-        denominator = int(distinct[0].split(":")[1])
-        # The frame is the sheet's edge, so the frame divided by the scale is the paper. The
-        # drawing inside it is not the paper: a sheet has margins and a title block, and calling
-        # the content's size the sheet's size is how 08-.dwg would read 522 mm instead of 820.
-        paper = (frame["width"] / denominator, frame["height"] / denominator)
-        short, long_ = sorted(paper)
-        iso = next((name for name, w, h in _SHEETS
-                    if abs(short - w) <= 8.0 and abs(long_ - h) <= 8.0), None)
-        sheets_out.append({
-            "frame": frame["id"],
-            "frame_width_mm": round(frame["width"], 1),
-            "frame_height_mm": round(frame["height"], 1),
-            "drawn_width_mm": round(drawn[0], 1),
-            "drawn_height_mm": round(drawn[1], 1),
-            "scale": distinct[0], "scale_reason": None,
-            "paper": iso or "no_iso_match",
-            # The name carries the order: a list of two numbers in a row is how 820 x 710 and
-            # 710 x 820 get read as the same thing. Width first, then height, both named.
-            "paper_width_mm": round(short, 1), "paper_height_mm": round(long_, 1),
-            "content_width_mm": round(drawn[0] / denominator, 1),
-            "content_height_mm": round(drawn[1] / denominator, 1)})
+        xs = [q[0] for q in points]; ys = [q[1] for q in points]
+        drawn = (max(xs) - min(xs), max(ys) - min(ys))
+        sheet["drawn_width_mm"] = round(drawn[0] * factor, 1)
+        sheet["drawn_height_mm"] = round(drawn[1] * factor, 1)
+        sheet["scale_unit_source"] = unit_source
+        if len(distinct) != 1:
+            sheet["scale"] = None
+            sheet["scale_reason"] = ("no scale is written inside this frame" if not distinct
+                                     else "more than one scale inside this frame: "
+                                          + ", ".join(distinct))
+            sheet.update(paper)
+            sheets_out.append(sheet)
+            continue
+        sheet["scale"] = distinct[0]
+        sheet["scale_reason"] = None
+        sheet.update(paper)
+        # The content is what is drawn inside the frame, in paper millimetres: the views are
+        # already scaled to the sheet, so the content's size is the frame's unit converted once.
+        sheet["content_width_mm"] = round(drawn[0] * factor, 1)
+        sheet["content_height_mm"] = round(drawn[1] * factor, 1)
+        sheets_out.append(sheet)
     return {"count": len(sheets_out), "sheets": sheets_out,
             "reason": None if sheets_out else "frame_not_identified",
             "candidates": len(candidates)}
 
-def identity(drawing) -> dict:
+def _identity_core(drawing) -> dict:
     """Project, sheet title, scale, sheet size and what the sheet shows, from its own text.
 
     Every field is either read from the file or absent with the reason: a sheet whose title block
@@ -349,15 +492,6 @@ def identity(drawing) -> dict:
     shown = sorted({label for word, label in _SHOWS
                     for text in titles + every_text[:200] if word in text})
 
-    size = None
-    frame = [prim for prim in drawing.prims if prim.get("layer") in frame_layers
-             and prim.get("type") in ("line", "poly")]
-    if frame:
-        xs = [q[0] for prim in frame for q in (prim.get("pts") or ())]
-        ys = [q[1] for prim in frame for q in (prim.get("pts") or ())]
-        if xs and ys:
-            size = _sheet_size(max(xs) - min(xs), max(ys) - min(ys))
-
     return {
         "project": titles[0] if titles else None,
         "sheet_title": titles[1] if len(titles) > 1 else None,
@@ -379,8 +513,35 @@ def identity(drawing) -> dict:
                                                           key=lambda v: int(v.split(":")[1])))
                           if ambiguous
                           else "no scale is written inside the sheet's frame")),
-        "sheet_size": size,
         "shows": shown,
         "shows_reason": None if shown else "no word in the sheet's own text says what it shows",
         "source": "text on the sheet's frame layer, decoded from the Latin keys the file kept",
     }
+
+
+def identity(drawing) -> dict:
+    """The sheet's own text, and the size of the paper it was printed on.
+
+    The size is the paper, measured once per frame - never the box around every frame in the file.
+    26-3 read 688 x 879 mm that way, a size no sheet has: it was the box around four frames, two
+    of them side by side. A file that holds four sheets has four papers, and it says so instead of
+    answering with a size that belongs to nothing.
+    """
+    out = _identity_core(drawing)
+    read = sheets(drawing)
+    if read.get("count") == 1:
+        one = read["sheets"][0]
+        width, height = one.get("paper_width_mm"), one.get("paper_height_mm")
+        if one.get("paper") and one["paper"] != "no_iso_match":
+            out["sheet_size"] = one["paper"]
+        elif width and height:
+            out["sheet_size"] = f"{width:.0f}x{height:.0f} mm"
+        else:
+            out["sheet_size"] = None
+            out["sheet_size_reason"] = one.get("paper_reason")
+    else:
+        out["sheet_size"] = None
+        out["sheet_size_reason"] = (f"the file holds {read.get('count')} sheets; each one's paper "
+                                    f"is in `sheets`, and a size for the whole file is not a thing "
+                                    f"that exists")
+    return out
