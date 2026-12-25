@@ -666,7 +666,7 @@ impl Controller {
                 for e in &group {
                     match (built.get(e.id.as_str()), num(e, "السماكة"), num(e, "الطول")) {
                         (Some((base, top, from, to)), Some(t), Some(l)) => {
-                            vol += (*t as f64) * (*l as f64) * ((*top - *base) as f64);
+                            vol += (t as f64) * (l as f64) * ((*top - *base) as f64);
                             let pair = (from.to_string(), to.to_string());
                             if !pairs.contains(&pair) { pairs.push(pair); }
                         }
