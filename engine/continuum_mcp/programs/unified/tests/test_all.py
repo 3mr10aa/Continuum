@@ -344,7 +344,15 @@ class Reader(unittest.TestCase):
         # A hatch is read now: it is counted as a hatch, not as an unsupported record. A hatch
         # with no boundary contributes no primitive, and that is what the hatch counters say.
         self.assertEqual(d["unsupported"], {"DIMENSION": 1})
-        self.assertEqual(d["hatch"], {"boundaries": 0, "lines_generated": 0, "hatches_capped": 0})
+        # The counters this test is about, and only those. The hatch block also carries the
+        # fill budget and the fills it left without a boundary, and a test that pins the whole
+        # dict fails the day a counter is added - a new key is not a defect, and the failure
+        # says nothing about hatches.
+        hatch = d["hatch"]
+        self.assertEqual({key: hatch[key] for key in
+                          ("boundaries", "lines_generated", "hatches_capped")},
+                         {"boundaries": 0, "lines_generated": 0, "hatches_capped": 0})
+        self.assertIn("line_budget", hatch)
         self.assertEqual(d["read_by_kind"].get("HATCH"), 2)
 
     def test_text_codes(self):

@@ -78,7 +78,15 @@ def model_from_path(path, height=3000.0) -> dict:
     """
     from ....core_geometry import read_drawing
 
-    return read_drawing(str(path), wall_height=height)["model"]
+    model = read_drawing(str(path), wall_height=height)["model"]
+    # The reader calls an opening's station `station_mm`; this module's schema calls it `offset`,
+    # and every consumer in this file and in dxf.py reads `offset`. The translation happens once,
+    # here, at the boundary - three consumers reading two names each was three chances to read
+    # the wrong one, and `write_dxf` raised KeyError 'offset' on every drawing the reader read.
+    for opening in model.get("openings") or []:
+        if opening.get("offset") is None and opening.get("station_mm") is not None:
+            opening["offset"] = opening["station_mm"]
+    return model
 
 
 def recognize(entities: list[dict], height=3000.0, t_min=50.0, t_max=600.0,
@@ -490,7 +498,16 @@ def verify(model: dict, rules: dict | None = None) -> dict:
             add("error", "OPENING_NO_HOST", [o["id"]], "opening not on any wall", "move onto wall or delete")
             continue
         L = _len(_sub(w["end"], w["start"]))
-        lo, hi = o["offset"] - o["width"] / 2, o["offset"] + o["width"] / 2
+        # The station of an opening has two names on this surface: `offset` in this module's own
+        # model, and `station_mm` in the reader's, and a DXF is read by the reader now. Reading
+        # only `offset` raised KeyError on every opening of a drawing the reader had read, which
+        # the tool reported as an exception rather than as anything about the drawing.
+        station = o.get("offset", o.get("station_mm"))
+        if station is None:
+            add("error", "OPENING_WITHOUT_A_STATION", [o["id"]],
+                "opening carries neither an offset nor a station", "place it on a wall")
+            continue
+        lo, hi = station - o["width"] / 2, station + o["width"] / 2
         c = r["opening_edge_clearance"]
         if lo < c or hi > L - c:
             add("error", "OPENING_OUTSIDE", [o["id"], w["id"]], "opening exceeds wall extents", "shift offset")
