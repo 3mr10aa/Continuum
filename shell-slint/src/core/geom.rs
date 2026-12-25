@@ -508,6 +508,18 @@ fn wall_pieces(wall: &Wall, base: f32, openings: &[Opening]) -> Vec<(f32, f32, f
             (Some(sill), Some(height)) => (sill, sill + height, 1.0f32),
             _ => (0.0, wall.height, 2.0f32),
         };
+        // The cut, said out loud with the wall it is in and where each height came from: a void
+        // at a height the model did not carry is the defect this line exists to make impossible
+        // to hide.
+        if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+            eprintln!(
+                "void_cut: {} host={} width={:.1} z={:.0}..{:.0} opening_height_source={} wall_height={:.0} wall_height_source={}",
+                o.id, wall.id, width, sill, top,
+                if o.height.is_some() { "stated_in_the_drawing" } else { "wall_body_no_stated_opening_height" },
+                wall.height,
+                if wall.height > 1.0 { "storey_from_level_marks" } else { "unstated" }
+            );
+        }
         cuts.push((t0, t1, sill, top, if o.kind == "door" { C_DOOR } else { C_WINDOW }, kind));
     }
     let len = {
