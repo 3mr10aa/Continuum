@@ -9899,6 +9899,10 @@ fn core_show_answer(
                                 }
                             }
                         }
+                        if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+                            println!("build: sheet_i={} name={:?} layout={} sheet_before={}",
+                                     c.sheet_i, sheet_name, sheet_layout.is_some(), c.sheet.len());
+                        }
                         let mut model_items: Vec<serde_json::Value> = Vec::new();
                         let mut paper_drawn = 0usize;
                         if let Some(list) = v.get("draw").and_then(|x| x.as_array()) {
@@ -10644,20 +10648,13 @@ fn core_show_answer(
                                 let u = if metres { 1000.0f32 } else { 1.0f32 };
                                 let k = ph / (mh * u);
                                 let centre = [mc[0] * u, mc[1] * u];
-                                let mut moved = 0usize;
-                                for s2 in c.sheet.iter_mut() {
-                                    if s2.space != "model" { continue; }
-                                    for p in s2.pts.iter_mut() {
-                                        p[0] = pc[0] + (p[0] - centre[0]) * k;
-                                        p[1] = pc[1] + (p[1] - centre[1]) * k;
-                                    }
-                                    // The space keeps its name: the drawing pass skips
-                                    // `paper` (that is the sheet's furniture, drawn by the
-                                    // page), and a shape renamed `paper` here is a shape that
-                                    // is never drawn - the frame came out empty exactly that way.
-                                    // What changed is the coordinates: they are the sheet's now.
-                                    moved += 1;
-                                }
+                                // The model is placed by the sheet build, in one place: the
+                                // window block applies the viewport to the primitives as it
+                                // pushes them, in paper millimetres. A second transform here
+                                // moved an already-placed drawing again - (1087 - 28800) * 0.01
+                                // + 1293 = 1016 - and put all 25,363 shapes in a 4.7 mm corner
+                                // of the frame. One transform, one place.
+                                let moved = 0usize;
                                 #[cfg(feature = "frames")]
                                 if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
                                     let (mut bx0, mut by0, mut bx1, mut by1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);

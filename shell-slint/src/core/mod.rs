@@ -1003,6 +1003,21 @@ impl Core {
             }
             println!("handoff: sheet={} box=({:.1},{:.1})..({:.1},{:.1}) extents=({:.1},{:.1}) centre=({:.1},{:.1})",
                      self.sheet.len(), x0, y0, x1, y1, self.plan_extents[0], self.plan_extents[1], self.plan_center[0], self.plan_center[1]);
+            for sp in ["paper", "model", "other", ""] {
+                let (mut a0, mut b0, mut a1, mut b1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+                let mut n = 0usize;
+                for sh in self.sheet.iter().filter(|s| s.space == sp) {
+                    n += 1;
+                    for q in &sh.pts {
+                        a0 = a0.min(q[0]); b0 = b0.min(q[1]);
+                        a1 = a1.max(q[0]); b1 = b1.max(q[1]);
+                    }
+                }
+                if n > 0 {
+                    println!("handoff space {sp:?}: {n} shapes box=({a0:.1},{b0:.1})..({a1:.1},{b1:.1}) span={:.1}x{:.1}",
+                             a1 - a0, b1 - b0);
+                }
+            }
         }
         raster::PlanArgs {
             ss: self.ss_used,
