@@ -283,3 +283,73 @@ def test_the_paper_has_bounds_in_the_same_space_as_the_frame():
         assert frame[2] <= box[2] and frame[3] <= box[3], read
         assert (round(box[2] - box[0], 1), round(box[3] - box[1], 1)) == \
             (read["paper_width_mm"], read["paper_height_mm"]), read
+
+
+def _framed(x0: float, y0: float, w: float, h: float, pid: str, layout: str) -> dict:
+    prim = _frame(x0, y0, w, h, pid)
+    prim["layout"] = layout
+    return prim
+
+
+def _drawing_with(prims: list, meta: dict) -> Drawing:
+    return Drawing(Path("sheet.dwg"), prims, {"BORDER": {"role": "frame"}, "WALL": {"role": "wall"}},
+                   meta, [])
+
+
+def test_two_layouts_drawn_at_the_same_box_are_two_sheets_not_one():
+    """26-3 draws D01 and B01 at the same box. A sheet taken by position gives one sheet two names
+    or two sheets one name, and the page draws A01's sheet with D01's frame."""
+    drawing = _drawing_with([
+        _framed(0.0, 0.0, 796.0, 558.0, "P1", "D01_100"),
+        _framed(0.0, 0.0, 796.0, 558.0, "P2", "B01_100"),
+        _wall(20.0, 20.0, 300.0, 200.0),
+    ], {})
+    read = sheets(drawing)
+    assert read["count"] == 2, read
+    assert [(s["layout"], s["frame"]) for s in read["sheets"]] == \
+        [("D01_100", "P1"), ("B01_100", "P2")], read
+    assert read["sheets"][0]["frame_box_mm"] == read["sheets"][1]["frame_box_mm"], read
+
+
+def test_the_sheet_takes_the_largest_frame_in_its_layout_and_the_rest_are_inside_it():
+    """An inner border and a title block are rectangles inside the sheet, not other sheets."""
+    drawing = _drawing_with([
+        _framed(0.0, 0.0, 796.0, 558.0, "OUTER", "A01_100"),
+        _framed(5.0, 5.0, 786.0, 548.0, "INNER", "A01_100"),
+        _framed(650.0, 20.0, 130.0, 300.0, "TITLE", "A01_100"),
+        _wall(20.0, 20.0, 300.0, 200.0),
+    ], {})
+    read = sheets(drawing)
+    assert read["count"] == 1, read
+    assert read["sheets"][0]["frame"] == "OUTER", read["sheets"][0]
+
+
+def test_a_layout_that_declares_no_frame_is_named_rather_than_left_out():
+    """A count that skips the sheet nobody drew is a count that looks complete and is not."""
+    drawing = _drawing_with([
+        _framed(0.0, 0.0, 796.0, 558.0, "P1", "A01_100"),
+        _wall(20.0, 20.0, 300.0, 200.0),
+    ], {"layouts": [{"name": "A01_100"}, {"name": "C01_100"}]})
+    read = sheets(drawing)
+    assert read["count"] == 2, read
+    declared = [s for s in read["sheets"] if s["layout"] == "C01_100"]
+    assert len(declared) == 1, read
+    assert declared[0]["frame"] is None and declared[0]["paper"] is None, declared[0]
+    assert "no frame" in declared[0]["paper_reason"], declared[0]
+
+
+@pytest.mark.needs_drawing("26-3")
+def test_every_sheet_on_26_3_is_its_own_layout_and_its_frame_is_that_layouts():
+    from continuum_mcp.reader import open_drawing
+
+    drawing = open_drawing("/downloads/26-3-fb5024a9.dxf")
+    read = sheets(drawing, 1000.0)
+    layouts = [row.get("name") for row in (drawing.meta or {}).get("layouts") or []]
+    assert read["count"] == len(layouts) == 5, (read["count"], layouts)
+    by_id = {prim.get("id"): prim.get("layout") for prim in drawing.prims}
+    for sheet in read["sheets"]:
+        assert sheet["layout"] in layouts, sheet
+        if sheet["frame"] is None:
+            assert sheet["layout"] == "AA4-F04-C01_100", sheet
+            continue
+        assert by_id[sheet["frame"]] == sheet["layout"], sheet

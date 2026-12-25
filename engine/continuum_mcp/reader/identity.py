@@ -414,7 +414,8 @@ def sheets(drawing, units_mm=None) -> dict:
         width, height = max(xs) - min(xs), max(ys) - min(ys)
         if width < 100.0 or height < 100.0:
             continue
-        candidates.append({"id": prim.get("id"), "box": (min(xs), min(ys), max(xs), max(ys)),
+        candidates.append({"id": prim.get("id"), "layout": prim.get("layout"),
+                           "box": (min(xs), min(ys), max(xs), max(ys)),
                            "width": width, "height": height, "area": width * height})
     if not candidates:
         # A frame drawn as four lines is a frame this reader has not identified yet, and the count
@@ -434,8 +435,39 @@ def sheets(drawing, units_mm=None) -> dict:
              if candidate["area"] >= 0.2 * largest
              and not any(inside(other, candidate) and other is not candidate
                          and other["area"] > candidate["area"] for other in candidates)]
+    # The sheet is the layout, not the frame. 26-3 draws two layouts - D01 and B01 - at the same
+    # box, so a frame taken by position gives one sheet two names or two sheets one name, and the
+    # page draws A01's sheet with D01's frame. The largest frame in a layout is that sheet's
+    # frame; the inner border and the title block are rectangles inside it, not other sheets.
+    grouped = {}
+    for candidate in sorted(outer, key=lambda c: (-c["box"][1], c["box"][0])):
+        layout = candidate.get("layout")
+        grouped.setdefault(layout if layout else f"(frame:{candidate['id']})", []).append(candidate)
+    chosen = [max(group, key=lambda c: c["area"]) for group in grouped.values()]
+    chosen.sort(key=lambda c: (-c["box"][1], c["box"][0]))
+    # A layout the file declares and draws no frame for is a sheet with no bounds, and it is named
+    # rather than left out: a count that skips it is a count that looks complete and is not.
+    for row in ((drawing.meta or {}).get("layouts") or []):
+        name = row.get("name") if isinstance(row, dict) else None
+        if name and name not in grouped:
+            chosen.append({"id": None, "layout": name, "box": None, "width": None,
+                           "height": None, "area": 0.0, "declared_only": True})
     sheets_out = []
-    for frame in sorted(outer, key=lambda c: (-c["box"][1], c["box"][0])):
+    for frame in chosen:
+        if frame.get("declared_only"):
+            sheets_out.append({
+                "layout": frame["layout"], "frame": None,
+                "frame_width_mm": None, "frame_height_mm": None, "frame_box_mm": None,
+                "drawn_width_mm": None, "drawn_height_mm": None,
+                "scale": None,
+                "scale_reason": "the layout declares no frame on a frame layer",
+                "paper": None, "paper_width_mm": None, "paper_height_mm": None,
+                "paper_orientation": None, "paper_box_mm": None,
+                "paper_source": None,
+                "paper_reason": "no frame was drawn for this layout, so it has no bounds and no "
+                                "paper",
+                "views": [], "views_reason": "no frame, so no window can be inside it"})
+            continue
         x0, y0, x1, y1 = frame["box"]
         points = [q for prim in drawing.prims if prim.get("layer") not in frame_layers
                   for q in (prim.get("pts") or ())
@@ -455,7 +487,7 @@ def sheets(drawing, units_mm=None) -> dict:
         paper["paper_box_mm"] = (None if (box is None or mm_per_unit is None) else
                                  [round(box[0] * factor, 1), round(box[1] * factor, 1),
                                   round(box[2] * factor, 1), round(box[3] * factor, 1)])
-        sheet = {"frame": frame["id"],
+        sheet = {"layout": frame.get("layout"), "frame": frame["id"],
                  "frame_width_mm": (None if mm_per_unit is None
                                     else round(frame["width"] * factor, 1)),
                  "frame_height_mm": (None if mm_per_unit is None
