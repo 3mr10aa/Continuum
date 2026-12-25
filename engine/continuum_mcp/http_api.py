@@ -2528,6 +2528,17 @@ class ApiServer:
                             app.run_log.append({"event": "intent", "intent": _plan["intent"],
                                                 "tool": _plan.get("tool"), "asked": bool(_outcome.get("asked")),
                                                 "ok": bool((_outcome.get("result") or {}).get("ok"))})
+                            # The same event the model loop emits, from the route that ran the
+                            # tool: a person watching the screen must see the tool run whichever
+                            # layer called it, and a log that names only one of the two paths is
+                            # a log that says "no tool ran" on the turns that did.
+                            if _plan.get("tool"):
+                                _res = _outcome.get("result") or {}
+                                emit("log", {"event": "tool_call",
+                                             "tool": _plan.get("tool"),
+                                             "ok": bool(_res.get("ok")),
+                                             "route": "intent",
+                                             "result": str(_res.get("content") or "")[:300]})
                             # The window takes one step of its own - a screen, a language, a
                             # drawing it opens - and it is told before the answer so the
                             # person sees the place the sentence is talking about. The frame
@@ -2545,7 +2556,22 @@ class ApiServer:
                                                and not _outcome.get("asked")
                                                and str(model.get("provider") or ""))
                             if _read_by_engine:
-                                _numbers = str(_outcome.get("said") or "")
+                                # What the reader said, capped before it reaches the prompt.
+                                # On 25 December the whole JSON - 9,598 elements - went in and
+                                # left 269 tokens for the answer, and the model replied with 28
+                                # tokens that said nothing. A tool result is evidence for the
+                                # answer, never the answer's whole budget: the cap is stated in
+                                # the text so the model knows it is reading a summary, and the
+                                # full size is named rather than silently lost.
+                                _numbers_full = str(_outcome.get("said") or "")
+                                _numbers_cap = 3600  # ~1,200 tokens at three characters each
+                                if len(_numbers_full) > _numbers_cap:
+                                    _numbers = (_numbers_full[:_numbers_cap] +
+                                                f" … [the reader's full result is {len(_numbers_full)} "
+                                                f"characters; this is the first {_numbers_cap}, cut at a "
+                                                f"character and not summarised - answer from what is here]")
+                                else:
+                                    _numbers = _numbers_full
                                 # The route, not a claim: the intent layer ran the tool and
                                 # gave its result to the model, which then spoke. The stream
                                 # says which layer read the drawing and what it returned, so

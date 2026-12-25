@@ -27,7 +27,7 @@ TOOL_MAX_TOKENS = 4096
 # A budget larger than the room left after the prompt is not a budget: llama-server stops at once
 # with finish_reason "length" and no content, which the chat then reports as a reply cut short and
 # no tool call. So for a caller that knows its context the tool budget is what the context leaves.
-TOOL_MIN_TOKENS = 256
+TOOL_MIN_TOKENS = 512
 PROMPT_MARGIN_TOKENS = 64
 CHARS_PER_TOKEN = 3.0
 
