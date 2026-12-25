@@ -85,6 +85,61 @@ def _elevations(heights):
 _FLOOR_LEVEL_LAYER = re.compile(r"bodenspiegel|floor.?level|niveau|ffb|fok", re.I)
 
 
+# The engineering ranges a type has to sit inside to be that type. A value outside the range is
+# not a smaller or a larger version of the type: it is another type, or a measurement that is
+# measuring something else. 2,250 mm is not a door - it is the distance between two walls - and a
+# table that writes "door, 2,250 mm" states a fact that is not true. The numbers are the ordinary
+# ranges a structural engineer reads with, and each one is written with the type it belongs to.
+RANGES_MM = {
+    "door": {"width": (700.0, 1200.0), "height": (2000.0, 2400.0)},
+    "window": {"width": (600.0, 2400.0), "sill": (700.0, 1200.0)},
+    "wall": {"thickness": (100.0, 400.0)},
+    "column": {"width": (200.0, 1200.0)},
+    "beam": {"depth": (300.0, 1200.0)},
+    "storey": {"height": (2800.0, 4500.0)},
+}
+
+
+def _range_check(openings, walls, columns, beams) -> dict:
+    """Every element against the range its own type has to sit inside, counted and named.
+
+    An element outside its range is kept, marked, and given the type it looks like instead of
+    being written as the type it was called: a body 600 mm thick is a shear wall or a shaft, not
+    a partition, and a "door" 2,250 mm wide is the gap between two walls.
+    """
+    out: dict = {}
+
+    def run(kind, items, fields, suggest):
+        rows = []
+        inside = 0
+        for item in items:
+            bad = []
+            for field, (lo, hi) in fields.items():
+                value = item.get(field)
+                if isinstance(value, (int, float)) and value > 0:
+                    if value < lo or value > hi:
+                        bad.append({"field": field, "value": round(float(value), 1),
+                                    "range": [lo, hi]})
+            if bad:
+                rows.append({"id": item.get("id"), "outside_range": bad,
+                             "suggested_type": suggest(item, bad)})
+            else:
+                inside += 1
+        out[kind] = {"count": len(items), "in_range": inside,
+                     "out_of_range": len(rows), "rows": rows[:80]}
+
+    run("door", [o for o in openings if str(o.get("kind")) == "door"],
+        RANGES_MM["door"], lambda item, bad: "opening_between_walls")
+    run("window", [o for o in openings if str(o.get("kind")) == "window"],
+        RANGES_MM["window"], lambda item, bad: "opening_or_panel")
+    run("wall", walls, RANGES_MM["wall"],
+        lambda item, bad: "shear_wall_or_shaft" if any(b["field"] == "thickness" for b in bad)
+        else "wall")
+    run("column", columns, RANGES_MM["column"], lambda item, bad: "column_or_pier")
+    run("beam", beams, RANGES_MM["beam"], lambda item, bad: "beam_or_band")
+    return out
+
+
 def _drawing_kind(drawing, plan, walls, openings, plates, slabs, foundations):
     """What kind of drawing this is, and the evidence for it - never a default.
 
@@ -1458,6 +1513,9 @@ def build_model(path, wall_height: float | None = None, svg_path: str | None = N
         "meta": _meta_with_wall_form(drawing.meta, plan),
         # What kind of drawing this is, decided from the file and said with its evidence. A raft
         # read as a storey plan asks every body for a height the drawing never carried.
+        # Every element against the range its type has to sit inside. A number outside the range
+        # is marked where it is written, not quietly printed as the type it was called.
+        "ranges": _range_check(openings, walls, columns, (plan.get("beams") or [])),
         "drawing_kind": _drawing_kind(drawing, plan, walls, openings, plates,
                                        (plan.get("hatch_fills") or {}),
                                        (plan.get("foundations") or [])),
