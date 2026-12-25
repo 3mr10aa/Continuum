@@ -449,7 +449,10 @@ def _unpaired_ink(segs, bodies, bands):
                       if partner else "no parallel line at this layer's thickness")
         by_reason[reason] = by_reason.get(reason, 0) + 1
         by_layer[seg["layer"]] = by_layer.get(seg["layer"], 0) + 1
-        if len(named) < 20:
+        # Named, not counted: a line shorter than the shortest wall is a detail and the first
+        # twenty say what they look like, but a line with no parallel partner is a wall the
+        # drawing may have and the reader did not read - every one of those is named.
+        if len(named) < 20 or reason != f"shorter than the shortest wall ({MIN_WALL:g} mm)":
             named.append({"prim": prim.get("id"), "handle": prim.get("handle"),
                           "layer": seg["layer"], "length_mm": round(length, 1),
                           "reason": reason})
