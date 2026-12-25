@@ -10498,7 +10498,12 @@ fn core_show_answer(
                             let drawn = c.sheet.len() as i64;
                             match v.get("ledger") {
                                 Some(lg) => {
-                                    let unread = lg.get("unread").and_then(|x| x.as_i64());
+                                    // `ledger.unread` is the list of types with something unread;
+                                    // `unread_primitives` is how many. A line that reads the list
+                                    // as a number finds nothing and says the field is missing while
+                                    // the field is right there under the other name.
+                                    let unread = lg.get("unread_primitives").and_then(|x| x.as_i64())
+                                        .or_else(|| lg.get("unread").and_then(|x| x.as_i64()));
                                     let mut by_type: Vec<(String, i64)> = lg
                                         .get("types")
                                         .and_then(|t| t.as_object())
