@@ -4585,7 +4585,13 @@ def _recognise(drawing, wall_height: float | None = None) -> dict:
     # two leaves - and the model says both so neither has to be guessed from the other.
     _door_symbols = [s for s in (named or []) if (s.get("kind") or "").lower() == "door"]
     _window_symbols = [s for s in (named or []) if (s.get("kind") or "").lower() == "window"]
-    _placed_ids = {sid for opening in openings for sid in (opening.get("symbol") or []) if sid}
+    # A symbol is placed when an opening names it, and an opening names it in `leaves` - the
+    # leaves ARE the symbols the opening was read from. Reading only `symbol` counted 0 placed
+    # symbols beside 119 symbols that are placed in openings: the field exists and is empty, and
+    # the link was in the field beside it.
+    _placed_ids = {sid for opening in openings
+                   for sid in list(opening.get("symbol") or []) + list(opening.get("leaves") or [])
+                   if sid}
     _door_placed = sum(1 for s in _door_symbols if s.get("id") in _placed_ids)
     _window_placed = sum(1 for s in _window_symbols if s.get("id") in _placed_ids)
     counts = {
