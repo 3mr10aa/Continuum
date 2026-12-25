@@ -94,7 +94,7 @@ impl Sheet {
     /// (`{model, draw, annotation, ...}`) and the smaller object the page keeps in its cache
     /// (`{name, path, model, ...}`). A value that is itself a canonical model is accepted
     /// too, because that is what the demo asset holds.
-    pub fn from_answer(v: &Value) -> Result<Sheet, PageError> {
+    pub fn from_answer(v: &Value, sheet_name: &str) -> Result<Sheet, PageError> {
         let model_value = match v.get("model") {
             Some(m) if m.is_object() => m,
             _ => v,
@@ -172,6 +172,18 @@ impl Sheet {
         let mut paper_ink: Vec<SheetShape> = Vec::new();
         if let Some(list) = v.get("draw").and_then(|x| x.as_array()) {
             for item in list {
+                // Which sheet a primitive belongs to, copied from the old screen
+                // (`src/lib.rs:9578-9584`): an element whose `layout` is not the open sheet is
+                // another sheet's border, and drawing it here puts four borders on one page.
+                // The two border layers are the exception the old screen keeps, so a file that
+                // states its own border still shows one.
+                let layer = item.get("l").and_then(|x| x.as_str()).unwrap_or("").to_lowercase();
+                if layer != "a-border" && layer != "m-thin" {
+                    let lay = item.get("layout").and_then(|x| x.as_str()).unwrap_or("");
+                    if !sheet_name.is_empty() && lay != sheet_name {
+                        continue;
+                    }
+                }
                 if let Some(shape) = shape_of(item) {
                     if item.get("sp").and_then(|x| x.as_str()) == Some("paper") {
                         paper_ink.push(shape.clone());

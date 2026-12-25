@@ -60,8 +60,8 @@ impl Controller {
     pub fn new() -> Self { Self::default() }
 
     /// Open exactly the reader answer supplied by the engine or the bundled demo.
-    pub fn open(&mut self, answer: &Value) -> Result<(), PageError> {
-        self.page.open(answer)?;
+    pub fn open(&mut self, answer: &Value, sheet: &str) -> Result<(), PageError> {
+        self.page.open(answer, sheet)?;
         self.active_exec = None;
         self.active_tool = None;
         self.gesture_start = None;

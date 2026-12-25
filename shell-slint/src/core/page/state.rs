@@ -251,8 +251,8 @@ impl PageState {
     /// One read -> one page. The layers, both cameras and the plan's level all come from the
     /// sheet that was just read, so nothing on the page can describe a drawing that is not
     /// the one on it.
-    pub fn open(&mut self, answer: &Value) -> Result<(), PageError> {
-        let sheet = Sheet::from_answer(answer)?;
+    pub fn open(&mut self, answer: &Value, sheet_name: &str) -> Result<(), PageError> {
+        let sheet = Sheet::from_answer(answer, sheet_name)?;
         let layers = LayerTable::from_ink(&sheet.ink, &sheet.roles);
         let solid = View3D::new(&sheet.scene, sheet.levels.len());
         let margin = if sheet.ink.is_empty() { 0.86 } else { 0.99 };

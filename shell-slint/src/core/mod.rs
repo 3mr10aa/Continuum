@@ -235,7 +235,7 @@ impl Core {
     pub fn load_demo(&mut self) -> Result<(), String> {
         let value: serde_json::Value =
             serde_json::from_str(DEMO_JSON).map_err(|e| format!("demo: {e}"))?;
-        self.page_runtime.open(&value).map_err(|e| format!("core page: {e}"))?;
+        self.page_runtime.open(&value, "").map_err(|e| format!("core page: {e}"))?;
         self.page_runtime.set_tab(if self.mode_3d { page::Tab::Solid } else { page::Tab::Plan });
         self.page_runtime.page.view3d.solid = self.solid;
         self.load_value(&value, "تجريبي", "", true)?;
@@ -263,7 +263,17 @@ impl Core {
         let verify = value.get("verify").cloned().unwrap_or(serde_json::Value::Null);
         // The page and the legacy record are two views of this same reader answer. Open the
         // page first: a refused canonical model must not leave a stale drawing on its canvas.
-        self.page_runtime.open(value).map_err(|e| format!("core page: {e}"))?;
+        // The sheet the app has open, by the app's own index - never a sheet chosen here.
+        let open_sheet = value
+            .get("sheets")
+            .and_then(|s| s.get("sheets"))
+            .and_then(|l| l.as_array())
+            .and_then(|l| l.get(self.sheet_i))
+            .and_then(|s| s.get("layout"))
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string();
+        self.page_runtime.open(value, &open_sheet).map_err(|e| format!("core page: {e}"))?;
         self.page_runtime.set_tab(if self.mode_3d { page::Tab::Solid } else { page::Tab::Plan });
         self.page_runtime.page.view3d.solid = self.solid;
         self.load_value(&model, &name, &path, false)?;
