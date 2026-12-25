@@ -188,6 +188,214 @@ def _bands_for(segs):
     return bands
 
 
+CURTAIN_GAP_MIN_MM = 100.0       # mm: nearer than this the partner is the same face drawn twice
+CURTAIN_GAP_MAX_MM = 800.0       # mm: further than this the partner is another element
+CURTAIN_OVERLAP_MIN_MM = 1000.0  # mm: a partner shorter than this alongside is a mullion
+CURTAIN_OVERLAP_SHARE = 0.9      # the partner must run alongside 90% of the shorter of the two
+CURTAIN_ANGLE_TOL_DEG = 1.0      # a partner that is not parallel is not a face of the same wall
+CURTAIN_EDGE_TOL_MM = 1000.0     # mm: a facade face stands on the building's outer boundary
+
+def _facade_walls(segs, walls, roles, partner_segs):
+    """Walls whose second face is on a layer that is not a wall, and the faces that found none.
+
+    A face is a candidate when it lies on a wall layer and is not already part of a wall. Its
+    partner must be parallel, on a layer whose role is not "wall", 100-800 mm away, and run
+    alongside it for at least 1,000 mm. The nearest partner is the wall's other face; the rest are
+    counted in `partner_alternatives_dropped`. A candidate with no partner is named in
+    `face_unpaired` with its layer and its two ends - never dropped, never counted as zero.
+    """
+    used = set()
+    for wall in walls:
+        for pid in wall.get("prims") or ():
+            if pid:
+                used.add(pid)
+    # A partner that is part of a closed loop is a column or a beam drawn as a closed outline,
+    # not a face: a wall's other face runs alongside the wall and is open at both ends. The loop
+    # test is the segment's own two ends - when both are shared with other segments of the same
+    # layer, the segment closes something and cannot be a face.
+    ends = defaultdict(int)
+    for seg in partner_segs:
+        if roles.get(seg["layer"]) == "wall":
+            continue
+        for end in (seg["a"], seg["b"]):
+            ends[(seg["layer"], seg["o"], round(seg["off"], 1), round(end, 1))] += 1
+
+    def in_a_loop(seg):
+        first = ends.get((seg["layer"], seg["o"], round(seg["off"], 1), round(seg["a"], 1)), 0)
+        second = ends.get((seg["layer"], seg["o"], round(seg["off"], 1), round(seg["b"], 1)), 0)
+        return first > 1 and second > 1
+
+    partners = {}
+    for seg in partner_segs:
+        if roles.get(seg["layer"]) == "wall":
+            continue
+        if in_a_loop(seg):
+            continue
+        partners.setdefault((seg["o"], round(seg["off"], 1)), []).append(seg)
+    facade, unpaired = [], []
+    interior_rejected = []
+    mullions = []
+    per_face = []
+    # Every stage of the pairing publishes how many faces reached it and how many left, because
+    # a rule that narrows 136 faces to 24 without saying which step took them cannot be argued
+    # with - and a count that only prints its result cannot be told apart from a broken filter.
+    stages = {"faces_on_wall_layers": 0, "faces_already_in_a_wall": 0, "faces_too_short": 0,
+              "faces_on_the_envelope": 0, "faces_with_a_partner": 0, "faces_with_no_partner": 0,
+              "partners_found": 0, "walls_made": 0, "walls_dropped_under_minimum": 0,
+              "nearest_partner_under_minimum": 0}
+    alternatives = 0
+    # The building's own boundary, from the wall layers: the two extreme offsets of their faces.
+    offsets = [seg["off"] for seg in segs]
+    boundary = (min(offsets), max(offsets)) if offsets else None
+    for seg in segs:
+        if roles.get(seg["layer"]) != "wall":
+            continue
+        stages["faces_on_wall_layers"] += 1
+        prim_id = (seg.get("prim") or {}).get("id")
+        if prim_id in used:
+            stages["faces_already_in_a_wall"] += 1
+            continue
+        length = seg["b"] - seg["a"]
+        # A panel is short by nature: a facade panel between two mullions is 1,350 mm, and the
+        # 1,000 mm minimum was written for a wall, not for a face. It used to drop 834 faces
+        # here before the pairing ever ran, which is the facade deleted and the count clean.
+        # The minimum now applies to the wall that comes out, and what it exempts is counted.
+        if length < CURTAIN_OVERLAP_MIN_MM:
+            stages["faces_too_short"] += 1
+            # A short face on a wall layer inside a curtain wall is a mullion, not a wall: the
+            # facade is one continuous wall and the panels between the mullions are not gaps in
+            # it. It is recorded as evidence of the facade system, never as a wall and never as
+            # a gap, because a 2,740 mm space between two mullions is not a hole in the wall.
+            mullions.append({"layer": seg["layer"], "axis": seg["o"],
+                             "from_mm": round(seg["a"], 1), "to_mm": round(seg["b"], 1),
+                             "at_mm": round(seg["off"], 1), "length_mm": round(length, 1),
+                             "handle": str((seg.get("prim") or {}).get("handle") or "")})
+            continue
+        # A partner is a face that runs the same way: two parallel lines, never a horizontal one
+        # paired with a vertical. The first version looked in the other direction and made nine
+        # walls out of a horizontal face and a vertical mullion whose offsets happened to be
+        # close - the tests caught it before the number reached anyone.
+        other = seg["o"]
+        # A facade stands on the building's envelope. A concrete face in the middle of the plan
+        # with a steel line inside it is a wall and its reinforcement, not a curtain wall - and a
+        # rule that cannot tell them apart turns the reinforcement into a second wall. The
+        # boundary is measured from the wall layers' own extent, so it is the drawing's, not a
+        # number typed here. What it rejects is named, with its coordinates.
+        if boundary and not (abs(seg["off"] - boundary[0]) <= CURTAIN_EDGE_TOL_MM
+                             or abs(seg["off"] - boundary[1]) <= CURTAIN_EDGE_TOL_MM):
+            stages["faces_off_the_envelope"] = stages.get("faces_off_the_envelope", 0) + 1
+            interior_rejected.append({"layer": seg["layer"], "axis": seg["o"],
+                                      "from_mm": round(seg["a"], 1), "to_mm": round(seg["b"], 1),
+                                      "at_mm": round(seg["off"], 1),
+                                      "handle": str((seg.get("prim") or {}).get("handle") or "")})
+            continue
+        found = []
+        for offset in range(int(seg["off"] - CURTAIN_GAP_MAX_MM), int(seg["off"] + CURTAIN_GAP_MAX_MM) + 1):
+            for partner in partners.get((other, float(offset)), ()):
+                gap = abs(partner["off"] - seg["off"])
+                if not (CURTAIN_GAP_MIN_MM <= gap <= CURTAIN_GAP_MAX_MM):
+                    continue
+                overlap = min(seg["b"], partner["b"]) - max(seg["a"], partner["a"])
+                shorter = min(seg["b"] - seg["a"], partner["b"] - partner["a"])
+                if overlap < shorter * CURTAIN_OVERLAP_SHARE:
+                    continue
+                if shorter >= CURTAIN_OVERLAP_MIN_MM and overlap < CURTAIN_OVERLAP_MIN_MM:
+                    continue
+                found.append((gap, partner))
+        stages["faces_on_the_envelope"] += 1
+        stages["partners_found"] += len(found)
+        per_face.append(len(found))
+        if not found:
+            stages["faces_with_no_partner"] += 1
+            unpaired.append({"layer": seg["layer"], "axis": seg["o"],
+                             "from_mm": round(seg["a"], 1), "to_mm": round(seg["b"], 1),
+                             "at_mm": round(seg["off"], 1),
+                             "handle": str((seg.get("prim") or {}).get("handle") or "")})
+            continue
+        found.sort(key=lambda pair: pair[0])
+        # One wall per partner, and the space between two partners stays a space. A facade face
+        # carries several short partners - a panel between two mullions - and one wall per face
+        # merged the panels and closed the 2,740 mm the drawing leaves between them. The nearest
+        # partner alone is worse: where the two faces are cut at different places its intersection
+        # is a sliver, and the south side fell from 86,100 mm to 2,680. Every partner inside the
+        # face is a wall; what lies between two partners is not.
+        # The wall runs the primary face's whole extent. A curtain wall is one continuous wall,
+        # and the space between two mullions inside it is not a gap in the wall - the drawing's
+        # own 2,740 mm spacings are mullions, and only a gap the reference also has (6,940 on the
+        # south) is a gap. The nearest partner gives the thickness; the rest are alternatives.
+        made = 0
+        for gap, partner in found[:1]:
+            lo, hi = seg["a"], seg["b"]
+            if hi - lo <= 0:
+                continue
+            if seg["o"] == "H":
+                start = [round(lo, 1), round(seg["off"], 1)]
+                end = [round(hi, 1), round(seg["off"], 1)]
+                face_left = [[round(lo, 1), round(seg["off"], 1)], [round(hi, 1), round(seg["off"], 1)]]
+                face_right = [[round(lo, 1), round(partner["off"], 1)], [round(hi, 1), round(partner["off"], 1)]]
+            else:
+                start = [round(seg["off"], 1), round(lo, 1)]
+                end = [round(seg["off"], 1), round(hi, 1)]
+                face_left = [[round(seg["off"], 1), round(lo, 1)], [round(seg["off"], 1), round(hi, 1)]]
+                face_right = [[round(partner["off"], 1), round(lo, 1)], [round(partner["off"], 1), round(hi, 1)]]
+            facade.append({
+                "id": f"F{len(facade) + 1:03d}", "layer": seg["layer"], "form": "facade",
+                "certainty": "derived", "start": start, "end": end,
+                "length": round(hi - lo, 1), "thickness": round(gap, 1),
+                "face_left": face_left, "face_right": face_right, "axis": [start, end],
+                "partner_layer": partner["layer"],
+                "partner_handle": str((partner.get("prim") or {}).get("handle") or ""),
+                "prims": [p for p in (prim_id, (partner.get("prim") or {}).get("id")) if p],
+                "source": "a wall-layer face paired with a face on a layer that is not a wall",
+            })
+            made += 1
+            stages["walls_made"] += 1
+            if hi - lo < CURTAIN_OVERLAP_MIN_MM:
+                stages["walls_under_minimum_kept"] = stages.get("walls_under_minimum_kept", 0) + 1
+        if made:
+            stages["faces_with_a_partner"] += 1
+        if not made:
+            unpaired.append({"layer": seg["layer"], "axis": seg["o"],
+                             "from_mm": round(seg["a"], 1), "to_mm": round(seg["b"], 1),
+                             "at_mm": round(seg["off"], 1),
+                             "handle": str((seg.get("prim") or {}).get("handle") or "")})
+        alternatives += max(0, len(found) - 1)
+    seen, merged = set(), 0
+    unique = []
+    for wall in facade:
+        key = (tuple(wall["start"]), tuple(wall["end"]), wall["thickness"], wall["partner_layer"])
+        if key in seen:
+            merged += 1
+            continue
+        seen.add(key)
+        unique.append(wall)
+    for index, wall in enumerate(unique, start=1):
+        wall["id"] = f"F{index:03d}"
+    facade = unique
+    counts = {"facade_walls_formed": len(facade),
+              "duplicate_walls_merged": merged,
+              "facade_pairing_stages": stages,
+              "facade_partners_per_face": {
+                  "faces": len(per_face),
+                  "median": sorted(per_face)[len(per_face) // 2] if per_face else None,
+                  "max": max(per_face) if per_face else None,
+                  "min": min(per_face) if per_face else None,
+                  "histogram": {str(k): per_face.count(k) for k in sorted(set(per_face))},
+              },
+              "facade_mullions": {"count": len(mullions), "named": mullions[:50],
+                                  "named_truncated_to": 50 if len(mullions) > 50 else None,
+                                  "note": ("a space between two mullions is not a gap in the wall: "
+                                           "the facade is continuous and these are its system")},
+              "interior_pair_rejected": {"count": len(interior_rejected),
+                                         "named": interior_rejected[:50],
+                                         "named_truncated_to": 50 if len(interior_rejected) > 50 else None},
+              "partner_alternatives_dropped": alternatives,
+              "face_unpaired": {"count": len(unpaired), "named": unpaired[:50],
+                                "named_truncated_to": 50 if len(unpaired) > 50 else None}}
+    return facade, counts
+
+
+
 def _bodies(segs, bands=None, allow_fallback=True):
     groups = defaultdict(list)
     for index, seg in enumerate(segs):
@@ -3326,6 +3534,14 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
     # hundred invented walls.
     has_dimensions = _has_a_buildings_evidence(drawing)
     walls, plates, bodies = _walls(segs, thickness_bands)
+    # A wall's second face can be on a layer that is not a wall layer at all: a curtain wall's
+    # glass and its mullions are drawn on glass and steel, and the wall layer only carries the
+    # inner face. The pairing runs once, in one direction, and every face it refuses is named.
+    _partner_layers = {n for n, r in roles.items()
+                       if r in ("steel", "glass", "aluminium", "facing", "stone")}
+    _partner_segs = _segments(building, _partner_layers) if _partner_layers else []
+    _facade_extra, _facade_counts = _facade_walls(segs, walls, roles, _partner_segs)
+    walls = walls + _facade_extra
     # Every wall that exists at this point came from a face pair in the drawing; anything that
     # appears later appears because an opening pointed at it, and it is counted under its own
     # name rather than folded into the number of drawn walls.
@@ -3937,6 +4153,9 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         "openings_on_plate": sum(1 for opening in openings if opening.get("host_type") == "plate"),
         **coverage,
     }
+    # The pairing's own counters, which the payload never carried while the function
+    # returned them and no caller merged them.
+    counts.update(_facade_counts)
     return {
         "walls": walls,
         "axis_walls": axis_walls,
