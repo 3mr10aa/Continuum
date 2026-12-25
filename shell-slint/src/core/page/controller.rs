@@ -578,11 +578,24 @@ impl Controller {
         // and a reader expression belong in the log, not on the element.
         let hidden = ["source", "prims", "certainty", "hatch_prims"];
         let mut shown = 0usize;
+        // One length, one name. `length` and `span_mm` both said 10650 on this wall, and the
+        // axis said 8400: the same wall read as two different lengths. The axis is the wall's
+        // own line and the path is where it runs; the second copy of the same number is dropped
+        // and the count of dropped repeats is printed rather than left to be noticed.
+        let mut seen_values: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        let mut repeats = 0usize;
         for (title, keys) in groups {
             let fields: Vec<&(String, String)> = sel
                 .fields
                 .iter()
                 .filter(|(k, _)| keys.iter().any(|want| want.eq_ignore_ascii_case(k)))
+                .filter(|(k, v)| {
+                    if k == "length" || k == "span_mm" {
+                        if seen_values.contains(v) { repeats += 1; return false; }
+                        seen_values.insert(v.clone());
+                    }
+                    true
+                })
                 .collect();
             if fields.is_empty() {
                 continue;
@@ -603,8 +616,8 @@ impl Controller {
         let skipped: usize = sel.fields.iter().filter(|(k, _)| hidden.iter().any(|h| h.eq_ignore_ascii_case(k))).count();
         if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
             eprintln!(
-                "page-profile: elements={} selected={:?} sections={} fields_shown={} fields_total={} not_shown={}",
-                all.len(), sel.id, groups.len(), shown, sel.fields.len(), skipped
+                "page-profile: elements={} selected={:?} sections={} fields_shown={} fields_total={} not_shown={} repeats_dropped={}",
+                all.len(), sel.id, groups.len(), shown, sel.fields.len(), skipped, repeats
             );
         }
         out
@@ -842,7 +855,7 @@ mod tests {
 /// defect, and four bare numbers in a row are two points, not a list.
 fn engineer_text(key: &str, value: &str) -> (String, String) {
     let name = match key {
-        "length" => "الطول",
+        "length" => "طول الحيطة",
         "span_mm" => "بحر الحيطة",
         "face_span_mm" => "بحر الوجه",
         "thickness" => "السمك",
@@ -855,7 +868,7 @@ fn engineer_text(key: &str, value: &str) -> (String, String) {
         "hatched" => "مظلّل",
         "face_left" => "الوجه الأيسر",
         "face_right" => "الوجه الأيمن",
-        "axis" => "المحور",
+        "axis" => "المحور (طوله محسوب من نقطتيه)",
         "path" => "المسار",
         "الأرقام" => "الأرقام",
         "bbox" => "الحدود",
@@ -866,12 +879,15 @@ fn engineer_text(key: &str, value: &str) -> (String, String) {
         .filter_map(|t| t.parse::<f32>().ok())
         .collect();
     let out = if (key == "axis" || key == "path" || key == "bbox" || key == "face_left" || key == "face_right") && nums.len() >= 4 {
+        // Each axis with its own name, and each number isolated left-to-right. A pair in
+        // parentheses on an Arabic line is reordered by bidi: the payload said
+        // `-29700 -21000` and the screen said (-21.00, -29.70) - the number read wrong while
+        // the code was right, which is worse than a wrong number. Named axes cannot be read in
+        // the wrong order, and the isolation marks keep each one left-to-right.
+        let n = |v: f32| format!("\u{2066}{:.2}\u{2069}", v / 1000.0);
         format!(
-            "من ({:.2}، {:.2}) إلى ({:.2}، {:.2}) م",
-            nums[0] / 1000.0,
-            nums[1] / 1000.0,
-            nums[2] / 1000.0,
-            nums[3] / 1000.0
+            "من س {}، ص {} إلى س {}، ص {} م",
+            n(nums[0]), n(nums[1]), n(nums[2]), n(nums[3])
         )
     } else if key.ends_with("_mm") || key == "length" || key == "thickness" || key == "width" || key == "height" {
         match value.trim().parse::<f32>() {
@@ -899,4 +915,31 @@ fn engineer_text(key: &str, value: &str) -> (String, String) {
         value.to_string()
     };
     (name.to_string(), out)
+}
+
+#[cfg(test)]
+mod the_record_reads_the_numbers_it_was_given {
+    use super::engineer_text;
+
+    /// The payload said `-29700 -21000 -21300 -21000`; the screen said (-21.00, -29.70) because
+    /// a pair in parentheses on an Arabic line is reordered by bidi. The number was right and
+    /// read wrong, which is worse than a wrong number. The axes are named now, and this holds
+    /// the order: the first x is -29.70, the first y is -21.00, and no pair sits in parentheses.
+    #[test]
+    fn a_wall_axis_starts_where_the_file_starts() {
+        let (name, text) = engineer_text("axis", "-29700 -21000 -21300 -21000");
+        assert!(name.starts_with("المحور"), "{name}");
+        let x_first = text.find("-29.70").expect("the first x is in the line");
+        let y_first = text.find("-21.00").expect("the first y is in the line");
+        assert!(x_first < y_first, "x before y: {text}");
+        assert!(text.contains("س") && text.contains("ص"), "axes are named: {text}");
+        assert!(!text.contains("(") && !text.contains(")"), "no pair in parentheses: {text}");
+    }
+
+    /// A length is read in metres first, with the millimetre it came from beside it.
+    #[test]
+    fn a_length_carries_its_unit() {
+        let (_, text) = engineer_text("span_mm", "10650");
+        assert_eq!(text, "10.65 م (10650 مم)");
+    }
 }
