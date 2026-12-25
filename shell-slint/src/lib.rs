@@ -8713,8 +8713,12 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
                 reason,
                 trf(
                     format!(
-                        "{words} كلمة: {} ظاهرة · {} محتاجة زوم {need_zoom:.1}× لقراءتها (أصغر كلمة {min_h:.1} مم)",
-                        c.text_readable, c.text_real
+                        "{} كلمة: {} ظاهرة · {} محتاجة زوم {}× لقراءتها (أصغر كلمة {} مم)",
+                        core::page::state::PageState::isolated(words),
+                        core::page::state::PageState::isolated(c.text_readable),
+                        core::page::state::PageState::isolated(c.text_real),
+                        core::page::state::PageState::isolated(format!("{need_zoom:.1}")),
+                        core::page::state::PageState::isolated(format!("{min_h:.1}"))
                     ),
                     format!(
                         "{words} words: {} shown ({} need the sheet view - too small to read at this scale)",
