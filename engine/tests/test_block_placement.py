@@ -137,3 +137,68 @@ def test_a_line_has_two_ends_and_a_drawing_makes_walls():
     model = geometry_to_model(entities=got["entities"])
     assert model["summary"]["walls"] > 0, model["summary"]
     assert model["summary"]["openings"] > 0, model["summary"]
+
+
+# The name of an element is the file's own handle, and inside a block it is the block's name
+# and then the child's. Dropping group 5 made every entity anonymous, so a shape could not be
+# followed from the file to the screen; composing the name at four different sites is how two
+# readers ended up naming the same shape two ways. These tests hold both to one name.
+_HANDLED = ["0", "SECTION", "2", "HEADER", "9", "$INSUNITS", "70", "4", "0", "ENDSEC",
+            "0", "SECTION", "2", "BLOCKS",
+            "0", "BLOCK", "8", "0", "2", "PART", "70", "0", "10", "0", "20", "0", "30", "0",
+            "3", "PART",
+            "0", "LINE", "5", "AA1", "8", "0", "10", "0", "20", "0", "11", "500", "21", "0",
+            "0", "LINE", "5", "AA2", "8", "0", "10", "0", "20", "300", "11", "500", "21", "300",
+            "0", "ENDBLK", "8", "0",
+            "0", "ENDSEC", "0", "SECTION", "2", "ENTITIES",
+            "0", "INSERT", "5", "C1", "8", "L", "2", "PART", "10", "0", "20", "0",
+            "0", "INSERT", "5", "C2", "8", "L", "2", "PART", "10", "4000", "20", "0",
+            "0", "LINE", "5", "M1", "8", "L", "10", "0", "20", "900", "11", "4000", "21", "900",
+            "0", "LINE", "5", "M2", "8", "L", "10", "0", "20", "1200", "11", "4000", "21", "1200",
+            "0", "LINE", "5", "M3", "8", "L", "10", "0", "20", "1500", "11", "4000", "21", "1500",
+            "0", "LINE", "5", "M4", "8", "L", "10", "0", "20", "1800", "11", "4000", "21", "1800",
+            "0", "LINE", "5", "M5", "8", "L", "10", "0", "20", "2100", "11", "4000", "21", "2100",
+            "0", "ENDSEC", "0", "EOF"]
+
+
+def _handled(tmp_path) -> Path:
+    path = tmp_path / "handled.dxf"
+    path.write_text("\n".join(_HANDLED) + "\n", encoding="utf-8")
+    return path
+
+
+def test_every_entity_keeps_the_handle_the_file_wrote(tmp_path):
+    from continuum_mcp.programs.autodesk.tools.dxf import _pairs
+
+    path = _handled(tmp_path)
+    written = {v.strip() for c, v in _pairs(path.read_text(encoding="utf-8")) if c == "5"}
+    read = read_dxf(str(path))
+    entities = read["entities"]
+    assert entities, "the drawing has entities"
+    anonymous = [e for e in entities if not e.get("handle")]
+    assert not anonymous, f"every entity carries the file's own handle, not {anonymous}"
+    # Ten of them, read against the raw file: a handle here is the same string the file wrote.
+    sample = entities[:10]
+    assert len(sample) == 10, len(entities)
+    for entity in sample:
+        for part in str(entity["handle"]).split("/"):
+            assert part in written, f"{part} is not a handle the file wrote"
+
+    handles = [e["handle"] for e in entities]
+    assert len(handles) == len(set(handles)), handles
+    # The child of a block is named by the block it was placed from: two placements of one
+    # block give two names, and neither of them is the child's handle on its own.
+    assert "C1/AA1" in handles, handles
+    assert "C2/AA1" in handles, handles
+    assert "M1" in handles, handles
+
+
+def test_the_two_readers_give_the_same_block_entity_the_same_name(tmp_path):
+    from continuum_mcp.reader import build_model
+
+    path = _handled(tmp_path)
+    analyzed = {e["handle"] for e in read_dxf(str(path))["entities"] if "/" in str(e.get("handle"))}
+    model, reader, _plan = build_model(str(path), keep=True)
+    drawn = {str(p.get("handle")) for p in reader.prims if p.get("type") != "hatch_line"}
+    missing = analyzed - drawn
+    assert not missing, f"the analyzer names these inside blocks and the reader does not: {missing}"

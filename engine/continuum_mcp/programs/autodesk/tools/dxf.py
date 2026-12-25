@@ -150,6 +150,11 @@ def _from_annotation(entity: dict):
     kind = "ARC" if str(entity.get("type") or "").upper() == "ARC" else str(got.get("type") or entity.get("type") or "").upper()
     out = {"type": kind,
            "layer": got.get("layer") or entity.get("layer") or "0", "pts": points}
+    # The record's own handle survives the delegation too: an entity built from a record that
+    # went through another parser is still the entity the file named, and an anonymous one
+    # cannot be followed from the file to the screen.
+    if entity.get("handle"):
+        out["handle"] = entity["handle"]
     if got.get("closed"):
         out["closed"] = True
     if got.get("text"):
@@ -279,9 +284,15 @@ def read_dxf(path: str) -> dict:
                 if v == "POLYLINE":
                     cur["closed"] = False; poly = cur; cur = None
             i += 1; continue
-        tgt = cur if cur is not None else (poly if poly is not None and c in ("8", "70") else None)
+        tgt = cur if cur is not None else (poly if poly is not None and c in ("5", "8", "70") else None)
         if tgt is not None:
-            if "_pairs" in tgt:
+            # Group 5 is the handle: the name the FILE gives this entity, and the only thing
+            # that can tie a shape here to the same shape read by another path. Dropping it
+            # made every entity anonymous, so no element could be followed from the file to
+            # the screen. It is kept exactly as written, not normalised.
+            if c == "5":
+                tgt["handle"] = v.strip()
+            elif "_pairs" in tgt:
                 _collect(tgt, c, v)
             else:
                 _apply(tgt, c, v)
@@ -416,8 +427,10 @@ def read_blocks(pairs) -> dict:
                 else:
                     cur_block["base"][1] = float(v)
             else:
-                tgt = cur if cur is not None else (poly if poly is not None and c in ("8", "70") else None)
+                tgt = cur if cur is not None else (poly if poly is not None and c in ("5", "8", "70") else None)
                 if tgt is not None:
+                    if c == "5":
+                        tgt["handle"] = v.strip()
                     if "_pairs" in tgt:
                         _collect(tgt, c, v)
                     else:
