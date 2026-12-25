@@ -246,6 +246,21 @@ impl Controller {
     pub fn render_plan(&mut self, width: u32, height: u32) -> Option<(Frame, Vec<Label>)> {
         if !self.page.has_drawing() || width == 0 || height == 0 { return None; }
         self.page.set_view(width as f32, height as f32);
+        #[cfg(feature = "frames")]
+        {
+            // The gate's own zoom, once, where the view has a size: the text on a sheet comes
+            // back when the person zooms, and the frame that proves it needs the zoom applied
+            // before the first render, not after it.
+            static ZOOMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if let Ok(z) = std::env::var("PROTO_CORE_ZOOM") {
+                if !ZOOMED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                    if let Ok(f) = z.trim().parse::<f32>() {
+                        let (w, h) = (width as f32, height as f32);
+                        self.page.view2d.zoom_at(f, w / 2.0, h / 2.0, w, h);
+                    }
+                }
+            }
+        }
         self.page.rebuild_aids();
         let shapes = self.page.plan_shapes();
         let mut ink = self.page.page_ink();

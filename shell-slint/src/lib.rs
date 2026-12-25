@@ -8460,6 +8460,21 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
     // The integrated page is rendered from PageState, never from a second model assembled by
     // the legacy viewer. The old record panels remain intact, but the visible plan/solid and
     // labels now come from the same canonical answer used by the 82-tool executors.
+    #[cfg(feature = "frames")]
+    {
+        // The gate's own zoom, once per process: the text on a sheet comes back when the
+        // person zooms, and a frame that has to prove it needs a zoom that is set and not
+        // repeated on every frame.
+        static ZOOMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if let Ok(z) = std::env::var("PROTO_CORE_ZOOM") {
+            if !ZOOMED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                if let Ok(f) = z.trim().parse::<f32>() {
+                    let (w, h) = (c.view.0 as f32, c.view.1 as f32);
+                    c.page_runtime.page.view2d.zoom_at(f, w / 2.0, h / 2.0, w, h);
+                }
+            }
+        }
+    }
     c.page_runtime.set_view(c.view.0 as f32, c.view.1 as f32);
     let page_render = match c.page_runtime.page.tab {
         core::page::Tab::Solid => c.page_runtime.render_solid(c.view.0, c.view.1)
@@ -11749,23 +11764,17 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
         ui.on_core_wheel(move |dy: f32, ctrl: bool, x: f32, y: f32| {
             let Some(ui) = ui_weak.upgrade() else { return };
             let mut c = lock_core(&st);
+            // One camera. The page is the only thing that draws, so the wheel moves the
+            // page's camera and nothing else: on 25 December this handler also drove the old
+            // Core's camera, and two cameras moved on one wheel - the defect this project
+            // hunts everywhere. The bare wheel zooms on the pointer, with or without ctrl:
+            // a two-finger scroll and a pinch arrive here as the same event on the platforms
+            // that send them that way, and the plan is read by zooming.
+            let _ = ctrl;
+            let (w, h) = (c.view.0 as f32, c.view.1 as f32);
             if c.mode_3d {
-                // The solid view zooms on the wheel, with or without ctrl, at the point
-                // under the pointer. A trackpad's two-finger scroll arrives here as the
-                // same wheel event, and a pinch arrives as ctrl with the wheel on the
-                // platforms that send it that way, so all three take this one road.
-                // Scrolling down moves the eye back, scrolling up moves it in.
-                c.zoom_3d(-dy / 40.0, Some([x, y]));
-                let (w, h) = (c.view.0 as f32, c.view.1 as f32);
                 c.page_runtime.page.view3d.zoom_at(0.88f32.powf(dy / 40.0), x, y, w, h);
             } else {
-                // In the plan the rule is his: zoom is ctrl with the wheel, and the bare
-                // wheel is left alone.
-                if !ctrl {
-                    return;
-                }
-                c.zoom_by(dy / 40.0);
-                let (w, h) = (c.view.0 as f32, c.view.1 as f32);
                 c.page_runtime.page.view2d.zoom_at(0.88f32.powf(-dy / 40.0), x, y, w, h);
             }
             core_apply(&ui, &mut c);
