@@ -483,6 +483,7 @@ def _facade_walls(segs, walls, roles, partner_segs):
     facade, unpaired = [], []
     interior_rejected = []
     mullions = []
+    per_face = []
     # Every stage of the pairing publishes how many faces reached it and how many left, because
     # a rule that narrows 136 faces to 24 without saying which step took them cannot be argued
     # with - and a count that only prints its result cannot be told apart from a broken filter.
@@ -551,6 +552,7 @@ def _facade_walls(segs, walls, roles, partner_segs):
                 found.append((gap, partner))
         stages["faces_on_the_envelope"] += 1
         stages["partners_found"] += len(found)
+        per_face.append(len(found))
         if not found:
             stages["faces_with_no_partner"] += 1
             unpaired.append({"layer": seg["layer"], "axis": seg["o"],
@@ -621,6 +623,13 @@ def _facade_walls(segs, walls, roles, partner_segs):
     counts = {"facade_walls_formed": len(facade),
               "duplicate_walls_merged": merged,
               "facade_pairing_stages": stages,
+              "facade_partners_per_face": {
+                  "faces": len(per_face),
+                  "median": sorted(per_face)[len(per_face) // 2] if per_face else None,
+                  "max": max(per_face) if per_face else None,
+                  "min": min(per_face) if per_face else None,
+                  "histogram": {str(k): per_face.count(k) for k in sorted(set(per_face))},
+              },
               "facade_mullions": {"count": len(mullions), "named": mullions[:50],
                                   "named_truncated_to": 50 if len(mullions) > 50 else None,
                                   "note": ("a space between two mullions is not a gap in the wall: "
