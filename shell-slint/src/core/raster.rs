@@ -413,6 +413,9 @@ fn draw_sheet(
     let mut word_px: Vec<f32> = Vec::new();
     let mut word_mm: Vec<f32> = Vec::new();
     let mut paper_skipped = 0usize;
+    // Where the sheet's ink lands in buffer pixels, and how many shapes got that far. The
+    // drawn counter counts shapes; this counts where they went.
+    let (mut scr_n, mut sx0, mut sy0, mut sx1, mut sy1) = (0usize, f32::MAX, f32::MAX, f32::MIN, f32::MIN);
     let mut clipped_shapes = 0usize;
     for s in args.sheet.iter().filter(|s| s.rank >= from_rank && s.rank <= to_rank) {
         seen += 1;
@@ -515,6 +518,14 @@ fn draw_sheet(
         let alpha = if helper { 0.80 } else if to_rank < 5 { 0.95 } else { 1.0 };
         // Clipped to the page: a shape that reaches past the edge is cut at the edge and counted
         // once, so the picture is the frame's and the log says how many shapes the frame cut.
+        scr_n += 1;
+        if std::env::var("PROTO_GATE_COUNTERS").is_ok() && scr_n <= 3 {
+            eprintln!("shape {scr_n}: rank={} space={} n={} model={:?} screen={:?}", s.rank, s.space, s.pts.len(), s.pts[0], pts[0]);
+        }
+        for p in &pts {
+            sx0 = sx0.min(p[0]); sy0 = sy0.min(p[1]);
+            sx1 = sx1.max(p[0]); sy1 = sy1.max(p[1]);
+        }
         let mut was_clipped = false;
         let mut seg = |bb: &mut Buf, a: [f32; 3], b: [f32; 3], was_clipped: &mut bool| {
             match clip_segment(a, b, v.w, v.h) {
@@ -562,6 +573,10 @@ fn draw_sheet(
     }
     if std::env::var("PROTO_GATE_COUNTERS").is_ok() && clipped_shapes > 0 {
         eprintln!("clipped_shapes: {} (cut at the frame edge, not allowed to stretch it)", clipped_shapes);
+    }
+    if std::env::var("PROTO_GATE_COUNTERS").is_ok() && scr_n > 0 {
+        eprintln!("sheet ink {from_rank}..{to_rank}: {scr_n} shapes at screen ({sx0:.1},{sy0:.1})..({sx1:.1},{sy1:.1}) canvas={:.0}x{:.0} s={:.4} ss={}",
+                  v.w, v.h, v.s, ss);
     }
     if std::env::var("PROTO_GATE_COUNTERS").is_ok() && paper_skipped > 0 {
         eprintln!("paper_elements_not_drawn: {} (sheet view not built yet)", paper_skipped);
@@ -820,9 +835,38 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
     let d = args.details.clamp(0.0, 1.0);
     let centre = [v.w / 2.0, v.h / 2.0, 0.0];
 
+
+    // Main's measurement, in the buffer and not in the counter: how many pixels carry ink
+    // before and after the sheet is drawn, and where those pixels are. A shape counted as
+    // "drawn" is not a pixel; this is.
+    let ink_census = |buf: &Buf, tag: &str| {
+        let (mut n, mut bx0, mut by0, mut bx1, mut by1) = (0usize, usize::MAX, usize::MAX, 0usize, 0usize);
+        for y in 0..buf.h {
+            for x in 0..buf.w {
+                let p = buf.px[y * buf.w + x];
+                // The veil is alpha 51 and its edge 89; ink is drawn at 0.95 and up. Anything
+                // under 150 is paper, not ink.
+                if p[3] > 150 {
+                    n += 1;
+                    bx0 = bx0.min(x); by0 = by0.min(y); bx1 = bx1.max(x); by1 = by1.max(y);
+                }
+            }
+        }
+        if n == 0 {
+            eprintln!("ink {tag}: 0 px of {}x{}", buf.w, buf.h);
+        } else {
+            eprintln!("ink {tag}: {} px of {}x{} box=({},{})..({},{})", n, buf.w, buf.h, bx0, by0, bx1, by1);
+        }
+    };
     // The sheet goes down first: covering, facade, dimensions, text, hatch, axis, other.
     let mut text_counts = (text_readable, text_real);
+    #[cfg(feature = "frames")]
+    let census = std::env::var("PROTO_GATE_COUNTERS").is_ok();
+    #[cfg(feature = "frames")]
+    if census { ink_census(&buf, "before sheet 0..4"); }
     draw_sheet(&mut buf, &v, args, ss, 0, 4, &mut labels, &mut text_counts);
+    #[cfg(feature = "frames")]
+    if census { ink_census(&buf, "after sheet 0..4"); }
 
     for (i, s) in args.shapes.iter().enumerate() {
         // Walls and columns come last: they are drawn over what they stand on.
@@ -1018,6 +1062,8 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
     // Above the elements: the wall faces, the opening symbols, and - over everything - the
     // dimensions and the words the drawing is read for.
     draw_sheet(&mut buf, &v, args, ss, 5, 8, &mut labels, &mut text_counts);
+    #[cfg(feature = "frames")]
+    if census { ink_census(&buf, "after sheet 5..8"); }
     if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
         eprintln!("text_drawn: {} of {} model words (paper words are in the sheet view, not here)", text_counts.0, text_counts.0 + text_counts.1);
         eprintln!("text_too_small_at_this_scale: {} (drawn {} of {} at this frame's scale)",
