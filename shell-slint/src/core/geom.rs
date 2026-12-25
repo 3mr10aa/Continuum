@@ -1232,13 +1232,30 @@ pub fn build_scene(model: &Model) -> Scene {
             // hidden behind a variable.
             // The level's own box, wire only: faces at alpha 0 so the edge pass
             // draws the frame's thin outline and nothing fills it.
-            let ht = model
+            // A number that is not there is said as absent, by name - never turned into a
+            // default. The same defect has now been fixed in the plate (a plate made from four
+            // walls), in `lateral_mm` (read as 0 where the reader states none), in
+            // `primitives_unread`, in `closed_regions` (one name for two numbers) and here: the
+            // level box used to be 3,000 mm tall whenever the drawing stated no height, and a
+            // solid built on an invented height is a picture of a decision nobody made.
+            let stated = model
                 .walls
                 .iter()
                 .filter(|w| &w.level == id)
                 .map(|w| w.height)
                 .fold(0.0f32, f32::max);
-            let ht = if ht > 1.0 { ht } else { 3000.0 };
+            if stated <= 1.0 {
+                s.refusals.push(Refusal {
+                    code: "wall_height_unknown".into(),
+                    element: id.clone(),
+                    detail: format!(
+                        "level {} states no wall height, so no level box is built: an unknown height is not 3,000 mm",
+                        id
+                    ),
+                });
+                continue;
+            }
+            let ht = stated;
             let b = box_axis(cx, cy, *elev, *elev + ht, sx, sy);
             // The level's own box is an outline, not a lid. Drawn with a face, the boxes of the
             // levels above sit over the whole plan and the building reads as a pale haze with
