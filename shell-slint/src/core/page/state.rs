@@ -847,9 +847,12 @@ impl PageState {
         // Each number carries the name of what it counted. A number whose thing is not in the
         // record is not written at all: this page holds no opening count yet, so it claims none
         // instead of writing "0 فتحات", which reads as "the drawing has no openings".
+        // The two numbers are counted from the two lists that are drawn, not from the reader's
+        // own census: `counts.ink` said 27,021 while `sheet.ink` held 27,022 primitives, and a
+        // counter that disagrees with the list it describes by one is a counter nobody can use.
         let mut parts = vec![
-            format!("{} بدائي", Self::counted(c.ink)),
-            format!("{} شكل بلان", Self::counted(c.plan)),
+            format!("{} خط", Self::counted(self.sheet.as_ref().map(|s| s.ink.len()).unwrap_or(0))),
+            format!("{} عنصر", Self::counted(self.sheet.as_ref().map(|s| s.plan.len()).unwrap_or(0))),
             // "بعد" alone is the name of two different numbers: this one counts every
             // dimension the drawing states, and the reason line counts the 560 of them whose
             // number is readable at this zoom. Two numbers with one name is the defect that
@@ -941,7 +944,7 @@ mod tests {
         let c = p.sheet.as_ref().expect("the demo is a sheet").counts;
         for want in [
             format!("{} بدائي", PageState::counted(c.ink)),
-            format!("{} شكل بلان", PageState::counted(c.plan)),
+            format!("{} عنصر", PageState::counted(c.plan)),
             format!("{} بعد في الملف", PageState::counted(c.dims)),
             format!("{} طبقة", PageState::counted(c.layers)),
         ] {
