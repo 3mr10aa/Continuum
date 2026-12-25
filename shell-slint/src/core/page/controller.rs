@@ -251,7 +251,22 @@ impl Controller {
         let mut ink = self.page.page_ink();
         ink.extend(self.overlay.shapes(self.page.view2d.span));
         let args = self.page.plan_args(&shapes, &ink);
-        let (frame, labels, _outside, _kept, _hidden) = raster::plan_frame(width, height, &args);
+        let (frame, labels, outside, kept, hidden) = raster::plan_frame(width, height, &args);
+        // The words, counted where they are decided: how many the frame wrote, how many it
+        // left out because at this scale they are under six pixels, and the shapes in and out
+        // of the sheet. The old screen's frame on this file was 769 words of 5104 - the same
+        // three numbers have to come out of here or the difference gets explained line by line.
+        if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+            eprintln!(
+                "page-words: written={} of={} too_small={} labels={} shapes_in={} shapes_out={}",
+                labels.len(),
+                labels.len() + hidden,
+                hidden,
+                labels.len(),
+                kept,
+                outside,
+            );
+        }
         Some((frame, labels))
     }
 
