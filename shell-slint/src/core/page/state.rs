@@ -940,19 +940,19 @@ impl PageState {
             let facades = refused("facade_height_unknown") + refused("facade_detail_no_window_band");
             let candidates: Vec<String> = crate::core::geom::candidate_levels(&s.model)
                 .iter()
-                .map(|mm| format!("{mm:.0}"))
+                .map(|mm| Self::counted(format!("{mm:.0}")))
                 .collect();
             let mut why = String::from("مفيش جسم: ");
             let mut said: Vec<String> = Vec::new();
-            if walls > 0 { said.push(format!("{walls} حيطة ارتفاعها مش مقروء")); }
-            if columns > 0 { said.push(format!("{columns} عمود ارتفاعه مش مقروء")); }
-            if facades > 0 { said.push(format!("{facades} واجهة ارتفاعها مش مقروء")); }
+            if walls > 0 { said.push(format!("{} حيطة ارتفاعها مش مقروء", Self::counted(walls))); }
+            if columns > 0 { said.push(format!("{} عمود ارتفاعه مش مقروء", Self::counted(columns))); }
+            if facades > 0 { said.push(format!("{} واجهة ارتفاعها مش مقروء", Self::counted(facades))); }
             if said.is_empty() { said.push("مفيش عنصر اتبنى".to_string()); }
             why.push_str(&said.join(" · "));
             if !candidates.is_empty() {
                 why.push_str(&format!(
                     " — الرسمة مفيهاش مستوى بلان فوق المستوى ده، والمرشّحين {}: {} — وولا واحد منهم مستوى",
-                    candidates.len(),
+                    Self::counted(candidates.len()),
                     candidates.join(" · ")
                 ));
             }
