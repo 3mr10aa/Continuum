@@ -776,6 +776,53 @@ def _band_evidence(drawing) -> dict:
     return {"segments": len(segs), "pairs_50_600_mm": pairs, "closed_at_both_ends": capped}
 
 
+def _storey_codes(prims) -> dict:
+    """The storeys the sheets themselves name, from the sheet names.
+
+    A sheet is called A4A-F04-A01_100: the F-number is the storey the drawing belongs to.
+    The plan's geometry sits in model space and carries no sheet of its own, so the sheet a
+    storey is named after is the strongest evidence the file gives - stronger than a layer
+    name, which carries material, and than a level mark, which belongs to the detail sheet
+    that draws the section rather than to the plan it is stacked over.
+    """
+    import re as _re
+    codes: dict[str, list] = {}
+    for prim in prims:
+        layout = str(prim.get("layout") or "")
+        if not layout:
+            continue
+        found = _re.search(r"F(\d{1,3})", layout, _re.IGNORECASE)
+        if not found:
+            continue
+        codes.setdefault("F" + found.group(1), []).append(layout)
+    return codes
+
+
+def _levels_from_the_drawing(prims, declared_storeys) -> tuple[list, dict]:
+    """The levels the drawing actually holds, and where each level's authority comes from.
+
+    The single level this replaced was written by hand - one level, elevation 0 - so every
+    element in every file lived on L1 and a plate for L2 was asked for over a level that had
+    no walls, and refused. The storeys the file DECLARES (the level marks on a section sheet)
+    are kept apart from the storeys it DRAWS: 6 declared and 1 drawn is a fact about the
+    drawing, not six levels to invent plates for.
+    """
+    sheets = _storey_codes(prims)
+    report = {"sheets": {code: sorted(set(names)) for code, names in sheets.items()},
+              "storeys_declared": len(declared_storeys or []),
+              "storeys_drawn": len(sheets)}
+    if not sheets:
+        return ([{"id": "L1", "name": "Level 1", "elevation": 0.0, "source": "none",
+                  "why": "no sheet names a storey, so the drawing is one level"}], report)
+    levels = []
+    for index, code in enumerate(sorted(sheets)):
+        levels.append({"id": code, "name": f"Storey {code}", "elevation": 0.0,
+                       "source": "sheet", "sheets": sorted(set(sheets[code])),
+                       "index": index})
+    report["storeys_drawn"] = len(levels)
+    return levels, report
+
+
 def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                 pdf_scale: float | None = None, keep: bool = False,
                 svg3d_path: str | None = None):
@@ -863,7 +910,7 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                     f"{len(other['walls'])} walls read by programs/autodesk/tools/model.py: "
                     f"{_why}")
                 plan["walls"] = [
-                    {"id": w["id"], "level": "L1", "start": tuple(w["start"]), "end": tuple(w["end"]),
+                    {"id": w["id"], "start": tuple(w["start"]), "end": tuple(w["end"]),
                      "thickness": w["thickness"], "height": wall_height, "layer": w["layer"],
                      "form": "straight", "path": [tuple(w["start"]), tuple(w["end"])],
                      "length": math.hypot(w["end"][0] - w["start"][0], w["end"][1] - w["start"][1]),
@@ -872,7 +919,7 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                 plan["openings"] = [
                     {"id": o["id"], "kind": o["kind"], "host": o.get("host"), "axis_coordinate_mm": o.get("axis_coordinate_mm"),
                      "width": o["width"], "height": o.get("height", 2100.0), "sill": o.get("sill", 0.0),
-                     "level": "L1", "layer": o.get("layer", ""),
+                     "layer": o.get("layer", ""),
                      # The page marks an opening at the point it was drawn at; an opening read
                      # without one is placed at the middle of the wall it sits in.
                      "center": o.get("center") or ((o.get("host_wall") or {}).get("center") if isinstance(o.get("host_wall"), dict) else None)
@@ -885,7 +932,7 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                     f"programs/autodesk/tools/model.py: the page's own recogniser found none in this file")
     verdict = classify(drawing, plan)
 
-    walls = [{"id": w["id"], "level": "L1", "start": w["start"], "end": w["end"],
+    walls = [{"id": w["id"], "start": w["start"], "end": w["end"],
               "axis": w.get("axis"), "face_left": w.get("face_left"),
               "face_right": w.get("face_right"),
               "thickness": w["thickness"], "height": wall_height, "layer": w["layer"],
@@ -903,7 +950,7 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
              for w in plan["walls"]]
     # The bodies taken out of the walls as piers, in the same shape as a wall: the page draws them
     # under their own category, so the screen and the table carry one number between them.
-    piers = [{"id": w["id"], "level": "L1", "start": w["start"], "end": w["end"],
+    piers = [{"id": w["id"], "start": w["start"], "end": w["end"],
               "axis": w.get("axis"), "face_left": w.get("face_left"),
               "face_right": w.get("face_right"),
               "thickness": w["thickness"], "height": wall_height, "layer": w["layer"],
@@ -973,7 +1020,7 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                             if leaf.get("opening_index") == index],
                  "source": {"layer": o["layer"], "symbol": o.get("symbol")}}
                 for index, o in enumerate(plan["openings"], start=1)]
-    columns = [{"id": f"C{index:03d}", "level": "L1", "center": c["center"],
+    columns = [{"id": f"C{index:03d}", "center": c["center"],
                 "hatch_prims": c.get("hatch_prims") or [],
                 "width": c["width"], "depth": c["depth"], "height": wall_height,
                 "block": c["block"], "layer": c["layer"], "prims": c.get("prims") or [],
@@ -990,7 +1037,7 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                "start": p["start"],
                "end": p["end"], "thickness": p["thickness"], "length": p["length"],
                "layer": p["layer"]} for p in plan.get("plates") or []]
-    facades = [{"id": f["id"], "level": "L1", "start": f["start"], "end": f["end"],
+    facades = [{"id": f["id"], "start": f["start"], "end": f["end"],
                 "thickness": f["thickness"], "height": wall_height,
                 "length": f.get("length"), "layer": f["layer"], "form": f.get("form"),
                 "layers": f.get("layers") or [], "prims": f.get("prims") or [],
@@ -1220,7 +1267,13 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
     counts["walls_zero_reason"] = (plan.get("walls_zero_reason") or {}).get("reason")
     counts["layers_seen"] = sorted({prim.get("layer") for prim in drawing.prims
                                     if prim.get("layer")})
+
+
     heights = _heights(texts)
+    _level_list, _level_report = _levels_from_the_drawing(drawing.prims, plan.get("storeys") or [])
+    _level = _level_list[0] if _level_list else {"id": "L1", "source": "none"}
+    _levels = {"list": _level_list, "report": _level_report, "id": _level["id"],
+               "source": _level.get("source") or "none"}
     model = {
         "schema": SCHEMA,
         "units": "mm",
@@ -1229,7 +1282,7 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         "kind": verdict["kind"],
         "confidence": verdict["confidence"],
         "evidence": verdict["evidence"],
-        "levels": [{"id": "L1", "name": "Level 1", "elevation": 0.0}],
+        "levels": _levels["list"],
         # The elevations the drawing itself states, and the storeys they add up to. The single
         # hard-coded level above is what a page can switch to; these are what the file says.
         "level_annotations": plan.get("level_annotations") or [],
@@ -1423,6 +1476,26 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         with open(svg3d_path, "w", encoding="utf-8") as handle:
             handle.write(view3d_svg(model, drawing))
         model["svg3d"] = str(svg3d_path)
+    # ---- the level of every element, from the drawing and not from a constant -----------
+    # The six places that wrote "level": "L1" by hand are gone: an element's level is set
+    # here, once, from the storeys the drawing names, and the source travels with it so a
+    # level that came from nothing can be seen rather than trusted.
+    _by_level: dict[str, int] = {}
+    _unknown = 0
+    for _group in ("walls", "openings", "piers", "columns", "facades", "plates", "stairs"):
+        for _element in model.get(_group) or []:
+            if not isinstance(_element, dict):
+                continue
+            _element["level"] = _levels["id"]
+            _element["level_source"] = _levels["source"]
+            _by_level[_levels["id"]] = _by_level.get(_levels["id"], 0) + 1
+    if _levels["source"] == "none":
+        _unknown = sum(len(model.get(g) or []) for g in ("walls", "openings", "piers", "columns"))
+    counts["walls_by_level"] = {w.get("level"): 0 for w in (model.get("walls") or [])}
+    for _wall in model.get("walls") or []:
+        counts["walls_by_level"][_wall.get("level")] = counts["walls_by_level"].get(_wall.get("level"), 0) + 1
+    counts["level_unknown"] = _unknown
+    counts["level_sources"] = _levels["report"]
     # The plan handed back beside the model carries the same numbers as the model. It used to
     # keep the ones recognise wrote before the fallback ran - a zero beside a model holding six
     # walls - and anyone who checked the object instead of the page would read the zero.

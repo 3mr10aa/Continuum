@@ -1133,6 +1133,23 @@ fn build_floor(s: &mut Scene, walls: &[Wall], level_id: &str, elev: f32, slab_on
 /// within a tenth of a metre of another is the same floor. Nothing here is a fixed number -
 /// the next drawing collapses its own pairs and gets its own count.
 pub fn derived_levels(model: &Model) -> Vec<(String, f32, String)> {
+    // The levels the drawing itself names, and the walls that stand on them, come first: a
+    // level a wall stands on is the level the file states. On 26-3 the sheets say F04 and
+    // every one of the 187 walls is on it, while the level marks belong to the detail sheet
+    // that draws the section - six marks became three floors with no walls at all, and three
+    // refusals over a plan that was drawn once. The elevations are still read below, for a
+    // drawing whose walls carry no level of their own.
+    let standing: std::collections::BTreeSet<&str> =
+        model.walls.iter().map(|w| w.level.as_str()).collect();
+    let named: Vec<(String, f32, String)> = model
+        .levels
+        .iter()
+        .filter(|l| standing.contains(l.id.as_str()))
+        .map(|l| (l.id.clone(), l.elevation, l.name.clone()))
+        .collect();
+    if !named.is_empty() {
+        return named;
+    }
     let mut heights: Vec<f32> = model.storeys.clone();
     heights.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     // A floor's two written levels are the structural one and the finished one: 70 mm apart on
