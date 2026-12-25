@@ -11,6 +11,8 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from continuum_mcp.reader.model import _reader_commit, _reader_identity
 
 
@@ -45,3 +47,17 @@ def test_this_tree_reports_the_commit_that_last_changed_the_reader():
     assert _reader_identity()["reader_commit_source"] in (
         "the last commit that changed the reader's own files",
         "the CONTINUUM_READER_COMMIT environment"), _reader_identity()
+
+
+@pytest.mark.needs_drawing("26-3")
+def test_the_payload_says_which_reader_made_it():
+    """The field existed in a helper and never reached the answer: the shell read `reader_commit`
+    from `read_drawing` and got None while the function said 01ac685."""
+    from continuum_mcp.core_geometry import read_drawing
+
+    payload = read_drawing("/downloads/26-3-fb5024a9.dxf")
+    expected = _reader_commit(Path(__file__).resolve().parents[1])
+    assert expected, "the reader's own commit could not be read in this tree"
+    assert payload.get("reader_commit") == expected, payload.get("reader_commit")
+    assert payload["model"]["reader"]["reader_commit"] == expected
+    assert payload.get("reader_commit_source"), payload.get("reader_commit_source")
