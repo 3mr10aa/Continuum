@@ -540,45 +540,71 @@ impl Controller {
     /// and level, with its fields under it. The shell's panel already exists; what changes is
     /// where the rows come from - the page's model, not a second copy of it in the old Core.
     pub fn profile_rows_for_shell(&self) -> Vec<crate::core::Row> {
+        // The record is one element, not a dump of every field of every element: Amr's
+        // decision of 12 December - a double click opens the element in Profile. The rows are
+        // the selected element's own fields, grouped the way an engineer reads them, and a
+        // field that is the program's own bookkeeping (`source`, `prims`) is not shown here.
         let Some(sheet) = self.page.sheet.as_ref() else { return Vec::new() };
-        let mut out = Vec::new();
-        let mut level_now = String::new();
-        for row in super::record::rows(sheet) {
-            if row.level != level_now {
-                level_now = row.level.clone();
-                out.push(crate::core::Row {
-                    kind: 0,
-                    a: level_now.clone(),
-                    b: String::new(),
-                    c: String::new(),
-                    tint: 8,
-                });
+        let all = super::record::rows(sheet);
+        // The first element, not the first row: the record opens with a level heading, and a
+        // heading is not an element with fields.
+        let Some(sel) = all
+            .iter()
+            .find(|r| !r.kind_en.is_empty() && !r.kind_en.eq_ignore_ascii_case("level"))
+        else {
+            return Vec::new();
+        };
+        let section = |name: &str| crate::core::Row {
+            kind: 0,
+            a: name.to_string(),
+            b: String::new(),
+            c: String::new(),
+            tint: 8,
+        };
+        let mut out = vec![crate::core::Row {
+            kind: 0,
+            a: format!("{} · {} · {}", sel.id, sel.kind_ar, sel.level),
+            b: String::new(),
+            c: String::new(),
+            tint: 8,
+        }];
+        let groups: [(&str, &[&str]); 4] = [
+            ("الهوية", &["id", "kind", "level", "type", "form"]),
+            ("الهندسة", &["length", "span_mm", "thickness", "width", "height", "axis", "path", "bbox", "area_mm2"]),
+            ("الطبقة", &["layer", "الطبقة"]),
+            ("التظليل والأوجه", &["hatched", "face_left", "face_right", "face_span_mm", "الأرقام"]),
+        ];
+        // The program's own bookkeeping, not the engineer's reading: a list of primitive ids
+        // and a reader expression belong in the log, not on the element.
+        let hidden = ["source", "prims", "certainty", "hatch_prims"];
+        let mut shown = 0usize;
+        for (title, keys) in groups {
+            let fields: Vec<&(String, String)> = sel
+                .fields
+                .iter()
+                .filter(|(k, _)| keys.iter().any(|want| want.eq_ignore_ascii_case(k)))
+                .collect();
+            if fields.is_empty() {
+                continue;
             }
-            out.push(crate::core::Row {
-                kind: 1,
-                a: row.id.clone(),
-                b: row.kind_ar.clone(),
-                c: row.level.clone(),
-                tint: match row.kind_en.as_str() {
-                    "wall" => 1,
-                    "column" => 2,
-                    "opening" => 3,
-                    "beam" => 4,
-                    "stair" => 5,
-                    "foundation" => 6,
-                    "room" => 7,
-                    _ => 0,
-                },
-            });
-            for (name, value) in &row.fields {
+            out.push(section(title));
+            for (k, v) in fields {
                 out.push(crate::core::Row {
-                    kind: 2,
-                    a: name.clone(),
-                    b: value.clone(),
+                    kind: 1,
+                    a: k.clone(),
+                    b: v.clone(),
                     c: String::new(),
                     tint: 0,
                 });
+                shown += 1;
             }
+        }
+        let skipped: usize = sel.fields.iter().filter(|(k, _)| hidden.iter().any(|h| h.eq_ignore_ascii_case(k))).count();
+        if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+            eprintln!(
+                "page-profile: elements={} selected={:?} sections={} fields_shown={} fields_total={} not_shown={}",
+                all.len(), sel.id, groups.len(), shown, sel.fields.len(), skipped
+            );
         }
         out
     }

@@ -80,6 +80,15 @@ if [ -n "${PROTO_CORE_TAB:-}" ]; then
     exit 7
   fi
   ROWS=$(grep -m1 "^page-tab:" /downloads/app1.log | sed -E 's/.*rows=([0-9]+).*/\1/')
+  # A panel of headings with no field under them is an empty panel with a title.
+  if grep -q "^page-profile:" /downloads/app1.log; then
+    SHOWN=$(grep -m1 "^page-profile:" /downloads/app1.log | sed -E 's/.*fields_shown=([0-9]+).*/\1/')
+    if [ "${SHOWN:-0}" -le 0 ]; then
+      echo "REFUSE: the record opened with ${SHOWN:-0} fields shown - a title over nothing is not a frame. No frame."
+      kill $APID $XPID $EPID 2>/dev/null
+      exit 9
+    fi
+  fi
   if [ "${ROWS:-0}" -le 0 ]; then
     echo "REFUSE: the tab opened with ${ROWS:-0} rows - an empty panel is not a frame. No frame."
     kill $APID $XPID $EPID 2>/dev/null
