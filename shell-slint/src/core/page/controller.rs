@@ -562,6 +562,14 @@ impl Controller {
         let Some(sheet) = self.page.sheet.as_ref() else { return Vec::new() };
         let all = super::record::rows(sheet);
         let range_of = |kind: &str| sheet.model.ranges.iter().find(|r| r.kind_en == kind);
+        // The height each wall body was actually built from, kept by the scene: the table's
+        // volume reads this and not the element record's own field, so one number has one source.
+        let built: std::collections::HashMap<&str, (f32, f32, &str, &str)> = sheet
+            .scene
+            .wall_heights
+            .iter()
+            .map(|(id, base, top, from, to)| (id.as_str(), (*base, *top, from.as_str(), to.as_str())))
+            .collect();
         let outside: std::collections::HashMap<&str, &str> = sheet
             .model
             .range_rows
@@ -649,14 +657,32 @@ impl Controller {
             if !pairs.is_empty() {
                 let area: f32 = pairs.iter().map(|(t, l)| t * l).sum();
                 parts.push(format!("المساحة {:.2} م² (سماكة × طول)", area / 1_000_000.0));
-                if heights.is_empty() {
+                // The volume is the bodies' volume: each wall's own height from the scene, and
+                // the two levels that height was measured between, said on the row. A wall with
+                // no body has no height, and the row names how many rather than printing a zero.
+                let mut vol = 0.0f64;
+                let mut without = 0usize;
+                let mut pairs: Vec<(String, String)> = Vec::new();
+                for e in &group {
+                    match (built.get(e.id.as_str()), num(e, "السماكة"), num(e, "الطول")) {
+                        (Some((base, top, from, to)), Some(t), Some(l)) => {
+                            vol += (*t as f64) * (*l as f64) * ((*top - *base) as f64);
+                            let pair = (from.to_string(), to.to_string());
+                            if !pairs.contains(&pair) { pairs.push(pair); }
+                        }
+                        _ => without += 1,
+                    }
+                }
+                if without > 0 {
+                    parts.push(format!("الحجم مش ممكن: {without} حيطة بلا جسم"));
+                } else if !pairs.is_empty() {
+                    let said: Vec<String> = pairs.iter()
+                        .map(|(from, to)| format!("{from} → {to}"))
+                        .collect();
+                    parts.push(format!("الحجم {:.2} م³ (الارتفاع من منسوبين: {})",
+                        vol / 1_000_000_000.0, said.join(" · ")));
+                } else if heights.is_empty() {
                     parts.push("الحجم مش ممكن: الارتفاع مش مقروء".to_string());
-                } else {
-                    let vol: f32 = group
-                        .iter()
-                        .filter_map(|e| Some(num(e, "السماكة")? * num(e, "الطول")? * num(e, "الارتفاع")?))
-                        .sum();
-                    parts.push(format!("الحجم {:.2} م³", vol / 1_000_000_000.0));
                 }
             }
             // How many of them are not what they were called, from the reader's own count.

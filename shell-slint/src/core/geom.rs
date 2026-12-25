@@ -379,6 +379,11 @@ pub struct Scene {
     /// The closed regions the floor is built from, one per room, each with its
     /// clear area and its floor area by name.
     pub regions: Vec<Region>,
+    /// The height every wall body was built from, with the two levels it was measured between:
+    /// (wall, base mm, top mm, level it stands on, level above). The page reads its volume from
+    /// here, so the number on the screen and the body in the scene cannot disagree - the second
+    /// height source was the defect, not the arithmetic.
+    pub wall_heights: Vec<(String, f32, f32, String, String)>,
     /// Elements refused, by code, with no geometry produced for them.
     pub refusals: Vec<Refusal>,
 }
@@ -445,6 +450,7 @@ impl Scene {
             bbox_max: [f32::NEG_INFINITY; 3],
             warnings: Vec::new(),
             regions: Vec::new(),
+            wall_heights: Vec::new(),
             refusals: Vec::new(),
         }
     }
@@ -1795,7 +1801,23 @@ pub fn build_scene(model: &Model) -> Scene {
             continue;
         };
         // The two levels the height was measured between, on the wall itself: a number without
-        // the pair it came from is a number nobody can check.
+        // the pair it came from is a number nobody can check. The same pair is kept on the scene,
+        // because the table's volume has to be the body's height and not a second reading of it.
+        {
+            let to = height_top.and_then(|t| {
+                derived.iter().find(|(_, e, _, _)| (*e - t).abs() < 0.5)
+            });
+            let above = to
+                .map(|(_, _, label, _)| label.clone())
+                .unwrap_or_else(|| "-".to_string());
+            s.wall_heights.push((
+                w.id.clone(),
+                base,
+                height_top.unwrap_or(0.0),
+                w.level.clone(),
+                above,
+            ));
+        }
         if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
             let to = height_top.and_then(|t| {
                 derived.iter().find(|(_, e, _, _)| (*e - t).abs() < 0.5)
