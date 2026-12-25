@@ -113,7 +113,9 @@ def append_state(path, row):
 
 
 def sweep(repo, label, timeout, jobs, state_path, state):
-    repo = Path(repo)
+    # Resolved once: the same tree named two ways ("./engine" and "/tmp/t21/engine") is one tree,
+    # and a state file that keys them apart re-runs files it has already done.
+    repo = Path(repo).resolve()
     if not repo.exists():
         return {"label": label, "repo": str(repo), "present": False,
                 "reason": "the repository is not on this machine"}
