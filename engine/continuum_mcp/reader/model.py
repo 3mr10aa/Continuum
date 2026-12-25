@@ -1238,6 +1238,10 @@ def build_model(path, wall_height: float | None = None, svg_path: str | None = N
                  # between two walls, so "which wall contains it" is a question the drawing does
                  # not answer: the sides are the answer it does give.
                  "opening_sides": o.get("opening_sides") or [],
+                 # The symbols the opening is read from. The plan carries them as `leaves`, and
+                 # `symbol` was an empty field beside them: two names for one thing, and the
+                 # empty one was the one being read.
+                 "symbol": o.get("symbol") or o.get("leaves") or [],
                  "certainty": "observed",
                  # The leaves that fill this opening, by the same index the leaves carry: a
                  # leaf is counted inside its opening, not as a symbol loose on the page.

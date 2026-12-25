@@ -4645,8 +4645,12 @@ def _recognise(drawing, wall_height: float | None = None) -> dict:
         "ids_on_openings": len(_placed_ids),
         # Placements, not symbols: a leaf claimed by two openings is one symbol counted twice,
         # and the two numbers have to be visible side by side for that to be findable.
+        # The leaves are the symbols the opening was read from, and `symbol` is empty: counting
+        # it read 0 door leaves placed beside 87 door symbols placed, and the two are the same
+        # thing seen twice.
         "door_leaves_placed": sum(1 for opening in openings if (opening.get("kind") or "") == "door"
-                                  for _sid in (opening.get("symbol") or [])),
+                                  for _sid in (list(opening.get("symbol") or [])
+                                               + list(opening.get("leaves") or []))),
         "suspects": len(suspects),
         "slabs": len(slabs),
         # The pier test needs a length and a thickness. A wall that arrives without a
