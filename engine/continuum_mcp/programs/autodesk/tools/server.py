@@ -319,9 +319,15 @@ def local_status():
 @mcp.tool("local_extract", "SENSE live: read geometry of the drawing open in AutoCAD/Civil 3D (units -> mm).",
           {"include_entities": B})
 def local_extract(include_entities=False):
-    from .pipelines import INSUNITS_TO_MM
+    from ....units import declared_or_refused
     d = _local.call("/extract")
-    s = INSUNITS_TO_MM.get(d.get("insunits", 4), 1.0)
+    declaration = declared_or_refused(d.get("insunits"))
+    if not declaration["declared"]:
+        # No unit on the wire. The old line read that as 4 - millimetres - and every length came
+        # back as a measurement nobody had declared.
+        return {"count": len(d["entities"]), "scale_to_mm": None,
+                "refused": "no_declared_unit", "reason": declaration["reason"]}
+    s = declaration["mm_per_unit"]
     for e in d["entities"]:
         e["pts"] = [[p[0] * s, p[1] * s] for p in e["pts"]]
     out = {"count": len(d["entities"]), "scale_to_mm": s}

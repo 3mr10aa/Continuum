@@ -164,9 +164,14 @@ def build_document(project: dict, generated_at: str = "") -> dict:
                                    "reason": f"refused: {exc}"})
                 continue
             row.update({"reader_exit_code": 0, "records_in": record["records"]["in_file"],
-                        "records_read": record["records"]["read"], "unit_declared": "mm",
+                        "records_read": record["records"]["read"],
+                        # The unit the model declares, not a word written here: IFC carries an
+                        # IfcUnitAssignment and it is not always millimetres. Writing "mm" by
+                        # hand made this row contradict the reader that reads the same file.
+                        "unit_declared": (record.get("length_unit") or {}).get("name"),
                         "unit_inferred": None, "records": record["types"],
-                        "records_note": "IFC is millimetres by the schema; counted by IfcOpenShell in its own process",
+                        "records_note": ("the model's own IfcUnitAssignment, read by IfcOpenShell "
+                                         "in its own process"),
                         "verdict": "full" if record["records"]["in_file"] == record["records"]["read"] else "partial"})
             sources.append(row)
             placements.append({"source_id": index, "origin": [0.0, 0.0, 0.0], "rotation_deg": 0.0, "scale": 1.0,

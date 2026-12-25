@@ -14,7 +14,7 @@ from . import da as DA, lessons, model as M
 from .adapters import resolve_engine
 from .aps import APS
 
-INSUNITS_TO_MM = {0: 1.0, 1: 25.4, 2: 304.8, 4: 1.0, 5: 10.0, 6: 1000.0, 14: 100.0}
+from ....units import declared_or_refused
 EXTRACT_ACTIVITY = "JxExtractEntities"
 REVIT_ACTIVITY = "CanonicalToRevit"
 REVIT_BUNDLE = "CanonicalToRevit"
@@ -104,7 +104,12 @@ def dwg_extract(aps: APS, dwg_path: str, year: int | None = None, run: Run | Non
                        product="autocad")
         raise RuntimeError(f"extraction failed: {st['status']} (see run {run.id})")
     data = json.loads(aps.download(bucket, f"{run.id}/entities.json") or b"{}")
-    scale = INSUNITS_TO_MM.get(data.get("insunits", 4), 1.0)
+    declaration = declared_or_refused(data.get("insunits"))
+    if not declaration["declared"]:
+        # The extract carried no unit. Scaling by one and calling the numbers millimetres is how
+        # an absent declaration became a measurement; the job stops and names it instead.
+        raise RuntimeError(f"extraction refused: {declaration['reason']}")
+    scale = declaration["mm_per_unit"]
     ents = data.get("entities", [])
     for e in ents:
         e["pts"] = [[p[0] * scale, p[1] * scale] for p in e["pts"]]

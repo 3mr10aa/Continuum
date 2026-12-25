@@ -19,7 +19,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-INSUNITS_TO_MM = {1: 25.4, 2: 304.8, 4: 1.0, 5: 10.0, 6: 1000.0, 14: 100.0}
+from ...units import INSUNITS_TO_MM, mm_per_unit
 MAX_BYTES = 200 * 1024 * 1024
 #: A memory guard, not a limit on what a drawing may contain: this machine holds about a
 #: million primitives, so a drawing that expands past the guard is refused by name instead of
@@ -1429,7 +1429,7 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
             raise Unreadable(f"{path.name}: the converter produced a DXF with no entities in "
                              "ENTITIES - converter_loss, not an empty drawing")
         raise Unreadable(f"{path.name}: no readable entities (is this an ASCII DXF?)")
-    scale = INSUNITS_TO_MM.get(insunits)
+    scale = mm_per_unit(insunits)
     assumed = scale is None
     # Where the system came from. A DWG carries no $MEASUREMENT of its own - measured on three
     # of them - and dwg2dxf writes one into the DXF it produces. Judging a drawing by a variable

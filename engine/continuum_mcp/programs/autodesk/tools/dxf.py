@@ -8,7 +8,7 @@ import math
 import struct
 from pathlib import Path
 
-INSUNITS_TO_MM = {0: 1.0, 1: 25.4, 2: 304.8, 4: 1.0, 5: 10.0, 6: 1000.0, 14: 100.0}
+from ....units import INSUNITS_TO_MM, mm_per_unit, name_of
 
 
 def _pairs(text: str):

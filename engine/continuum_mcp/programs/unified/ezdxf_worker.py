@@ -34,7 +34,11 @@ from pathlib import Path
 
 EXIT_READ, EXIT_REFUSED, EXIT_PARTIAL, EXIT_MISSING, EXIT_FAILED, EXIT_TIMEOUT = 0, 2, 3, 4, 5, 6
 
-INSUNITS_TO_MM = {1: 25.4, 2: 304.8, 4: 1.0, 5: 10.0, 6: 1000.0, 14: 100.0}
+try:                                        # imported as part of the package
+    from ...units import INSUNITS_TO_MM, mm_per_unit
+except ImportError:                          # run as a script, which the worker's own tests do
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+    from continuum_mcp.units import INSUNITS_TO_MM, mm_per_unit
 MAX_DEPTH = 8
 #: One flattening step for every curve, in drawing units. The pure reader uses a
 #: sixteenth of a turn for its arcs; a distance keeps splines and ellipses honest too.
@@ -50,7 +54,7 @@ def _shoelace(points) -> float:
 
 
 def _mm_scale(insunits: int, unitless_mm: float) -> tuple[float, bool]:
-    scale = INSUNITS_TO_MM.get(int(insunits or 0))
+    scale = mm_per_unit(insunits)
     return (scale, False) if scale is not None else (unitless_mm, True)
 
 
