@@ -10611,7 +10611,11 @@ fn core_show_answer(
                                         p[0] = pc[0] + (p[0] - centre[0]) * k;
                                         p[1] = pc[1] + (p[1] - centre[1]) * k;
                                     }
-                                    s2.space = "paper".to_string();
+                                    // The space keeps its name: the drawing pass skips
+                                    // `paper` (that is the sheet's furniture, drawn by the
+                                    // page), and a shape renamed `paper` here is a shape that
+                                    // is never drawn - the frame came out empty exactly that way.
+                                    // What changed is the coordinates: they are the sheet's now.
                                     moved += 1;
                                 }
                                 #[cfg(feature = "frames")]
