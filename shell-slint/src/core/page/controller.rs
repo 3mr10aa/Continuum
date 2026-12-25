@@ -257,6 +257,36 @@ impl Controller {
         // of the sheet. The old screen's frame on this file was 769 words of 5104 - the same
         // three numbers have to come out of here or the difference gets explained line by line.
         if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+            // Is the word drawn at the height the file gives it, or is there a pixel floor?
+            // The file's own height times this frame's own millimetres-per-pixel is what the
+            // word should measure; the label's size is what is drawn. A constant size, or a
+            // size that never falls below some number, is a floor - and a floor is what makes
+            // every word wider than its own place and draws it into its neighbour.
+            let px_per_mm = if self.page.view2d.span > 0.0 {
+                width as f32 / self.page.view2d.span
+            } else { 0.0 };
+            let mut sizes: Vec<f32> = labels.iter().map(|l| l.size).collect();
+            sizes.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+            let pick = |q: f32| -> f32 {
+                if sizes.is_empty() { 0.0 } else { sizes[((sizes.len() - 1) as f32 * q) as usize] }
+            };
+            eprintln!(
+                "page-size: px_per_mm={px_per_mm:.4} label_size min={:.2} p50={:.2} p99={:.2} max={:.2} at_9={} at_6={}",
+                pick(0.0), pick(0.5), pick(0.99), pick(1.0),
+                labels.iter().filter(|l| (l.size - 9.0).abs() < 0.01).count(),
+                labels.iter().filter(|l| (l.size - 6.0).abs() < 0.01).count(),
+            );
+            for sh in ink.iter().filter(|s| !s.label.is_empty()).take(10) {
+                eprintln!(
+                    "page-word: {:?} height_mm={:.3} expected_px={:.3}",
+                    sh.label.chars().take(18).collect::<String>(),
+                    sh.height,
+                    sh.height * px_per_mm,
+                );
+            }
+            for l in labels.iter().take(10) {
+                eprintln!("page-label: {:?} drawn_px={:.3}", l.text.chars().take(18).collect::<String>(), l.size);
+            }
             eprintln!(
                 "page-words: written={} of={} too_small={} labels={} shapes_in={} shapes_out={}",
                 labels.len(),
