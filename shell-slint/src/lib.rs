@@ -584,6 +584,7 @@ slint::slint! {
         in property <bool> core-3d: true;
         in property <bool> core-solid: true;
         in property <bool> core-details;
+        in property <bool> core-layers-hidden;
         in property <bool> core-profile;
         // The clean frame: the drawing alone, at the window's full size. Main's order of
         // 25 December - the frame Amr reads carries no panel, no rail, no strip and no header.
@@ -3854,6 +3855,14 @@ slint::slint! {
                 Image {
                     x: 0; y: 0; width: parent.width; height: parent.height;
                     source: root.core-img; image-fit: fill;
+                }
+                if root.core-layers-hidden : Text {
+                    width: parent.width; height: parent.height;
+                    text: root.lang == "en"
+                        ? "No drawing layers are visible. Press Details to show them."
+                        : "طبقات الرسمة مش ظاهرة. اضغط «التفاصيل» عشان تظهرها.";
+                    color: root.ink; wrap: word-wrap;
+                    horizontal-alignment: center; vertical-alignment: center;
                 }
                 for lab in root.core-labels : Text {
                     // The box follows the text: a fixed width cut a room's name, and a
@@ -8542,7 +8551,9 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
     ui.set_core_note_detail(c.note_detail.clone().into());
     ui.set_core_3d(c.mode_3d);
     ui.set_core_solid(c.solid);
+    c.page_runtime.page.reveal_layers = c.details;
     ui.set_core_details(c.details);
+    ui.set_core_layers_hidden(!c.mode_3d && c.page_runtime.page.all_ink_hidden());
     // The frame harness opens the record by name: the table is a screen, and a screen reachable
     // only by a mouse is a screen no photograph proves. Same flag the record button sets.
     if std::env::var("PROTO_CORE_PROFILE").is_ok() && c.page_runtime.page.has_drawing() {

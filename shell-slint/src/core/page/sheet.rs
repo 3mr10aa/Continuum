@@ -83,6 +83,10 @@ pub struct Sheet {
     pub eid: Vec<String>,
     /// The layer of every name in the file and the role the reader gave it.
     pub roles: Vec<(String, String)>,
+    /// Explicit file visibility states. Missing flags do not turn a layer off.
+    pub file_hidden_layers: std::collections::BTreeMap<String, (bool, bool)>,
+    pub file_off_count: usize,
+    pub file_off_stated: usize,
     pub counts: SheetCounts,
     /// What the reader said about the file, in its own words.
     pub notes: Vec<String>,
@@ -476,7 +480,8 @@ impl Sheet {
         // still carries `layer_roles` is read too, so an old file keeps its roles.
         let roles: Vec<(String, String)> = {
             let mut out: Vec<(String, String)> = Vec::new();
-            if let Some(m) = v.get("layers").and_then(|x| x.as_object()) {
+            if let Some(m) = model_value.get("layers").and_then(Value::as_object)
+                .or_else(|| v.get("layers").and_then(Value::as_object)) {
                 for (k, state) in m {
                     let role = state
                         .get("role")
@@ -496,6 +501,21 @@ impl Sheet {
             out
         };
 
+        let file_layer_states = model_value.get("layers").and_then(Value::as_object)
+            .or_else(|| v.get("layers").and_then(Value::as_object));
+        let mut file_off_count = 0;
+        let mut file_off_stated = 0;
+        for (_, state) in file_layer_states.into_iter().flatten() {
+            if let Some(off) = state.get("off").and_then(Value::as_bool) {
+                file_off_stated += 1;
+                file_off_count += usize::from(off);
+            }
+        }
+        let file_hidden_layers = file_layer_states.into_iter().flatten().filter_map(|(name, state)| {
+                let off = state.get("off").and_then(Value::as_bool) == Some(true);
+                let frozen = state.get("frozen").and_then(Value::as_bool) == Some(true);
+                (off || frozen).then(|| (name.to_ascii_lowercase(), (off, frozen)))
+            }).collect();
         let mut notes: Vec<String> = Vec::new();
         if let Some(list) = v.get("notes").and_then(|x| x.as_array()) {
             for n in list {
@@ -653,6 +673,9 @@ impl Sheet {
             paper_ink,
             eid,
             roles,
+            file_hidden_layers,
+            file_off_count,
+            file_off_stated,
             counts,
             notes,
             refusals,

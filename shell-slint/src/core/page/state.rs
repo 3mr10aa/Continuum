@@ -159,6 +159,8 @@ pub struct Selection {
 pub struct PageState {
     pub sheet: Option<Sheet>,
     pub layers: LayerTable,
+    /// The Details button previews all layers without editing any layer state.
+    pub reveal_layers: bool,
     pub view2d: View2D,
     pub view3d: View3D,
     pub tab: Tab,
@@ -213,6 +215,7 @@ impl Default for PageState {
         PageState {
             sheet: None,
             layers: LayerTable::default(),
+            reveal_layers: false,
             view2d: View2D::default(),
             view3d: View3D::new(&crate::core::geom::Scene::default(), 0),
             tab: Tab::Plan,
@@ -253,13 +256,35 @@ impl PageState {
     /// the one on it.
     pub fn open(&mut self, answer: &Value, sheet_name: &str) -> Result<(), PageError> {
         let sheet = Sheet::from_answer(answer, sheet_name)?;
-        let layers = LayerTable::from_ink(&sheet.ink, &sheet.roles);
+        let mut layers = LayerTable::from_ink(&sheet.ink, &sheet.roles);
+        // A blanket off flag is not a useful default view. Only compare flags actually stated
+        // by the file; an absent flag is no vote. Do not conflate `off` with `frozen`.
+        let ignored = ignore_off_flags(sheet.file_off_count, sheet.file_off_stated);
+        if ignored {
+            layers.show_all();
+            if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+                eprintln!("layer_off_flag_ignored: {} of {} layers read off; treated as a possible converter artifact; all layers drawn unless explicitly frozen",
+                    sheet.file_off_count, sheet.file_off_stated);
+            }
+        }
+        for row in &mut layers.rows {
+            if let Some(&(off, frozen)) = sheet.file_hidden_layers.get(&row.name.to_ascii_lowercase()) {
+                row.on &= ignored || !off;
+                row.frozen = frozen;
+            }
+        }
+        if std::env::var("PROTO_GATE_COUNTERS").is_ok() && !sheet.file_hidden_layers.is_empty() {
+            let names: Vec<_> = sheet.file_hidden_layers.iter().map(|(name, &(off, frozen))|
+                format!("{name}[off={off},frozen={frozen}]")).collect();
+            eprintln!("layers_off: source_flag_count={} off_flags_ignored={} names={}", names.len(), ignored, names.join(", "));
+        }
         let solid = View3D::new(&sheet.scene, sheet.levels.len());
         let margin = if sheet.ink.is_empty() { 0.86 } else { 0.99 };
         self.view2d = View2D::default();
         self.view2d.margin = margin;
         self.view3d = solid;
         self.layers = layers;
+        self.reveal_layers = false;
         self.demo = answer.get("name").and_then(|x| x.as_str()) == Some("تجريبي");
         self.sheet = Some(sheet);
         self.refusal = None;
@@ -409,9 +434,16 @@ impl PageState {
     /// The ink the renderer draws: the drawing's primitives, minus the layers switched off.
     pub fn visible_ink(&self) -> Vec<SheetShape> {
         match self.sheet.as_ref() {
+            Some(s) if self.reveal_layers => s.ink.clone(),
             Some(s) => self.layers.drawable(&s.ink),
             None => Vec::new(),
         }
+    }
+
+    /// A populated sheet with no visible layers is not an empty or unread file.
+    pub fn all_ink_hidden(&self) -> bool {
+        !self.reveal_layers && self.sheet.as_ref().is_some_and(|s| !s.ink.is_empty())
+            && self.layers.counts().0 == 0
     }
 
     /// After a layer changes: the box everything drawable occupies is the box a fit fits.
@@ -914,6 +946,10 @@ impl PageState {
             format!("{} طبقة", Self::counted(c.layers)),
             format!("{} مستوى", Self::counted(self.levels().len())),
         ];
+        if ignore_off_flags(s.file_off_count, s.file_off_stated) {
+            parts.insert(0, format!("اتجاهلنا علامة قفل الطبقات: {} من {} مقفولة في الملف، ممكن يكون أثر التحويل",
+                Self::counted(s.file_off_count), Self::counted(s.file_off_stated)));
+        }
         // The bodies the solid view has, counted from the scene the page holds - and when there
         // are none, the reason on the same line. A page that read a drawing and built nothing
         // used to leave the reader to work out why; "مفيش رسمة" was worse than wrong, it said the
@@ -1019,6 +1055,10 @@ impl PageState {
     }
 }
 
+fn ignore_off_flags(off: usize, stated: usize) -> bool {
+    stated > 0 && (off as u128) * 100 > (stated as u128) * 90
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1031,6 +1071,34 @@ mod tests {
         assert!(PageState::display_gate(&line).is_ok(), "{line}");
         // A bare number in an Arabic sentence is still refused.
         assert!(PageState::display_gate("227 حيطة").is_err());
+    }
+
+    #[test]
+    fn only_more_than_ninety_percent_off_triggers_the_reported_exception() {
+        assert!(!ignore_off_flags(0, 0));
+        assert!(!ignore_off_flags(2, 50));
+        assert!(!ignore_off_flags(45, 50));
+        assert!(ignore_off_flags(46, 50));
+        assert!(ignore_off_flags(55, 55));
+    }
+
+    #[test]
+    fn file_visibility_is_a_default_and_details_is_a_reversible_preview() {
+        let mut value = serde_json::json!({"model": demo(), "draw": [
+            {"t":"line", "lay":"Off", "p":[[0,0],[10,0]]},
+            {"t":"line", "lay":"Frozen", "p":[[0,1],[10,1]]},
+            {"t":"line", "lay":"Unknown", "p":[[0,2],[10,2]]}
+        ]});
+        value["model"]["layers"] = serde_json::json!({
+            "off":{"off":true}, "Frozen":{"off":false,"frozen":true}
+        });
+        let mut page = PageState::default();
+        page.open(&value, "").unwrap();
+        assert_eq!(page.visible_ink().iter().map(|s| s.layer.as_str()).collect::<Vec<_>>(), ["Unknown"]);
+        page.reveal_layers = true;
+        assert_eq!(page.visible_ink().len(), 3);
+        page.reveal_layers = false;
+        assert_eq!(page.visible_ink().len(), 1);
     }
 
     fn demo() -> Value {
