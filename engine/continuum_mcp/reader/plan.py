@@ -189,9 +189,15 @@ def _thickness_band(segs):
     # distance between two walls (2,260 mm) passed the support test - and on 26-3 that threw away
     # the 600 mm and the 150 mm the layer repeats most often.
     values = []
+    dropped = []
     for cluster in supported:
         value = round(cluster[0], 1)
         if not (WALL_THICKNESS_MIN <= value <= WALL_THICKNESS_MAX):
+            # A thickness the layer repeats but that is outside what a wall can be. It is not a
+            # thickness this reader will use, and it is not dropped in silence either: the value,
+            # how many gaps closed on it, and the bounds it missed are kept with the band.
+            dropped.append({"thickness_mm": value, "gaps": len(cluster),
+                            "bounds_mm": [WALL_THICKNESS_MIN, WALL_THICKNESS_MAX]})
             continue
         if any(abs(value - seen) <= seen * BAND_TOL for seen in values):
             continue
@@ -200,6 +206,7 @@ def _thickness_band(segs):
         return None
     values.sort()
     return {"values": values, "thicknesses": len(values),
+            "dropped_outside_the_wall_bounds": dropped,
             "supported": sum(len(cluster) for cluster in supported), "gaps": len(gaps),
             "source": "measured from this layer's own face pairs"}
 
@@ -4028,8 +4035,11 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         "primitives": total_prims,
         "modelled": len(referenced),
         "unmodelled": total_prims - len(referenced),
-        # What the rest of the file is: a count with no names is as unhelpful as "unread".
-        "unmodelled_by": dict(sorted(loose.items(), key=lambda kv: -kv[1])[:12]),
+        # What the rest of the file is: a count with no names is as unhelpful as "unread". Every
+        # bucket is published. This was cut at twelve, and the buckets past the twelfth were
+        # dropped by a slice that reported nothing - the same defect as a cap in the decoder.
+        "unmodelled_by": dict(sorted(loose.items(), key=lambda kv: -kv[1])),
+        "unmodelled_by_buckets": len(loose),
     }
     # A body whose length is not twice its thickness is a pier, not a wall: 700 mm long and
     # 600 mm thick is a column in every structural drawing, and counting it as a wall puts a
@@ -4098,6 +4108,8 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
                                     "gaps": band["gaps"], "supported": band["supported"],
                                     "source": band["source"],
                                     "expanded_from_caps": band.get("expanded_from_caps") or [],
+                                    "dropped_outside_the_wall_bounds":
+                                        band.get("dropped_outside_the_wall_bounds") or [],
                                     "thickness_out_of_band": band.get("thickness_out_of_band") or []}
                             for layer, band in sorted(thickness_bands.items())},
         # A fill's lines are not primitives. The drawing's own count must not be inflated by a
@@ -4151,8 +4163,11 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         # one of the walls an opening reached past is a pier in the final reading, and a count of
         # 57 with 56 walls carrying the number is two answers to one question.
         "walls_with_openings_beyond_their_end": sum(1 for w in walls if w.get("opening_overhang_mm")),
+        # Every wall that carries the number is named. This list was cut at twenty while
+        # fifty-four walls carried it, so thirty-four names were dropped by a slice nobody
+        # counted - the same defect as a cap in the decoder, one layer up.
         "walls_with_openings_beyond_their_end_named": [w["id"] for w in walls
-                                                       if w.get("opening_overhang_mm")][:20],
+                                                       if w.get("opening_overhang_mm")],
         # A curved wall is a wall. It is counted apart because its geometry is a ring with two
         # radii, not a pair of straight faces, and folding it in silently would change what every
         # wall count in the project means. The total travels beside it so nobody adds them up in

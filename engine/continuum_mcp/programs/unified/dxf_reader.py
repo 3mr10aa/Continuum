@@ -482,6 +482,8 @@ class _Expander:
         self.hatch_regions = []
         self._extents = {}
         self.max_depth = 0          # how deep block references were expanded
+        self.depth_capped = 0       # inserts left unexpanded because they sat at the depth cap
+        self.depth_capped_handles = []
         self.expanded = 0           # block references expanded
         self.block_names = set()    # the blocks that were expanded
         self.layer_changes = 0      # records whose layer came from the insert, not from them
@@ -779,6 +781,13 @@ class _Expander:
             region["boundary_handles"].append(f"{base['handle']}/b{index}")
 
     def insert(self, r, transform, parent, layer, depth):
+        if depth >= MAX_DEPTH:
+            # A block nested deeper than the cap is left unexpanded. The cap is allowed; going
+            # past it in silence is not, so the insert is counted by name and its handle kept.
+            self.depth_capped += 1
+            if len(self.depth_capped_handles) < 20:
+                self.depth_capped_handles.append(r.first(5, "") or "")
+            return
         # A block stands for something - a room, a door, a window type - and what it stands for
         # is in the ATTRIB children the grouping attached to this INSERT. Reading them is the
         # difference between "18 rooms" and "18 rooms called what".
@@ -1520,6 +1529,9 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
                                 if converter_mark else "the file itself")),
             "converter_mark": converter_mark,
             "expansion": {"max_depth": expander.max_depth, "blocks_expanded": expander.expanded,
+                          "depth_cap": MAX_DEPTH,
+                          "inserts_not_expanded_at_the_depth_cap": expander.depth_capped,
+                          "inserts_not_expanded_handles": list(expander.depth_capped_handles),
                           "distinct_blocks": len(expander.block_names)},
             # The block table in numbers: what is defined, what those definitions hold, what
             # the drawing actually places, and what was drawn from them.
