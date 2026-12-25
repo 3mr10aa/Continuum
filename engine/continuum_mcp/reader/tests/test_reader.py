@@ -174,11 +174,22 @@ def test_a_sheet_kept_in_the_entities_section_finds_its_content():
     # a hatch item (`2ee08b51f`), this layer also answers with the 16 filled polys of the legend
     # as it sits in model space, and those belong to no sheet by design. A sheet's item is a
     # paper-space item: the six that carry a layout are the six the sheet holds.
+    # Six per sheet, not six in total. The drawing carries four sheets and each holds its own six
+    # detail-legend hatches - counted by name on 25 December 2026: AA4-F04-D01_100 P28976 P28977
+    # P28989 P28990 P29001 P29002 · AA4-F04-B01_100 P29584 P29585 P29597 P29598 P29609 P29610 ·
+    # AA4-F04_200 P30282 P30283 P30295 P30296 P30307 P30308 · AA4-F04-A01_100 P30799 P30800 P30812
+    # P30813 P30824 P30825. A total of six would have passed while one sheet held all six and the
+    # other three held none, so the test asks each sheet for its own six.
     hatches = [item for item in read["draw"]
                if item.get("k") == "hatch" and item.get("l") == "Detail-Legend"
                and item.get("sp") == "paper"]
-    assert len(hatches) == 6, len(hatches)
-    assert {item.get("layout") for item in hatches} == {"AA4-F04-D01_100"}
+    per_sheet = {}
+    for item in hatches:
+        per_sheet.setdefault(item.get("layout"), []).append(item.get("pid"))
+    assert set(per_sheet) == {"AA4-F04-D01_100", "AA4-F04-B01_100", "AA4-F04_200",
+                              "AA4-F04-A01_100"}, per_sheet
+    for layout, pids in per_sheet.items():
+        assert len(pids) == 6, (layout, pids)
 
 
 def test_the_fallback_does_not_invent_walls_out_of_block_content():
