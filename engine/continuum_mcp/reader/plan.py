@@ -188,7 +188,15 @@ def _bands_for(segs):
     return bands
 
 
-def _bodies(segs, bands=None, allow_fallback=True):
+def _bodies(segs, bands=None, allow_fallback=True, refused=None):
+    """Wall bodies from parallel faces, and the pairs that were read and refused.
+
+    A pair whose faces sit on top of each other has no separation, so there is nothing between
+    them to be a wall, and this has always dropped it. Dropping it in silence is the defect: the
+    drawing carries a pair that was read and refused, and a count that does not name the refusal
+    cannot be told apart from a pair the reader never saw. `refused` is a counter the caller keeps,
+    because the refusal happens here and nowhere else.
+    """
     groups = defaultdict(list)
     for index, seg in enumerate(segs):
         groups[(seg["layer"], seg["o"])].append(index)
@@ -213,6 +221,12 @@ def _bodies(segs, bands=None, allow_fallback=True):
                 thickness = second["off"] - first["off"]
                 if thickness > band["hi"]:
                     break
+                if thickness <= 0.0:
+                    # Two faces at the same offset are a pair with no separation between them.
+                    # Named, not skipped: the drawing stated a pair and the reader refused it.
+                    if refused is not None:
+                        refused["no_separation"] = refused.get("no_separation", 0) + 1
+                    continue
                 if thickness < band["lo"]:
                     continue
                 a, b = max(first["a"], second["a"]), min(first["b"], second["b"])
@@ -402,10 +416,10 @@ def _has_a_buildings_evidence(drawing) -> bool:
                if (drawing.layers.get(prim.get("layer")) or {}).get("role") == "dimension") >= 20
 
 
-def _walls(segs, bands=None, allow_fallback=True):
+def _walls(segs, bands=None, allow_fallback=True, refused=None):
     if bands is None:
         bands = _bands_for(segs)
-    bodies = _merge(_bodies(segs, bands, allow_fallback=allow_fallback))
+    bodies = _merge(_bodies(segs, bands, allow_fallback=allow_fallback, refused=refused))
     walls, plates = [], []
     for body in bodies:
         if body["o"] == "H":
@@ -2890,7 +2904,8 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
     # fewer than twenty dimension primitives is refused, and a named refusal is better than a
     # hundred invented walls.
     has_dimensions = _has_a_buildings_evidence(drawing)
-    walls, plates, bodies = _walls(segs, thickness_bands)
+    refused_face_pairs = {}
+    walls, plates, bodies = _walls(segs, thickness_bands, refused=refused_face_pairs)
     # Every wall that exists at this point came from a face pair in the drawing; anything that
     # appears later appears because an opening pointed at it, and it is counted under its own
     # name rather than folded into the number of drawn walls.
@@ -3510,6 +3525,10 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         "room_note": getattr(_rooms, "error", None),
         "suspects": suspects,
         "concrete_areas": concrete_areas,
+        # The face pairs that were read and refused, by reason. A pair with no separation is a
+        # wall the drawing drew and the reader could not stand up; it is counted here so the
+        # refusal has a name instead of being a wall that never existed.
+        "refused_face_pairs": refused_face_pairs,
         "hatch_records": hatch_records,
         "slabs": slabs,
         "ledger": _ledger(drawing, used),
