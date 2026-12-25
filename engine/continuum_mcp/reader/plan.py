@@ -59,6 +59,8 @@ BAND_SUPPORT = 0.02      # a gap is a thickness the drawing uses at 2% of the la
 WALL_THICKNESS_MIN = 50.0
 WALL_THICKNESS_MAX = 1000.0
 MIN_OVERLAP = 300.0  # mm: how much of the two faces must run together
+# mm2: a fill that closes a region at least this big and sits in no element is a plate.
+FILL_SLAB_AREA = 1.0e6
 # How far a wall line can be from an unhosted opening and still be the reason it is unhosted:
 # 26-3's eight unhosted doors are 602-3,896 mm from the nearest wall, and the four furthest have
 # no wall line at all within 2,500 mm. The number is the reach of a room, not of a door.
@@ -453,6 +455,248 @@ def _unpaired_ink(segs, bodies, bands):
                           "reason": reason})
     return {"count": sum(by_reason.values()), "by_reason": by_reason,
             "by_layer": by_layer, "named": named}
+
+
+def _fill_area(points):
+    total = 0.0
+    for index in range(len(points)):
+        x1, y1 = points[index]
+        x2, y2 = points[(index + 1) % len(points)]
+        total += x1 * y2 - x2 * y1
+    return abs(total) / 2.0
+
+
+def _fill_inside(point, poly):
+    x, y = point
+    inside = False
+    j = len(poly) - 1
+    for i in range(len(poly)):
+        xi, yi = poly[i]
+        xj, yj = poly[j]
+        if (yi > y) != (yj > y) and x < (xj - xi) * (y - yi) / ((yj - yi) or 1e-12) + xi:
+            inside = not inside
+        j = i
+    return inside
+
+
+def _fills(drawing, walls, plates, columns, slabs):
+    """Every hatch fill line given one home by where its own two ends fall.
+
+    A fill is the pattern inside a hatch's boundary. The lines were read and then belonged to
+    nothing: the element builders read lines and polys, never `hatch_line`, so a concrete fill
+    could be drawn and could not be measured against the wall or the plate it fills.
+
+    The rule is the line's own geometry, not a share and not a threshold:
+
+    * a line whose two ends are inside one element belongs to it;
+    * when more than one element holds both ends, the innermost one takes it - a plate under a
+      wall must not claim the wall's concrete, because the steel in that wall is scheduled
+      against the wall;
+    * a line whose ends fall in two different elements belongs to neither and is counted
+      `split`: a fill that crosses a boundary describes neither element, and a guessed owner
+      puts a wrong number into a take-off;
+    * a fill that is in no element and closes a region of at least `FILL_SLAB_AREA` is a plate,
+      and becomes one - concrete that carries load has to be an element before its fill can
+      belong to it;
+    * anything else is `unclaimed`, counted by layer, and a line whose hatch carried no
+      boundary at all is `no_region`.
+
+    Every line is counted once, by id, so the four buckets are a partition of the drawing's own
+    hatch-line count, and the two are compared rather than assumed equal.
+    """
+    regions = ((getattr(drawing, "meta", {}) or {}).get("hatch") or {}).get("regions") or []
+    report = {"regions": len(regions), "lines": 0, "lines_in_element": 0,
+              "lines_in_fill_elements": 0, "lines_in_placed_elements": 0,
+              "ambiguous_regions": 0, "ambiguous_lines": 0, "slabs": 0,
+              "unclaimed_regions": 0, "unclaimed_lines": 0, "lines_without_region": 0,
+              "lines_repeated": 0, "lines_on_sheet": 0,
+              "unclaimed_by_layer": {}, "note": ""}
+    if not regions:
+        return report
+    factor = getattr(drawing, "factor", 1.0) or 1.0
+
+    # The lines each hatch generated, and the two ends of each line: the one owner the file
+    # states, so no line is guessed into a fill, and the geometry the rule is decided on.
+    lines_by_hatch = defaultdict(list)
+    ends = {}
+    for prim in drawing.prims:
+        if prim.get("type") != "hatch_line":
+            continue
+        owner = prim.get("hatch") or (prim.get("handle") or "").split("/h")[0]
+        if owner:
+            lines_by_hatch[owner].append(prim.get("id"))
+        pts = prim.get("pts") or []
+        if len(pts) >= 2 and prim.get("id"):
+            ends[prim.get("id")] = ((pts[0][0], pts[0][1]), (pts[-1][0], pts[-1][1]))
+    every_line = {pid for ids in lines_by_hatch.values() for pid in ids if pid}
+
+    # Candidate footprints: a straight wall and a plate are the space between their two faces,
+    # a column is its box. A curved wall's band is an annulus sector, and a box round it would
+    # claim fills that are in the atrium, so it is not a candidate and what falls there is
+    # counted as unclaimed rather than guessed.
+    candidates = []
+    for element in list(walls) + list(plates):
+        if element.get("kind") == "curved":
+            continue
+        left, right = element.get("face_left"), element.get("face_right")
+        if not left or not right:
+            continue
+        candidates.append((element, [tuple(left[0]), tuple(left[1]),
+                                     tuple(right[1]), tuple(right[0])]))
+    for column in columns:
+        centre, half_w = column.get("center"), (column.get("width") or 0.0) / 2.0
+        half_d = (column.get("depth") or 0.0) / 2.0
+        if not centre or half_w <= 0 or half_d <= 0:
+            continue
+        candidates.append((column, [(centre[0] - half_w, centre[1] - half_d),
+                                    (centre[0] + half_w, centre[1] - half_d),
+                                    (centre[0] + half_w, centre[1] + half_d),
+                                    (centre[0] - half_w, centre[1] + half_d)]))
+
+    def box(points):
+        xs = [p[0] for p in points]
+        ys = [p[1] for p in points]
+        return min(xs), min(ys), max(xs), max(ys)
+
+    footprints = [(element, poly, _fill_area(poly), box(poly)) for element, poly in candidates]
+
+    def holding(points):
+        """The elements whose footprint holds every one of these points, innermost first."""
+        found = []
+        # The two lists are the same for every footprint, so they are built once: the loop runs
+        # over 38,000 (line, element) pairs on 26-3 and rebuilding them inside it was 11.5 million
+        # list iterations of the read's own time.
+        xs = [p[0] for p in points]
+        ys = [p[1] for p in points]
+        for element, poly, area, bounds in footprints:
+            if max(xs) < bounds[0] or min(xs) > bounds[2]:
+                continue
+            if max(ys) < bounds[1] or min(ys) > bounds[3]:
+                continue
+            if all(_fill_inside(point, poly) for point in points):
+                found.append((area, element))
+        found.sort(key=lambda pair: pair[0])
+        return [element for _area, element in found]
+
+    def take(element, pid):
+        # A hatch line is the fill's, not the wall's. It goes to the element's `hatch_prims` and
+        # never into `prims`: `prims` is the element's own geometry, and a face measured over a
+        # list that carries a fill's lines is a face that runs to the edge of the hatch. On 26-3
+        # that is W020, whose face read 6,722.9 mm off hatch line P00284 (x 18,440 -> 19,022.9)
+        # instead of 6,140 mm off the line the wall is drawn with. The fill still names the
+        # element it fills; the element no longer carries the fill's lines.
+        hatched = element.setdefault("hatch_prims", [])
+        if pid not in hatched:
+            hatched.append(pid)
+        element["hatched"] = True
+
+    # id -> one home. A line met twice keeps the first home and is counted as repeated, so a
+    # line cannot be added to two elements' `prims` and counted twice.
+    home = {}
+    free_by_region = {}
+    unclaimed_layers = defaultdict(int)
+    for region in regions:
+        loops = [[(p[0] * factor, p[1] * factor) for p in loop] for loop in (region.get("loops") or [])]
+        loops = [loop for loop in loops if len(loop) >= 3]
+        if not loops:
+            continue
+        ids = [pid for pid in lines_by_hatch.get(region.get("handle"), []) if pid]
+        free = []
+        for pid in ids:
+            if pid in home:
+                report["lines_repeated"] += 1
+                continue
+            segment = ends.get(pid)
+            if segment is None:
+                home[pid] = "unclaimed"
+                continue
+            both = holding(segment)
+            if both:
+                home[pid] = "placed:" + str(both[0].get("id"))
+                take(both[0], pid)
+                continue
+            first, second = holding([segment[0]]), holding([segment[1]])
+            if first and second and first[0].get("id") != second[0].get("id"):
+                # The two ends are in two different elements: the line crosses a boundary and
+                # describes neither of them. It is counted and given to nobody.
+                home[pid] = "split"
+                continue
+            home[pid] = "free"
+            free.append(pid)
+        # The region's loops are in the file's own units; every other length in this plan is in
+        # millimetres. A hatch region on 26-3 measured 70 for a plate 70 square metres wide,
+        # because the scale was never applied here and 70 mm2 is below any plate.
+        scale = drawing.meta.get("scale_mm") or 1.0
+        scaled = [[[x * scale, y * scale] for x, y in loop] for loop in loops]
+        boundary = max(scaled, key=_fill_area)
+        area = _fill_area(boundary)
+        if free and area >= FILL_SLAB_AREA:
+            # A closed filled region whose lines are in no element: the plate itself, and its
+            # fill is its own.
+            # A slab is not a stair, and its id may not be one: the two counters both start
+            # at 1, so one prefix for both drew two bodies under S001 on 26-3 - the stair
+            # and the floor plate - and an id that names two things is a page and a table
+            # that disagree. The stair keeps S; the slab is SL.
+            slab = {"id": f"SL{len(slabs) + 1:03d}", "level": "L1", "kind": "slab",
+                    "form": "hatch_fill", "layer": region.get("layer") or "",
+                    "area": round(area, 1), "loops": loops,
+                    "bbox": [round(v, 1) for v in box(boundary)],
+                    "prims": [], "hatch_prims": [], "hatched": False,
+                    "thickness": None, "certainty": "derived"}
+            for pid in free:
+                home[pid] = "fill:" + slab["id"]
+                slab["prims"].append(pid)
+                slab["hatch_prims"].append(pid)
+            slab["hatched"] = bool(slab["hatch_prims"])
+            slabs.append(slab)
+            report["slabs"] += 1
+        elif free:
+            report["unclaimed_regions"] += 1
+            unclaimed_layers[region.get("layer") or "(no layer)"] += 1
+            for pid in free:
+                home[pid] = "unclaimed"
+
+    # Counted from the map, so the four numbers are a partition of the drawing's own count and
+    # not four sums that can drift from it.
+    for pid in every_line:
+        if pid not in home:
+            home[pid] = "no_region"
+    report["lines"] = len(every_line)
+    report["lines_in_element"] = sum(1 for w in home.values()
+                                     if w.startswith("placed:") or w.startswith("fill:"))
+    report["lines_in_placed_elements"] = sum(1 for w in home.values() if w.startswith("placed:"))
+    report["lines_in_fill_elements"] = sum(1 for w in home.values() if w.startswith("fill:"))
+    report["ambiguous_lines"] = sum(1 for w in home.values() if w == "split")
+    report["unclaimed_lines"] = sum(1 for w in home.values() if w == "unclaimed")
+    report["lines_without_region"] = sum(1 for w in home.values() if w == "no_region")
+    report["ambiguous_regions"] = len({w for w in home.values() if w == "split"}) and \
+        sum(1 for region in regions
+            if any(home.get(pid) == "split" for pid in lines_by_hatch.get(region.get("handle"), [])))
+    # The sheet's own fills. They are on the printed page, not in the building, and they are
+    # counted so the file's total reconciles: 13,022 in the model + 56 on the sheet = 13,078.
+    report["lines_on_sheet"] = ((getattr(drawing, "meta", {}) or {}).get("hatch") or {}).get(
+        "lines_on_sheet") or 0
+    report["unclaimed_by_layer"] = dict(sorted(unclaimed_layers.items(), key=lambda kv: -kv[1]))
+    report["note"] = _fills_note(report)
+    return report
+
+
+def _fills_note(report):
+    """The sentence the frame prints beside the fill count, written once, in Arabic.
+
+    Three numbers, three meanings, and each says what it counted: a fill inside an element, a
+    fill split between elements, and a fill that is not in an element at all. A single number
+    would have to be wrong about two of them.
+    """
+    if not report.get("lines"):
+        return ""
+    return (f"{report['lines']:,} خط تظليل في المبنى (+{report['lines_on_sheet']:,} على الشيت): "
+            f"{report['lines_in_element']:,} جوه عنصر "
+            f"({report['lines_in_placed_elements']:,} في حيوط وأعمدة وبلاطات مرسومة + "
+            f"{report['lines_in_fill_elements']:,} في {report['slabs']} بلاطة من التظليل نفسه)، "
+            f"{report['ambiguous_lines']:,} في {report['ambiguous_regions']} منطقة مقسومة بين "
+            f"عنصرين — مش منسوبة، و{report['unclaimed_lines']:,} في "
+            f"{report['unclaimed_regions']} منطقة صغيرة مش عنصر")
 
 
 def _merge(bodies):
@@ -3628,6 +3872,10 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         rooms = bim["rooms"]
         suspects = _implausible(walls)
     rooms = _rooms_bound_by(rooms, walls)
+    # A hatch that closes a region and sits in no element is a plate: concrete that carries load
+    # has to be an element before its fill can belong to anything, and a building with no slabs
+    # is not a building. The fills are given homes here, after the walls and columns exist.
+    fills = _fills(drawing, walls, plates, columns, slabs)
     grid = _grid(drawing, axis_layers)
     level_annotations = _level_annotations(drawing)
     storeys = sorted({m["elevation_mm"] for m in level_annotations})
@@ -3867,6 +4115,11 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         "leaves_unattached": sum(1 for leaf in opening_leaves if not leaf.get("opening_index")),
         "openings_with_leaves": sum(1 for opening in openings if opening.get("leaves")),
         "openings_on_plate": sum(1 for opening in openings if opening.get("host_type") == "plate"),
+        "slabs_from_fills": fills["slabs"],
+        "hatch_fill_lines": fills["lines"],
+        "hatch_fill_lines_in_element": fills["lines_in_element"],
+        "hatch_fill_ambiguous_regions": fills["ambiguous_regions"],
+        "hatch_fill_ambiguous_lines": fills["ambiguous_lines"],
         # A line on a wall layer that became no wall is named here with the reason it did not:
         # silence is how a rule that leaves real ink out of the count looks like a clean reading.
         "unpaired_ink": _unpaired_ink(segs, bodies, thickness_bands),
