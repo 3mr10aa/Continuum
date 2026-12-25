@@ -178,3 +178,26 @@ def test_the_wall_on_the_concrete_line_at_y_21000_names_each_primitive_once(mode
     assert wall["face_span_mm"] >= wall["span_mm"] - 0.1, (wall["id"], wall["span_mm"], wall["face_span_mm"])
     assert wall["face_span_ignored_hatch_lines"] == 0
     assert model["counts"]["face_span_ignored_hatch_lines"] == 0
+
+
+def test_the_walls_are_found_by_their_line_and_not_by_their_id(model):
+    """Renaming every wall changes nothing these tests measure.
+
+    An id is a position in a list. If a test finds its wall by id, the next reading renames the
+    wall and the test asks about a different one - which is how five of these tests failed twice
+    in one day. The wall is found by the line it is drawn on, so the same line answers after
+    every id in the model has been replaced.
+    """
+    import copy
+
+    renamed = copy.deepcopy(model)
+    for index, wall in enumerate(renamed["walls"], start=1):
+        wall["id"] = f"X{index:04d}"
+    for opening in renamed.get("openings") or []:
+        opening["host"] = "gone"
+        opening["host_pair"] = None
+    before = _walls_on(model, "a_bu_drywall_s", 150.0, 35775.0, vertical=True)
+    after = _walls_on(renamed, "a_bu_drywall_s", 150.0, 35775.0, vertical=True)
+    assert len(before) == len(after)
+    assert [w["span_mm"] for w in before] == [w["span_mm"] for w in after]
+    assert all(w["id"].startswith("X") for w in after)
