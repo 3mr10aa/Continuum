@@ -300,6 +300,11 @@ pub struct Model {
     /// is: (layer, elevation mm, prim id, text). The layer is what says whether the number is a
     /// level of the building or a detail beside one, so it travels with the number.
     pub level_marks: Vec<(String, f32, String, String)>,
+    /// The storey height a person declared for this project, in mm. The drawing of 26-3 states
+    /// no storey height - a floor covering plan carries no wall height - so the number is asked
+    /// for once, written here, and every wall is built from it as `height_source: declared`.
+    /// Nothing is derived from an elevation mark: a candidate is shown, never built on.
+    pub storey_height: Option<f32>,
     pub walls: Vec<Wall>,
     pub facades: Vec<Facade>,
     pub curved_walls: Vec<CurvedWall>,
@@ -1483,6 +1488,7 @@ pub fn build_scene(model: &Model) -> Scene {
     let mut walls_height_own = 0usize;
     let mut walls_height_unstated = 0usize;
     let mut walls_height_storeys = 0usize;
+    let mut walls_height_declared = 0usize;
     let mut facade_storey_stated = 0usize;
     let mut facade_storey_provisional = 0usize;
     let mut facade_height_unknown = 0usize;
@@ -1825,7 +1831,13 @@ pub fn build_scene(model: &Model) -> Scene {
         let mut wall_height: Option<f32> = None;
         let mut height_source = "unstated";
         let mut height_top: Option<f32> = None;
-        if let Some((floor_above, src)) = storey_above(&derived, base) {
+        if let Some(h) = model.storey_height.filter(|h| *h > 1.0) {
+            wall_height = Some(h);
+            height_source = "declared";
+            walls_height_declared += 1;
+            height_top = Some(base + h);
+        }
+        if let (None, Some((floor_above, src))) = (wall_height, storey_above(&derived, base)) {
             // The wall stops at the underside of the slab above, not at the finished floor of
             // that level: the drawing writes both, 70 mm apart, and the slab is the one a wall
             // is cast against.
@@ -2013,13 +2025,22 @@ pub fn build_scene(model: &Model) -> Scene {
         // built says why instead of reading as a level with no rooms.
         let traced = s.regions.iter().filter(|r| r.source == "face_trace").count();
         let envelope = s.regions.iter().filter(|r| r.source != "face_trace").count();
+        if model.storey_height.is_none() && !model.walls.is_empty() {
+            // One line for the project, not the same refusal once per wall: what is missing is
+            // one field, so the state is named once with the number of walls it covers.
+            s.refusals.push(Refusal {
+                code: "storey_height_not_declared".into(),
+                element: format!("{}", model.walls.len()),
+                detail: "the drawing states no storey height; one field declares it for the project".into(),
+            });
+        }
         eprintln!(
-            "scene3d: curved_walls_in_model={} curved_walls_unbounded={} walls_unqualified={} facade_openings_drawn={} facade_openings_unplaced={} walls_in_model={} wall_records={} walls_boxed={} wall_boxes={} void_boxes={} closed_regions={} floor_regions_traced={} envelope_regions={} slab_quads={} openings_in_model={} openings_hosted_on_these_walls={} openings_cut={} opening_height_unstated={} wall_height_source=storey_from_plan_levels:{} storey_from_detail_marks:{} stated_in_the_wall_record:{} unstated:{} storey_from_the_drawing:{} wall_height_unknown={} facade_height=storey_from_plan_levels:{} storey_from_detail_marks:{} unknown:{} no_window_band:{} curved_height_unknown={} column_height_unknown={} scene_max_z={:.0} scene_min_z={:.0}",
+            "scene3d: curved_walls_in_model={} curved_walls_unbounded={} walls_unqualified={} facade_openings_drawn={} facade_openings_unplaced={} walls_in_model={} wall_records={} walls_boxed={} wall_boxes={} void_boxes={} closed_regions={} floor_regions_traced={} envelope_regions={} slab_quads={} openings_in_model={} openings_hosted_on_these_walls={} openings_cut={} opening_height_unstated={} wall_height_source=storey_from_plan_levels:{} storey_from_detail_marks:{} stated_in_the_wall_record:{} unstated:{} storey_from_the_drawing:{} declared:{} wall_height_unknown={} facade_height=storey_from_plan_levels:{} storey_from_detail_marks:{} unknown:{} no_window_band:{} curved_height_unknown={} column_height_unknown={} scene_max_z={:.0} scene_min_z={:.0}",
             model.curved_walls.len(), curved_unbounded, model.walls_unqualified.len(), facade_openings_drawn, facade_openings_unplaced, model.walls.len(), joined.len(), walls_with_boxes, wall_boxes, void_boxes, s.regions.len(), traced, envelope, slab_quads,
             model.openings.len(), hosted_seen, void_boxes,
             model.openings.iter().filter(|o| o.height.is_none() && o.width.is_some()).count(),
             walls_height_stated, walls_height_provisional, walls_height_own, walls_height_unstated,
-            walls_height_storeys,
+            walls_height_storeys, walls_height_declared,
             heights_unknown,
             facade_storey_stated, facade_storey_provisional, facade_height_unknown, facade_band_missing,
             curved_height_unknown, columns_height_unknown,

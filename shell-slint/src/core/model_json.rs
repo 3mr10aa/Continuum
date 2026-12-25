@@ -123,6 +123,11 @@ pub fn parse(v: &Value) -> Result<Model, String> {
             }
         }
     }
+    m.storey_height = v
+        .get("storey_height_mm")
+        .or_else(|| v.get("model").and_then(|m| m.get("storey_height_mm")))
+        .and_then(|x| x.as_f64())
+        .map(|h| h as f32);
     if let Some(marks) = v.get("level_annotations").and_then(|x| x.as_array()) {
         for k in marks {
             let mm = k.get("elevation_mm").and_then(|x| x.as_f64());
