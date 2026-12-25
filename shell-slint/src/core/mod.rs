@@ -1020,7 +1020,8 @@ impl Core {
                 if sp == "paper" {
                     let mut shown = 0;
                     for sh in self.sheet.iter().filter(|s| s.space == sp) {
-                        if sh.pts.len() < 3 || shown >= 12 { continue; }
+                        let mine = sh.id == "paper" || sh.id == "frame" || sh.id == "title_block";
+                        if sh.pts.len() < 3 || (shown >= 12 && !mine) { continue; }
                         let (mut c0, mut d0, mut c1, mut d1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
                         for q in &sh.pts {
                             c0 = c0.min(q[0]); d0 = d0.min(q[1]);
@@ -1029,6 +1030,7 @@ impl Core {
                         println!("  paper closed: id={:?} layer={:?} n={} box=({c0:.1},{d0:.1})..({c1:.1},{d1:.1})",
                                  sh.id, sh.layer, sh.pts.len());
                         shown += 1;
+                        if mine { continue; }
                     }
                 }
             }
