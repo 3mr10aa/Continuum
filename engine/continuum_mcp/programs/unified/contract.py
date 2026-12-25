@@ -536,9 +536,12 @@ def build_model_from_document(document: dict) -> dict:
         drawings.append({"id": drawing_id, "path": "", "discipline": source.get("discipline") or "arch",
                          "level": source.get("level") or document["levels"][0]["id"],
                          "offset": [0.0, 0.0], "rotation": 0.0, "unit_mm": 1.0})
+        # A field that writes a fact nobody read is worse than a missing one: `insunits: 4` and
+        # `scale_mm: 1.0` here said millimetres about a document that never declared a unit, and
+        # every reader downstream believed it. The unit is unknown on this path and it says so.
         readings[drawing_id] = {"entities": entities_of(document, source["id"]), "sha256": source["sha256"],
-                                "file": source["filename"], "units_assumed": False, "scale_mm": 1.0,
-                                "insunits": 4, "unsupported": {}}
+                                "file": source["filename"], "units_assumed": True, "scale_mm": None,
+                                "insunits": None, "unit_source": "unplaced", "unsupported": {}}
     project = {"name": document["project"]["name"], "levels": document["levels"], "layers": [],
                "defaults": DEFAULTS, "rules": document.get("rules", {}), "drawings": drawings}
     model = build_model(project, readings=readings)

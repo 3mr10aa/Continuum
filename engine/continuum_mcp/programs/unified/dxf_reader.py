@@ -1481,7 +1481,11 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
     # paper millimetres at 1,293-1,399. The sheet and its windows then could not be drawn in one
     # space and the title block fell off the page. The two spaces are converted separately, and
     # both factors are reported so the next reader never has to guess which one a number used.
-    paper_scale = 25.4 if plot_paper_units == 0 else 1.0
+    # A paper space that declares no unit is a sheet in millimetres, and that is the DXF
+    # convention rather than a guess about this file. It is kept, and it is printed: an
+    # assumption a reader can see is not the same thing as one it has to trust.
+    paper_unit_assumed = 25.4 if plot_paper_units == 0 else None
+    paper_scale = paper_unit_assumed if paper_unit_assumed is not None else 1.0
     for e in expander.out:
         factor = paper_scale if e.get("space") == "paper" else scale
         e["pts"] = [(p[0] * factor, p[1] * factor) for p in e["pts"]]
@@ -1502,6 +1506,7 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
             "extmin": extents.get("extmin"), "extmax": extents.get("extmax"),
             "paper_scale_mm": paper_scale,
             "plot_paper_units": plot_paper_units,
+            "plot_paper_unit_assumed": paper_unit_assumed,
             "entities": expander.out, "exit_code": EXIT_READ,
             "unsupported": dict(sorted(expander.unsupported.items())),
             "unsupported_records": list(expander.unsupported_records),
