@@ -9970,6 +9970,37 @@ fn core_show_answer(
                             sheet_frames.get(c.sheet_i).copied();
                         let mut paper_off = 0usize;
                         let mut paper_other_sheet = 0usize;
+                        // What the reader says about which sheet each paper element lives on.
+                        // The frames overlap in coordinates, so containment cannot separate
+                        // them; if the reader states a layout per element, that is the only
+                        // honest key. One value or none means the link was lost on the way in.
+                        if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+                            let mut per: std::collections::BTreeMap<String, usize> = Default::default();
+                            let mut nop = 0usize;
+                            if let Some(list) = v.get("draw").and_then(|x| x.as_array()) {
+                                for item in list {
+                                    if item.get("sp").and_then(|x| x.as_str()) != Some("paper") {
+                                        continue;
+                                    }
+                                    let lay = item.get("layout").and_then(|x| x.as_str()).unwrap_or("");
+                                    // An element the reader files under no sheet is not this
+                                    // sheet's: it is a frame and a title block of a page whose
+                                    // name was lost, and drawn here it is a border and a title
+                                    // block sitting on someone else's drawing. Counted, not drawn.
+                                    if lay.is_empty() {
+                                        paper_off += 1;
+                                        continue;
+                                    }
+                                    if lay.is_empty() {
+                                        nop += 1;
+                                    } else {
+                                        *per.entry(lay.to_string()).or_insert(0) += 1;
+                                    }
+                                }
+                            }
+                            println!("paper layouts: {} distinct {:?} no_layout={} selected={:?}",
+                                     per.len(), per, nop, sheet_name);
+                        }
                         if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
                             println!("build: sheet_i={} name={:?} layout={} sheet_before={} sheets={} paper_other_sheet={}",
                                      c.sheet_i, sheet_name, sheet_layout.is_some(), c.sheet.len(),
