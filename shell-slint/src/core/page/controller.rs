@@ -54,6 +54,11 @@ pub struct Controller {
     active_exec: Option<&'static str>,
     active_tool: Option<u8>,
     gesture_start: Option<[f32; 2]>,
+    /// The plan shapes the last render drew, kept so the picker is asked about the drawing that
+    /// is on screen. `plan_shapes()` answers with the plan only while the sheet has no ink of
+    /// its own, so on every frame after the first it answered with an empty list and every
+    /// click missed - the picker was asked about a drawing that was not the one being shown.
+    pub last_shapes: Vec<crate::core::geom::PlanShape>,
 }
 
 impl Controller {
@@ -263,6 +268,7 @@ impl Controller {
         }
         self.page.rebuild_aids();
         let shapes = self.page.plan_shapes();
+        self.last_shapes = shapes.clone();
         let mut ink = self.page.page_ink();
         ink.extend(self.overlay.shapes(self.page.view2d.span));
         // No word is drawn wider than the canvas. A word whose height in the file makes it
@@ -766,7 +772,12 @@ impl Controller {
                 true
             }
             _ => {
-                let shapes = self.page.plan_shapes();
+                // The shapes the last frame actually drew, not the page's conditional answer.
+                let shapes = if self.last_shapes.is_empty() {
+                    self.page.plan_shapes()
+                } else {
+                    self.last_shapes.clone()
+                };
                 let ink = self.page.page_ink();
                 let args = self.page.plan_args(&shapes, &ink);
                 let Some(index) = raster::pick_plan(&args, x, y, w as u32, h as u32) else { return false };

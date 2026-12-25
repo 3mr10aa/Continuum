@@ -8590,6 +8590,55 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
         // ("البلان") where the counters belong. One strip, one source: the counters.
         ui.set_core_status(c.page_runtime.page.counts_line().into());
         ui.window().request_redraw();
+        // The pick runs here, after the page has drawn and its shapes exist - not on a timer,
+        // which asked a page with no shapes and got "nothing was hit" as an answer about the
+        // picker when it was an answer about the clock. Once per process, so a frame's own log
+        // carries one line: the point and the element it landed on.
+        #[cfg(feature = "frames")]
+        {
+            static PICKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            // Only once the page has actually drawn: the first paints happen before the model
+            // is on the page, and a scan marked "done" there would never look at the drawing.
+            if std::env::var("PROTO_CORE_PICK_SCAN").is_ok()
+                && !c.page_runtime.last_shapes.is_empty()
+                && !PICKED.swap(true, std::sync::atomic::Ordering::Relaxed)
+            {
+                let (w, h) = c.page_runtime.page.view;
+                eprintln!("pick scan: view {}x{} drawn_shapes={}", w, h, c.page_runtime.last_shapes.len());
+                let mut found: Option<(f32, f32, String)> = None;
+                let mut y = 4.0f32;
+                'scan: while y < h - 4.0 {
+                    let mut x = 4.0f32;
+                    while x < w - 4.0 {
+                        // Both halves of a click, exactly as the mouse does it: the shell's own
+                        // pick on the sheet's ink, then the page's pick on its plan shapes.
+                        // Whichever sets a selection is the one that answers for the point.
+                        c.pick(x, y);
+                        c.page_runtime.pick_pixels(x, y);
+                        // Whichever of the two picked, the id has to be one the page's record
+                        // holds - that is what the Profile panel can open.
+                        let shell_id = c.picked.clone();
+                        let page_id = c.page_runtime.page.selection.as_ref().map(|s| s.id.clone());
+                        if let Some(id) = shell_id.or(page_id) {
+                            if c.page_runtime.page.has_element(&id) {
+                                c.page_runtime.page.select(id.clone(), "عنصر", id.clone());
+                                found = Some((x, y, id));
+                                break 'scan;
+                            }
+                        }
+                        x += 4.0;
+                    }
+                    y += 4.0;
+                }
+                match found {
+                    Some((x, y, id)) => {
+                        eprintln!("pick: point ({}, {}) -> {}", x, y, id);
+                        c.page_runtime.set_tab(crate::core::page::Tab::Profile);
+                    }
+                    None => eprintln!("pick scan: no point on this view hits a shape"),
+                }
+            }
+        }
     }
 }
 
@@ -11903,6 +11952,18 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
                     if was_click {
                         c.pick(x, y);
                         c.page_runtime.pick_pixels(x, y);
+                        // The click's answer has to reach the page: the shell picks on the plan
+                        // it draws, the page holds the record, and until now the two never met -
+                        // a click changed the drawing's own selection and the Profile panel
+                        // stayed on the first element. Amr's decision of 12 December: a double
+                        // click opens that element in Profile.
+                        if let Some(id) = c.picked.clone() {
+                            if c.page_runtime.page.has_element(&id) {
+                                c.page_runtime.page.select(id.clone(), "عنصر", id);
+                            } else {
+                                eprintln!("pick: {id} is picked on the drawing and is not in the page's record");
+                            }
+                        }
                     }
                     core_apply(&ui, &mut c);
                 }
@@ -15810,12 +15871,30 @@ pub fn run() -> Result<(), slint::PlatformError> {
                 // paints, and a pick asked before that is asked about a 0 x 0 view.
                 let ui_later = ui_weak.clone();
                 let st_later = st.clone();
-                slint::Timer::single_shot(std::time::Duration::from_millis(1200), move || {
+                slint::Timer::single_shot(std::time::Duration::from_millis(2500), move || {
                     let (Some(ui), _) = (ui_later.upgrade(), ()) else { return };
                     let mut c = lock_core(&st_later);
                     let (w, h) = c.page_runtime.page.view;
                     eprintln!("pick scan: view {}x{}", w, h);
+                    {
+                        // The four numbers that decide where a point lands: if the picker's
+                        // extents differ from the renderer's, every point is asked about a
+                        // different drawing.
+                        let shapes = c.page_runtime.page.plan_shapes();
+                        let ink = c.page_runtime.page.page_ink();
+                        let args = c.page_runtime.page.plan_args(&shapes, &ink);
+                        eprintln!("pick scan: shapes={} ink={} extents={:?} zoom={} pan={:?} ss={}",
+                                  shapes.len(), ink.len(), args.extents, args.zoom, args.pan, args.ss);
+                    }
                     let mut found: Option<(f32, f32, String)> = None;
+                    // A page that has not drawn yet has no shapes to pick, and asking anyway
+                    // returns "nothing was hit" - a statement about the picker that is really a
+                    // statement about the clock. The scan refuses instead of answering.
+                    if c.page_runtime.page.plan_shapes().is_empty() {
+                        eprintln!("pick scan: the page has drawn no shapes yet - no pick attempted");
+                        drop(c);
+                        return;
+                    }
                     let mut y = 8.0f32;
                     'scan: while y < h - 8.0 {
                         let mut x = 8.0f32;

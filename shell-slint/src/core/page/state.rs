@@ -667,6 +667,14 @@ impl PageState {
         }
     }
 
+    /// Whether the page's record holds this element. A pick on the drawing is only a pick of
+    /// something the page can show: an id that is not in the record is said out loud instead of
+    /// opening a panel about an element nobody can find.
+    pub fn has_element(&self, id: &str) -> bool {
+        let Some(sheet) = self.sheet.as_ref() else { return false };
+        super::record::rows(sheet).iter().any(|r| r.id == id)
+    }
+
     /// The element a primitive belongs to, for a click on the drawing's own ink. The two
     /// lists are built together and are always the same length.
     pub fn element_at(&self, prim: usize) -> Option<&str> {
