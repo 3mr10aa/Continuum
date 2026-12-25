@@ -853,7 +853,11 @@ impl PageState {
                 let prev = i.checked_sub(1).map(|j| chars[j]);
                 // A run starts at the first digit that is not preceded by a digit and not by
                 // the point of its own decimal part: "8.40" is one number, not two.
-                let starts_run = !prev.map_or(false, |p| p.is_ascii_digit() || p == '.');
+                // A grouped number is one run: in "27,028" the digits after the comma are the
+                // same number, and reading the comma as the end of the run refused every count
+                // this page prints - the gate fired on its own correct output. A Latin comma is
+                // only ever the thousands mark here; the sentence separator is the Arabic "،".
+                let starts_run = !prev.map_or(false, |p| p.is_ascii_digit() || p == '.' || p == ',');
                 if starts_run {
                     // A number may carry its sign, and the sign has to be inside the same
                     // left-to-right run: "-29.70" is one number with an LRI in front of the
@@ -1018,6 +1022,16 @@ impl PageState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The gate against its own output: a grouped count inside an isolated run is one number,
+    /// not a number that starts after the comma. It refused every strip line this page printed.
+    #[test]
+    fn a_grouped_count_inside_its_own_run_passes_the_gate() {
+        let line = format!("{} خط · {} عنصر", PageState::counted(27028usize), PageState::counted(497usize));
+        assert!(PageState::display_gate(&line).is_ok(), "{line}");
+        // A bare number in an Arabic sentence is still refused.
+        assert!(PageState::display_gate("227 حيطة").is_err());
+    }
 
     fn demo() -> Value {
         serde_json::from_str(crate::core::DEMO_JSON).unwrap_or(Value::Null)
