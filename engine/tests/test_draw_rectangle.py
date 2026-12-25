@@ -15,6 +15,25 @@ def _tool():
     return {t.name: t for t in m._tool_manager.list_tools()}["draw.rectangle"]
 
 
+def _persons_drawing():
+    """One of Amr's own files, wherever this machine keeps it, or None.
+
+    The test's subject is that a session tool touches none of the person's files. A machine with
+    none of those files cannot ask that question, and a test that opens one fixed path stays red
+    forever everywhere but his machine - a red build that returns nothing. Same convention as the
+    other fixture tests: /downloads, or the folder CONTINUUM_DXF_FIXTURES names.
+    """
+    import os
+    from pathlib import Path
+
+    for folder in (os.environ.get("CONTINUUM_DXF_FIXTURES"), "/downloads"):
+        if folder:
+            candidate = Path(folder) / "26-3-fb5024a9.dxf"
+            if candidate.is_file():
+                return candidate
+    return None
+
+
 def test_six_by_four_metres_is_6000_by_4000_mm_and_says_where_it_came_from():
     got = json.loads(_tool().fn(width_mm=6000, height_mm=4000, at_mm=[0, 0],
                                 unit="m", said="6x4 متر"))
@@ -64,7 +83,12 @@ def test_a_session_tool_writes_the_model_and_touches_none_of_the_persons_files()
 
     assert declared("draw.rectangle") == (SESSION, "declared")
 
-    person_file = Path("/downloads/26-3-fb5024a9.dxf")
+    person_file = _persons_drawing()
+    if person_file is None:
+        import pytest
+
+        pytest.skip("26-3 is not on this machine: put 26-3-fb5024a9.dxf in /downloads, or set "
+                    "CONTINUUM_DXF_FIXTURES to the folder that holds it")
     before = (hashlib.sha256(person_file.read_bytes()).hexdigest(), person_file.stat().st_mtime_ns)
 
     got = json.loads(_tool().fn(width_mm=6000, height_mm=4000, at_mm=[0, 0], unit="m", said="6x4 m"))

@@ -27,6 +27,10 @@ MUTATING_TOOLS = {
     # Changes one setting and writes it to the settings file the configuration reads at the next
     # start. A write that outlives the process is a write, and it goes through the same gate.
     "settings.set": "write",
+    # Draws a rectangle in the application's own session model - a file it writes under data/,
+    # never the person's drawing. Derived from its call path (path.write_text) and named here so
+    # the plan dispatcher builds it a spec instead of running it free.
+    "draw.rectangle": "write",
     "agent_run": "write",
     "agent_execute_plan": "write",
     # Spend-capable tools, found by deriving the set from the call path rather than by

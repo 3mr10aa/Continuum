@@ -40,6 +40,7 @@ _TOOL_NAMES = [
     "workspace_read","workspace_write","solid_extrude","knowledge_ingest","knowledge_search",
     "knowledge_search_images","knowledge_search_by_image","knowledge_hub_search","web_search","web_fetch","web_ingest",
     "agent_run","agent_execute_plan","discover",
+    "draw.rectangle",
     "dwg.inspect","model.build","rebar.generate","drawing.export","map.list","map.set",
     "run.manifest","entities.list","run.status","run.log","questions.catalog","questions.pending",
     "questions.answer","knowledge.list","knowledge.propose","knowledge.test","knowledge.promote",

@@ -249,7 +249,7 @@ class ModeChoiceTests(unittest.TestCase):
         # drawing.export refuses itself where there is no AutoCAD. diag.selfcheck is here so a
         # small model can answer "why is nothing happening". All three stay in the catalogue.
         self.assertEqual(sorted(fixed_surface.names()), sorted([
-            "app.command", "diag.selfcheck", "dwg.inspect", "geometry_to_model",
+            "app.command", "diag.selfcheck", "draw.rectangle", "dwg.inspect", "geometry_to_model",
             "model.build", "model_to_dxf", "model_verify", "products", "run.status",
         ]))
         for name in ("workspace_write", "drawing.export"):

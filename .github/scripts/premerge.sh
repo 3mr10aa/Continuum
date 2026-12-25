@@ -69,6 +69,28 @@ else
   fail=1
 fi
 
+# 4. The engine's own suite. What missed the tool that landed on 25 December: a branch added
+#    draw.rectangle, the declarations that count it and classify it did not move, and the tree
+#    went to main red at 04:44 while versions, manifest and a compile were all green. Those
+#    three say nothing about behaviour. Skipping this takes a word, and a skip is not a pass.
+if command -v python3 >/dev/null 2>&1 && ( cd engine && python3 -c "import pytest" >/dev/null 2>&1 ); then
+  if ( cd engine && python3 -m pytest -q -rs tests continuum_mcp/reader/tests >/tmp/premerge-pytest.txt 2>&1 ); then
+    say "pytest: $(grep -Eo '[0-9]+ passed[^=]*' /tmp/premerge-pytest.txt | tail -1 || echo 'finished')"
+  else
+    say "FAIL: the engine suite is red:"
+    grep -E '^(FAILED|ERROR) |^(FAILED|ERROR):|^tests/.*: (AssertionError|Error)' /tmp/premerge-pytest.txt | head -12 | sed 's/^/    /'
+    say "    the whole log: /tmp/premerge-pytest.txt"
+    fail=1
+  fi
+elif [ "${PYTEST:-}" = "skip" ]; then
+  say "pytest: SKIPPED on purpose (PYTEST=skip). The CI engine-tests job is the only evidence that this tree behaves."
+  skipped=1
+else
+  say "FAIL: pytest: NOT RUN - no pytest in this environment, so nothing here proves this tree behaves."
+  say "    Run this where the engine's requirements are installed, or say PYTEST=skip out loud."
+  fail=1
+fi
+
 if [ "$fail" -ne 0 ]; then
   say "premerge: REFUSED - do not push this tree."
   exit 1
@@ -77,7 +99,7 @@ fi
 # tree is not proved to build, and a green line over that is the number that reads as a verdict
 # when it is only the absence of one. Exit 3 is that state, and it is not 0.
 if [ "${skipped:-0}" -ne 0 ]; then
-  say "NOT VERIFIED: cargo check skipped - the checks above passed, and this tree is not proved to compile."
+  say "NOT VERIFIED: a check was skipped on purpose - the checks that ran passed, and this tree is not proved."
   say "premerge: NOT VERIFIED on $(git rev-parse --short HEAD) ($(git rev-parse --abbrev-ref HEAD)) - exit 3, not a pass."
   exit 3
 fi

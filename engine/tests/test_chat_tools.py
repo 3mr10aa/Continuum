@@ -162,6 +162,6 @@ def test_an_autodesk_read_tool_answers_from_a_chat_request():
     # diagnosis, and app.command - the window's own commands, whose writes go through the same
     # gate that workspace_write used to stand in for.
     assert sorted(names) == sorted([
-        "app.command", "diag.selfcheck", "dwg.inspect", "geometry_to_model",
+        "app.command", "diag.selfcheck", "draw.rectangle", "dwg.inspect", "geometry_to_model",
         "model.build", "model_to_dxf", "model_verify", "products", "run.status",
     ])
