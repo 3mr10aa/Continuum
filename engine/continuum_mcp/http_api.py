@@ -1023,7 +1023,16 @@ class ApiApp:
         return self._chat_catalogue
 
     def solid(self, body: dict) -> dict:
-        """A plan ring -> a closed solid, with the geometry kernel's own checks."""
+        """Route drawing and explicit polygon requests without confusing the two."""
+        if "path" in body:
+            if any(key in body for key in ("points", "holes", "z0", "z1")):
+                raise SolidRefused("mixed_solid_input", "Choose a drawing or explicit polygon inputs, not both.")
+            path = body["path"]
+            if not isinstance(path, str) or not path.strip():
+                raise SolidRefused("no_path", "Choose a drawing before making a solid.")
+            # The app already builds its named wall bodies from this canonical drawing.
+            # Do not replace that path with an extrusion of the footprint or a default height.
+            return {"ok": True, "kind": "drawing", "drawing": read_drawing(path)}
         return extrude(body.get("points") or [], body.get("holes") or [],
                        float(body.get("z0", 0.0)), float(body.get("z1", 3000.0)))
 
@@ -1738,7 +1747,7 @@ class ApiServer:
                     body = self._body() or {}
                     try:
                         return self._send(200, app.solid(body))
-                    except SolidRefused as refused:
+                    except (SolidRefused, GeometryRefused) as refused:
                         return self._fail(422, refused.code, refused.message)
                 if len(rest) == 3 and rest[0] == "providers" and rest[2] == "key":
                     provider = rest[1]

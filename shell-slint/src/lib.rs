@@ -8517,6 +8517,29 @@ fn core_perf_log(c: &core::Core, frames: u64, nanos: u64) {
 }
 
 /// Everything the page shows, set from the one state it has.
+fn drawing_solid_request(path: &str) -> serde_json::Value {
+    serde_json::json!({ "path": path })
+}
+
+fn no_wall_height_message(count: usize) -> String {
+    let count = core::page::state::PageState::isolated(count);
+    trf(
+        format!("مفيش ارتفاع في الرسمة. {count} حيطة مرفوضة: wall_height_unknown. محتاج ارتفاع الدور"),
+        format!("No wall height in the drawing. {count} walls refused: wall_height_unknown. A storey height is needed."),
+    )
+}
+
+#[cfg(test)]
+mod drawing_solid_contract_tests {
+    #[test]
+    fn button_serializes_the_payload_used_by_the_server_contract_test() {
+        let wire: serde_json::Value = serde_json::from_str(include_str!(
+            "../../engine/tests/fixtures/solid_button_request.json"
+        )).unwrap();
+        assert_eq!(super::drawing_solid_request(wire["path"].as_str().unwrap()), wire);
+    }
+}
+
 fn core_apply(ui: &AppWindow, c: &mut core::Core) {
     // The commit baked into this binary, printed on every apply: the harness compares it with
     // the tree it asked to render and refuses the frame when they differ. A frame that cannot
@@ -12513,65 +12536,81 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
             });
         }
 
-        // A press that asks the geometry kernel for the level's solid. The call is on a
-        // worker, never on the UI thread: a kernel that hangs must not freeze the window.
+        // A drawing request returns its canonical model. The page's own scene builder
+        // decides which walls can stand, using only heights it can account for.
         let ui_weak = ui.as_weak();
         let st_inner = state.clone();
         ui.on_core_solid_make(move || {
             let Some(ui) = ui_weak.upgrade() else { return };
             let st = st_inner.clone();
-            // The press says it is working before the kernel is asked, because the kernel is a
-            // separate program and the answer can take seconds. A press that changes nothing on
-            // screen reads as a press that did not land, and this one used to say nothing at
-            // all until the answer arrived.
-            {
+            let (path, sheet_name) = {
                 let mut c = lock_core(&st);
-                c.status = tr("بظبط السوليد…", "making the solid…").to_string();
-                c.reason.clear();
+                if c.path.is_empty() || !c.page_runtime.page.has_drawing() {
+                    c.reason = tr("مفيش رسمة مفتوحة. افتح رسمة الأول", "No drawing is open. Open one first.").to_string();
+                    core_apply(&ui, &mut c);
+                    return;
+                }
+                c.reason = tr("بشوف الحيطان اللي ينفع تتبني…", "Checking which walls can be built…").to_string();
                 core_apply(&ui, &mut c);
-            }
-            // The solid is the drawing, not one level's ring. A ring is the outline of a floor
-            // and extruding it gives a slab; the kernel reads the file itself now and answers
-            // with walls, columns, stairs and a roof band - the building, in the Core tab.
-            let path = {
-                let c = lock_core(&st);
-                c.path.clone()
+                (c.path.clone(), c.sheet_keys.get(c.sheet_i).cloned().unwrap_or_default())
             };
-            if path.is_empty() {
-                let mut c = lock_core(&st);
-                c.status = tr("مفيش رسمة مفتوحة", "no drawing is open").to_string();
-                c.reason.clear();
-                core_apply(&ui, &mut c);
-                return;
-            }
-            let body = serde_json::json!({
-                "path": path,
-                "roof": "band",
-            });
             let ui_weak2 = ui.as_weak();
             let st2 = st.clone();
             std::thread::spawn(move || {
+                let body = drawing_solid_request(&path);
                 let answer = http_with_timeout("POST", "/v1/solid", Some(&body), 60);
+                let answer = match answer {
+                    Ok((200, Some(v))) if v.get("kind").and_then(|k| k.as_str()) == Some("drawing") => {
+                        v.get("drawing").ok_or_else(|| "missing drawing".to_string()).and_then(|drawing| {
+                            core::page::Sheet::from_answer(drawing, &sheet_name).map_err(|e| e.en)
+                        })
+                    }
+                    Ok((code, v)) => Err(v.as_ref().and_then(|x| x.get("error"))
+                        .and_then(|e| e.get("message")).and_then(|m| m.as_str()).map(str::to_string)
+                        .unwrap_or_else(|| format!("unexpected solid response ({code})"))),
+                    Err(e) => Err(e),
+                };
                 let _ = slint::invoke_from_event_loop(move || {
                     let Some(ui) = ui_weak2.upgrade() else { return };
                     let mut c = lock_core(&st2);
+                    if c.path != path || c.sheet_keys.get(c.sheet_i).map(String::as_str).unwrap_or("") != sheet_name {
+                        return;
+                    }
                     match answer {
-                        Ok((200, Some(v))) => {
-                            if let Err(e) = c.load_mesh_json(&v) {
-                                c.status = e;
+                        Ok(result) => {
+                            let unknown = result.scene.refusals.iter()
+                                .filter(|r| r.code == "wall_height_unknown").count();
+                            let walls: std::collections::HashSet<_> = result.model.walls.iter()
+                                .map(|w| w.id.as_str()).collect();
+                            let has_wall_bodies = result.scene.quad_ids.iter().any(|id| walls.contains(id.as_str()));
+                            if !has_wall_bodies {
+                                c.reason = if unknown > 0 { no_wall_height_message(unknown) } else {
+                                    tr("مفيش أجسام حيطان اتبنت من الرسمة دي", "No wall bodies were built from this drawing.").to_string()
+                                };
+                            } else if let Some(sheet) = c.page_runtime.page.sheet.as_mut() {
+                                sheet.scene = result.scene;
+                                let view = core::page::View3D::new(&sheet.scene, sheet.levels.len());
+                                let scene = sheet.scene.clone();
+                                c.scene = Some(scene);
+                                c.page_runtime.page.view3d = view;
+                                c.page_runtime.set_tab(core::page::Tab::Solid);
+                                c.profile = false;
+                                c.clock = false;
+                                c.reason = if unknown > 0 {
+                                    let n = core::page::state::PageState::isolated(unknown);
+                                    trf(format!("{n} حيطة مرفوضة: wall_height_unknown. ارتفاعها مش مكتوب"),
+                                        format!("{n} walls refused: wall_height_unknown. Their heights are not stated."))
+                                } else { String::new() };
+                            }
+                            #[cfg(feature = "frames")]
+                            if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+                                eprintln!("solid_button: kind=drawing wall_bodies={has_wall_bodies} wall_height_unknown={unknown} ui={:?}", c.reason);
                             }
                         }
-                        Ok((code, v)) => {
-                            let said = v
-                                .as_ref()
-                                .and_then(|x| x.get("error"))
-                                .and_then(|e| e.get("message"))
-                                .and_then(|m| m.as_str())
-                                .map(|m| m.to_string())
-                                .unwrap_or_else(|| trf(format!("المحرّك رد ({code})"), format!("the engine answered ({code})")));
-                            c.status = said;
+                        Err(e) => {
+                            eprintln!("solid_button: {e}");
+                            c.reason = tr("السوليد متعملش. اتأكد إن الرسمة مفتوحة وجرّب تاني", "No solid was made. Check that the drawing is open and try again.").to_string();
                         }
-                        Err(e) => c.status = e,
                     }
                     core_apply(&ui, &mut c);
                 });
