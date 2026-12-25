@@ -238,6 +238,33 @@ pub struct ElementRec {
     pub data: serde_json::Value,
 }
 
+/// One element type's range check, as the reader wrote it: how many elements the drawing has of
+/// that type, how many sit inside the range an element of that type has, and how many do not. A
+/// 2,250 mm "door" is the gap between two walls and a 600 mm "wall" is a shear wall: an element
+/// outside its type's range is not silently written as the type it was called.
+#[derive(Debug, Clone, Default)]
+pub struct RangeCount {
+    pub kind_en: String,
+    pub count: usize,
+    pub in_range: usize,
+    pub out_of_range: usize,
+}
+
+impl RangeCount {
+    /// The type's name in Arabic for the screen. A type this build does not know is counted
+    /// under a general word rather than given a name it does not have.
+    pub fn kind_ar(&self) -> &'static str {
+        match self.kind_en.as_str() {
+            "door" => "باب",
+            "window" => "شباك",
+            "wall" => "حيطة",
+            "column" => "عمود",
+            "beam" => "كمرة",
+            _ => "عنصر",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Model {
     /// A read the page must not report as "nothing": another recogniser found walls in this
@@ -250,6 +277,10 @@ pub struct Model {
     pub drawing_kind: String,
     /// Why the reader decided that, in its own words.
     pub drawing_kind_reason: String,
+    /// Every element checked against its type's range, with the count of the ones that failed.
+    /// The strip prints those counts, so an out-of-range element is named on the screen instead
+    /// of being written as the type it was called.
+    pub ranges: Vec<RangeCount>,
     pub schema: String,
     pub units: String,
     pub levels: Vec<Level>,
@@ -276,6 +307,20 @@ pub struct Model {
 }
 
 impl Model {
+    /// The kind of drawing in Arabic, for the screen. Empty when the reader said nothing: the
+    /// page then writes no kind rather than a guess.
+    pub fn drawing_kind_ar(&self) -> String {
+        match self.drawing_kind.as_str() {
+            "floor_plan" => "بلان دور".to_string(),
+            "raft" => "لبشة وقواعد".to_string(),
+            "section" => "قطاع".to_string(),
+            "facade" => "واجهة".to_string(),
+            "detail" => "تفصيلة".to_string(),
+            "" => String::new(),
+            other => other.to_string(),
+        }
+    }
+
     pub fn elevation(&self, level: &str) -> f32 {
         self.levels
             .iter()

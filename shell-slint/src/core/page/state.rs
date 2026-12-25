@@ -916,6 +916,25 @@ impl PageState {
         if let Some(ms) = self.read_ms {
             parts.push(format!("قرأ في {} مللي", Self::counted(ms)));
         }
+        // Main's order of 25 December: a value outside its type's range is not that type. The
+        // reader checks every element against the range its type has, and this line states the
+        // ones that failed - the count is the reader's own, not recounted here. A type with
+        // nothing out of range says nothing: a zero would read as "the drawing has no such
+        // element", which is a different and false sentence.
+        let kind = self.model.drawing_kind_ar();
+        if !kind.is_empty() {
+            parts.push(format!("نوع الرسمة: {kind}"));
+        }
+        for r in &self.model.ranges {
+            if r.out_of_range > 0 {
+                parts.push(format!(
+                    "{} {} بره المدى (من {})",
+                    Self::counted(r.out_of_range),
+                    r.kind_ar(),
+                    Self::counted(r.count)
+                ));
+            }
+        }
         parts.join(" · ")
     }
 

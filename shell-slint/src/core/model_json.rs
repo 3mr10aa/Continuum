@@ -1,7 +1,7 @@
 //! canonical-bim/1 JSON -> geom::Model. The only file that knows the wire
 //! format, so a schema change touches one place.
 
-use super::geom::{Beam, Column, CurvedWall, ElementRec, Facade, Foundation, Level, Model, Opening, Room, Stair, Wall};
+use super::geom::{Beam, Column, CurvedWall, ElementRec, Facade, Foundation, Level, Model, Opening, RangeCount, Room, Stair, Wall};
 use serde_json::Value;
 
 fn f(v: &Value, key: &str, default: f32) -> f32 {
@@ -72,6 +72,28 @@ pub fn parse(v: &Value) -> Result<Model, String> {
         let walls = r.get("walls").and_then(|x| x.as_u64()).unwrap_or(0) as usize;
         let why = r.get("reason").and_then(|x| x.as_str()).unwrap_or("");
         m.recogniser_rejected = Some((who.to_string(), walls, why.to_string()));
+    }
+    // What kind of drawing this is, and why the reader said so. The page has to know it before it
+    // classifies anything: a raft read as a storey plan asks every body for a height the drawing
+    // never had, and every one of those requests is a number nobody wrote.
+    if let Some(k) = v.get("drawing_kind").filter(|x| !x.is_null()) {
+        m.drawing_kind = s(k, "kind");
+        m.drawing_kind_reason = s(k, "reason");
+    }
+    // The reader's range check, read as it was written. A count the page does not read is a count
+    // the page cannot print, and an element outside its type's range has to be named on screen.
+    if let Some(r) = v.get("ranges").and_then(|x| x.as_object()) {
+        let mut keys: Vec<&String> = r.keys().collect();
+        keys.sort();
+        for k in keys {
+            let o = &r[k];
+            m.ranges.push(RangeCount {
+                kind_en: k.clone(),
+                count: o.get("count").and_then(|x| x.as_u64()).unwrap_or(0) as usize,
+                in_range: o.get("in_range").and_then(|x| x.as_u64()).unwrap_or(0) as usize,
+                out_of_range: o.get("out_of_range").and_then(|x| x.as_u64()).unwrap_or(0) as usize,
+            });
+        }
     }
     if let Some(levels) = v.get("levels").and_then(|x| x.as_array()) {
         for l in levels {
