@@ -6,6 +6,11 @@
 //! that answer into the five things the page draws from - model, scene, plan, ink, counts -
 //! and refuses, in Arabic, when the answer holds nothing to draw.
 //!
+//! One rule, learned the hard way on 25 December: every number the drawing uses comes from
+//! the file or from a named constant with a comment saying where it came from. A dimension's
+//! number was drawn at `height: 420.0` - a number written by hand - and 580 numbers came out
+//! eight times wider than the screen. There is no geometric number from the code's own head.
+//!
 //! The rule about a blank page, decided on 22 December and kept here: a file that states no
 //! geometry and no sheet is a refusal, and a file that states a sheet with nothing on it is
 //! a real page. An empty sheet is what the person opened; a blank screen is not.
@@ -919,5 +924,40 @@ mod tests {
         let l = shape_of(&line).expect("a line is a shape");
         assert_eq!(l.rank, 5);
         assert_eq!(l.height, 0.0);
+    }
+}
+
+#[cfg(test)]
+mod no_invented_numbers {
+    /// A geometric number written by hand in the sheet's own drawing path is a number the
+    /// drawing does not state, and it draws something the file never asked for. The test reads
+    /// this file and refuses any bare float assigned to a height, a size or a width: those come
+    /// from the file (`word_height`, `item`), from a named constant, or they are zero.
+    #[test]
+    fn no_geometric_number_written_by_hand() {
+        let src = include_str!("sheet.rs");
+        let mut bad = Vec::new();
+        for (i, line) in src.lines().enumerate() {
+            let l = line.trim();
+            for field in ["height:", "size:", "width:"] {
+                let Some(rest) = l.strip_prefix(field) else { continue };
+                let v = rest.trim().trim_end_matches(',').trim();
+                if v == "0.0" || v == "0" || v.is_empty() {
+                    continue;
+                }
+                // A value that is computed, looked up, or named is fine; a bare float is not.
+                let bare = v
+                    .trim_start_matches('-')
+                    .chars()
+                    .all(|c| c.is_ascii_digit() || c == '.');
+                if bare {
+                    bad.push(format!("line {}: {}", i + 1, l));
+                }
+            }
+        }
+        assert!(
+            bad.is_empty(),
+            "a geometric number written by hand in the sheet's drawing path: {bad:?}"
+        );
     }
 }
