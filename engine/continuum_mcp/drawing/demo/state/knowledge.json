@@ -516,7 +516,7 @@
       "status": "approved",
       "evidence": "answered on zagazig-tower by Amr, 34 lines, one wall per line",
       "source_run": "run-20261207-203000-demo01",
-      "proposed_at": "2026-12-25T19:48:05Z",
+      "proposed_at": "2026-12-25T20:21:24Z",
       "test": {
         "drawings_seen": 1,
         "entities_matched": 1,
@@ -524,23 +524,23 @@
         "disagreements": [],
         "passed": true,
         "testable": true,
-        "at": "2026-12-25T19:48:05Z",
+        "at": "2026-12-25T20:21:24Z",
         "note": "agrees with every recorded answer"
       },
       "history": [
         {
           "event": "test",
           "passed": true,
-          "at": "2026-12-25T19:48:05Z"
+          "at": "2026-12-25T20:21:24Z"
         },
         {
           "event": "promote",
           "by": "Amr",
-          "at": "2026-12-25T19:48:05Z"
+          "at": "2026-12-25T20:21:24Z"
         }
       ],
       "approved_by": "Amr",
-      "approved_at": "2026-12-25T19:48:05Z",
+      "approved_at": "2026-12-25T20:21:24Z",
       "approval_note": "reviewed on the tower drawing"
     }
   ]

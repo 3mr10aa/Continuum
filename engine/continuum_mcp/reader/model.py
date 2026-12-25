@@ -1302,6 +1302,16 @@ def build_model(path, wall_height: float | None = None, svg_path: str | None = N
     # A curved wall is a wall: 26-3 has 185 straight walls and one curved one, and a reader that
     # prints `walls: 185` alone says a wall is missing. Both numbers are on the page, named.
     counts["walls_including_curved"] = len(walls) + len(plan.get("curved_walls") or [])
+    # A total length without its parts is the number that hides 182.7 metres: the straight walls
+    # and the curved ones are two lists, and a consumer that summed `walls` alone lost the arc.
+    # The three numbers are stated separately and the total is their sum, never a fourth value.
+    _curved = _curved_walls_with_length(plan.get("curved_walls") or [])
+    counts["walls_length_mm"] = round(sum(wall.get("length") or 0.0 for wall in walls), 1)
+    counts["curved_length_mm"] = round(sum(wall.get("length") or 0.0 for wall in _curved), 1)
+    counts["total_length_mm"] = round(counts["walls_length_mm"] + counts["curved_length_mm"], 1)
+    counts["curved_walls_named"] = [{"id": wall.get("id"), "length_mm": wall.get("length"),
+                                     "radius": wall.get("radius"),
+                                     "sweep_deg": wall.get("sweep_deg")} for wall in _curved]
     # An opening is inside the wall it is hosted on, or it is not - and both numbers are on the
     # page. A page that draws a wall solid through its own door says nothing about why.
     _wall_span = {wall["id"]: (wall.get("length") or 0.0) for wall in walls}

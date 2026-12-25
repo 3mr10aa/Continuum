@@ -87,3 +87,29 @@ def test_the_autodesk_pipeline_declares_no_height_unless_a_caller_does(tmp_path)
     for name in ("pipeline_dwg_to_revit", "pipeline_dxf_roundtrip"):
         default = inspect.signature(getattr(autodesk_server, name)).parameters["wall_height"].default
         assert default is None, (name, default)
+
+
+@NEEDS
+@NEEDS_CONVERTER
+def test_a_length_total_names_its_parts_and_the_short_bodies_it_dropped():
+    """182.7 metres of wall went missing between two totals of the same drawing.
+
+    The straight walls and the curved one are two lists, so a total that summed `walls` alone
+    lost the arc (73,347 mm on 26-3). And a body shorter than MIN_WALL stops being a wall in a
+    filter that used to say nothing, so nothing could be named as dropped.
+    """
+    counts = read_drawing(str(CANONICAL))["counts"]
+    assert counts["total_length_mm"] == round(
+        counts["walls_length_mm"] + counts["curved_length_mm"], 1)
+    for curved in counts["curved_walls_named"]:
+        assert curved["length_mm"] and curved["length_mm"] > 0, curved
+    merge = counts["merge"]
+    short = merge.get("bodies_below_the_minimum") or []
+    assert merge.get("bodies_below_the_minimum_count") == len(short), (
+        merge.get("bodies_below_the_minimum_count"), len(short))
+    assert round(sum(b["length_mm"] for b in short), 1) == merge.get(
+        "bodies_below_the_minimum_length_mm"), merge.get("bodies_below_the_minimum_length_mm")
+    assert merge.get("min_wall_mm") == 450.0, merge.get("min_wall_mm")
+    for body in short:
+        assert body["length_mm"] < 450.0, body
+        assert body["layer"] and body["prims"], body

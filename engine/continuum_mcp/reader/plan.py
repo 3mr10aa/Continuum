@@ -1055,6 +1055,9 @@ def _merge(bodies, stats=None):
             # The absorbed body's faces are this wall's faces now. Leaving them behind made a
             # merged wall's face span shorter than the wall itself (W026: 13,300 long, 8,400 of
             # faces) and left the primitives it was read from counted on no body at all.
+            _span_before = target["b"] - target["a"]
+            _body_length = body["b"] - body["a"]
+            _a_before, _b_before = target["a"], target["b"]
             carried = list(body.get("faces") or ())
             target["faces"] = list(target.get("faces") or ()) + carried
             # What the merge took, counted as it takes it. A merge that reports only its result
@@ -1063,8 +1066,39 @@ def _merge(bodies, stats=None):
             if stats is not None:
                 stats["pieces_absorbed"] = stats.get("pieces_absorbed", 0) + 1
                 stats["faces_absorbed"] = stats.get("faces_absorbed", 0) + len(carried)
+                # What the absorption cost in length, per piece. A merge that takes the span
+                # between the two ends loses whatever the piece covered beyond that span, and
+                # nothing on the page said so.
+                _span_after = target["b"] - target["a"]
+                stats.setdefault("absorbed", []).append({
+                    "layer": body.get("layer"), "orientation": body.get("o"),
+                    "offset": round(body.get("off", 0.0), 1),
+                    "target_before_mm": [round(_a_before, 1), round(_b_before, 1)],
+                    "target_after_mm": [round(target["a"], 1), round(target["b"], 1)],
+                    "piece_mm": [round(body["a"], 1), round(body["b"], 1)],
+                    "piece_length_mm": round(_body_length, 1),
+                    "span_added_mm": round(_span_after - _span_before, 1),
+                    "length_lost_mm": round(_body_length - (_span_after - _span_before), 1),
+                    "prims": [(f.get("id"), f.get("handle")) for f in carried],
+                })
+                stats["length_lost_by_merge_mm"] = round(
+                    stats.get("length_lost_by_merge_mm", 0.0)
+                    + (_body_length - (_span_after - _span_before)), 1)
             changed = True
         bodies = kept
+    # A body shorter than MIN_WALL stops being a wall here, and a filter that says nothing is
+    # how seven short walls leave a drawing without anyone able to name them. Each one is kept
+    # with the line it was drawn on and its length.
+    _short = [b for b in bodies if b["b"] - b["a"] < MIN_WALL]
+    if stats is not None and _short:
+        stats["bodies_below_the_minimum"] = [
+            {"layer": b.get("layer"), "orientation": b.get("o"), "offset": round(b.get("off", 0.0), 1),
+             "from_mm": round(b["a"], 1), "to_mm": round(b["b"], 1),
+             "length_mm": round(b["b"] - b["a"], 1),
+             "prims": list(b.get("faces") or ())} for b in _short]
+        stats["bodies_below_the_minimum_count"] = len(_short)
+        stats["bodies_below_the_minimum_length_mm"] = round(sum(b["b"] - b["a"] for b in _short), 1)
+        stats["min_wall_mm"] = MIN_WALL
     bodies = [b for b in bodies if b["b"] - b["a"] >= MIN_WALL]
     unique = []
     for body in bodies:

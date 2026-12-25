@@ -44,10 +44,10 @@
         }
       ],
       "status": "answered",
-      "asked_at": "2026-12-25T19:48:05Z",
+      "asked_at": "2026-12-25T20:21:24Z",
       "answer": "wall",
       "answered_by": "Amr",
-      "answered_at": "2026-12-25T19:48:05Z",
+      "answered_at": "2026-12-25T20:21:24Z",
       "effect": {
         "kind": "map",
         "target": "wall"
@@ -75,10 +75,10 @@
         }
       ],
       "status": "answered",
-      "asked_at": "2026-12-25T19:48:05Z",
+      "asked_at": "2026-12-25T20:21:24Z",
       "answer": "column",
       "answered_by": "Amr",
-      "answered_at": "2026-12-25T19:48:05Z",
+      "answered_at": "2026-12-25T20:21:24Z",
       "effect": {
         "kind": "correct",
         "correction": "C-COLUMN-FROM-LOOP"
@@ -103,10 +103,10 @@
         }
       ],
       "status": "answered",
-      "asked_at": "2026-12-25T19:48:05Z",
+      "asked_at": "2026-12-25T20:21:24Z",
       "answer": "refuse",
       "answered_by": "Amr",
-      "answered_at": "2026-12-25T19:48:05Z",
+      "answered_at": "2026-12-25T20:21:24Z",
       "effect": {
         "kind": "refuse",
         "reason": "answered: dimensions must become driven dimensions, which this run does not create"
@@ -145,10 +145,10 @@
         }
       ],
       "status": "answered",
-      "asked_at": "2026-12-25T19:48:05Z",
+      "asked_at": "2026-12-25T20:21:24Z",
       "answer": "grid",
       "answered_by": "Amr",
-      "answered_at": "2026-12-25T19:48:05Z",
+      "answered_at": "2026-12-25T20:21:24Z",
       "effect": {
         "kind": "map",
         "target": "grid"
@@ -187,10 +187,10 @@
         }
       ],
       "status": "answered",
-      "asked_at": "2026-12-25T19:48:05Z",
+      "asked_at": "2026-12-25T20:21:24Z",
       "answer": "grid",
       "answered_by": "Amr",
-      "answered_at": "2026-12-25T19:48:05Z",
+      "answered_at": "2026-12-25T20:21:24Z",
       "effect": {
         "kind": "map",
         "target": "grid"
@@ -229,10 +229,10 @@
         }
       ],
       "status": "answered",
-      "asked_at": "2026-12-25T19:48:05Z",
+      "asked_at": "2026-12-25T20:21:24Z",
       "answer": "grid",
       "answered_by": "Amr",
-      "answered_at": "2026-12-25T19:48:05Z",
+      "answered_at": "2026-12-25T20:21:24Z",
       "effect": {
         "kind": "map",
         "target": "grid"
@@ -271,10 +271,10 @@
         }
       ],
       "status": "answered",
-      "asked_at": "2026-12-25T19:48:05Z",
+      "asked_at": "2026-12-25T20:21:24Z",
       "answer": "grid",
       "answered_by": "Amr",
-      "answered_at": "2026-12-25T19:48:05Z",
+      "answered_at": "2026-12-25T20:21:24Z",
       "effect": {
         "kind": "map",
         "target": "grid"
@@ -313,10 +313,10 @@
         }
       ],
       "status": "answered",
-      "asked_at": "2026-12-25T19:48:05Z",
+      "asked_at": "2026-12-25T20:21:24Z",
       "answer": "grid",
       "answered_by": "Amr",
-      "answered_at": "2026-12-25T19:48:05Z",
+      "answered_at": "2026-12-25T20:21:24Z",
       "effect": {
         "kind": "map",
         "target": "grid"
@@ -337,7 +337,7 @@
         "height_mm": 300,
         "curve_classes": "Line"
       },
-      "at": "2026-12-25T19:48:05Z",
+      "at": "2026-12-25T20:21:24Z",
       "definition": "place a column at the centroid of a small closed rectangle; record the size in mm"
     }
   ],
@@ -348,7 +348,7 @@
       "question_id": "Q-DIMENSION-ROLE",
       "answer": "refuse",
       "reason": "answered: dimensions must become driven dimensions, which this run does not create",
-      "at": "2026-12-25T19:48:05Z"
+      "at": "2026-12-25T20:21:24Z"
     }
   ],
   "drawing": "C:/jobs/zagazig-tower/plan.dwg",
@@ -359,7 +359,7 @@
     {
       "layer": "S-BEAM",
       "target": "wall",
-      "asked_at": "2026-12-25T19:48:05Z"
+      "asked_at": "2026-12-25T20:21:24Z"
     }
   ]
 }

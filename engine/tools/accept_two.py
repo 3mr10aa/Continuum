@@ -90,11 +90,12 @@ def run_one(repo, path, timeout):
 
 
 def load_state(path):
-    """Finished files, by (repo, file). A file that was cut off mid-write is skipped.
+    """Finished files, by (repo, commit, file). A file that was cut off mid-write is skipped.
 
-    The commit is recorded on every row and is not part of the key: keying on it made every
-    commit mid-sweep invalidate the whole state, so a resumable sweep restarted from zero each
-    time the tree moved - which is exactly what a sweep is for.
+    The commit is part of the key on purpose: a result belongs to the tree it was measured on,
+    and reusing it after the code moved reports a number for a tree that no longer exists. The
+    cost is that committing mid-sweep starts the sweep again - so commit after the sweep, not
+    during it, and the state is what carries a cut-off run to the next window.
     """
     state = {}
     if not path or not Path(path).exists():
@@ -104,7 +105,7 @@ def load_state(path):
             row = json.loads(line)
         except Exception:
             continue
-        state[(row["repo"], row["file"])] = row
+        state[(row["repo"], row["head"], row["file"])] = row
     return state
 
 
@@ -129,7 +130,7 @@ def sweep(repo, label, timeout, jobs, state_path, state):
     results = {}
 
     def one(path):
-        key = (str(repo), str(path))
+        key = (str(repo), repo_head, str(path))
         if key in state:
             return path, state[key]
         try:
