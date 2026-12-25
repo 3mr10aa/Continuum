@@ -276,9 +276,17 @@ def _coverage_verdict(drawing, walls, openings, columns, stairs, rooms, slabs) -
             # The geometry: the primitives on a layer that is supposed to become a body. This is
             # the number that says whether the plan was read.
             "geometry_coverage": {
+                # The population, stated: the model-space primitives whose layer role says they
+                # should become a body. `ratio` is the number to report, and it is meaningless
+                # without `primitives` beside it: 670 of 10,735 is 6.2 percent, and 12,673 of
+                # 18,738 is 67.6 percent - two readings whose denominators are not the same
+                # population are not two readings of one thing.
                 "primitives": len(geometry),
                 "in_a_body": len(geometry) - len(geometry_missing),
                 "not_in_a_body": len(geometry_missing),
+                "ratio": (round((len(geometry) - len(geometry_missing)) / len(geometry), 3)
+                          if geometry else None),
+                "of_model_space": total,
                 "complete": not geometry_missing,
                 "roles": sorted(_GEOMETRY_ROLES & set(roles.values())),
                 "reason": None if not geometry_missing else
@@ -293,6 +301,7 @@ def _coverage_verdict(drawing, walls, openings, columns, stairs, rooms, slabs) -
                 "primitives": len(ink),
                 "of": total,
                 "share": (round(len(ink) / total, 3) if total else None),
+                "of_model_space": total,
                 "by_role": dict(sorted(ink_by_role.items(), key=lambda kv: -kv[1])),
                 "note": ("the drawing's ink - dimensions, text, hatch and fill, the sheet's frame "
                          "and its references - and not geometry that failed to become a body")}}

@@ -35,6 +35,9 @@ def test_a_wall_layer_is_geometry_and_a_dimension_layer_is_ink():
     assert verdict["primitives"] == 5, verdict
     geometry, ink = verdict["geometry_coverage"], verdict["annotation_share"]
     assert (geometry["primitives"], geometry["in_a_body"], geometry["not_in_a_body"]) == (2, 1, 1), geometry
+    # The number to report travels with its denominator: 0.5 alone is a reading of no population.
+    assert geometry["ratio"] == 0.5, geometry
+    assert geometry["of_model_space"] == 5, geometry
     assert geometry["complete"] is False, geometry
     assert "1 of 2 primitives" in geometry["reason"], geometry
     assert geometry["not_in_a_body_by_layer"] == [
@@ -64,6 +67,8 @@ def test_on_26_3_the_two_parts_add_up_to_the_whole():
     verdict = read_drawing("/downloads/26-3-fb5024a9.dxf")["model"]["coverage_verdict"]
     geometry, ink = verdict["geometry_coverage"], verdict["annotation_share"]
     assert geometry["primitives"] + ink["primitives"] == verdict["primitives"], verdict
+    assert geometry["of_model_space"] == verdict["primitives"], geometry
+    assert geometry["ratio"] == round(geometry["in_a_body"] / geometry["primitives"], 3), geometry
     # A share, not a threshold: the number that matters is that the two parts are the whole and
     # that each part is named. What the share is depends on the drawing, not on this test.
     assert ink["share"] is not None and 0.0 < ink["share"] < 1.0, ink
