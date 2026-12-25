@@ -490,6 +490,21 @@ impl Controller {
                     for o in &hosted {
                         hosts.insert(o.host.as_str());
                     }
+                    // The ones that are neither in a wall nor have a face of their own: named,
+                    // with the wall they say hosts them and whether that wall is one of the
+                    // model's own. One reason written once beats eight unexplained zeros.
+                    let mut lonely: Vec<String> = Vec::new();
+                    for o in &sheet.model.openings {
+                        let own = scene.quad_ids.iter().filter(|q| **q == o.id).count();
+                        let in_wall = wall_ids.contains(o.host.as_str());
+                        if own == 0 && !in_wall && lonely.len() < 10 {
+                            lonely.push(format!(
+                                "{} host={:?} host_is_a_model_wall={} offset={:.0}",
+                                o.id, o.host, in_wall, o.offset
+                            ));
+                        }
+                    }
+                    eprintln!("page-openings-lonely: {:?}", lonely);
                     eprintln!(
                         "page-openings: total={} represented_in_wall={} walls_with_holes={} of {} walls · silent={}",
                         sheet.model.openings.len(),
