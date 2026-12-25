@@ -169,12 +169,69 @@ def _reader_commit(folder) -> str | None:
     return answer.stdout.strip() or None
 
 
+#: The closure is a property of the code on disk, not of the call: the walk parses every module it
+#: reaches, and doing that on every read turned a suite of four hundred tests from a hundred
+#: seconds into a timeout. The closure is cached per folder; the hash is not, because a reader that
+#: changes by one line must be a different reader within the same process - caching the hash made
+#: the cache key ignore a changed file, which is the one thing the key exists to catch.
+_READER_FILES_CACHE: dict = {}
+
+
 def _reader_files(folder=None):
-    """The files the reader's fingerprint is taken over: its own top-level .py files, by name."""
+    """Every module the reader loads, named from the package root that holds it.
+
+    The stamp used to be the reader folder's own top-level .py files, and the hole was invisible:
+    `programs/unified/dxf_reader.py` produces every primitive the counts divide and never moved
+    it. This is the import closure instead - the reader's own files, then whatever they import
+    from inside this package - so a change in a module the reader actually runs moves the stamp,
+    and the list says which modules those are.
+    """
+    import ast
     from pathlib import Path
 
     folder = Path(folder) if folder else Path(__file__).resolve().parent
-    return [file for file in sorted(folder.glob("*.py"))]
+    cached = _READER_FILES_CACHE.get(folder)
+    if cached is not None:
+        return cached
+    # The package root: the directory that holds `continuum_mcp`.
+    root = folder.parent.parent
+    package = folder.parent
+    seen, queue = {}, list(sorted(folder.glob("*.py")))
+    while queue:
+        file = queue.pop(0)
+        key = file.resolve()
+        if key in seen:
+            continue
+        seen[key] = file
+        try:
+            tree = ast.parse(file.read_text(encoding="utf-8", errors="replace"))
+        except (OSError, SyntaxError):
+            continue
+        for node in ast.walk(tree):
+            names = []
+            if isinstance(node, ast.ImportFrom):
+                base = file.parent
+                for _ in range(max(node.level - 1, 0)):
+                    base = base.parent
+                if node.level:
+                    target = base / (node.module or "").replace(".", "/")
+                    names = [target]
+                elif node.module and node.module.split(".")[0] == package.name:
+                    names = [root / node.module.replace(".", "/")]
+            elif isinstance(node, ast.Import):
+                names = [root / alias.name.replace(".", "/") for alias in node.names
+                         if alias.name.split(".")[0] == package.name]
+            for target in names:
+                for candidate in (target.with_suffix(".py"), target / "__init__.py"):
+                    try:
+                        inside = candidate.resolve().is_relative_to(package)
+                    except (OSError, ValueError):
+                        inside = False
+                    if inside and candidate.is_file() and candidate.resolve() not in seen:
+                        queue.append(candidate)
+    files = sorted(seen.values(), key=lambda file: str(file.resolve()))
+    _READER_FILES_CACHE[folder] = files
+    return files
 
 
 def _reader_fingerprint(folder=None) -> str | None:
@@ -190,15 +247,17 @@ def _reader_fingerprint(folder=None) -> str | None:
     import hashlib
     from pathlib import Path
 
+    folder = Path(folder) if folder else Path(__file__).resolve().parent
     files = _reader_files(folder)
     if not files:
         return None
+    root = folder.parent.parent
     digest = hashlib.sha256()
     for file in files:
         try:
-            digest.update(file.name.encode("utf-8"))
+            digest.update(str(file.resolve().relative_to(root)).encode("utf-8"))
             digest.update(file.read_bytes())
-        except OSError:
+        except (OSError, ValueError):
             continue
     return digest.hexdigest()
 
@@ -220,7 +279,8 @@ def _reader_identity() -> dict:
     if not commit:
         commit = _reader_commit(folder)
         source = "the last commit that changed the reader's own files" if commit else None
-    files = [file.name for file in _reader_files(folder)]
+    root = folder.parent.parent
+    files = [str(file.resolve().relative_to(root)) for file in _reader_files(folder)]
     return {"reader_version": version,
             "reader_stamp": _reader_fingerprint(folder),
             # The files the stamp is taken over, named beside it. A stamp that does not say what it

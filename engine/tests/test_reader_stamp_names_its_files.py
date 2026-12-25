@@ -19,16 +19,20 @@ def test_the_stamp_names_the_files_it_was_taken_over_and_the_list_recomputes_it(
     names = reader["reader_stamp_files"]
     assert names, reader
     assert names == sorted(names), names
-    folder = Path(_reader_files.__code__.co_filename).parent
+    engine = Path(__file__).resolve().parents[1]
     digest = hashlib.sha256()
     for name in names:
         digest.update(name.encode("utf-8"))
-        digest.update((folder / name).read_bytes())
+        digest.update((engine / name).read_bytes())
     assert digest.hexdigest() == reader["reader_stamp"], (
         f"the stamp is not the hash of the files it names: {names}")
 
 
-def test_the_list_is_the_reader_folder_and_nothing_it_did_not_read():
+def test_the_list_is_the_import_closure_and_it_reaches_past_the_reader_folder():
     reader = read_drawing(str(FIXTURE))["model"]["reader"]
-    on_disk = sorted(file.name for file in _reader_files())
-    assert reader["reader_stamp_files"] == on_disk, (reader["reader_stamp_files"], on_disk)
+    names = reader["reader_stamp_files"]
+    # Every module the reader loads, named from the package root - not just its own folder. The
+    # decoder that produces every primitive the counts divide is one of them.
+    assert "continuum_mcp/programs/unified/dxf_reader.py" in names, names
+    assert all(name.startswith("continuum_mcp/") for name in names), names
+    assert len(names) > len(list(Path(_reader_files.__code__.co_filename).parent.glob("*.py"))), names
