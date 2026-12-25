@@ -8884,6 +8884,16 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
         }
         let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&f.rgba, f.width, f.height);
         ui.set_core_img(slint::Image::from_rgba8(buf));
+        // The page's own image: ask for the redraw instead of assuming the property write
+        // scheduled one. The legacy path above does the same and says why.
+        ui.window().request_redraw();
+        #[cfg(feature = "frames")]
+        if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+            // The image the window's own property holds, after the set: a right buffer, a right
+            // property and a screen showing neither are three different facts.
+            let held = ui.get_core_img();
+            eprintln!("page_image: property={}x{} redraw_requested", held.size().width, held.size().height);
+        }
         let labels: Vec<CoreLabel> = page_labels.into_iter().map(|l| CoreLabel {
             x: l.x, y: l.y, text: l.text.into(), w: l.w, size: l.size,
         }).collect();
