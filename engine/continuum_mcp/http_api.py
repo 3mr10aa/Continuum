@@ -3437,6 +3437,14 @@ class ApiServer:
                         elif isinstance(exc, ModelCallError) and exc.status in (401, 403):
                             code = "key_refused"
                             said = ("المزوّد رفض المفتاح. راجع المفتاح على صفحة المفاتيح، وبعدها ابعت تاني.")
+                        elif model.get("keyless") and str(model.get("provider") or "") == LOCAL_PROVIDER_ID:
+                            # The machine's own model is on disk and loading. Telling the person
+                            # "no model, set one up" while it is starting is a lie about the one
+                            # thing they can check themselves (25 December: three attempts 400 ms
+                            # apart, then `keyless_none`, then the server answered a minute later).
+                            code = "local_starting"
+                            said = ("الموديل المحلي لسه بيقوم على الجهاز (تحميل الموديل بياخد دقيقة تقريبًا). "
+                                    "استنى شوية وابعت تاني.")
                         elif model.get("keyless"):
                             # The keyless chain is what a fresh install talks to, and when it
                             # answers nothing the person can do something specific: set a model.

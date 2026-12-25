@@ -55,12 +55,23 @@ def ask(port: int, token: str, question: str) -> dict:
 
 def main() -> int:
     port, token = session()
-    for index, question in enumerate(QUESTIONS, start=1):
-        result = ask(port, token, question)
-        if result["error"]:
-            print(f"q{index} ERROR {result['error']['code']}: {result['error']['detail']}")
-        else:
-            print(f"q{index} ANSWER {result['answer']!r}")
+    out = Path("five_answers.txt")
+    with out.open("w", encoding="utf-8") as handle:
+        for index, question in enumerate(QUESTIONS, start=1):
+            # A file that stays empty when the run fails measures nothing, so every line is
+            # written and flushed as it happens: an interrupted run keeps what it got.
+            try:
+                result = ask(port, token, question)
+            except Exception as exc:  # noqa: BLE001 - a question that throws is a result
+                result = {"question": question, "answer": "", "error":
+                          {"code": "exception", "detail": f"{type(exc).__name__}: {exc}"}}
+            if result["error"]:
+                line = f"q{index} ERROR {result['error']['code']}: {result['error']['detail']}"
+            else:
+                line = f"q{index} ANSWER {result['answer']!r}"
+            handle.write(line + "\n")
+            handle.flush()
+            print(line)
     return 0
 
 
