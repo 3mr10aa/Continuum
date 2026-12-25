@@ -208,7 +208,8 @@ def read_drawing(path: str, wall_height: float = 3000.0, svg_path: str | None = 
         # DEPRECATED 2026-12-25: the old per-sheet shape, kept only until the shell reads
         # `sheets`. Read payload["sheets"] (or model.meta.sheets) instead: this row set is
         # counted from the drawn items and carries no paper, no window and no scale witness.
-        "sheet_index": _with_empty_attribs(_sheet_index(model, draw_items(drawing, model), drawing),
+        "sheet_index": _with_empty_attribs(_sheet_index(model, draw_items(drawing, model), drawing,
+                                                        (model.get("meta") or {}).get("sheets")),
                                            drawing),
         "draw": draw_items(drawing, model),
         # The same annotation the sheet needs, in one list a page can draw without walking the
@@ -522,8 +523,14 @@ def _unclassified(drawing, built) -> dict:
             "per_layer": {name: n for name, n in ordered}}
 
 
-def _sheet_index(model, items, drawing=None) -> list[dict]:
-    """Every sheet the drawing declares, with what it carries, and the sheetless remainder."""
+def _sheet_index(model, items, drawing=None, sheets=None) -> list[dict]:
+    """Every sheet the drawing declares, with what it carries, and the sheetless remainder.
+
+    The sheet's own numbers come from `sheets`, by layout name, and not from the layout record:
+    on 25 December a row carried the layout's paper size while the page drew the sheet from
+    `sheets`, so one sheet had two boxes - the frame's and the element's - twenty-eight
+    millimetres apart. A row that draws a boundary must carry the box the boundary is.
+    """
     counts = {}
     for item in items:
         if item.get("sp") != "paper":
@@ -556,11 +563,24 @@ def _sheet_index(model, items, drawing=None) -> list[dict]:
     rows = []
     paper_total = sum(1 for item in items if item.get("sp") == "paper")
     model_total = len(items) - paper_total
+    by_layout = {sheet.get("layout"): sheet
+                 for sheet in ((sheets or {}).get("sheets") or []) if sheet.get("layout")}
     for layout in (model.get("meta") or {}).get("layouts") or []:
         name = layout.get("name") or ""
+        sheet = by_layout.get(name) or {}
         row = {"name": name, "items": counts.get(name, 0),
-               "paper_width_mm": layout.get("paper_width_mm"),
-               "paper_height_mm": layout.get("paper_height_mm"),
+               # The sheet's paper, measured from its own frame and crosses: the number the page
+               # draws. The layout record's own numbers are kept beside it under their own names,
+               # because they answer a different question and the two were read as one.
+               "paper_width_mm": sheet.get("paper_width_mm"),
+               "paper_height_mm": sheet.get("paper_height_mm"),
+               "paper": sheet.get("paper"),
+               "paper_orientation": sheet.get("paper_orientation"),
+               "frame_box_mm": sheet.get("frame_box_mm"),
+               "scale": sheet.get("scale"),
+               "scales": sheet.get("scales"),
+               "layout_paper_width_mm": layout.get("paper_width_mm"),
+               "layout_paper_height_mm": layout.get("paper_height_mm"),
                "viewports": len(layout.get("viewports") or [])}
         if drawing is not None:
             row["prims"] = prims_by_layout.get(name, 0)
