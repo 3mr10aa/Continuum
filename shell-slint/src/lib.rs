@@ -10465,12 +10465,20 @@ fn core_show_answer(
                                 (Some(a), Some(b)) => format!("{} م لو قريتها {}، و{} م لو قريتها {}", num(a), if unit_name.is_empty() { "الوحدة المعلنة" } else { &unit_name }, num(b), if candidates.is_empty() { "غيرها" } else { &candidates }),
                                 _ => "(المقاسين مش مبلّغين)".to_string(),
                             };
-                            // The reader's words and the reader's certainty, in the reader's
-                            // order: what the file declared first, then what is not settled,
-                            // then the number. This used to be a sentence the shell wrote by
-                            // itself - "the unit is not from the file" - over the reader's own
-                            // "declared as mm", and the two contradicted each other on screen.
-                            c.add_reason(said);
+                            format!("الملف بيقول {}. بس الأرقام: {}. مش محسومة. — {}",
+                                    if unit_name.is_empty() { "(units not stated)" } else { &unit_name }, sizes, per_unit)
+                        } else if declared_mm.is_some() && (source == "file_header" || source == "declared") {
+                            format!("الوحدة من الملف: {} — {}", if unit_name.is_empty() { "(units not stated)" } else { &unit_name }, per_unit)
+                        } else {
+                            format!("الرسمة مابلّغتش عن وحدتها، واتقريت من أرقام الملف: {} — {}",
+                                    if reason.is_empty() { "(السبب مش مبلّغ)" } else { reason }, per_unit)
+                        };
+                        // The reader's words and the reader's certainty, in the reader's own
+                        // order: what the file declared first, then what is not settled, then
+                        // the number. This used to be a sentence the shell wrote by itself -
+                        // "the unit is not from the file" - printed over the reader's own
+                        // "declared as mm", and the two contradicted each other on screen.
+                        c.add_reason(said);
                         #[cfg(feature = "frames")]
                         {
                             // The gate reads the reader's fields, verbatim, so a number on the
