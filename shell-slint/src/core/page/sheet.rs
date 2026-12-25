@@ -374,6 +374,15 @@ impl Sheet {
                 mapped_lo[0], mapped_lo[1], mapped_hi[0], mapped_hi[1],
             );
         }
+        // The height a dimension's number is drawn at is the height the file gives that
+        // number, taken from the drawing's own word with the same text. It is not a number
+        // chosen here: 420 mm was hard-coded on this line, 580 numbers came out eight times
+        // wider than the screen, and not one of them was the file's. A number with no word to
+        // take its height from is counted, not given a height.
+        let mut word_height: std::collections::HashMap<String, f32> = std::collections::HashMap::new();
+        for sh in ink.iter().filter(|s| !s.label.is_empty() && s.height > 0.0) {
+            word_height.entry(sh.label.clone()).or_insert(sh.height);
+        }
         // The dimensions the file states arrive beside the drawing, not inside it: one entry
         // per dimension with the two points of its line and the number written on it. They are
         // drawn as a line and a word, and a number that disagrees with its own line is drawn in
@@ -420,8 +429,8 @@ impl Sheet {
                     weight: 0.0,
                     closed: false,
                     rank: 8,
-                    label: text,
-                    height: 420.0,
+                    label: text.clone(),
+                    height: word_height.get(&text).copied().unwrap_or(0.0),
                     layer: String::new(),
                     id: String::new(),
                     space: "page".to_string(),
