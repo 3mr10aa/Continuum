@@ -10347,27 +10347,20 @@ fn core_show_answer(
                         let extent = units.get("extent_units").and_then(|x| x.as_f64());
                         let as_mm = units.get("size_as_millimetres_m").and_then(|x| x.as_f64());
                         let as_m = units.get("size_as_metres_m").and_then(|x| x.as_f64());
-                        if declared == Some(false) {
-                            // The rule and the numbers it used, on the header: a size that came
-                            // from a rule must never read as if the file had said it.
-                            let num = |v: f64| {
-                                let t = format!("{v:.4}");
-                                let t = t.trim_end_matches('0').trim_end_matches('.').to_string();
-                                if t.is_empty() { "0".to_string() } else { t }
-                            };
-                            c.status = format!(
-                                "{} · {}",
-                                c.status,
-                                if let (Some(extent), Some(as_mm), Some(as_m), Some(scale)) = (extent, as_mm, as_m, scale) {
-                                    trf(format!("الرسمة مابلّغتش عن وحدتها، وهي {} وحدة عبر بعض: {} م لو قريت مليمتر و{} م لو قريت متر، فاتقريت {} — الوحدة مش من الملف",
-                                                num(extent), num(as_mm), num(as_m), if scale > 1.5 { "متر" } else { "مليمتر" }),
-                                        format!("the drawing did not declare its units; it measures {} units across, {} m read as millimetres and {} m read as metres, so it was read as {} - the unit is not from the file",
-                                                num(extent), num(as_mm), num(as_m), if scale > 1.5 { "metres" } else { "millimetres" }))
-                                } else {
-                                    tr("الرسمة مابلّغتش عن وحدتها، فاتقريت مليمتر — مش قياس منها",
-                                       "the drawing did not declare its units, so it was read as millimetres - not a measurement from the file").to_string()
-                                }
-                            );
+                        // The reader's own words, as it wrote them: the rule it applied, how
+                        // sure it is and where the rule came from. This line used to write its
+                        // own sentence - "the unit is not from the file" - whenever the file did
+                        // not declare one, while the reader was saying "3 of 3 checks agree,
+                        // confidence high, source derived". Two sentences, two stories, one
+                        // drawing. Data becomes a display; it is not interpreted.
+                        {
+                            let conf = units.get("confidence").and_then(|x| x.as_str()).unwrap_or("");
+                            let src = units.get("source").and_then(|x| x.as_str()).unwrap_or("");
+                            let said_rule = if rule.is_empty() { "(rule not stated)".to_string() } else { rule.clone() };
+                            let said_conf = if conf.is_empty() { "(confidence not stated)".to_string() } else { conf.to_string() };
+                            let said_src = if src.is_empty() { "(source not stated)".to_string() } else { src.to_string() };
+                            c.status = format!("{} · الوحدة: {} · confidence: {} · source: {}",
+                                               c.status, said_rule, said_conf, said_src);
                         }
                         #[cfg(feature = "frames")]
                         {
