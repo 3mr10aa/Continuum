@@ -494,18 +494,21 @@ fn wall_pieces(wall: &Wall, base: f32, openings: &[Opening]) -> Vec<(f32, f32, f
         if fits.is_empty() {
             continue; // named above, never cut, never clamped
         }
-        // A width or a height the drawing does not state is not a cut: the wall stays solid and
-        // the opening is counted by name in the scene's own counters. A void built at 900 by
-        // 2,100 is a picture of two numbers nobody read.
-        let (Some(width), Some(height)) = (o.width, o.height) else {
+        // A width the drawing does not state is not a cut: there is no hole to place. A height
+        // it does not state is cut to the wall's own body height - the hole the plan draws is
+        // there, and the lintel nobody stated is not invented. The kind is 2.0 for that cut so
+        // the scene can count it under its own name.
+        let Some(width) = o.width else {
             continue;
         };
         let centre = fits[0].1;
         let t0 = centre - width * 0.5;
         let t1 = centre + width * 0.5;
-        let sill = o.sill.unwrap_or(0.0);
-        let top = sill + height;
-        cuts.push((t0, t1, sill, top, if o.kind == "door" { C_DOOR } else { C_WINDOW }, 1.0));
+        let (sill, top, kind) = match (o.sill, o.height) {
+            (Some(sill), Some(height)) => (sill, sill + height, 1.0f32),
+            _ => (0.0, wall.height, 2.0f32),
+        };
+        cuts.push((t0, t1, sill, top, if o.kind == "door" { C_DOOR } else { C_WINDOW }, kind));
     }
     let len = {
         let (dx, dy) = (wall.end[0] - wall.start[0], wall.end[1] - wall.start[1]);
@@ -1251,9 +1254,17 @@ pub fn build_scene(model: &Model) -> Scene {
     // picture is decided by these numbers, not by how it looks.
     let mut wall_boxes = 0usize;
     let mut void_boxes = 0usize;
+    // A void cut to the wall's own body height because the drawing states no opening height.
+    // The number on the panel is this one, with the reason beside it.
+    let mut voids_full_height = 0usize;
     let mut walls_with_boxes = 0usize;
     let mut slab_quads = 0usize;
     let mut heights_unknown = 0usize;
+    // Where a wall's height came from, counted: the storey the drawing's own level marks state,
+    // or nothing. A plan states no wall height, and 3,000 mm is a parameter's default - a wall
+    // extruded to it is a body built from a number nobody read.
+    let mut walls_height_stated = 0usize;
+    let mut walls_height_unstated = 0usize;
     let mut hosted_seen = 0usize;
 
     // The elevations the drawing writes, with each floor's two entries collapsed - not the
@@ -1522,6 +1533,7 @@ pub fn build_scene(model: &Model) -> Scene {
         // between them is 16.5 m and a 3 m wall under a 16.5 m storey is a stub in a glass box.
         let mut storey_wall = w.clone();
         let storey = storey_top(base) - base;
+        if storey > 1.0 { walls_height_stated += 1; } else { walls_height_unstated += 1; }
         if storey > 1.0 {
             storey_wall.height = storey;
         } else if storey_wall.height <= 1.0 {
@@ -1548,7 +1560,8 @@ pub fn build_scene(model: &Model) -> Scene {
                 continue;
             }
             pushed_here += 1;
-            if kind > 0.5 { void_boxes += 1; } else { wall_boxes += 1; }
+            if kind > 1.5 { void_boxes += 1; voids_full_height += 1; }
+            else if kind > 0.5 { void_boxes += 1; } else { wall_boxes += 1; }
             let a = [w.start[0] + ux * t0, w.start[1] + uy * t0];
             let b = [w.start[0] + ux * t1, w.start[1] + uy * t1];
             let c = oriented_box(a, b, ht, z0, z1);
@@ -1556,6 +1569,7 @@ pub fn build_scene(model: &Model) -> Scene {
             // anything else in the scene, so the rooms stand out of the glass instead of
             // dissolving into it.
             let face = if kind > 0.5 { 1.0 } else { 2.8 };
+            let _ = face;
             for f in BOX_FACES {
                 s.push_quad_of(c[f[0]], c[f[1]], c[f[2]], c[f[3]], color, kind, face, &w.id);
             }
@@ -1642,9 +1656,10 @@ pub fn build_scene(model: &Model) -> Scene {
         let traced = s.regions.iter().filter(|r| r.source == "face_trace").count();
         let envelope = s.regions.iter().filter(|r| r.source != "face_trace").count();
         eprintln!(
-            "scene3d: curved_walls_in_model={} curved_walls_unbounded={} walls_unqualified={} facade_openings_drawn={} facade_openings_unplaced={} walls_in_model={} wall_records={} walls_boxed={} wall_boxes={} void_boxes={} closed_regions={} floor_regions_traced={} envelope_regions={} slab_quads={} openings_in_model={} openings_hosted_on_these_walls={} openings_cut={} wall_height_unknown={}x{}mm",
+            "scene3d: curved_walls_in_model={} curved_walls_unbounded={} walls_unqualified={} facade_openings_drawn={} facade_openings_unplaced={} walls_in_model={} wall_records={} walls_boxed={} wall_boxes={} void_boxes={} closed_regions={} floor_regions_traced={} envelope_regions={} slab_quads={} openings_in_model={} openings_hosted_on_these_walls={} openings_cut={} openings_cut_to_wall_body={} wall_height_source=storey_from_level_marks:{} unstated:{} wall_height_unknown={}x{}mm",
             model.curved_walls.len(), curved_unbounded, model.walls_unqualified.len(), facade_openings_drawn, facade_openings_unplaced, model.walls.len(), joined.len(), walls_with_boxes, wall_boxes, void_boxes, s.regions.len(), traced, envelope, slab_quads,
-            model.openings.len(), hosted_seen, void_boxes, heights_unknown, WALL_HEIGHT_ASSUMED_MM);
+            model.openings.len(), hosted_seen, void_boxes, voids_full_height,
+            walls_height_stated, walls_height_unstated, heights_unknown, WALL_HEIGHT_ASSUMED_MM);
         for r in &s.refusals {
             eprintln!("refusal: {} {} {}", r.code, r.element, r.detail);
         }
