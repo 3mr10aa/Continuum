@@ -52,10 +52,16 @@ def test_the_wall_the_rule_used_to_stretch_keeps_its_drawn_length():
 def test_the_count_says_how_many_walls_had_an_opening_past_their_end():
     payload = _payload()
     counts = payload["counts"]
-    assert counts["walls"] == 178, counts["walls"]
+    # 178 until the layer's own caps were allowed to widen its thickness list: two 500 mm walls
+    # at the building's two ends (x -38,350..-37,300 and 37,300..38,350, y 12,550) closed on
+    # `a_bu_drywall_s` five times, and that layer's fixed list stops at 400.
+    assert counts["walls"] == 180, counts["walls"]
     # Two of the walls that stood at 180 were only walls because a door stretched them: as drawn
     # they are 985 mm and 550 mm long, and both are piers in this reading.
-    assert counts["piers"] == 12, counts["piers"]
+    # 12 until the same widening: the piers now stand at 450 mm and 498.5 mm on
+    # `a_bu_drywall_s`, two thicknesses the fixed list did not have, and five of them are
+    # bodies the reader could not see before.
+    assert counts["piers"] == 17, counts["piers"]
     assert counts["walls_with_openings_beyond_their_end"] == 54, counts
     # Three of the fifty-seven that the rule met are piers in the final reading, so the count is
     # taken on the walls this payload publishes: 54 walls carry the number.

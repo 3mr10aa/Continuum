@@ -282,13 +282,92 @@ def _thickness_band_as_a_range(segs):
             "source": "measured from this layer's own face pairs"}
 
 
+# A thickness the layer closes on with a cap: a short line whose two ends land on two faces of
+# the same layer is a wall's end, and the distance between those faces is the wall's thickness.
+# The face pairs only measure the walls whose two faces run alongside each other; a wall that is
+# short, or whose faces are broken by an opening, closes on nothing there and its thickness never
+# reaches the list. The caps are the other measurement of the same thing, and the two are counted
+# apart so a number can say which one gave it.
+CAP_OCCURRENCES = 3      # a distance the layer closes on this many times is a thickness it uses
+CAP_MIN_MM = 50.0        # mm: below this a cap closes on a shelf or a skirting, not a wall
+CAP_MAX_MM = 1000.0      # mm: above this a cap closes on a room, not a wall
+CAP_END_TOL = 25.0       # mm: how far a cap's end may sit from the face it lands on
+
+
+def _caps_for(segs):
+    """The thicknesses each layer closes on with a cap, counted, with a sample handle.
+
+    A cap is a segment whose two ends each land on a face of the same layer running the other
+    way. The distance between those two faces is the thickness it closes on. Nothing here decides
+    what a wall is: it measures, counts, and keeps the handle of the first caps that closed, so
+    every thickness in the list can be looked at in the drawing by name.
+    """
+    by_layer = defaultdict(list)
+    for seg in segs:
+        by_layer[seg["layer"]].append(seg)
+    out = {}
+    for layer, items in by_layer.items():
+        faces = {"H": [], "V": []}
+        for seg in items:
+            faces[seg["o"]].append(seg)
+        counts = {}
+        for cap in items:
+            length = round(cap["b"] - cap["a"], 1)
+            if length <= 0:
+                continue
+            other = "V" if cap["o"] == "H" else "H"
+            on_a_face = 0
+            for end in (cap["a"], cap["b"]):
+                for face in faces[other]:
+                    if (abs(face["off"] - end) <= CAP_END_TOL
+                            and face["a"] - CAP_END_TOL <= cap["off"] <= face["b"] + CAP_END_TOL):
+                        on_a_face += 1
+                        break
+            if on_a_face != 2:
+                continue
+            seen = counts.setdefault(length, {"times": 0, "handles": []})
+            seen["times"] += 1
+            handle = str(cap["prim"].get("handle") or cap["prim"].get("id") or "?")
+            if len(seen["handles"]) < 3:
+                seen["handles"].append(handle)
+        out[layer] = counts
+    return out
+
+
 def _bands_for(segs):
-    """One band per layer, where the layer's own faces support one."""
+    """One band per layer: the fixed list where it has one, widened by what the layer closes on.
+
+    The fixed list is knowledge - a layer name says what is built there - and it stays as the
+    prior. It is not the whole truth about one drawing, though: 26-3 closes 240 mm and 100 mm
+    partitions on a layer whose list has 120, 150, 200, 330 and 400, and a wall at a thickness the
+    list does not have is a wall the reader cannot see. So each layer's list is widened by the
+    distances that layer closes on with a cap, under three conditions, and every widening is
+    printed with its layer, its thickness, how many times it closed and a handle to look at.
+    """
     bands = {}
+    caps = _caps_for(segs)
     for layer in sorted({seg["layer"] for seg in segs}):
         band = _thickness_band([seg for seg in segs if seg["layer"] == layer])
-        if band:
-            bands[layer] = band
+        if not band:
+            continue
+        expanded, out_of_band = [], []
+        for thickness, seen in sorted((caps.get(layer) or {}).items()):
+            if seen["times"] < CAP_OCCURRENCES:
+                continue
+            entry = {"thickness_mm": thickness, "times_closed": seen["times"],
+                     "sample_handles": list(seen["handles"]),
+                     "source": "closed on by a cap in this drawing"}
+            if not (CAP_MIN_MM <= thickness <= CAP_MAX_MM):
+                out_of_band.append(entry)
+                continue
+            if any(abs(thickness - value) <= value * BAND_TOL for value in band["values"]):
+                continue
+            expanded.append(entry)
+            band["values"] = sorted(band["values"] + [thickness])
+        band["thicknesses"] = len(band["values"])
+        band["expanded_from_caps"] = expanded
+        band["thickness_out_of_band"] = out_of_band
+        bands[layer] = band
     return bands
 
 
@@ -4009,8 +4088,23 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
                                     "lo_mm": min(band["values"]) if band.get("values") else None,
                                     "hi_mm": max(band["values"]) if band.get("values") else None,
                                     "gaps": band["gaps"], "supported": band["supported"],
-                                    "source": band["source"]}
+                                    "source": band["source"],
+                                    "expanded_from_caps": band.get("expanded_from_caps") or [],
+                                    "thickness_out_of_band": band.get("thickness_out_of_band") or []}
                             for layer, band in sorted(thickness_bands.items())},
+        # The fixed list is the prior; these are the distances the drawing closed on that the
+        # list did not have. Each one names its layer, its thickness, how many times the layer
+        # closed on it and handles to look at, so no thickness in a reading is a number that
+        # came from nowhere. A distance outside the band a wall can have is not silently dropped:
+        # it is counted apart as `thickness_out_of_band`.
+        "thickness_expansions": [
+            dict(entry, layer=layer)
+            for layer, band in sorted(thickness_bands.items())
+            for entry in (band.get("expanded_from_caps") or [])],
+        "thickness_out_of_band": [
+            dict(entry, layer=layer)
+            for layer, band in sorted(thickness_bands.items())
+            for entry in (band.get("thickness_out_of_band") or [])],
         "layers_without_a_band": sorted({seg["layer"] for seg in segs} - set(thickness_bands)),
         # A wall is counted when it came from a face pair - or when it is a model's own
         # element, which never came from a pair of faces and is a wall all the same. Without

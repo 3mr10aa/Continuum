@@ -18,7 +18,9 @@ def _ink():
 
 def test_the_reasons_add_up_to_the_count():
     ink = _ink()
-    assert ink["count"] == 906, ink["count"]
+    # 906 until the layer's own caps widened its thickness list: seven segments that had no
+    # partner at the old list's thicknesses now pair, so the ink that became no wall is 899.
+    assert ink["count"] == 899, ink["count"]
     assert sum(ink["by_reason"].values()) == ink["count"], ink["by_reason"]
     assert sum(ink["by_layer"].values()) == ink["count"], ink["by_layer"]
     # Three reasons and no fourth: a line too short to be a wall, a line with no parallel partner
@@ -32,9 +34,9 @@ def test_every_named_line_carries_its_layer_its_length_and_its_reason():
     assert ink["named"], ink
     # Every line with no parallel partner and every line whose partner another body took is named;
     # the short ones are a detail and twenty of them are enough to say what they look like.
-    assert len(ink["named"]) == 168, len(ink["named"])
+    assert len(ink["named"]) == 161, len(ink["named"])
     reasons = [entry["reason"] for entry in ink["named"]]
-    assert reasons.count("no parallel line at this layer's thickness") == 111, reasons.count(
+    assert reasons.count("no parallel line at this layer's thickness") == 104, reasons.count(
         "no parallel line at this layer's thickness")
     for entry in ink["named"]:
         assert entry["prim"] and entry["layer"] and entry["reason"], entry

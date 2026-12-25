@@ -35,7 +35,11 @@ def test_the_fixture_is_the_file_this_test_names():
 def test_the_wall_is_gone_from_the_walls_and_named_in_the_list():
     plan = _plan()
     walls = plan["walls"]
-    assert len(walls) == 120, [(w["id"], w["layer"], w["thickness"]) for w in walls[:5]]
+    # 120 until the layer's own caps were allowed to widen its thickness list: this layer closes
+    # on 100, 240, 290, 450, 500 and 740 mm, so seven of the sixteen bodies it used to take away
+    # are walls again. The 600 mm body this file is named after closes on nothing, and it stays
+    # out - the widening restores what the drawing shows, not what the list would like.
+    assert len(walls) == 122, [(w["id"], w["layer"], w["thickness"]) for w in walls[:5]]
     # Not a wall in this reading, by the geometry the list gives it.
     for wall in walls:
         a, b = sorted((wall["start"][0], wall["end"][0]))
@@ -50,10 +54,10 @@ def test_the_wall_is_gone_from_the_walls_and_named_in_the_list():
 
 def test_every_body_the_rule_took_away_is_in_the_list_and_says_why():
     plan = _plan()
-    assert plan["thickness_excluded_count"] == 16, plan["thickness_excluded_count"]
-    # All sixteen are inside a plausible range of the layer's own values, so all sixteen are a
+    assert plan["thickness_excluded_count"] == 9, plan["thickness_excluded_count"]
+    # All nine are inside a plausible range of the layer's own values, so all sixteen are a
     # drawing decision and none is dismissed as not-a-wall.
-    assert len(plan["thickness_needs_drawing_decision"]) == 16
+    assert len(plan["thickness_needs_drawing_decision"]) == 9
     assert plan["thickness_not_a_wall_count"] == 0
     for body in plan["thickness_needs_drawing_decision"]:
         values = body["layer_thicknesses_mm"]
