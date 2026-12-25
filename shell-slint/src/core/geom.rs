@@ -2197,7 +2197,7 @@ mod tests {
         for (id, s, e) in walls {
             m.walls.push(Wall { id: id.into(), level: "L1".into(), start: s, end: e, thickness: 200.0, height: 3000.0 });
         }
-        m.openings.push(Opening { id: "O1".into(), kind: "door".into(), host: "W1".into(), offset: 3000.0, station_mm: Some(3000.0), host_type: "wall".into(), width: 900.0, height: 2100.0, sill: 0.0 });
+        m.openings.push(Opening { id: "O1".into(), kind: "door".into(), host: "W1".into(), offset: 3000.0, station_mm: Some(3000.0), host_type: "wall".into(), width: 900.0, height: 2100.0, sill: 0.0, center: None });
         m.columns.push(Column { id: "C1".into(), level: "L1".into(), center: [400.0, 400.0], width: 300.0, depth: 300.0, height: 3000.0 });
         m
     }
@@ -2212,10 +2212,10 @@ mod tests {
         m.walls.push(Wall { id: "W3".into(), level: "L1".into(), start: [12000.0f32, 8000.0f32], end: [0.0f32, 8000.0f32], thickness: 200.0f32, height: 3000.0f32 });
         m.walls.push(Wall { id: "W4".into(), level: "L1".into(), start: [0.0f32, 8000.0f32], end: [0.0f32, 0.0f32], thickness: 200.0f32, height: 3000.0f32 });
         m.walls.push(Wall { id: "W5".into(), level: "L1".into(), start: [6000.0f32, 200.0f32], end: [6000.0f32, 7800.0f32], thickness: 200.0f32, height: 3000.0f32 });
-        m.openings.push(Opening { id: "O1".into(), kind: "door".into(), host: "W1".into(), offset: 3000.0f32, station_mm: Some(3000.0), host_type: "wall".into(), width: 900.0f32, height: 2100.0f32, sill: 0.0f32 });
-        m.openings.push(Opening { id: "O2".into(), kind: "door".into(), host: "W1".into(), offset: 9000.0f32, station_mm: Some(9000.0), host_type: "wall".into(), width: 900.0f32, height: 2100.0f32, sill: 0.0f32 });
-        m.openings.push(Opening { id: "O3".into(), kind: "window".into(), host: "W3".into(), offset: 3000.0f32, station_mm: Some(3000.0), host_type: "wall".into(), width: 1350.0f32, height: 1200.0f32, sill: 900.0f32 });
-        m.openings.push(Opening { id: "O4".into(), kind: "window".into(), host: "W3".into(), offset: 9000.0f32, station_mm: Some(9000.0), host_type: "wall".into(), width: 1350.0f32, height: 1200.0f32, sill: 900.0f32 });
+        m.openings.push(Opening { id: "O1".into(), kind: "door".into(), host: "W1".into(), offset: 3000.0f32, station_mm: Some(3000.0), host_type: "wall".into(), width: 900.0f32, height: 2100.0f32, sill: 0.0f32, center: None });
+        m.openings.push(Opening { id: "O2".into(), kind: "door".into(), host: "W1".into(), offset: 9000.0f32, station_mm: Some(9000.0), host_type: "wall".into(), width: 900.0f32, height: 2100.0f32, sill: 0.0f32, center: None });
+        m.openings.push(Opening { id: "O3".into(), kind: "window".into(), host: "W3".into(), offset: 3000.0f32, station_mm: Some(3000.0), host_type: "wall".into(), width: 1350.0f32, height: 1200.0f32, sill: 900.0f32, center: None });
+        m.openings.push(Opening { id: "O4".into(), kind: "window".into(), host: "W3".into(), offset: 9000.0f32, station_mm: Some(9000.0), host_type: "wall".into(), width: 1350.0f32, height: 1200.0f32, sill: 900.0f32, center: None });
         m.columns.push(Column { id: "C1".into(), level: "L1".into(), center: [400.0f32, 400.0f32], width: 300.0f32, depth: 300.0f32, height: 3000.0f32 });
         m.columns.push(Column { id: "C2".into(), level: "L1".into(), center: [11600.0f32, 400.0f32], width: 300.0f32, depth: 300.0f32, height: 3000.0f32 });
         m.columns.push(Column { id: "C3".into(), level: "L1".into(), center: [11600.0f32, 7600.0f32], width: 300.0f32, depth: 300.0f32, height: 3000.0f32 });
@@ -2622,7 +2622,7 @@ mod opening_flag {
         m.walls.push(Wall { id: "W1".into(), level: "L1".into(), start: [0.0, 0.0],
             end: [6000.0, 0.0], thickness: 200.0, height: 3000.0 });
         m.openings.push(Opening { id: "O1".into(), kind: "door".into(), host: "W1".into(),
-            offset: 2000.0, station_mm: Some(2000.0), host_type: "wall".into(), width: 900.0, height: 2100.0, sill });
+            offset: 2000.0, station_mm: Some(2000.0), host_type: "wall".into(), width: 900.0, height: 2100.0, sill, center: None });
         m
     }
 

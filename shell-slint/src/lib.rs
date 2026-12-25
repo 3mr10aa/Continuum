@@ -10455,7 +10455,14 @@ fn core_show_answer(
                                 Some(v) => format!("{v}"),
                                 None => "(not stated)".to_string(),
                             };
-                            println!("gate units: declared={declared_said} scale_to_mm={} extent={} as_mm_m={} as_m_m={} rule=\"{rule}\"",
+                            // `unit_unknown` is printed as the field the reader states, not
+                            // inferred from a missing scale: an inferred fact and a stated one
+                            // are not the same evidence, and the gate reads this line.
+                            let unknown = units.get("unit_unknown").and_then(|x| x.as_bool());
+                            let source = units.get("source").and_then(|x| x.as_str()).unwrap_or("");
+                            let confidence = units.get("confidence").and_then(|x| x.as_str()).unwrap_or("");
+                            println!("gate units: declared={declared_said} unit_unknown={} source=\"{source}\" confidence=\"{confidence}\" scale_to_mm={} extent={} as_mm_m={} as_m_m={} rule=\"{rule}\"",
+                                match unknown { Some(v) => v.to_string(), None => "(not stated)".to_string() },
                                 said(scale), said(extent), said(as_mm), said(as_m));
                         }
                         // The walls are plan lines: the height they were given is a rule, not
