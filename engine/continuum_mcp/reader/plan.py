@@ -1023,7 +1023,7 @@ def _fills_note(report):
             f"{report['unclaimed_regions']} منطقة صغيرة مش عنصر")
 
 
-def _merge(bodies):
+def _merge(bodies, stats=None):
     """Collinear pieces that meet are one wall, whatever order the drawing lists them in.
 
     A wall drawn in three pieces with a junction in the middle arrives as three bodies whose
@@ -1055,7 +1055,14 @@ def _merge(bodies):
             # The absorbed body's faces are this wall's faces now. Leaving them behind made a
             # merged wall's face span shorter than the wall itself (W026: 13,300 long, 8,400 of
             # faces) and left the primitives it was read from counted on no body at all.
-            target["faces"] = list(target.get("faces") or ()) + list(body.get("faces") or ())
+            carried = list(body.get("faces") or ())
+            target["faces"] = list(target.get("faces") or ()) + carried
+            # What the merge took, counted as it takes it. A merge that reports only its result
+            # cannot be told apart from one that dropped the piece it absorbed, and 408 faces
+            # reach a wall here - the number has to be stated where it happens.
+            if stats is not None:
+                stats["pieces_absorbed"] = stats.get("pieces_absorbed", 0) + 1
+                stats["faces_absorbed"] = stats.get("faces_absorbed", 0) + len(carried)
             changed = True
         bodies = kept
     bodies = [b for b in bodies if b["b"] - b["a"] >= MIN_WALL]
@@ -1079,6 +1086,12 @@ def _merge(bodies):
             body.setdefault("twins", []).append(twin)
         else:
             twin.setdefault("twins", []).append(body)
+        if stats is not None:
+            # A twin is kept on the wall it repeats, not deleted: the faces it was read from are
+            # still on it, and a reader that drops them silently cannot be told from one that
+            # never saw them.
+            stats["twins_marked"] = stats.get("twins_marked", 0) + 1
+            stats["faces_on_twins"] = stats.get("faces_on_twins", 0) + len(body.get("faces") or ())
     return unique
 
 
@@ -1207,10 +1220,11 @@ def _has_a_buildings_evidence(drawing) -> bool:
                if (drawing.layers.get(prim.get("layer")) or {}).get("role") == "dimension") >= 20
 
 
-def _walls(segs, bands=None, allow_fallback=True, refused=None, duplicates=None):
+def _walls(segs, bands=None, allow_fallback=True, refused=None, duplicates=None, merge=None):
     if bands is None:
         bands = _bands_for(segs)
-    bodies = _merge(_bodies(segs, bands, allow_fallback=allow_fallback, refused=refused))
+    bodies = _merge(_bodies(segs, bands, allow_fallback=allow_fallback, refused=refused),
+                    stats=merge)
     walls, plates = [], []
     for body in bodies:
         if body["o"] == "H":
@@ -3723,8 +3737,9 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
     has_dimensions = _has_a_buildings_evidence(drawing)
     refused_face_pairs = {}
     duplicate_walls = []
+    merge_counts = {}
     walls, plates, bodies = _walls(segs, thickness_bands, refused=refused_face_pairs,
-                                   duplicates=duplicate_walls)
+                                   duplicates=duplicate_walls, merge=merge_counts)
     # A facade's second face is not on a wall layer. On 26-3 the outer face of the curtain wall
     # sits on `a_bu_drywall_s` and its partner 200 mm inside on `a_bu_steel_e` (and the glass 280
     # mm inside on `a_bu_glass_s`). The pairing above only joins faces on wall layers, so the
@@ -4532,6 +4547,12 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
     # refused, and how many alternatives it dropped. A wall built by a rule with no count of what
     # the rule did is a number nobody can check.
     counts.update(facade_counts)
+    # What the collinear merge took: pieces absorbed into a longer wall, the faces carried over
+    # with them, and the twins marked on the wall they repeat. `pieces_absorbed` is the number of
+    # bodies that stopped being walls of their own; it is not a wall count, and it does not move
+    # `walls`. Without it the merge reports only its result, and a reader that drops a piece it
+    # absorbed reads exactly like one that never saw it.
+    counts["merge"] = dict(merge_counts)
     return {
         "walls": walls,
         "axis_walls": axis_walls,
