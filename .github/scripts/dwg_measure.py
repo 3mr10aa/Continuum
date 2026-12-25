@@ -513,6 +513,27 @@ def main():
     if walls:
         thickness = [w.get("thickness") for w in walls]
         print(f"dwg measure: reader wall thickness min={min(thickness)} max={max(thickness)} mm")
+
+    # The page route is a second reader over the same file, and on 24 December the two of them
+    # disagreed by a factor of fourteen: this one found 1119 walls, the page put 235 primitives on
+    # the screen. Which reader a person sees is not a detail, so both are read here, from the same
+    # bytes, and each says what it made of them.
+    with open(dxf, "rb") as handle:
+        print(f"dwg measure: dxf sha256={hashlib.sha256(handle.read()).hexdigest()}")
+    try:
+        from continuum_mcp.programs.unified import dxf_reader as page_reader
+    except Exception as error:  # noqa: BLE001 - the reason is the answer
+        print(f"dwg measure: page reader could not be imported: {type(error).__name__}: {error}")
+        return 0
+    try:
+        page = page_reader.read_dxf(dxf)
+    except Exception as error:  # noqa: BLE001 - a refusal is a result too
+        print(f"dwg measure: page reader refused: {type(error).__name__}: {error}")
+        return 0
+    counts = page.get("records") or {}
+    named = " ".join(f"{k}={v.get('in_file')}" for k, v in sorted(counts.items()))
+    print(f"dwg measure: page reader records={len(page.get('entities') or [])} {named}")
+    print(f"dwg measure: page reader source={page.get('records_source')}")
     return 0
 
 
