@@ -46,7 +46,12 @@ DRAWING = Path("/downloads/26-3-fb5024a9.dxf")
 # 24 Dec: `walls` 185 -> 187 and `walls_total` 186 -> 188 when the wall bodies were extended to
 # cover their own openings. The two that appeared are W015 and W040: both are drawn walls with a
 # face pair, and before the extension the openings hosted on them pointed at ids no wall carried.
-INTERNAL_BASELINE = {"walls": 180, "curved_walls": 1, "walls_total": 181,
+# 180 -> 220 when a wall face began pairing with a face on a layer that is not a wall: a
+# curtain wall's glass and its mullions are drawn on glass and steel, and the 40 facade walls
+# they add are walls the drawing has. `plates` stays 20: the reading that produced 26 applied
+# a scale to hatch loops that were already in millimetres, and that is open (units table row
+# 10) - the number is pinned where it is right, not where this tree currently is.
+INTERNAL_BASELINE = {"walls": 220, "curved_walls": 1, "walls_total": 221,
                      "doors": 77, "windows": 32, "openings": 109, "symbols_placed": 119,
                      "columns": 99, "stairs": 4, "plates": 20}
 # Amr's own reading of 26-3, from /downloads/openings-877f75fc.csv and his reference render.

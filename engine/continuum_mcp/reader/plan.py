@@ -27,6 +27,8 @@ read, with its layer and type. Nothing is dropped in silence.
 """
 from __future__ import annotations
 
+import bisect
+
 import math
 import re
 from collections import Counter, defaultdict
@@ -474,12 +476,15 @@ def _facade_walls(segs, walls, roles, partner_segs):
         return first > 1 and second > 1
 
     partners = {}
+    partner_offsets = {"H": set(), "V": set()}
     for seg in partner_segs:
         if roles.get(seg["layer"]) == "wall":
             continue
         if in_a_loop(seg):
             continue
         partners.setdefault((seg["o"], round(seg["off"], 1)), []).append(seg)
+        partner_offsets[seg["o"]].add(round(seg["off"], 1))
+    partner_offsets = {axis: sorted(offsets) for axis, offsets in partner_offsets.items()}
     facade, unpaired = [], []
     interior_rejected = []
     mullions = []
@@ -538,8 +543,13 @@ def _facade_walls(segs, walls, roles, partner_segs):
                                       "handle": str((seg.get("prim") or {}).get("handle") or "")})
             continue
         found = []
-        for offset in range(int(seg["off"] - FACADE_GAP_MAX_MM), int(seg["off"] + FACADE_GAP_MAX_MM) + 1):
-            for partner in partners.get((other, float(offset)), ()):
+        # Only the offsets that exist, found by bisect: the scan used to walk 1,601 integers per
+        # face - 1,337 faces on 26-3 - and that walk alone took the reading past its time budget.
+        offsets_here = partner_offsets.get(other) or ()
+        first = bisect.bisect_left(offsets_here, seg["off"] - FACADE_GAP_MAX_MM)
+        last = bisect.bisect_right(offsets_here, seg["off"] + FACADE_GAP_MAX_MM)
+        for offset in offsets_here[first:last]:
+            for partner in partners.get((other, offset), ()):
                 gap = abs(partner["off"] - seg["off"])
                 if not (FACADE_GAP_MIN_MM <= gap <= FACADE_GAP_MAX_MM):
                     continue
@@ -4397,6 +4407,12 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         # wall count in the project means. The total travels beside it so nobody adds them up in
         # their head: 26-3 is 185 straight + 1 curved = 186.
         "walls_total": len(walls) + len(curved),
+        # A drawing whose unit could not be chosen is counted in its own units, and the walls
+        # are named here rather than presented as millimetres: a wall measured in units nobody
+        # can name is not a wall of that many millimetres.
+        "walls_unscaled": len(bodies) if drawing.meta.get("scale_mm") is None else 0,
+        "unit_unresolved": drawing.meta.get("scale_mm") is None,
+        "unit_unresolved_reason": (drawing.meta.get("units_detail") or {}).get("unit_unresolved_reason"),
         "piers": len(piers),
         # An opening is a gap the wall's own lines leave. An opening with no gap is named here
         # by count, and each one says `cut_by: no_gap`: not a cut, not a zero.
