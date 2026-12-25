@@ -774,7 +774,7 @@ impl Controller {
             _ => {
                 // The shapes the last frame actually drew, not the page's conditional answer.
                 let shapes = if self.last_shapes.is_empty() {
-                    self.page.plan_shapes()
+                    self.page.plan_for_pick()
                 } else {
                     self.last_shapes.clone()
                 };

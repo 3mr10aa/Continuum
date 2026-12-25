@@ -667,6 +667,13 @@ impl PageState {
         }
     }
 
+    /// The plan the page holds, whatever else the sheet carries. `plan_shapes()` answers with
+    /// the plan only while the sheet has no ink of its own, which is a rule about drawing; a
+    /// pick is not drawing, and asking it through that rule made every click miss.
+    pub fn plan_for_pick(&self) -> Vec<crate::core::geom::PlanShape> {
+        self.sheet.as_ref().map(|s| s.plan.clone()).unwrap_or_default()
+    }
+
     /// Whether the page's record holds this element. A pick on the drawing is only a pick of
     /// something the page can show: an id that is not in the record is said out loud instead of
     /// opening a panel about an element nobody can find.

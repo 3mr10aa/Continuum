@@ -8600,11 +8600,19 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
             // Only once the page has actually drawn: the first paints happen before the model
             // is on the page, and a scan marked "done" there would never look at the drawing.
             if std::env::var("PROTO_CORE_PICK_SCAN").is_ok()
-                && !c.page_runtime.last_shapes.is_empty()
+                && c.page_runtime.page.sheet.as_ref().map_or(false, |sh| !sh.plan.is_empty())
                 && !PICKED.swap(true, std::sync::atomic::Ordering::Relaxed)
             {
                 let (w, h) = c.page_runtime.page.view;
-                eprintln!("pick scan: view {}x{} drawn_shapes={}", w, h, c.page_runtime.last_shapes.len());
+                let (sp, si) = c.page_runtime.page.sheet.as_ref()
+                    .map(|sh| (sh.plan.len(), sh.ink.len())).unwrap_or((0, 0));
+                let shapes_now = c.page_runtime.page.plan_for_pick();
+                let ink_now = c.page_runtime.page.page_ink();
+                let args_now = c.page_runtime.page.plan_args(&shapes_now, &ink_now);
+                eprintln!("pick scan: view {}x{} drawn_shapes={} sheet_plan={} sheet_ink={} core_plan={}",
+                          w, h, c.page_runtime.last_shapes.len(), sp, si, c.plan.len());
+                eprintln!("pick scan: pick_shapes={} extents={:?} zoom={} pan={:?} ss={}",
+                          shapes_now.len(), args_now.extents, args_now.zoom, args_now.pan, args_now.ss);
                 let mut found: Option<(f32, f32, String)> = None;
                 let mut y = 4.0f32;
                 'scan: while y < h - 4.0 {
@@ -15883,8 +15891,10 @@ pub fn run() -> Result<(), slint::PlatformError> {
                         let shapes = c.page_runtime.page.plan_shapes();
                         let ink = c.page_runtime.page.page_ink();
                         let args = c.page_runtime.page.plan_args(&shapes, &ink);
-                        eprintln!("pick scan: shapes={} ink={} extents={:?} zoom={} pan={:?} ss={}",
-                                  shapes.len(), ink.len(), args.extents, args.zoom, args.pan, args.ss);
+                        let (sp, si) = c.page_runtime.page.sheet.as_ref()
+                            .map(|sh| (sh.plan.len(), sh.ink.len())).unwrap_or((0, 0));
+                        eprintln!("pick scan: shapes={} ink={} extents={:?} zoom={} pan={:?} ss={} sheet_plan={} sheet_ink={} core_plan={}",
+                                  shapes.len(), ink.len(), args.extents, args.zoom, args.pan, args.ss, sp, si, c.plan.len());
                     }
                     let mut found: Option<(f32, f32, String)> = None;
                     // A page that has not drawn yet has no shapes to pick, and asking anyway
