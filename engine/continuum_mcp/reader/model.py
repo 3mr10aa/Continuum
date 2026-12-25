@@ -1058,7 +1058,12 @@ def build_model(path, wall_height: float | None = None, svg_path: str | None = N
               "form": w["form"], "path": w.get("path") or [w["start"], w["end"]],
               "length": w.get("length") or math.hypot(w["end"][0] - w["start"][0],
                                                       w["end"][1] - w["start"][1]),
-              "prims": w.get("prims") or [], "certainty": "observed",
+              "prims": w.get("prims") or [],
+              # The file's own handles for those primitives. `prims` holds ids this reading made
+              # up, and a made-up number is a position in a list: two readings of the same
+              # drawing number the same face differently, so a wall could only be compared
+              # between them by position - and position is the one thing that moves.
+              "prim_handles": w.get("prim_handles") or [], "certainty": "observed",
               # The fill drawn inside the wall. The plan associates it (1,733 primitives on 26-3)
               # and this dict is a hand-written list of keys, so the association was thrown away
               # at the model boundary: `hatched` said a wall had a fill and `hatch_prims` was
@@ -1080,7 +1085,8 @@ def build_model(path, wall_height: float | None = None, svg_path: str | None = N
               "form": w.get("form"), "path": w.get("path") or [w["start"], w["end"]],
               "length": w.get("length") or math.hypot(w["end"][0] - w["start"][0],
                                                       w["end"][1] - w["start"][1]),
-              "prims": w.get("prims") or [], "certainty": "observed",
+              "prims": w.get("prims") or [], "prim_handles": w.get("prim_handles") or [],
+              "certainty": "observed",
               "source": {"layer": w["layer"], "form": w.get("form")}}
              for w in (plan.get("piers") or [])]
     # A record's span and the span of the lines it was read from are two numbers, and on 26-3
@@ -1186,7 +1192,8 @@ def build_model(path, wall_height: float | None = None, svg_path: str | None = N
                  # rather than counted as a hole nobody can find in the drawing.
                  "cut_by": "gap" if o.get("gap_between") else "no_gap",
                  "opening_source": o.get("source"),
-                 "prims": o.get("prims") or [], "certainty": "observed",
+                 "prims": o.get("prims") or [], "prim_handles": o.get("prim_handles") or [],
+                 "certainty": "observed",
                  # The leaves that fill this opening, by the same index the leaves carry: a
                  # leaf is counted inside its opening, not as a symbol loose on the page.
                  # A leaf is the symbol that fills the opening: the symbols the opening was
@@ -1285,7 +1292,12 @@ def build_model(path, wall_height: float | None = None, svg_path: str | None = N
             kind = "covering"
         else:
             kind = f"{prim['type']}"
-        lines.append({"id": prim.get("id"), "k": kind, "type": prim["type"],
+        # The file's own handle travels with the line. Without it a wall can only be named by
+        # this reading's position in a list (`P00846`), and two readings of the same drawing
+        # cannot be compared handle by handle - which is the only comparison that settles which
+        # of them is missing a wall.
+        lines.append({"id": prim.get("id"), "handle": prim.get("handle"),
+                      "k": kind, "type": prim["type"],
                       "layer": prim["layer"], "role": role,
                       "space": prim.get("space") or "model",
                       "layout": prim.get("layout") or "",

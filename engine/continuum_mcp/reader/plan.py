@@ -4587,7 +4587,7 @@ def _recognise(drawing, wall_height: float | None = None) -> dict:
     # `walls`. Without it the merge reports only its result, and a reader that drops a piece it
     # absorbed reads exactly like one that never saw it.
     counts["merge"] = dict(merge_counts)
-    return {
+    out = {
         "walls": walls,
         "axis_walls": axis_walls,
         "wall_form": wall_form,
@@ -4646,6 +4646,30 @@ def _recognise(drawing, wall_height: float | None = None) -> dict:
                         "window": sorted(window_layers), "column": sorted(column_layers),
                         "stair": sorted(stair_layers), "axis": sorted(axis_layers)},
     }
+    _name_by_handle(out, drawing)
+    return out
+
+
+def _name_by_handle(out, drawing):
+    """Every element names its primitives by the file's own handle, beside this reading's id.
+
+    `prims` holds ids this reading made up (`P00846`), and the number is a position in a list:
+    two readings of the same drawing number the same primitive differently, so a wall can only be
+    compared between them by the handle the file itself carries in group code 5. The handles are
+    added here, once, for every element that has primitives - not invented, read from the file.
+    """
+    handle_of = {prim.get("id"): prim.get("handle") for prim in drawing.prims}
+    for key in ("walls", "axis_walls", "plates", "openings", "opening_leaves", "columns",
+                "stairs", "curved_walls", "piers", "slabs", "facades", "duplicate_walls",
+                "thickness_excluded", "walls_by_geometry"):
+        for element in out.get(key) or ():
+            if not isinstance(element, dict) or "prim_handles" in element:
+                continue
+            ids = [p if isinstance(p, str) else (p[0] if isinstance(p, (tuple, list)) and p else None)
+                   for p in (element.get("prims") or ())]
+            handles = [h for h in (handle_of.get(i) for i in ids) if h]
+            if handles:
+                element["prim_handles"] = handles
 
 
 def _is_cut(name: str) -> bool:
