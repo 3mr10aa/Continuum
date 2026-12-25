@@ -54,7 +54,7 @@ fn line(a: [f32; 2], b: [f32; 2], colour: [f32; 3], weight: f32, rank: u8) -> Sh
         height: 0.0,
         layer: String::new(),
         id: String::new(),
-        space: "paper".to_string(),
+        space: "page".to_string(),
     }
 }
 
@@ -108,7 +108,7 @@ pub fn levels(min: [f32; 2], max: [f32; 2], levels: &[(String, f32)]) -> Vec<She
             height: 320.0,
             layer: String::new(),
             id: String::new(),
-            space: "paper".to_string(),
+            space: "page".to_string(),
         });
         y += step;
     }

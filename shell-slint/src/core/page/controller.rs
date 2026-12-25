@@ -338,6 +338,14 @@ impl Controller {
                     if edge && frame.rgba[(y * w + x) * 4 + 3] > 150 { band_px += 1; }
                 }
             }
+            for sh in ink.iter().filter(|s| s.space == "paper").take(10) {
+                let p = sh.pts.first().copied().unwrap_or([0.0, 0.0]);
+                let q = self.page.view2d.screen_point(p, width as f32, height as f32);
+                eprintln!(
+                    "page-paper-word: file=({:.1},{:.1}) screen=({:.1},{:.1}) rank={} colour=({:.2},{:.2},{:.2})",
+                    p[0], p[1], q[0], q[1], sh.rank, sh.color[0], sh.color[1], sh.color[2],
+                );
+            }
             eprintln!(
                 "page-paper: paper_shapes={} ranks={:?} closed={} ink_px={} band_px={} frame={}x{}",
                 ink.iter().filter(|s| s.space == "paper").count(),

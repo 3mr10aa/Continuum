@@ -258,7 +258,7 @@ mod tests {
             height: 200.0,
             layer: "0".to_string(),
             id: String::new(),
-            space: "paper".to_string(),
+            space: "page".to_string(),
         }
     }
 

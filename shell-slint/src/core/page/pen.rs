@@ -120,7 +120,7 @@ mod tests {
             rank: 5,
             layer: String::new(),
             id: String::new(),
-            space: "paper".to_string(),
+            space: "page".to_string(),
             label: String::new(),
             height: 0.0,
         }

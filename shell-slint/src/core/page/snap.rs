@@ -321,7 +321,7 @@ mod tests {
             height: 0.0,
             layer: "A-MARK".to_string(),
             id: String::new(),
-            space: "paper".to_string(),
+            space: "page".to_string(),
         }
     }
 

@@ -387,7 +387,7 @@ impl Sheet {
                     height: 0.0,
                     layer: String::new(),
                     id: String::new(),
-                    space: "paper".to_string(),
+                    space: "page".to_string(),
                 });
                 eid.push(String::new());
                 ink.push(SheetShape {
@@ -400,7 +400,7 @@ impl Sheet {
                     height: 420.0,
                     layer: String::new(),
                     id: String::new(),
-                    space: "paper".to_string(),
+                    space: "page".to_string(),
                 });
             }
         }
