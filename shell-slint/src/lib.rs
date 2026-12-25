@@ -9946,21 +9946,34 @@ fn core_show_answer(
                                 }
                             }
                         }
-                        let self_frame_box: Option<(f32, f32, f32, f32)> = v
+                        // The file holds several sheets in one paper space, and every sheet has
+                        // its own frame and title block. Collected into one pile they are drawn
+                        // on top of each other: three borders and three title blocks on a page
+                        // that has one. Each paper element belongs to the sheet whose frame it
+                        // sits in, or to the nearest frame when it sits in none; the active
+                        // sheet is drawn and the others are counted, never mixed in.
+                        let sheet_frames: Vec<(f32, f32, f32, f32)> = v
                             .get("sheets")
                             .and_then(|x| x.get("sheets"))
                             .and_then(|x| x.as_array())
-                            .and_then(|list| {
-                                if list.is_empty() { return None; }
-                                let sh = list.get(c.sheet_i.min(list.len() - 1))?;
-                                let b = sh.get("frame_box_mm")?.as_array()?;
-                                let g = |i: usize| b.get(i).and_then(|x| x.as_f64()).map(|x| x as f32);
-                                Some((g(0)?, g(1)?, g(2)?, g(3)?))
-                            });
+                            .map(|list| {
+                                list.iter()
+                                    .filter_map(|sh| {
+                                        let b = sh.get("frame_box_mm")?.as_array()?;
+                                        let g = |i: usize| b.get(i).and_then(|x| x.as_f64()).map(|x| x as f32);
+                                        Some((g(0)?, g(1)?, g(2)?, g(3)?))
+                                    })
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        let self_frame_box: Option<(f32, f32, f32, f32)> =
+                            sheet_frames.get(c.sheet_i).copied();
                         let mut paper_off = 0usize;
+                        let mut paper_other_sheet = 0usize;
                         if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
-                            println!("build: sheet_i={} name={:?} layout={} sheet_before={}",
-                                     c.sheet_i, sheet_name, sheet_layout.is_some(), c.sheet.len());
+                            println!("build: sheet_i={} name={:?} layout={} sheet_before={} sheets={} paper_other_sheet={}",
+                                     c.sheet_i, sheet_name, sheet_layout.is_some(), c.sheet.len(),
+                                     sheet_frames.len(), paper_other_sheet);
                         }
                         let mut model_items: Vec<serde_json::Value> = Vec::new();
                         let mut paper_drawn = 0usize;
@@ -10007,24 +10020,44 @@ fn core_show_answer(
                                 // whose box is entirely outside this sheet's frame belongs to
                                 // another page. Drawn here it is a border and a title block
                                 // sitting on the wrong sheet - it is counted and left out.
-                                if item.get("sp").and_then(|x| x.as_str()) == Some("paper") {
-                                    if let Some(fb) = self_frame_box {
-                                        let (mut qx0, mut qy0, mut qx1, mut qy1) =
-                                            (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
-                                        let mut any = false;
-                                        if let Some(points) = item.get("p").and_then(|x| x.as_array()) {
-                                            for q in points {
-                                                let Some(pair) = q.as_array() else { continue };
-                                                let f = |i: usize| pair.get(i).and_then(|x| x.as_f64()).unwrap_or(0.0) as f32;
-                                                any = true;
-                                                qx0 = qx0.min(f(0)); qy0 = qy0.min(f(1));
-                                                qx1 = qx1.max(f(0)); qy1 = qy1.max(f(1));
+                                if item.get("sp").and_then(|x| x.as_str()) == Some("paper")
+                                    && sheet_frames.len() > 1
+                                {
+                                    let (mut qx0, mut qy0, mut qx1, mut qy1) =
+                                        (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+                                    let mut any = false;
+                                    if let Some(points) = item.get("p").and_then(|x| x.as_array()) {
+                                        for q in points {
+                                            let Some(pair) = q.as_array() else { continue };
+                                            let f = |i: usize| pair.get(i).and_then(|x| x.as_f64()).unwrap_or(0.0) as f32;
+                                            any = true;
+                                            qx0 = qx0.min(f(0)); qy0 = qy0.min(f(1));
+                                            qx1 = qx1.max(f(0)); qy1 = qy1.max(f(1));
+                                        }
+                                    }
+                                    if any {
+                                        let (mx, my) = ((qx0 + qx1) / 2.0, (qy0 + qy1) / 2.0);
+                                        // The sheet whose frame holds this element's middle; a
+                                        // point outside every frame goes to the nearest one, so a
+                                        // registration cross just past the border stays with its
+                                        // own page instead of being called stray.
+                                        let mut owner = c.sheet_i.min(sheet_frames.len() - 1);
+                                        let mut best = f32::MAX;
+                                        for (i, f) in sheet_frames.iter().enumerate() {
+                                            let inside = mx >= f.0 && mx <= f.2 && my >= f.1 && my <= f.3;
+                                            let dx = (f.0 - mx).max(0.0).max(mx - f.2);
+                                            let dy = (f.1 - my).max(0.0).max(my - f.3);
+                                            let d = if inside { -1.0 } else { dx * dx + dy * dy };
+                                            if d < best {
+                                                best = d;
+                                                owner = i;
                                             }
                                         }
-                                        if any && (qx1 < fb.0 || qx0 > fb.2 || qy1 < fb.1 || qy0 > fb.3) {
-                                            paper_off += 1;
+                                        if owner != c.sheet_i {
+                                            paper_other_sheet += 1;
                                             continue;
                                         }
+                                        let _ = &mut paper_off;
                                     }
                                 }
                                 if sheet_layout.is_some()
