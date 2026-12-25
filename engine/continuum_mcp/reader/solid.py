@@ -53,8 +53,17 @@ def _wall_pieces(wall, openings, height):
         s0, s1 = max(0.0, centre - width / 2.0), min(length, centre + width / 2.0)
         if s1 - s0 < 1.0:
             continue
-        z0 = float(opening.get("sill") or 0.0)
-        z1 = z0 + float(opening.get("height") or (2100.0 if opening["kind"] == "door" else 1200.0))
+        # A height the drawing does not state is not 2,100 mm for a door and 1,200 for a
+        # window: the hole is cut to the wall's own body height, exactly as the shell cuts it,
+        # and no number is invented here either. `solid.py` kept the constant after `model.py`
+        # lost it, so the 3D solid was still built on a height nobody read.
+        sill = opening.get("sill")
+        stated = opening.get("height")
+        z0 = float(sill) if sill is not None else 0.0
+        if stated is None:
+            z1 = height
+        else:
+            z1 = z0 + float(stated)
         holes.append((s0, s1, min(z0, height), min(z1, height)))
     holes.sort()
     pieces, cursor = [], 0.0
