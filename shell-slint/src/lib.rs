@@ -15798,6 +15798,91 @@ pub fn run() -> Result<(), slint::PlatformError> {
         let view_after = std::env::var("PROTO_CORE_VIEW").ok();
         slint::Timer::single_shot(std::time::Duration::from_millis(400), move || {
             core_open(ui_weak.clone(), st.clone(), first.clone());
+            // A frame that has to show a picked element drives the same picker a click drives -
+            // the plan's own hit test, not a name typed into the state. Behind the frames
+            // feature like every other test entry point, so the shipped app carries none of it.
+            // A frame that has to show a picked element but cannot move a mouse: the same
+            // picker, asked at the points of a grid until it answers. It reports the point it
+            // hit, so the frame's own log says which pixel produced which element.
+            #[cfg(feature = "frames")]
+            if std::env::var("PROTO_CORE_PICK_SCAN").is_ok() {
+                // After the first paint, not before it: the page's own view size is set when it
+                // paints, and a pick asked before that is asked about a 0 x 0 view.
+                let ui_later = ui_weak.clone();
+                let st_later = st.clone();
+                slint::Timer::single_shot(std::time::Duration::from_millis(1200), move || {
+                    let (Some(ui), _) = (ui_later.upgrade(), ()) else { return };
+                    let mut c = lock_core(&st_later);
+                    let (w, h) = c.page_runtime.page.view;
+                    eprintln!("pick scan: view {}x{}", w, h);
+                    let mut found: Option<(f32, f32, String)> = None;
+                    let mut y = 8.0f32;
+                    'scan: while y < h - 8.0 {
+                        let mut x = 8.0f32;
+                        while x < w - 8.0 {
+                            if c.page_runtime.pick_pixels(x, y) {
+                                let id = c.page_runtime.page.selection.as_ref().map(|s| s.id.clone()).unwrap_or_default();
+                                if !id.is_empty() { found = Some((x, y, id)); break 'scan; }
+                            }
+                            x += 6.0;
+                        }
+                        y += 6.0;
+                    }
+                    match found {
+                        Some((x, y, id)) => {
+                            eprintln!("pick scan: hit at ({}, {}) selected={:?}", x, y, id);
+                            // The pick happens on the plan, because the plan is what has a
+                            // hit test; then the frame's own tab is set, so the photograph
+                            // shows the element the picker chose.
+                            c.page_runtime.set_tab(crate::core::page::Tab::Profile);
+                        }
+                        None => eprintln!("pick scan: no point on this view hits a shape"),
+                    }
+                    drop(c);
+                    core_apply(&ui, &mut lock_core(&st_later));
+                });
+            }
+            #[cfg(feature = "frames")]
+            if false {
+                if let Some(ui) = ui_weak.upgrade() {
+                    let mut c = lock_core(&st);
+                    let (w, h) = c.page_runtime.page.view;
+                    eprintln!("pick scan: view {}x{}", w, h);
+                    let mut found: Option<(f32, f32, String)> = None;
+                    let mut y = 8.0f32;
+                    'scan: while y < h - 8.0 {
+                        let mut x = 8.0f32;
+                        while x < w - 8.0 {
+                            if c.page_runtime.pick_pixels(x, y) {
+                                let id = c.page_runtime.page.selection.as_ref().map(|s| s.id.clone()).unwrap_or_default();
+                                if !id.is_empty() { found = Some((x, y, id)); break 'scan; }
+                            }
+                            x += 6.0;
+                        }
+                        y += 6.0;
+                    }
+                    match found {
+                        Some((x, y, id)) => eprintln!("pick scan: hit at ({}, {}) selected={:?}", x, y, id),
+                        None => eprintln!("pick scan: no point on this view hits a shape"),
+                    }
+                    drop(c);
+                    core_apply(&ui, &mut lock_core(&st));
+                }
+            }
+            #[cfg(feature = "frames")]
+            if let Ok(at) = std::env::var("PROTO_CORE_PICK") {
+                let parts: Vec<f32> = at.split(',').filter_map(|t| t.trim().parse::<f32>().ok()).collect();
+                if parts.len() == 2 {
+                    if let Some(ui) = ui_weak.upgrade() {
+                        let mut c = lock_core(&st);
+                        let hit = c.page_runtime.pick_pixels(parts[0], parts[1]);
+                        let picked = c.page_runtime.page.selection.as_ref().map(|s| s.id.clone());
+                        eprintln!("pick: at ({}, {}) hit={} selected={:?}", parts[0], parts[1], hit, picked);
+                        drop(c);
+                        core_apply(&ui, &mut lock_core(&st));
+                    }
+                }
+            }
             if let Some(v) = view_after.as_deref() {
                 if let Some(ui) = ui_weak.upgrade() {
                     let three = matches!(v.trim(), "3d" | "solid");
