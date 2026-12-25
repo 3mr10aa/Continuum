@@ -823,7 +823,7 @@ def _levels_from_the_drawing(prims, declared_storeys) -> tuple[list, dict]:
     return levels, report
 
 
-def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
+def build_model(path, wall_height: float | None = None, svg_path: str | None = None,
                 pdf_scale: float | None = None, keep: bool = False,
                 svg3d_path: str | None = None):
     """A drawing's path -> the model, the counts, the ledger and (optionally) the SVG file."""

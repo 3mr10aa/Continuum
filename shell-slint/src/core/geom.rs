@@ -45,7 +45,11 @@ pub struct Wall {
     pub start: [f32; 2],
     pub end: [f32; 2],
     pub thickness: f32,
-    pub height: f32,
+    /// The height the file states for this wall, and `None` when it states none. A plan has no
+    /// z: a wall with no stated height is not 3,000 mm, and a body built from that number would
+    /// be a picture of a decision nobody made. The 3D takes the wall's height from the storey
+    /// above it when the file states one, and refuses the wall by name when it states nothing.
+    pub height: Option<f32>,
 }
 
 /// The building's skin. A curtain wall is not a wall body: it is a stack of parallel lines -
@@ -63,7 +67,9 @@ pub struct Facade {
     pub start: [f32; 2],
     pub end: [f32; 2],
     pub thickness: f32,
-    pub height: f32,
+    /// As on a wall: the height the file states, or `None`. The surface runs to the storey the
+    /// drawing states, and a surface with no storey above it is refused by name.
+    pub height: Option<f32>,
     pub layer: String,
 }
 
@@ -138,7 +144,9 @@ pub struct Column {
     pub center: [f32; 2],
     pub width: f32,
     pub depth: f32,
-    pub height: f32,
+    /// The height the file states, or `None`: a column with no stated height is drawn to the
+    /// storey above its level, and refused by name when the drawing states no storey.
+    pub height: Option<f32>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -159,7 +167,9 @@ pub struct Stair {
     pub to_level: String,
     pub boundary: [f32; 4],
     pub kind: String,
-    pub width: f32,
+    /// The flight's width as the file states it, or `None` - in which case the flight is as wide
+    /// as its own boundary, which is a number the drawing did draw.
+    pub width: Option<f32>,
     pub riser: f32,
     pub tread: f32,
     pub steps: u32,
@@ -445,7 +455,7 @@ const BOX_FACES: [[usize; 4]; 6] = [
 
 /// One wall split into solid pieces around its hosted openings.
 /// Returns (t0, t1, z0, z1, color, kind) along the wall axis.
-fn wall_pieces(wall: &Wall, base: f32, openings: &[Opening]) -> Vec<(f32, f32, f32, f32, [f32; 3], f32)> {
+fn wall_pieces(wall: &Wall, height: f32, base: f32, openings: &[Opening]) -> Vec<(f32, f32, f32, f32, [f32; 3], f32)> {
     let mut cuts: Vec<(f32, f32, f32, f32, [f32; 3], f32)> = Vec::new();
     let mut hosted: Vec<&Opening> = openings.iter().filter(|o| o.host == wall.id).collect();
     hosted.sort_by(|a, b| a.offset.partial_cmp(&b.offset).unwrap_or(std::cmp::Ordering::Equal));
@@ -506,7 +516,7 @@ fn wall_pieces(wall: &Wall, base: f32, openings: &[Opening]) -> Vec<(f32, f32, f
         let t1 = centre + width * 0.5;
         let (sill, top, kind) = match (o.sill, o.height) {
             (Some(sill), Some(height)) => (sill, sill + height, 1.0f32),
-            _ => (0.0, wall.height, 2.0f32),
+            _ => (0.0, height, 2.0f32),
         };
         // The cut, said out loud with the wall it is in and where each height came from: a void
         // at a height the model did not carry is the defect this line exists to make impossible
@@ -516,8 +526,11 @@ fn wall_pieces(wall: &Wall, base: f32, openings: &[Opening]) -> Vec<(f32, f32, f
                 "void_cut: {} host={} width={:.1} z={:.0}..{:.0} opening_height_source={} wall_height={:.0} wall_height_source={}",
                 o.id, wall.id, width, sill, top,
                 if o.height.is_some() { "stated_in_the_drawing" } else { "wall_body_no_stated_opening_height" },
-                wall.height,
-                if wall.height > 1.0 { "storey_from_level_marks" } else { "unstated" }
+                height,
+                // The wall's height source is the caller's own count, printed there; this line
+                // says the height the cut was made in and that the opening's height is the
+                // wall's body, which is what the number beside it is.
+                "wall_body",
             );
         }
         cuts.push((t0, t1, sill, top, if o.kind == "door" { C_DOOR } else { C_WINDOW }, kind));
@@ -526,7 +539,7 @@ fn wall_pieces(wall: &Wall, base: f32, openings: &[Opening]) -> Vec<(f32, f32, f
         let (dx, dy) = (wall.end[0] - wall.start[0], wall.end[1] - wall.start[1]);
         (dx * dx + dy * dy).sqrt()
     };
-    let h = wall.height;
+    let h = height;
     let mut out = Vec::new();
     let mut cursor = 0.0f32;
     for (t0, t1, sill, top, color, kind) in cuts {
@@ -1153,6 +1166,30 @@ fn build_floor(s: &mut Scene, walls: &[Wall], level_id: &str, elev: f32, slab_on
 /// saw. The hull of the wall centrelines is the building's own outline: it follows the drawing
 /// rather than a rectangle drawn round it, and it is named `wall_footprint` so a page can say
 
+/// Where a level came from, and therefore what a storey between two of them is worth.
+///
+/// Two different facts, and one name each: a level the plan states is the file's own reading,
+/// and a mark in a detail block is a number a section writes that no wall of this plan is
+/// declared to run to. Mixing them is how 3,000 mm came to be called "from the level marks".
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum LevelSource {
+    /// A level the drawing names and a wall stands on: the file states it.
+    Plan,
+    /// An elevation mark in a detail block on the same sheet: provisional, and the page says so.
+    DetailMarks,
+}
+
+impl LevelSource {
+    /// The name the counter and the page use. The name says which reading produced the number.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            LevelSource::Plan => "storey_from_plan_levels",
+            LevelSource::DetailMarks => "storey_from_detail_marks",
+        }
+    }
+    pub fn provisional(self) -> bool { matches!(self, LevelSource::DetailMarks) }
+}
+
 /// The levels a building actually has, from the elevations the drawing writes.
 ///
 /// A drawing writes each floor twice: the structural level and the finished level, ten
@@ -1161,24 +1198,24 @@ fn build_floor(s: &mut Scene, walls: &[Wall], level_id: &str, elev: f32, slab_on
 /// because only the ground plate was recognised. The truth is the pairs collapsed: anything
 /// within a tenth of a metre of another is the same floor. Nothing here is a fixed number -
 /// the next drawing collapses its own pairs and gets its own count.
-pub fn derived_levels(model: &Model) -> Vec<(String, f32, String)> {
+pub fn derived_levels(model: &Model) -> Vec<(String, f32, String, LevelSource)> {
     // The levels the drawing itself names, and the walls that stand on them, come first: a
-    // level a wall stands on is the level the file states. On 26-3 the sheets say F04 and
-    // every one of the 187 walls is on it, while the level marks belong to the detail sheet
-    // that draws the section - six marks became three floors with no walls at all, and three
-    // refusals over a plan that was drawn once. The elevations are still read below, for a
-    // drawing whose walls carry no level of their own.
+    // level a wall stands on is the level the file states, and a storey between two of them is
+    // the file's own reading.
     let standing: std::collections::BTreeSet<&str> =
         model.walls.iter().map(|w| w.level.as_str()).collect();
-    let named: Vec<(String, f32, String)> = model
+    let mut out: Vec<(String, f32, String, LevelSource)> = model
         .levels
         .iter()
         .filter(|l| standing.contains(l.id.as_str()))
-        .map(|l| (l.id.clone(), l.elevation, l.name.clone()))
+        .map(|l| (l.id.clone(), l.elevation, l.name.clone(), LevelSource::Plan))
         .collect();
-    if !named.is_empty() {
-        return named;
-    }
+    // Then the elevation marks the drawing writes. On 26-3 every one of them is on a detail
+    // layer - the reader's own `floor_levels` says so: "no layer in the file is named for floor
+    // levels: 80 elevation marks over 7 values, all on detail layers" - so a level that comes
+    // from here is a number a section states, not a level this plan declares. It is kept,
+    // because a wall's height has to come from somewhere, and it is marked provisional so the
+    // page says where the number came from instead of presenting it as a reading.
     let mut heights: Vec<f32> = model.storeys.clone();
     heights.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     // A floor's two written levels are the structural one and the finished one: 70 mm apart on
@@ -1192,22 +1229,34 @@ pub fn derived_levels(model: &Model) -> Vec<(String, f32, String)> {
             _ => merged.push(h),
         }
     }
-    if merged.is_empty() {
-        return model
-            .levels
-            .iter()
-            .map(|l| (l.id.clone(), l.elevation, l.name.clone()))
-            .collect();
-    }
     let label = |mm: f32| {
         let m = mm / 1000.0;
         if m.abs() < 0.005 { "±0.00".to_string() } else { format!("{m:+.2}") }
     };
-    merged
-        .iter()
-        .enumerate()
-        .map(|(i, h)| (format!("L{}", i + 1), *h, label(*h)))
-        .collect()
+    for h in merged {
+        // A mark that lands on a level the plan already states is that level, not a second one.
+        if out.iter().any(|(_, e, _, _)| (h - *e).abs() <= 250.0) {
+            continue;
+        }
+        let id = format!("L{}", out.len() + 1);
+        out.push((id, h, label(h), LevelSource::DetailMarks));
+    }
+    out.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+    out
+}
+
+/// The storey above a base: the next level the drawing states, and where that level came from.
+///
+/// There is no fallback number here any more. The old one was `base + 3000.0`, and it is the
+/// reason every wall on 26-3 stood 3 m tall while the counter called the number a level mark.
+pub fn storey_above(derived: &[(String, f32, String, LevelSource)], base: f32) -> Option<(f32, LevelSource)> {
+    let mut above: Option<(f32, LevelSource)> = None;
+    for (_, elev, _, src) in derived {
+        if *elev > base + 1.0 && above.map(|(a, _)| *elev < a).unwrap_or(true) {
+            above = Some((*elev, *src));
+        }
+    }
+    above
 }
 
 /// Walls joined where they meet: one continuous run per corner, not a box per wall.
@@ -1254,11 +1303,10 @@ pub fn joined_walls(model: &Model) -> Vec<Wall> {
     walls
 }
 
-/// The height a wall is given when the drawing states none. A plan has no z, so this is a
-/// decision and not a reading: it is the standard storey height, it is named on the screen, and
-/// it is the one number in the 3D that a person can change. A wall drawn 3 m tall and called
-/// measured would be the same defect as a wall drawn 200 mm tall and called read.
-pub const WALL_HEIGHT_ASSUMED_MM: f32 = 3000.0;
+// There is no `WALL_HEIGHT_ASSUMED_MM` any more. It was 3,000 mm, and every wall the drawing
+// did not height was extruded to it: a body built from a number nobody read. A wall now takes
+// its height from the storey the drawing states, or from its own stated height, and a wall with
+// neither is refused by name with no body at all.
 
 pub fn build_scene(model: &Model) -> Scene {
     let mut s = Scene::new();
@@ -1276,14 +1324,22 @@ pub fn build_scene(model: &Model) -> Scene {
     // or nothing. A plan states no wall height, and 3,000 mm is a parameter's default - a wall
     // extruded to it is a body built from a number nobody read.
     let mut walls_height_stated = 0usize;
+    let mut walls_height_provisional = 0usize;
+    let mut walls_height_own = 0usize;
     let mut walls_height_unstated = 0usize;
+    let mut facade_storey_stated = 0usize;
+    let mut facade_storey_provisional = 0usize;
+    let mut facade_height_unknown = 0usize;
+    let mut facade_band_missing = 0usize;
+    let mut curved_height_unknown = 0usize;
+    let mut columns_height_unknown = 0usize;
     let mut hosted_seen = 0usize;
 
     // The elevations the drawing writes, with each floor's two entries collapsed - not the
     // model's own list, which holds only the level a plate was recognised on. See
     // `derived_levels`: a fixed number would be right for one drawing and wrong for the next.
     let derived = derived_levels(model);
-    let levels: Vec<(String, f32)> = derived.iter().map(|(id, e, _)| (id.clone(), *e)).collect();
+    let levels: Vec<(String, f32)> = derived.iter().map(|(id, e, _, _)| (id.clone(), *e)).collect();
     // The walls, joined where they meet: the same list the plan closes rooms from, so the
     // solid and the floor cannot disagree about where a wall ends.
     let joined = joined_walls(model);
@@ -1320,18 +1376,24 @@ pub fn build_scene(model: &Model) -> Scene {
             // `primitives_unread`, in `closed_regions` (one name for two numbers) and here: the
             // level box used to be 3,000 mm tall whenever the drawing stated no height, and a
             // solid built on an invented height is a picture of a decision nobody made.
-            let stated = model
+            let own = model
                 .walls
                 .iter()
                 .filter(|w| &w.level == id)
-                .map(|w| w.height)
+                .filter_map(|w| w.height)
                 .fold(0.0f32, f32::max);
+            // The storey the drawing states is a height this level's box can be built to. With
+            // none, the box is refused by name: it used to be drawn 3,000 mm tall, and a box
+            // built on an invented height is a picture of a decision nobody made.
+            let stated = if own > 1.0 { own } else {
+                storey_above(&derived, *elev).map(|(t, _)| t - *elev).filter(|h| *h > 1.0).unwrap_or(0.0)
+            };
             if stated <= 1.0 {
                 s.refusals.push(Refusal {
                     code: "wall_height_unknown".into(),
                     element: id.clone(),
                     detail: format!(
-                        "level {} states no wall height, so no level box is built: an unknown height is not 3,000 mm",
+                        "level {} states no wall height and no storey above it is stated, so no level box is built: an unknown height is not a number to invent",
                         id
                     ),
                 });
@@ -1429,7 +1491,7 @@ pub fn build_scene(model: &Model) -> Scene {
         let (x0, y0, x1, y1) = (st.boundary[0], st.boundary[1], st.boundary[2], st.boundary[3]);
         let along_y = !st.direction.contains('x');
         let (w0, w1) = if along_y { (x0, x1) } else { (y0, y1) };
-        let width = if st.width > 1.0 { st.width } else { (w1 - w0).abs() };
+        let width = st.width.filter(|w| *w > 1.0).unwrap_or_else(|| (w1 - w0).abs());
         let mid = (w0 + w1) * 0.5;
         for i in 0..steps {
             let z = e0 + step_rise * (i + 1) as f32;
@@ -1468,22 +1530,59 @@ pub fn build_scene(model: &Model) -> Scene {
     // pairs wall faces leaves the building with no skin: four corner blocks standing inside a
     // floor the size of the whole plan. Each facade surface runs from its level to the next
     // level the drawing states - a storey, not a guessed height - and is drawn as glass.
-    let storey_top = |base: f32| -> f32 {
-        let mut above: Option<f32> = None;
-        for (_, elev, _) in &derived {
-            if *elev > base + 1.0 && above.map(|a| *elev < a).unwrap_or(true) {
-                above = Some(*elev);
-            }
-        }
-        above.unwrap_or(base + 3000.0)
-    };
+    // The window band, read from the windows the model itself states: the sill the tallest
+    // window stands on, and the top of that window. 900 and 1,200 were this line's own numbers
+    // for one drawing's windows - a band is the file's numbers or it is not drawn at all.
+    let window_band: Option<(f32, f32)> = model
+        .openings
+        .iter()
+        .filter(|o| o.kind == "window")
+        .filter_map(|o| match (o.sill, o.height) {
+            (Some(sill), Some(h)) if h > 1.0 => Some((sill, sill + h)),
+            _ => None,
+        })
+        .fold(None, |best: Option<(f32, f32)>, v| {
+            Some(match best { Some(b) if b.1 >= v.1 => b, _ => v })
+        });
     for fa in &model.facades {
-        let base = model.elevation(&fa.level);
-        // A side of the building runs the storey. A window assembly standing in a wall runs the
-        // window band the model already uses for windows on this drawing (sill 900, 1200 high),
-        // not the storey: a two-metre stack drawn sixteen metres tall is a glass fin.
-        let top = if fa.form == "facade_detail" { base + 2100.0 } else { storey_top(base) };
-        let base = if fa.form == "facade_detail" { base + 900.0 } else { base };
+        let base0 = model.elevation(&fa.level);
+        // A side of the building runs the storey the drawing states. A window assembly standing
+        // in a wall runs the window band the model states, not the storey: a two-metre stack
+        // drawn sixteen metres tall is a glass fin. Both are the file's numbers; where the file
+        // states neither, no surface is built and the surface is refused by name.
+        let (base, top) = if fa.form == "facade_detail" {
+            let Some((sill, band_top)) = window_band else {
+                facade_band_missing += 1;
+                s.refusals.push(Refusal {
+                    code: "facade_detail_no_window_band".into(),
+                    element: fa.id.clone(),
+                    detail: format!(
+                        "facade detail {} stands in a window band the drawing does not state - no window in this model states both a sill and a height - so no surface is built for it",
+                        fa.id),
+                });
+                continue;
+            };
+            (base0 + sill, base0 + band_top)
+        } else {
+            match storey_above(&derived, base0) {
+                Some((t, src)) if t - base0 > 1.0 => {
+                    if src.provisional() { facade_storey_provisional += 1; }
+                    else { facade_storey_stated += 1; }
+                    (base0, t)
+                }
+                _ => {
+                    facade_height_unknown += 1;
+                    s.refusals.push(Refusal {
+                        code: "facade_height_unknown".into(),
+                        element: fa.id.clone(),
+                        detail: format!(
+                            "facade {} on level {} states no height and the drawing states no storey above that level, so no surface is built for it",
+                            fa.id, fa.level),
+                    });
+                    continue;
+                }
+            }
+        };
         // The measured depth of the assembly (1,030 mm on 26-3) is data; drawing it as a metre
         // of solid wraps the building in a wall of glass. The surface is drawn thin and its
         // depth stays in the model.
@@ -1517,7 +1616,17 @@ pub fn build_scene(model: &Model) -> Scene {
         let r = cw.radius.max(1.0);
         let steps = ((r * 6.283 / 250.0).ceil() as u32).clamp(24, 720);
         let base = 0.0f32;
-        let top = storey_top(base);
+        let Some((top, _)) = storey_above(&derived, base) else {
+            curved_height_unknown += 1;
+            s.refusals.push(Refusal {
+                code: "curved_wall_height_unknown".into(),
+                element: cw.id.clone(),
+                detail: format!(
+                    "curved wall {} states no level and the drawing states no storey above 0, so no body is built for it",
+                    cw.id),
+            });
+            continue;
+        };
         let half = 60.0f32;
         for i in 0..steps {
             let a0 = (i as f32) * 6.2831855 / (steps as f32);
@@ -1540,34 +1649,46 @@ pub fn build_scene(model: &Model) -> Scene {
         let (ux, uy) = (dx / len, dy / len);
         let base = model.elevation(&w.level);
         let ht = w.thickness * 0.5;
-        // A wall on a level runs to the next level the drawing states. 3 m is a guess the
-        // model carries when the file says nothing; when it says ±0.00 and +16.50, the wall
-        // between them is 16.5 m and a 3 m wall under a 16.5 m storey is a stub in a glass box.
-        let mut storey_wall = w.clone();
-        let storey = storey_top(base) - base;
-        if storey > 1.0 { walls_height_stated += 1; } else { walls_height_unstated += 1; }
-        if storey > 1.0 {
-            storey_wall.height = storey;
-        } else if storey_wall.height <= 1.0 {
-            // A plan has no z, so a drawing that states no height has no height to read: any
-            // number here would be a decision, not a measurement, and a wall extruded to 3,000 mm
-            // would be a picture of that decision. The wall is refused by name and no body is
-            // built for it. This is the same rule as the level box above: an absent number is
-            // said as absent, never replaced by a default.
+        // A wall's height comes from the drawing, or the wall has no body. Three sources, each
+        // with its own name: the storey the plan states, the storey a detail block marks
+        // (provisional), or the height written on the wall itself. With none of the three, no
+        // body is built and the wall is refused by name - an unknown height is not a number to
+        // invent, and it used to be 3,000 mm.
+        let mut wall_height: Option<f32> = None;
+        let mut height_source = "unstated";
+        if let Some((top, src)) = storey_above(&derived, base) {
+            if top - base > 1.0 {
+                wall_height = Some(top - base);
+                height_source = src.as_str();
+                if src.provisional() { walls_height_provisional += 1; }
+                else { walls_height_stated += 1; }
+            }
+        }
+        if wall_height.is_none() {
+            if let Some(h) = w.height.filter(|h| *h > 1.0) {
+                wall_height = Some(h);
+                height_source = "stated_in_the_wall_record";
+                walls_height_own += 1;
+            }
+        }
+        let Some(wall_height) = wall_height else {
             s.refusals.push(Refusal {
                 code: "wall_height_unknown".into(),
                 element: w.id.clone(),
                 detail: format!(
-                    "wall {} on level {} states no height and the level states no storey above it, so no body is built for it: an unknown height is not {} mm",
-                    w.id, w.level, WALL_HEIGHT_ASSUMED_MM as i64
+                    "wall {} on level {} states no height, and the drawing states no level above that level: no body is built for it",
+                    w.id, w.level
                 ),
             });
             heights_unknown += 1;
+            walls_height_unstated += 1;
             continue;
-        }
+        };
+        let mut storey_wall = w.clone();
+        storey_wall.height = Some(wall_height);
         let mut pushed_here = 0usize;
         hosted_seen += model.openings.iter().filter(|o| o.host == w.id).count();
-        for (t0, t1, z0, z1, color, kind) in wall_pieces(&storey_wall, base, &model.openings) {
+        for (t0, t1, z0, z1, color, kind) in wall_pieces(&storey_wall, wall_height, base, &model.openings) {
             if t1 - t0 < 1e-6 || z1 - z0 < 1e-6 {
                 continue;
             }
@@ -1653,7 +1774,22 @@ pub fn build_scene(model: &Model) -> Scene {
 
     for col in &model.columns {
         let elev = model.elevation(&col.level);
-        let c = box_axis(col.center[0], col.center[1], elev, elev + col.height, col.width * 0.5, col.depth * 0.5);
+        let height = col
+            .height
+            .filter(|h| *h > 1.0)
+            .or_else(|| storey_above(&derived, elev).map(|(t, _)| t - elev).filter(|h| *h > 1.0));
+        let Some(height) = height else {
+            columns_height_unknown += 1;
+            s.refusals.push(Refusal {
+                code: "column_height_unknown".into(),
+                element: col.id.clone(),
+                detail: format!(
+                    "column {} on level {} states no height and the drawing states no storey above that level, so no body is built for it",
+                    col.id, col.level),
+            });
+            continue;
+        };
+        let c = box_axis(col.center[0], col.center[1], elev, elev + height, col.width * 0.5, col.depth * 0.5);
         for f in BOX_FACES {
             s.push_quad_of(c[f[0]], c[f[1]], c[f[2]], c[f[3]], C_COLUMN, 0.0, 1.0, &col.id);
         }
@@ -1668,10 +1804,13 @@ pub fn build_scene(model: &Model) -> Scene {
         let traced = s.regions.iter().filter(|r| r.source == "face_trace").count();
         let envelope = s.regions.iter().filter(|r| r.source != "face_trace").count();
         eprintln!(
-            "scene3d: curved_walls_in_model={} curved_walls_unbounded={} walls_unqualified={} facade_openings_drawn={} facade_openings_unplaced={} walls_in_model={} wall_records={} walls_boxed={} wall_boxes={} void_boxes={} closed_regions={} floor_regions_traced={} envelope_regions={} slab_quads={} openings_in_model={} openings_hosted_on_these_walls={} openings_cut={} openings_cut_to_wall_body={} wall_height_source=storey_from_level_marks:{} unstated:{} wall_height_unknown={}x{}mm",
+            "scene3d: curved_walls_in_model={} curved_walls_unbounded={} walls_unqualified={} facade_openings_drawn={} facade_openings_unplaced={} walls_in_model={} wall_records={} walls_boxed={} wall_boxes={} void_boxes={} closed_regions={} floor_regions_traced={} envelope_regions={} slab_quads={} openings_in_model={} openings_hosted_on_these_walls={} openings_cut={} openings_cut_to_wall_body={} wall_height_source=storey_from_plan_levels:{} storey_from_detail_marks:{} stated_in_the_wall_record:{} unstated:{} wall_height_unknown={} facade_height=storey_from_plan_levels:{} storey_from_detail_marks:{} unknown:{} no_window_band:{} curved_height_unknown={} column_height_unknown={}",
             model.curved_walls.len(), curved_unbounded, model.walls_unqualified.len(), facade_openings_drawn, facade_openings_unplaced, model.walls.len(), joined.len(), walls_with_boxes, wall_boxes, void_boxes, s.regions.len(), traced, envelope, slab_quads,
             model.openings.len(), hosted_seen, void_boxes, voids_full_height,
-            walls_height_stated, walls_height_unstated, heights_unknown, WALL_HEIGHT_ASSUMED_MM);
+            walls_height_stated, walls_height_provisional, walls_height_own, walls_height_unstated,
+            heights_unknown,
+            facade_storey_stated, facade_storey_provisional, facade_height_unknown, facade_band_missing,
+            curved_height_unknown, columns_height_unknown);
         for r in &s.refusals {
             eprintln!("refusal: {} {} {}", r.code, r.element, r.detail);
         }
@@ -1685,7 +1824,9 @@ pub fn build_scene(model: &Model) -> Scene {
             let l = ((w.end[0] - w.start[0]).powi(2) + (w.end[1] - w.start[1]).powi(2)).sqrt();
             if l > longest.0 { longest = (l, w.id.clone()); }
             if w.thickness > thickest.0 { thickest = (w.thickness, w.id.clone()); }
-            if w.height > tallest.0 { tallest = (w.height, w.id.clone()); }
+            if let Some(h) = w.height {
+                if h > tallest.0 { tallest = (h, w.id.clone()); }
+            }
             for p in [w.start, w.end] {
                 bx0 = bx0.min(p[0]); by0 = by0.min(p[1]);
                 bx1 = bx1.max(p[0]); by1 = by1.max(p[1]);
@@ -2364,10 +2505,10 @@ mod tests {
             ("W5", [6000.0, 200.0], [6000.0, 7800.0]),
         ];
         for (id, s, e) in walls {
-            m.walls.push(Wall { id: id.into(), level: "L1".into(), start: s, end: e, thickness: 200.0, height: 3000.0 });
+            m.walls.push(Wall { id: id.into(), level: "L1".into(), start: s, end: e, thickness: 200.0, height: Some(3000.0) });
         }
-        m.openings.push(Opening { id: "O1".into(), kind: "door".into(), host: "W1".into(), offset: 3000.0, station_mm: Some(3000.0), host_type: "wall".into(), width: 900.0, height: 2100.0, sill: 0.0, center: None });
-        m.columns.push(Column { id: "C1".into(), level: "L1".into(), center: [400.0, 400.0], width: 300.0, depth: 300.0, height: 3000.0 });
+        m.openings.push(Opening { id: "O1".into(), kind: "door".into(), host: "W1".into(), offset: 3000.0, station_mm: Some(3000.0), host_type: "wall".into(), width: Some(900.0), height: Some(2100.0), sill: Some(0.0), center: None });
+        m.columns.push(Column { id: "C1".into(), level: "L1".into(), center: [400.0, 400.0], width: Some(300.0), depth: 300.0, height: Some(3000.0) });
         m
     }
 
@@ -2376,19 +2517,19 @@ mod tests {
         m.schema = "canonical-bim/1".into();
         m.units = "mm".into();
         m.levels.push(Level { id: "L1".into(), name: "Level 1".into(), elevation: 0.0f32 });
-        m.walls.push(Wall { id: "W1".into(), level: "L1".into(), start: [0.0f32, 0.0f32], end: [12000.0f32, 0.0f32], thickness: 200.0f32, height: 3000.0f32 });
-        m.walls.push(Wall { id: "W2".into(), level: "L1".into(), start: [12000.0f32, 0.0f32], end: [12000.0f32, 8000.0f32], thickness: 200.0f32, height: 3000.0f32 });
-        m.walls.push(Wall { id: "W3".into(), level: "L1".into(), start: [12000.0f32, 8000.0f32], end: [0.0f32, 8000.0f32], thickness: 200.0f32, height: 3000.0f32 });
-        m.walls.push(Wall { id: "W4".into(), level: "L1".into(), start: [0.0f32, 8000.0f32], end: [0.0f32, 0.0f32], thickness: 200.0f32, height: 3000.0f32 });
-        m.walls.push(Wall { id: "W5".into(), level: "L1".into(), start: [6000.0f32, 200.0f32], end: [6000.0f32, 7800.0f32], thickness: 200.0f32, height: 3000.0f32 });
-        m.openings.push(Opening { id: "O1".into(), kind: "door".into(), host: "W1".into(), offset: 3000.0f32, station_mm: Some(3000.0), host_type: "wall".into(), width: 900.0f32, height: 2100.0f32, sill: 0.0f32, center: None });
-        m.openings.push(Opening { id: "O2".into(), kind: "door".into(), host: "W1".into(), offset: 9000.0f32, station_mm: Some(9000.0), host_type: "wall".into(), width: 900.0f32, height: 2100.0f32, sill: 0.0f32, center: None });
-        m.openings.push(Opening { id: "O3".into(), kind: "window".into(), host: "W3".into(), offset: 3000.0f32, station_mm: Some(3000.0), host_type: "wall".into(), width: 1350.0f32, height: 1200.0f32, sill: 900.0f32, center: None });
-        m.openings.push(Opening { id: "O4".into(), kind: "window".into(), host: "W3".into(), offset: 9000.0f32, station_mm: Some(9000.0), host_type: "wall".into(), width: 1350.0f32, height: 1200.0f32, sill: 900.0f32, center: None });
-        m.columns.push(Column { id: "C1".into(), level: "L1".into(), center: [400.0f32, 400.0f32], width: 300.0f32, depth: 300.0f32, height: 3000.0f32 });
-        m.columns.push(Column { id: "C2".into(), level: "L1".into(), center: [11600.0f32, 400.0f32], width: 300.0f32, depth: 300.0f32, height: 3000.0f32 });
-        m.columns.push(Column { id: "C3".into(), level: "L1".into(), center: [11600.0f32, 7600.0f32], width: 300.0f32, depth: 300.0f32, height: 3000.0f32 });
-        m.columns.push(Column { id: "C4".into(), level: "L1".into(), center: [400.0f32, 7600.0f32], width: 300.0f32, depth: 300.0f32, height: 3000.0f32 });
+        m.walls.push(Wall { id: "W1".into(), level: "L1".into(), start: [0.0f32, 0.0f32], end: [12000.0f32, 0.0f32], thickness: 200.0f32, height: Some(3000.0f32) });
+        m.walls.push(Wall { id: "W2".into(), level: "L1".into(), start: [12000.0f32, 0.0f32], end: [12000.0f32, 8000.0f32], thickness: 200.0f32, height: Some(3000.0f32) });
+        m.walls.push(Wall { id: "W3".into(), level: "L1".into(), start: [12000.0f32, 8000.0f32], end: [0.0f32, 8000.0f32], thickness: 200.0f32, height: Some(3000.0f32) });
+        m.walls.push(Wall { id: "W4".into(), level: "L1".into(), start: [0.0f32, 8000.0f32], end: [0.0f32, 0.0f32], thickness: 200.0f32, height: Some(3000.0f32) });
+        m.walls.push(Wall { id: "W5".into(), level: "L1".into(), start: [6000.0f32, 200.0f32], end: [6000.0f32, 7800.0f32], thickness: 200.0f32, height: Some(3000.0f32) });
+        m.openings.push(Opening { id: "O1".into(), kind: "door".into(), host: "W1".into(), offset: 3000.0f32, station_mm: Some(3000.0), host_type: "wall".into(), width: Some(900.0f32), height: Some(2100.0f32), sill: Some(0.0f32), center: None });
+        m.openings.push(Opening { id: "O2".into(), kind: "door".into(), host: "W1".into(), offset: 9000.0f32, station_mm: Some(9000.0), host_type: "wall".into(), width: Some(900.0f32), height: Some(2100.0f32), sill: Some(0.0f32), center: None });
+        m.openings.push(Opening { id: "O3".into(), kind: "window".into(), host: "W3".into(), offset: 3000.0f32, station_mm: Some(3000.0), host_type: "wall".into(), width: Some(1350.0f32), height: Some(1200.0f32), sill: Some(900.0f32), center: None });
+        m.openings.push(Opening { id: "O4".into(), kind: "window".into(), host: "W3".into(), offset: 9000.0f32, station_mm: Some(9000.0), host_type: "wall".into(), width: Some(1350.0f32), height: Some(1200.0f32), sill: Some(900.0f32), center: None });
+        m.columns.push(Column { id: "C1".into(), level: "L1".into(), center: [400.0f32, 400.0f32], width: Some(300.0f32), depth: 300.0f32, height: Some(3000.0f32) });
+        m.columns.push(Column { id: "C2".into(), level: "L1".into(), center: [11600.0f32, 400.0f32], width: Some(300.0f32), depth: 300.0f32, height: Some(3000.0f32) });
+        m.columns.push(Column { id: "C3".into(), level: "L1".into(), center: [11600.0f32, 7600.0f32], width: Some(300.0f32), depth: 300.0f32, height: Some(3000.0f32) });
+        m.columns.push(Column { id: "C4".into(), level: "L1".into(), center: [400.0f32, 7600.0f32], width: Some(300.0f32), depth: 300.0f32, height: Some(3000.0f32) });
         m
     }
 
@@ -2430,7 +2571,7 @@ mod tests {
             start: [0.0, 0.0],
             end: [12000.0, 0.0],
             thickness: 200.0,
-            height: 3000.0,
+            height: Some(3000.0),
             layer: "a_bu_glass_s".into(),
         });
         m.curved_walls.push(CurvedWall {
@@ -2488,7 +2629,7 @@ mod tests {
             start: a,
             end: b,
             thickness: 200.0,
-            height: 3000.0,
+            height: Some(3000.0),
             layer: "a_bu_glass_s".into(),
         }
     }
@@ -2527,7 +2668,7 @@ mod tests {
                 start: [x, y],
                 end: [x + 2000.0, y],
                 thickness: 200.0,
-                height: 3000.0,
+                height: Some(3000.0),
             });
         }
         let s = build_scene(&m);
@@ -2577,10 +2718,10 @@ mod fit_probe {
     fn probe_fit() {
         let mut m = Model::default();
         m.levels.push(Level { id: "L1".into(), name: "G".into(), elevation: 0.0 });
-        m.walls.push(Wall { id: "W1".into(), level: "L1".into(), start: [0.0, 0.0], end: [12000.0, 0.0], thickness: 200.0, height: 3000.0 });
-        m.walls.push(Wall { id: "W2".into(), level: "L1".into(), start: [12000.0, 0.0], end: [12000.0, 8000.0], thickness: 200.0, height: 3000.0 });
-        m.walls.push(Wall { id: "W3".into(), level: "L1".into(), start: [12000.0, 8000.0], end: [0.0, 8000.0], thickness: 200.0, height: 3000.0 });
-        m.walls.push(Wall { id: "W4".into(), level: "L1".into(), start: [0.0, 8000.0], end: [0.0, 0.0], thickness: 200.0, height: 3000.0 });
+        m.walls.push(Wall { id: "W1".into(), level: "L1".into(), start: [0.0, 0.0], end: [12000.0, 0.0], thickness: 200.0, height: Some(3000.0) });
+        m.walls.push(Wall { id: "W2".into(), level: "L1".into(), start: [12000.0, 0.0], end: [12000.0, 8000.0], thickness: 200.0, height: Some(3000.0) });
+        m.walls.push(Wall { id: "W3".into(), level: "L1".into(), start: [12000.0, 8000.0], end: [0.0, 8000.0], thickness: 200.0, height: Some(3000.0) });
+        m.walls.push(Wall { id: "W4".into(), level: "L1".into(), start: [0.0, 8000.0], end: [0.0, 0.0], thickness: 200.0, height: Some(3000.0) });
         let s = build_scene(&m);
         let mut cam = Camera::for_scene(&s);
         let (w, h) = (804.0f32, 224.87f32);
@@ -2618,7 +2759,7 @@ mod floor_regions {
                     ([0.0, 4000.0], [4000.0, 4000.0])];
         for (i, (a, b)) in segs.iter().enumerate() {
             m.walls.push(Wall { id: format!("L{}", i + 1), level: "L1".into(),
-                start: *a, end: *b, thickness, height: 3000.0 });
+                start: *a, end: *b, thickness, height: Some(3000.0) });
         }
         m
     }
@@ -2630,7 +2771,7 @@ mod floor_regions {
         for i in 0..4 {
             let (a, b) = (pts[i], pts[(i + 1) % 4]);
             m.walls.push(Wall { id: format!("W{}", i + 1), level: "L1".into(),
-                start: a, end: b, thickness, height: 3000.0 });
+                start: a, end: b, thickness, height: Some(3000.0) });
         }
         m
     }
@@ -2692,7 +2833,7 @@ mod floor_regions {
         for (i, (a, b)) in [([0.0, 0.0], [6000.0, 0.0]), ([6000.0, 0.0], [6000.0, 4000.0]),
                             ([6000.0, 4000.0], [0.0, 4000.0])].iter().enumerate() {
             m.walls.push(Wall { id: format!("O{}", i + 1), level: "L1".into(),
-                start: *a, end: *b, thickness: 200.0, height: 3000.0 });
+                start: *a, end: *b, thickness: 200.0, height: Some(3000.0) });
         }
         let s = build_scene(&m);
         assert!(s.regions.is_empty(), "no floor is invented for an open plan");
@@ -2792,9 +2933,9 @@ mod opening_flag {
         let mut m = Model::default();
         m.levels.push(Level { id: "L1".into(), name: "G".into(), elevation: elev });
         m.walls.push(Wall { id: "W1".into(), level: "L1".into(), start: [0.0, 0.0],
-            end: [6000.0, 0.0], thickness: 200.0, height: 3000.0 });
+            end: [6000.0, 0.0], thickness: 200.0, height: Some(3000.0) });
         m.openings.push(Opening { id: "O1".into(), kind: "door".into(), host: "W1".into(),
-            offset: 2000.0, station_mm: Some(2000.0), host_type: "wall".into(), width: 900.0, height: 2100.0, sill, center: None });
+            offset: 2000.0, station_mm: Some(2000.0), host_type: "wall".into(), width: Some(900.0), height: Some(2100.0), sill, center: None });
         m
     }
 

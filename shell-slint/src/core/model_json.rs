@@ -8,6 +8,13 @@ fn f(v: &Value, key: &str, default: f32) -> f32 {
     v.get(key).and_then(|x| x.as_f64()).map(|x| x as f32).unwrap_or(default)
 }
 
+/// A number the file may simply not state. `None` is not zero and never a default: a wall the
+/// drawing does not height has no height, and the scene refuses it by name instead of extruding
+/// it to a number nobody read. This is the field the engine sends as `null`.
+fn of(v: &Value, key: &str) -> Option<f32> {
+    v.get(key).and_then(|x| x.as_f64()).map(|x| x as f32)
+}
+
 fn s(v: &Value, key: &str) -> String {
     v.get(key).and_then(|x| x.as_str()).unwrap_or("").to_string()
 }
@@ -112,9 +119,11 @@ pub fn parse(v: &Value) -> Result<Model, String> {
             if !(thickness.unwrap_or(0.0) > 0.0) {
                 missing.push("no thickness");
             }
-            if !(height.unwrap_or(0.0) > 0.0) {
-                missing.push("no height");
-            }
+            // A height is not what makes a wall a wall. A plan states no height at all - that is
+            // what a plan is - and a wall dropped for it is a wall this page refuses to know
+            // about while the file drew it. The height comes from the storey above the wall's
+            // level, and a wall with no storey either is refused by name in the scene, where the
+            // number it lacked is the thing being said.
             if !faces {
                 missing.push("no faces");
             }
@@ -129,7 +138,7 @@ pub fn parse(v: &Value) -> Result<Model, String> {
                 start: pair(w, "start"),
                 end: pair(w, "end"),
                 thickness: thickness.unwrap_or(0.0),
-                height: height.unwrap_or(0.0),
+                height,
             });
         }
     }
@@ -146,7 +155,7 @@ pub fn parse(v: &Value) -> Result<Model, String> {
                 start: pair(fa, "start"),
                 end: pair(fa, "end"),
                 thickness: f(fa, "thickness", 200.0),
-                height: f(fa, "height", 3000.0),
+                height: of(fa, "height"),
                 layer: s(fa, "layer"),
             });
         }
@@ -214,7 +223,7 @@ pub fn parse(v: &Value) -> Result<Model, String> {
                 center: pair(c, "center"),
                 width: f(c, "width", 300.0),
                 depth: f(c, "depth", 300.0),
-                height: f(c, "height", 3000.0),
+                height: of(c, "height"),
             });
         }
     }
@@ -239,7 +248,7 @@ pub fn parse(v: &Value) -> Result<Model, String> {
                 to_level: s(st, "to_level"),
                 boundary: quad4(st, "boundary"),
                 kind: s(st, "kind"),
-                width: f(st, "width", 1200.0),
+                width: of(st, "width"),
                 riser: f(st, "riser", 0.0),
                 tread: f(st, "tread", 0.0),
                 steps: f(st, "steps", 0.0) as u32,

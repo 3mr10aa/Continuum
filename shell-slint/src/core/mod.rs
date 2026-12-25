@@ -496,8 +496,12 @@ impl Core {
         // like a drawing that is there.
         // A height the drawing never stated is shown where the other numbers are shown, with
         // the word that makes it an assumption rather than a reading.
-        let height_note = if model.walls.iter().all(|w| w.height <= 1.0) && !model.walls.is_empty() {
-            format!(" · ارتفاع الحيطة {} مم (افتراضي، مش من الرسمة)", geom::WALL_HEIGHT_ASSUMED_MM as i64)
+        // A height the drawing never stated is counted and named - and no number is put in its
+        // place. This line used to print 3,000 mm and call it an assumption; the assumption is
+        // gone from the code, so the line now says how many walls state no height at all.
+        let no_height = model.walls.iter().filter(|w| w.height.is_none()).count();
+        let height_note = if no_height > 0 && !model.walls.is_empty() {
+            format!(" · {no_height} حيطة من {} مالهاش ارتفاع في الملف", model.walls.len())
         } else {
             String::new()
         };
@@ -870,13 +874,23 @@ impl Core {
         for w in m.walls.iter().filter(|w| w.level == level) {
             let len = ((w.end[0] - w.start[0]).powi(2) + (w.end[1] - w.start[1]).powi(2)).sqrt();
             push("حيطة", &w.id,
-                 format!("{:.2} × {:.2} × {:.2} م", m2(len), m2(w.thickness), m2(w.height)),
-                 "طول × سماكة × ارتفاع".to_string());
+                 match w.height {
+                     Some(h) => format!("{:.2} × {:.2} × {:.2} م", m2(len), m2(w.thickness), m2(h)),
+                     // No height in the file is said as absent. A dash is not a number and
+                     // cannot be read as one.
+                     None => format!("{:.2} × {:.2} × — م", m2(len), m2(w.thickness)),
+                 },
+                 if w.height.is_some() { "طول × سماكة × ارتفاع".to_string() }
+                 else { "طول × سماكة × الارتفاع مش في الملف".to_string() });
         }
         for c in m.columns.iter().filter(|c| c.level == level) {
             push("عمود", &c.id,
-                 format!("{:.2} × {:.2} × {:.2} م", m2(c.width), m2(c.depth), m2(c.height)),
-                 "عرض × عمق × ارتفاع".to_string());
+                 match c.height {
+                     Some(h) => format!("{:.2} × {:.2} × {:.2} م", m2(c.width), m2(c.depth), m2(h)),
+                     None => format!("{:.2} × {:.2} × — م", m2(c.width), m2(c.depth)),
+                 },
+                 if c.height.is_some() { "عرض × عمق × ارتفاع".to_string() }
+                 else { "عرض × عمق × الارتفاع مش في الملف".to_string() });
         }
         for o in m.openings.iter() {
             let host = m.walls.iter().find(|w| w.id == o.host);
@@ -1369,7 +1383,7 @@ impl Core {
         let tallest = self
             .model
             .as_ref()
-            .map(|m| m.walls.iter().map(|w| w.height).fold(0.0f32, f32::max))
+            .map(|m| m.walls.iter().filter_map(|w| w.height).fold(0.0f32, f32::max))
             .unwrap_or(0.0);
         self.cam.distance = (span * 1.5).max(tallest * 2.5).max(200.0);
         #[cfg(feature = "frames")]

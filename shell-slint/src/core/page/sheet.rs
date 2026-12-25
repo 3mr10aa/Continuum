@@ -161,7 +161,7 @@ impl Sheet {
         if levels.is_empty() {
             levels = geom::derived_levels(&model)
                 .into_iter()
-                .map(|(id, elev, name)| (id, name, elev))
+                .map(|(id, elev, name, _)| (id, name, elev))
                 .collect();
         }
         levels.sort_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal));
