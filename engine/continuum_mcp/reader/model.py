@@ -243,6 +243,31 @@ def _coverage_verdict(drawing, walls, openings, columns, stairs, rooms, slabs) -
             # body that names them owns them.
             carried.update(item.get("symbol") or [])
             carried.update(item.get("leaves") or [])
+            # A hatched wall carries the fill that is drawn inside it, and that fill is named in
+            # `hatch_prims`. It was outside this union, so a wall's own hatch counted as ink on no
+            # body: 1,745 primitives over 187 walls on 26-3.
+            carried.update(item.get("hatch_prims") or [])
+    # A body that is drawn as a block reference is one INSERT and the block's primitives: a column
+    # on 26-3 is a single `insert` primitive whose children are the column. The children were
+    # outside the count too, so a column owned one shape and the wall that a person sees owned two.
+    # What a body draws is its own, at every depth the file nests it.
+    children = {}
+    for prim in drawing.prims:
+        parent = prim.get("parent")
+        if parent:
+            children.setdefault(parent, set()).add(prim.get("id"))
+    # `parent` names the block reference by its handle, not by the primitive id: keyed on ids the
+    # map matched nothing and a column went on owning one shape.
+    handle_of = {prim.get("id"): prim.get("handle") for prim in drawing.prims}
+    frontier = {handle_of.get(pid, pid) for pid in carried}
+    while frontier:
+        reached = set()
+        for pid in frontier:
+            for child in children.get(pid, ()):
+                if child not in carried:
+                    carried.add(child)
+                    reached.add(handle_of.get(child, child))
+        frontier = reached
     # The sheet is not the building, and the two counts must not be read as one: paper-space
     # primitives are the sheet's own linework, they are named here, and they are not part of the
     # model-space total the ledger divides. On 26-3 that was 22,910 against 20,549 - the same file
@@ -872,6 +897,11 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
               "length": w.get("length") or math.hypot(w["end"][0] - w["start"][0],
                                                       w["end"][1] - w["start"][1]),
               "prims": w.get("prims") or [], "certainty": "observed",
+              # The fill drawn inside the wall. The plan associates it (1,733 primitives on 26-3)
+              # and this dict is a hand-written list of keys, so the association was thrown away
+              # at the model boundary: `hatched` said a wall had a fill and `hatch_prims` was
+              # never there to name it, and the fill counted as geometry on no body.
+              "hatch_prims": w.get("hatch_prims") or [],
               "source": {"layer": w["layer"], "form": w["form"]}}
              for w in plan["walls"]]
     # The bodies taken out of the walls as piers, in the same shape as a wall: the page draws them
