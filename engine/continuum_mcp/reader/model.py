@@ -1412,7 +1412,18 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                          # across, and only one of those can be written down, so neither is.
                          "unit_unknown": bool((drawing.meta.get("units_detail") or {}).get("unit_unknown")),
                          "geometry_candidates": (drawing.meta.get("units_detail") or {}).get("geometry_candidates"),
-                         "choice_reason": (drawing.meta.get("units_detail") or {}).get("choice_reason")},
+                         "choice_reason": (drawing.meta.get("units_detail") or {}).get("choice_reason"),
+                         # The drawing's own statement about the system it was drawn in, and who
+                         # wrote it. `converter` is not a statement by the drawing: dwg2dxf writes
+                         # $MEASUREMENT into the DXF it produces and the DWG carries none, so a
+                         # value from there is shown and counted as unknown, never as a fact.
+                         "measurement_system": {1: "metric", 0: "imperial"}.get(
+                             drawing.meta.get("measurement")),
+                         "measurement_source": drawing.meta.get("measurement_source") or "absent",
+                         **({"measurement_reason":
+                             "the drawing declares no $MEASUREMENT and no converter wrote one: the "
+                             "system it was drawn in is unknown, and 0 and 1 are both judgements"}
+                            if drawing.meta.get("measurement") is None else {})},
         "counts": counts,
         "ledger": plan["ledger"],
         "layers": {name: {"role": state.get("role"), "off": state.get("off", False),

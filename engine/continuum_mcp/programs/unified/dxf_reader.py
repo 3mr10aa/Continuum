@@ -1414,9 +1414,15 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
         raise Unreadable(f"{path.name}: no readable entities (is this an ASCII DXF?)")
     scale = INSUNITS_TO_MM.get(insunits)
     assumed = scale is None
-    if scale is None and measurement == 1:
-        # No $INSUNITS, but the file says it is metric: millimetres, and the reason is recorded
-        # rather than left as an assumption with no source.
+    # Where the system came from. A DWG carries no $MEASUREMENT of its own - measured on three
+    # of them - and dwg2dxf writes one into the DXF it produces. Judging a drawing by a variable
+    # the converter wrote is judging the converter, not the drawing, so a converter-written value
+    # is recorded, shown, and never decides the unit.
+    measurement_source = ("absent" if measurement is None
+                          else "converter" if converted else "dxf_header")
+    if scale is None and measurement == 1 and measurement_source == "dxf_header":
+        # No $INSUNITS, but the file itself says it is metric: millimetres, and the reason is
+        # recorded rather than left as an assumption with no source.
         scale = 1.0
     scale = scale or unitless_mm
     # A sheet is not drawn in the model's unit. Paper space is already in paper units (mm for
@@ -1441,7 +1447,8 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
             if key in e:
                 e[key] = [e[key][0] * factor, e[key][1] * factor]
     return {"file": path.name, "sha256": digest, "insunits": insunits, "binary": binary,
-            "measurement": measurement, "units_assumed": assumed, "scale_mm": scale,
+            "measurement": measurement, "measurement_source": measurement_source,
+            "units_assumed": assumed, "scale_mm": scale,
             "extmin": extents.get("extmin"), "extmax": extents.get("extmax"),
             "paper_scale_mm": paper_scale,
             "plot_paper_units": plot_paper_units,

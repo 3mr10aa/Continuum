@@ -756,6 +756,10 @@ def _from_dxf(path: Path) -> Drawing:
             "units": "mm", "scale_mm": units["applied_mm"],
             # Which unit was applied and where it came from: header, walls, or a conflict.
             "units_detail": units,
+            # The file's own statement about the system it was drawn in, with who wrote it:
+            # `dxf_header` is the drawing, `converter` is dwg2dxf, `absent` is neither.
+            "measurement": read.get("measurement"),
+            "measurement_source": read.get("measurement_source") or "absent",
             "paper_scale_mm": paper_scale,
             "plot_paper_units": read.get("plot_paper_units"),
             "sha256": read["sha256"],
