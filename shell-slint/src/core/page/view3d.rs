@@ -296,7 +296,7 @@ mod tests {
                 start: [0.0, 0.0],
                 end: [6000.0, 0.0],
                 thickness: 200.0,
-                height: 3000.0,
+                height: Some(3000.0),
             }],
             ..Default::default()
         };

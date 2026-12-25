@@ -943,7 +943,10 @@ mod tests {
         // assertion changed with the decision; the numbers are read back from the counts.
         let c = p.sheet.as_ref().expect("the demo is a sheet").counts;
         for want in [
-            format!("{} بدائي", PageState::counted(c.ink)),
+            // The strip's first counter is named "خط" - the wording moved with Main's order of
+            // 25 December and this assertion did not, so it was asking for a word the line no
+            // longer carries and could never match.
+            format!("{} خط", PageState::counted(c.ink)),
             format!("{} عنصر", PageState::counted(c.plan)),
             format!("{} بعد في الملف", PageState::counted(c.dims)),
             format!("{} طبقة", PageState::counted(c.layers)),

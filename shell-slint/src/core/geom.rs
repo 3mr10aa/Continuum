@@ -2490,6 +2490,48 @@ fn quad(start: [f32; 2], _end: [f32; 2], ux: f32, uy: f32, nx: f32, ny: f32, t0:
 
 #[cfg(test)]
 mod tests {
+
+    /// Main's order of 25 December: a wall with no height source builds no body, and the counter
+    /// that counts those walls rises by one. Before this the wall was extruded to 3,000 mm and
+    /// the counter called that number a level mark; there is no such number in the code now.
+    #[test]
+    fn a_wall_with_no_height_source_builds_no_body_and_is_counted_by_name() {
+        let mut m = Model::default();
+        m.walls.push(Wall {
+            id: "W1".into(), level: "L1".into(), start: [0.0, 0.0], end: [6000.0, 0.0],
+            thickness: 200.0, height: None,
+        });
+        // No level, no storey mark, no height on the wall: the file states nothing about how
+        // tall this wall is, so nothing is built and the refusal names it.
+        let s = super::build_scene(&m);
+        assert_eq!(s.indices.len(), 0, "a body was built from a height nobody read: {}", s.indices.len());
+        let refused: Vec<&str> = s.refusals.iter()
+            .filter(|r| r.code == "wall_height_unknown")
+            .map(|r| r.element.as_str())
+            .collect();
+        assert_eq!(refused, vec!["W1"], "the wall is not named: {refused:?}");
+    }
+
+    /// The other half of the same rule: when the drawing does state a level above, the wall runs
+    /// to it - and a level that came from a detail block is marked provisional, because the file
+    /// states the number and not that a wall of this plan runs to it.
+    #[test]
+    fn a_wall_takes_the_storey_the_drawing_states_and_a_detail_mark_is_provisional() {
+        let mut m = Model::default();
+        m.walls.push(Wall {
+            id: "W1".into(), level: "L1".into(), start: [0.0, 0.0], end: [6000.0, 0.0],
+            thickness: 200.0, height: None,
+        });
+        m.storeys = vec![0.0, 16500.0];
+        let derived = super::derived_levels(&m);
+        let top = super::storey_above(&derived, 0.0);
+        let (elev, src) = top.expect("the drawing states a level above 0");
+        assert!((elev - 16500.0).abs() < 1.0, "the storey above 0 is {elev}");
+        assert!(src.provisional(), "a detail mark is provisional: {src:?}");
+        assert_eq!(src.as_str(), "storey_from_detail_marks");
+        let s = super::build_scene(&m);
+        assert!(!s.indices.is_empty(), "a wall with a stated storey builds a body");
+    }
     use super::*;
 
     fn sample() -> Model {
@@ -2508,7 +2550,7 @@ mod tests {
             m.walls.push(Wall { id: id.into(), level: "L1".into(), start: s, end: e, thickness: 200.0, height: Some(3000.0) });
         }
         m.openings.push(Opening { id: "O1".into(), kind: "door".into(), host: "W1".into(), offset: 3000.0, station_mm: Some(3000.0), host_type: "wall".into(), width: Some(900.0), height: Some(2100.0), sill: Some(0.0), center: None });
-        m.columns.push(Column { id: "C1".into(), level: "L1".into(), center: [400.0, 400.0], width: Some(300.0), depth: 300.0, height: Some(3000.0) });
+        m.columns.push(Column { id: "C1".into(), level: "L1".into(), center: [400.0, 400.0], width: 300.0, depth: 300.0, height: Some(3000.0) });
         m
     }
 
@@ -2526,10 +2568,10 @@ mod tests {
         m.openings.push(Opening { id: "O2".into(), kind: "door".into(), host: "W1".into(), offset: 9000.0f32, station_mm: Some(9000.0), host_type: "wall".into(), width: Some(900.0f32), height: Some(2100.0f32), sill: Some(0.0f32), center: None });
         m.openings.push(Opening { id: "O3".into(), kind: "window".into(), host: "W3".into(), offset: 3000.0f32, station_mm: Some(3000.0), host_type: "wall".into(), width: Some(1350.0f32), height: Some(1200.0f32), sill: Some(900.0f32), center: None });
         m.openings.push(Opening { id: "O4".into(), kind: "window".into(), host: "W3".into(), offset: 9000.0f32, station_mm: Some(9000.0), host_type: "wall".into(), width: Some(1350.0f32), height: Some(1200.0f32), sill: Some(900.0f32), center: None });
-        m.columns.push(Column { id: "C1".into(), level: "L1".into(), center: [400.0f32, 400.0f32], width: Some(300.0f32), depth: 300.0f32, height: Some(3000.0f32) });
-        m.columns.push(Column { id: "C2".into(), level: "L1".into(), center: [11600.0f32, 400.0f32], width: Some(300.0f32), depth: 300.0f32, height: Some(3000.0f32) });
-        m.columns.push(Column { id: "C3".into(), level: "L1".into(), center: [11600.0f32, 7600.0f32], width: Some(300.0f32), depth: 300.0f32, height: Some(3000.0f32) });
-        m.columns.push(Column { id: "C4".into(), level: "L1".into(), center: [400.0f32, 7600.0f32], width: Some(300.0f32), depth: 300.0f32, height: Some(3000.0f32) });
+        m.columns.push(Column { id: "C1".into(), level: "L1".into(), center: [400.0f32, 400.0f32], width: 300.0f32, depth: 300.0f32, height: Some(3000.0f32) });
+        m.columns.push(Column { id: "C2".into(), level: "L1".into(), center: [11600.0f32, 400.0f32], width: 300.0f32, depth: 300.0f32, height: Some(3000.0f32) });
+        m.columns.push(Column { id: "C3".into(), level: "L1".into(), center: [11600.0f32, 7600.0f32], width: 300.0f32, depth: 300.0f32, height: Some(3000.0f32) });
+        m.columns.push(Column { id: "C4".into(), level: "L1".into(), center: [400.0f32, 7600.0f32], width: 300.0f32, depth: 300.0f32, height: Some(3000.0f32) });
         m
     }
 
@@ -2564,6 +2606,11 @@ mod tests {
         // blocks inside a floor the size of the plan. The facade is its own surface and it is
         // drawn in glass; a wall the drawing states as an arc is drawn as the ring it is.
         let mut m = sample();
+        // The drawing states the storey above the ground: a facade runs to the next level the
+        // drawing states, and when it states none the surface is refused by name. The 3,000 mm
+        // that used to stand in for a missing storey is gone from the code, so the fixture
+        // states the level instead - which is what a real sheet does.
+        m.storeys = vec![0.0, 3000.0];
         m.facades.push(Facade {
             id: "FA001".into(),
             level: "L1".into(),
@@ -2593,7 +2640,8 @@ mod tests {
         let ring = s.quad_ids.iter().filter(|id| *id == "curved").count();
         assert!(ring > 24, "the ring is run out in segments, got {ring} quads");
         // A facade is a storey tall, not a wall's own height: it runs to the next level the
-        // drawing states, and this sample states one level, so it falls back to its height.
+        // drawing states - 3,000 mm from the mark in the fixture - and never to a number the
+        // code supplies.
         let top = s.vertices.iter().filter(|v| v.color == C_GLASS)
             .map(|v| v.pos[2]).fold(f32::MIN, f32::max);
         assert!(top >= 2999.0 && top <= 3001.0, "facade top at {top}");
@@ -2641,6 +2689,9 @@ mod tests {
         // the plate used to be.
         let mut m = Model::default();
         m.levels.push(Level { id: "L1".into(), name: "G".into(), elevation: 0.0 });
+        // The three sides need a storey to stand in: a facade with no level above it is refused
+        // by name now, where it used to be extruded to 3,000 mm nobody read.
+        m.storeys = vec![0.0, 3000.0];
         m.facades.push(side("FA1", [0.0, 0.0], [12000.0, 0.0]));
         m.facades.push(side("FA2", [12000.0, 0.0], [0.0, 8000.0]));
         m.facades.push(side("FA3", [0.0, 8000.0], [0.0, 0.0]));
@@ -2935,7 +2986,7 @@ mod opening_flag {
         m.walls.push(Wall { id: "W1".into(), level: "L1".into(), start: [0.0, 0.0],
             end: [6000.0, 0.0], thickness: 200.0, height: Some(3000.0) });
         m.openings.push(Opening { id: "O1".into(), kind: "door".into(), host: "W1".into(),
-            offset: 2000.0, station_mm: Some(2000.0), host_type: "wall".into(), width: Some(900.0), height: Some(2100.0), sill, center: None });
+            offset: 2000.0, station_mm: Some(2000.0), host_type: "wall".into(), width: Some(900.0), height: Some(2100.0), sill: Some(sill), center: None });
         m
     }
 
