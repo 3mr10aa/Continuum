@@ -589,6 +589,11 @@ slint::slint! {
         in property <bool> core-detail-open;
         in property <[CoreLevel]> core-levels;
         in property <[CoreRow]> core-rows;
+        // The card's height, added up from the rows it holds: a heading is 30, a field is 26,
+        // and the gap between two rows is 2. It used to be 28 per row, which is neither, and the
+        // last row of a fifteen-row record was cut in half - a half row of Arabic reads as dots
+        // and fragments, which is how "مظلل" was read as a word nobody could say.
+        in-out property <length> core-card-h: 0px;
         in property <[CoreRow]> core-history;
         in property <[CoreRow]> core-detail-rows;
         in property <[CoreRow]> core-dim-rows;
@@ -3902,7 +3907,7 @@ slint::slint! {
                 // The card is the size of what it holds: a panel with a thousand pixels of
                 // nothing under it reads as a page that is missing its other half.
                 x: root.col-x; y: 100px; width: root.col-w;
-                height: Math.min(parent.height - 124px, 24px + root.core-rows.length * 28px);
+                height: Math.min(parent.height - 124px, root.core-card-h);
                 border-radius: 14px; background: rail; border-width: 1px; border-color: #ffffff1f;
                 ScrollView {
                     x: 8px; y: 8px; width: parent.width - 16px; height: parent.height - 16px;
@@ -3917,11 +3922,24 @@ slint::slint! {
                                 width: 8px; height: 8px; border-radius: 2px;
                                 background: row.color;
                             }
+                            // The label and the number are two columns, not one line. Joined with
+                            // spaces they were one right-to-left run, and the layout put the
+                            // number on a word that was not its own: the header read "5104
+                            // بداية مش على الصفحة 1509" for four labelled counts. Two columns
+                            // cannot interleave, and each one is read on its own.
                             Text {
-                                x: 22px; y: 0; width: parent.width - 130px; height: parent.height; vertical-alignment: center;
-                                text: row.head ? row.a + "   " + row.b : row.a + "   " + row.b;
+                                x: root.is-rtl ? parent.width * 0.70 : 22px; y: 0;
+                                width: parent.width * 0.28 - 8px; height: parent.height; vertical-alignment: center;
+                                text: row.a;
                                 color: row.head ? #ffffffff : #ffffffd0; font-size: row.head ? 11.5px : 11px;
                                 horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                            }
+                            Text {
+                                x: root.is-rtl ? 22px : parent.width * 0.30; y: 0;
+                                width: parent.width * 0.70 - 26px; height: parent.height; vertical-alignment: center;
+                                text: row.b;
+                                color: #ffffffd0; font-size: row.head ? 11.5px : 11px;
+                                horizontal-alignment: left; overflow: elide;
                             }
                             Text {
                                 x: root.is-rtl ? parent.width - 104px : 22px; y: 0; width: 82px; height: parent.height; vertical-alignment: center;
@@ -8313,6 +8331,16 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
     } else {
         core_rows(&c.profile_rows())
     };
+    // The height the rows actually need: headings 30, fields 26, two between, eight above and
+    // below. Rounded up, so the last row is never the one that pays for the estimate.
+    let card_h = {
+        let n = rows.len();
+        let heads = rows.iter().filter(|r| r.head).count();
+        let fields = n - heads;
+        let gaps = n.saturating_sub(1) * 2;
+        (16 + heads * 30 + fields * 26 + gaps + 2) as f32
+    };
+    ui.set_core_card_h(card_h);
     ui.set_core_rows(slint::ModelRc::new(slint::VecModel::from(rows)));
     // The Clock view includes both the model/engine record and the Core page's own
     // read/tool/refusal log. The controller remains the source of truth for tool events.
