@@ -8654,6 +8654,58 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
             )
         );
     }
+    if c.mode_3d {
+        if let Some(m) = c.model.as_ref() {
+        // The 3D says where its heights came from, in the same place the plan says what it was
+        // cut at. A storey a detail block marks is provisional and the page says the word: the
+        // file states the number and does not state that a wall of this plan runs to it. A wall
+        // with no height at all is counted and named, and no body stands in its place.
+        let derived = core::geom::derived_levels(m);
+        let provisional = derived.iter().filter(|(_, _, _, s)| s.provisional()).count();
+        let count = |code: &str| c.scene.as_ref()
+            .map(|sc| sc.refusals.iter().filter(|r| r.code == code).count())
+            .unwrap_or(0);
+        let unknown = count("wall_height_unknown");
+        let columns = count("column_height_unknown");
+        let facades = count("facade_height_unknown");
+        if provisional > 0 {
+            reason = joined(
+                reason,
+                trf(
+                    format!("{provisional} مستوى مصدره علامة تفصيلة — مبدئي، مش مستوى بلان، والحيط ماشية عليه"),
+                    format!("{provisional} levels come from detail marks - provisional, not plan levels, and the walls run to them")
+                )
+            );
+        }
+        if unknown > 0 {
+            reason = joined(
+                reason,
+                trf(
+                    format!("{unknown} حيطة ارتفاعها مش مقروء ومش مرسومة"),
+                    format!("{unknown} walls have no readable height and no body")
+                )
+            );
+        }
+        if columns > 0 {
+            reason = joined(
+                reason,
+                trf(
+                    format!("{columns} عمود ارتفاعه مش مقروء ومش مرسوم"),
+                    format!("{columns} columns have no readable height and no body")
+                )
+            );
+        }
+        if facades > 0 {
+            reason = joined(
+                reason,
+                trf(
+                    format!("{facades} واجهة ارتفاعها مش مقروء ومش مرسومة"),
+                    format!("{facades} facades have no readable height and no surface")
+                )
+            );
+        }
+    }
+    }
     // Two lines, because they are two different things: the counters are numbers a person
     // reads at a glance and they keep a line of their own, and the reason is a sentence that
     // grows with the drawing. Sharing one line meant the longest reason pushed the numbers off
