@@ -159,46 +159,92 @@ impl Sheet {
         levels.sort_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal));
         let level = levels.first().map(|l| l.0.clone()).unwrap_or_default();
 
-        // The sheet's window: the model's box goes into the viewport it was cut for. Copied
-        // from the old screen (`src/lib.rs:9433-9770`) - the same fields, the same 0.98 and
-        // the same `paper = window_centre + (model - model_centre) * scale`.
-        let window = v
-            .get("layouts")
-            .and_then(|x| x.as_array())
-            .and_then(|list| {
-                list.iter().find_map(|l| {
-                    let w = l.get("paper_width_mm")?.as_f64()? as f32;
-                    let h = l.get("paper_height_mm")?.as_f64()? as f32;
-                    if w <= 1.0 || h <= 1.0 {
-                        return None;
-                    }
-                    let to_mm = l.get("coordinate_scale_to_mm").and_then(|x| x.as_f64()).unwrap_or(1.0) as f32;
-                    let vps = l.get("viewports")?.as_array()?;
-                    vps.iter().find_map(|vp| {
-                        let c = vp.get("paper_center_mm")?.as_array()?;
-                        let m = vp.get("model_view_center_mm")?.as_array()?;
-                        let pw = vp.get("paper_width_mm")?.as_f64()? as f32;
-                        let ph = vp.get("paper_height_mm")?.as_f64()? as f32;
-                        let mh = vp.get("model_view_height_mm")?.as_f64()? as f32;
-                        if mh <= 0.0 || ph <= 0.0 || pw <= 0.0 {
-                            return None;
-                        }
-                        if ph > h * 1.5 || pw > w * 1.5 {
-                            return None;
-                        }
-                        Some((
-                            c[0].as_f64()? as f32,
-                            c[1].as_f64()? as f32,
-                            pw,
-                            ph,
-                            m[0].as_f64()? as f32,
-                            m[1].as_f64()? as f32,
-                            ph / (mh * to_mm),
-                            if to_mm > 0.0 { to_mm } else { 1.0 },
-                        ))
-                    })
+        // The sheet's window, copied from the old screen (`src/lib.rs:9814-9873`): the window
+        // is `sheets[sheet_i].views[0]`, not the layout list, and the model's own box goes into
+        // that window at `min(pw/mw, ph/mh) * 0.98`. On 25 December this page read the layout
+        // list instead, got a window 616x548 at scale 10 for a model 151 metres wide, and
+        // clamped every point to the window edge - one white slab over the whole screen.
+        let window = (|| {
+            let sheets = v.get("sheets")?;
+            let list = sheets
+                .get("sheets")
+                .and_then(|x| x.as_array())
+                .or_else(|| sheets.as_array())?;
+            let sh = list
+                .iter()
+                .find(|s| {
+                    !sheet_name.is_empty()
+                        && s.get("layout").and_then(|x| x.as_str()) == Some(sheet_name)
                 })
-            });
+                .or_else(|| {
+                    v.get("sheet_index")
+                        .and_then(|x| x.as_u64())
+                        .and_then(|i| list.get(i as usize))
+                })?;
+            let v0 = sh.get("views")?.as_array()?.first()?;
+            let c = v0.get("paper_center_mm")?.as_array()?;
+            let pw = v0.get("paper_width_mm")?.as_f64()? as f32;
+            let ph = v0.get("paper_height_mm")?.as_f64()? as f32;
+            if pw <= 0.0 || ph <= 0.0 {
+                return None;
+            }
+            let m = v0.get("model_view_center_mm").and_then(|x| x.as_array());
+            let stated = v0
+                .get("custom_scale_paper_to_model")
+                .and_then(|x| x.as_f64())
+                .map(|x| x as f32)
+                .or_else(|| {
+                    v0.get("model_view_height_mm")
+                        .and_then(|x| x.as_f64())
+                        .map(|mh| ph / mh as f32)
+                })?;
+            Some((
+                c[0].as_f64()? as f32,
+                c[1].as_f64()? as f32,
+                pw,
+                ph,
+                m.and_then(|m| m.first()).and_then(|x| x.as_f64()).unwrap_or(0.0) as f32,
+                m.and_then(|m| m.get(1)).and_then(|x| x.as_f64()).unwrap_or(0.0) as f32,
+                stated,
+            ))
+        })();
+        // The model's box, measured from the primitives themselves, and the scale that puts it
+        // in the window with a two per cent margin on the wider side.
+        let model_box = v.get("draw").and_then(|x| x.as_array()).and_then(|list| {
+            let mut lo = [f32::INFINITY, f32::INFINITY];
+            let mut hi = [f32::NEG_INFINITY, f32::NEG_INFINITY];
+            for item in list {
+                if item.get("sp").and_then(|x| x.as_str()) == Some("paper") {
+                    continue;
+                }
+                if let Some(points) = item.get("p").and_then(|x| x.as_array()) {
+                    for q in points {
+                        let Some(pair) = q.as_array() else { continue };
+                        let f = |i: usize| pair.get(i).and_then(|x| x.as_f64()).unwrap_or(0.0) as f32;
+                        lo[0] = lo[0].min(f(0));
+                        lo[1] = lo[1].min(f(1));
+                        hi[0] = hi[0].max(f(0));
+                        hi[1] = hi[1].max(f(1));
+                    }
+                }
+            }
+            if lo[0].is_finite() && hi[0] >= lo[0] { Some((lo, hi)) } else { None }
+        });
+        let window = window.map(|(cx, cy, pw, ph, mx0, my0, stated)| match model_box {
+            Some((lo, hi)) => {
+                let (mw, mh) = ((hi[0] - lo[0]).max(1.0), (hi[1] - lo[1]).max(1.0));
+                (
+                    cx,
+                    cy,
+                    pw,
+                    ph,
+                    (lo[0] + hi[0]) / 2.0,
+                    (lo[1] + hi[1]) / 2.0,
+                    (pw / mw).min(ph / mh) * 0.98,
+                )
+            }
+            None => (cx, cy, pw, ph, mx0, my0, stated),
+        });
         let plan = if level.is_empty() {
             Vec::new()
         } else {
@@ -210,6 +256,12 @@ impl Sheet {
         let mut dims = 0usize;
         let mut mismatch = 0usize;
         let mut paper_ink: Vec<SheetShape> = Vec::new();
+        let mut model_lo = [f32::INFINITY, f32::INFINITY];
+        let mut model_hi = [f32::NEG_INFINITY, f32::NEG_INFINITY];
+        let mut mapped_lo = [f32::INFINITY, f32::INFINITY];
+        let mut mapped_hi = [f32::NEG_INFINITY, f32::NEG_INFINITY];
+        let mut mapped_pts = 0usize;
+        let mut cut_outside = 0usize;
         if let Some(list) = v.get("draw").and_then(|x| x.as_array()) {
             for item in list {
                 // Which sheet a primitive belongs to, copied from the old screen
@@ -218,26 +270,60 @@ impl Sheet {
                 // The two border layers are the exception the old screen keeps, so a file that
                 // states its own border still shows one.
                 let layer = item.get("l").and_then(|x| x.as_str()).unwrap_or("").to_lowercase();
-                if layer != "a-border" && layer != "m-thin" {
+                let is_paper = item.get("sp").and_then(|x| x.as_str()) == Some("paper");
+                // The sheet filter is for PAPER, and only for paper. The old screen applies it
+                // inside its paper branch (`src/lib.rs:10041-10058`): an element in model space
+                // belongs to every sheet through its viewport and carries no layout of its own,
+                // so filtering it by layout drops the whole building and leaves a border. On
+                // 25 December this page filtered both, kept 475 paper primitives of 25,838 and
+                // mapped zero points, and three commits of window transform changed no pixel.
+                if is_paper && layer != "a-border" && layer != "m-thin" {
                     let lay = item.get("layout").and_then(|x| x.as_str()).unwrap_or("");
                     if !sheet_name.is_empty() && lay != sheet_name {
                         continue;
                     }
                 }
                 if let Some(mut shape) = shape_of(item) {
-                    let is_paper = item.get("sp").and_then(|x| x.as_str()) == Some("paper");
                     if is_paper {
                         paper_ink.push(shape.clone());
-                    } else if let Some((cx, cy, pw, ph, mx, my, scale, _div)) = window {
-                        // The model goes into the window it was cut for; the paper is not
-                        // touched. Same mapping as the old screen (`src/lib.rs:9747`):
-                        // `paper = window_centre + (model - model_centre) * scale`, and
-                        // anything outside the window is a cut, so it is clamped to its edge.
+                    } else if let Some((cx, cy, pw, ph, mx, my, scale)) = window {
+                        // `paper = window_centre + (model - model_centre) * scale`, and a
+                        // primitive entirely outside the window is not on this sheet: a
+                        // viewport is a cut, so it is dropped, not clamped into the margin.
                         let (x0, x1) = (cx - pw / 2.0, cx + pw / 2.0);
                         let (y0, y1) = (cy - ph / 2.0, cy + ph / 2.0);
+                        let mut all_outside = true;
                         for q in shape.pts.iter_mut() {
-                            q[0] = (cx + (q[0] - mx) * scale).clamp(x0, x1);
-                            q[1] = (cy + (q[1] - my) * scale).clamp(y0, y1);
+                            let before = [q[0], q[1]];
+                            q[0] = cx + (q[0] - mx) * scale;
+                            q[1] = cy + (q[1] - my) * scale;
+                            if !(q[0] < x0 || q[0] > x1 || q[1] < y0 || q[1] > y1) {
+                                all_outside = false;
+                            }
+                            if before[0].is_finite() && before[1].is_finite() {
+                                model_lo[0] = model_lo[0].min(before[0]);
+                                model_lo[1] = model_lo[1].min(before[1]);
+                                model_hi[0] = model_hi[0].max(before[0]);
+                                model_hi[1] = model_hi[1].max(before[1]);
+                                mapped_pts += 1;
+                            }
+                        }
+                        if all_outside {
+                            cut_outside += 1;
+                            continue;
+                        }
+                        for q in shape.pts.iter_mut() {
+                            q[0] = q[0].clamp(x0, x1);
+                            q[1] = q[1].clamp(y0, y1);
+                            mapped_lo[0] = mapped_lo[0].min(q[0]);
+                            mapped_lo[1] = mapped_lo[1].min(q[1]);
+                            mapped_hi[0] = mapped_hi[0].max(q[0]);
+                            mapped_hi[1] = mapped_hi[1].max(q[1]);
+                        }
+                        // A word's height is stated in model units beside its point, so it
+                        // scales with the drawing (`lib.rs:10268`): `f(2) * scale`.
+                        if shape.height > 0.0 {
+                            shape.height *= scale;
                         }
                     }
                     ink.push(shape);
@@ -249,6 +335,20 @@ impl Sheet {
                     );
                 }
             }
+        }
+        if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+            // Three counts and two boxes, from the things themselves: what the page holds,
+            // what it draws from the model's own list, and where those points landed.
+            eprintln!(
+                "plan-ink: ink={} paper={} plan_shapes={} mapped_pts={} cut_outside={} model_box=({:.1},{:.1})..({:.1},{:.1}) mapped_box=({:.1},{:.1})..({:.1},{:.1})",
+                ink.len(),
+                paper_ink.len(),
+                if ink.is_empty() { plan.len() } else { 0 },
+                mapped_pts,
+                cut_outside,
+                model_lo[0], model_lo[1], model_hi[0], model_hi[1],
+                mapped_lo[0], mapped_lo[1], mapped_hi[0], mapped_hi[1],
+            );
         }
         // The dimensions the file states arrive beside the drawing, not inside it: one entry
         // per dimension with the two points of its line and the number written on it. They are
