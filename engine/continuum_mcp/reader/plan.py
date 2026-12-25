@@ -2281,16 +2281,30 @@ def _wall_hatches(drawing, walls):
     found = {}
     for wall in walls:
         (x1, y1), (x2, y2) = wall["start"], wall["end"]
+        length = math.hypot(x2 - x1, y2 - y1)
+        if length <= 0.0:
+            continue
+        # The wall's own frame: along its axis and across it. The box was axis-aligned, so on a
+        # wall that does not run with the axes it was not the wall's band at all - it was a
+        # rectangle that could take in the fill of its neighbour and drop its own.
+        ux, uy = (x2 - x1) / length, (y2 - y1) / length
         half = (wall.get("thickness") or 0.0) / 2.0 + 1.0
-        low_x, high_x = min(x1, x2) - half, max(x1, x2) + half
-        low_y, high_y = min(y1, y2) - half, max(y1, y2) + half
         inside = []
         for prim in fills:
             points = prim.get("pts") or ()
             if not points:
                 continue
-            if all(low_x <= px <= high_x and low_y <= py <= high_y for px, py in points):
-                inside.append(prim.get("id"))
+            along = [(px - x1) * ux + (py - y1) * uy for px, py in points]
+            across = [abs(-(px - x1) * uy + (py - y1) * ux) for px, py in points]
+            if any(d > half for d in across):
+                continue
+            # The fill has to run along the wall, not merely touch its band: a line of the floor's
+            # hatch crosses the band on its way past. A fill that reaches the wall's end and is
+            # clipped there is the wall's, which is why this asks for an overlap with the wall's
+            # length and not for every point to fall inside it.
+            if max(along) < -1.0 or min(along) > length + 1.0:
+                continue
+            inside.append(prim.get("id"))
         if inside:
             found[wall["id"]] = [pid for pid in inside if pid]
     return found

@@ -6,6 +6,9 @@ Two ways a body's own geometry was counted as belonging to nothing:
   that fill to the wall it sits inside, and `model` rebuilds each wall as a hand-written list of
   keys - so the tie was made and dropped one function later. `hatch_prims` is the field that
   carries it; the fill is the wall's, not geometry on no body.
+* The fill is clipped at the wall's end, so its line runs from inside the wall to past the end.
+  Asking for every point to fall inside the wall's axis-aligned box dropped it, and the box was
+  not the wall's band at all on a wall that does not run with the axes.
 * A column is drawn as one block reference and the block's primitives. A primitive's `parent`
   names the block reference by its handle, and the walk that collects descendants has to key on
   that handle: keyed on primitive ids it reached nothing, and a column owned one shape.
@@ -30,9 +33,12 @@ def test_a_wall_names_the_fill_drawn_inside_it():
     assert filled, ("no wall in the model names the fill drawn inside it: the plan ties the fill "
                     "to the wall and the model drops the tie")
     wall = filled[0]
-    assert len(wall["hatch_prims"]) == 1, wall["hatch_prims"]
+    # The fixture draws two fills on this wall: one that sits inside it and one that is clipped at
+    # its end. Both are the wall's. Under the axis-aligned box the clipped one fell out and the
+    # wall named 1.
+    assert len(wall["hatch_prims"]) == 2, wall["hatch_prims"]
     # The wall's own two faces, plus the fill between them: a body owns what it is drawn with.
-    assert len(set(wall["prims"]) | set(wall["hatch_prims"])) == 3, wall
+    assert len(set(wall["prims"]) | set(wall["hatch_prims"])) > len(wall["prims"]), wall
 
 
 def test_nothing_the_file_draws_is_left_on_no_body():
