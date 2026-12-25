@@ -9414,22 +9414,15 @@ fn core_open(ui: slint::Weak<AppWindow>, st: std::sync::Arc<std::sync::Mutex<cor
         });
         return;
     }
-    // A drawing this machine has already read opens from that answer at once, and the route
-    // is asked again behind it: the second visit is a picture, not a wait. A file that changed
-    // has a different key, so an edited drawing never opens from the old one.
-    if let Some(cached) = draw_cache_read(&path) {
-        let ui_now = ui.clone();
-        let st_now = st.clone();
-        let _ = slint::invoke_from_event_loop(move || {
-            core_show_answer(ui_now, st_now, Ok((200, Some(cached))), std::time::Instant::now());
-        });
-    }
+    // The engine already keeps this answer, keyed on the file and on a hash of the reader's own
+    // source: a reader that changed by one line can never be served from a cache written before
+    // it. A second cache here, keyed on the path, the size and the mtime and judged only against
+    // the binary's own timestamp, was a cache of the same answer with a weaker key - and it
+    // answered every run for two and a half hours while the reader was being fixed underneath
+    // it. One cache, in the place that knows what the answer depends on.
     std::thread::spawn(move || {
         let route = format!("/v1/geometry?path={}", query_escape(&path));
         let answer = http_with_timeout("GET", &route, None, 120);
-        if let Ok((200, Some(v))) = &answer {
-            draw_cache_write(&path, v);
-        }
         let _ = slint::invoke_from_event_loop(move || {
             core_show_answer(ui, st, answer, started);
         });
@@ -9444,43 +9437,6 @@ fn core_open(ui: slint::Weak<AppWindow>, st: std::sync::Arc<std::sync::Mutex<cor
 /// Where this machine keeps the answer it already has for a drawing: the path, its size and
 /// its modification time decide the name, so a file that changed is a different drawing and
 /// never opens from the old answer.
-fn draw_cache_path(path: &str) -> Option<std::path::PathBuf> {
-    use std::hash::{Hash, Hasher};
-    let meta = std::fs::metadata(path).ok()?;
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    path.hash(&mut h);
-    meta.len().hash(&mut h);
-    meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs().hash(&mut h);
-    let dir = std::env::temp_dir().join("continuum-draw-cache");
-    std::fs::create_dir_all(&dir).ok()?;
-    Some(dir.join(format!("{:016x}.json", h.finish())))
-}
-
-fn draw_cache_read(path: &str) -> Option<serde_json::Value> {
-    let file = draw_cache_path(path)?;
-    // A cache written by an older build is not a cache of this build. The key is the file's
-    // path, size and modification time, so nothing about the code that wrote the answer is in
-    // it: a reader that learned to send the hatch's 13,230 fill items kept being answered from
-    // an entry made before it knew how, and the page drew 152 of them. An entry older than the
-    // running binary is a miss.
-    if let (Ok(entry), Ok(me)) = (
-        std::fs::metadata(&file).and_then(|m| m.modified()),
-        std::env::current_exe().and_then(|p| std::fs::metadata(p)).and_then(|m| m.modified()),
-    ) {
-        if entry < me {
-            return None;
-        }
-    }
-    let text = std::fs::read_to_string(file).ok()?;
-    serde_json::from_str(&text).ok()
-}
-
-fn draw_cache_write(path: &str, value: &serde_json::Value) {
-    if let Some(file) = draw_cache_path(path) {
-        let _ = std::fs::write(file, value.to_string());
-    }
-}
-
 /// The reader's own three files, drawn together: every line it measured, every word it read,
 /// and the solids it built. This is the sheet and the building in one place, from what the
 /// reader wrote down rather than from a second reading of the file.
