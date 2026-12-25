@@ -868,16 +868,22 @@ def _stairs(drawing, stair_layers):
 
 # ------------------------------------------------------------------ curved walls
 def _curved(drawing, wall_layers):
-    rings = defaultdict(lambda: {"arcs": 0, "layer": None})
+    # Every arc is counted, whatever layer it is on, and the layer is recorded rather than used
+    # as a filter. Filtering first cut four arcs off WC01: a concrete wall's arcs sat on
+    # a_bu_concrete_e as well as a_bu_concrete_s, and the filter kept the four on the cut layer
+    # and dropped the four that fill its gaps, leaving 212.7 of 360 degrees and a 147 degree hole
+    # that was not in the drawing. A ring is a wall when one of its layers is a wall layer; the
+    # rest are its continuation and are named in `layers`.
+    rings = defaultdict(lambda: {"arcs": 0, "layer": None, "layers": set()})
     for prim in drawing.prims:
-        if prim["layer"] not in wall_layers:
-            continue
         if prim["type"] not in ("arc", "circle") and not prim.get("arc"):
             continue
         centre = prim.get("center") or (0.0, 0.0)
         key = (round(centre[0] / 10.0), round(centre[1] / 10.0), round((prim.get("r") or 0.0) / 10.0))
         rings[key]["arcs"] += 1
-        rings[key]["layer"] = prim["layer"]
+        rings[key]["layers"].add(prim["layer"])
+        if prim["layer"] in wall_layers or rings[key]["layer"] is None:
+            rings[key]["layer"] = prim["layer"]
         rings[key]["centre"] = centre
         rings[key]["r"] = prim.get("r")
         # The arc's own ends give the wall its extent. Without them a curved wall had a radius
@@ -899,11 +905,18 @@ def _curved(drawing, wall_layers):
             rings[key].setdefault("first_point", points[0])
             rings[key]["last_point"] = points[-1]
     out = []
+    rings_off_walls = []
     for key, ring in rings.items():
         if ring["arcs"] < 2:
             continue
+        if not (ring["layers"] & set(wall_layers)):
+            # A ring on no wall layer is a circle in the drawing, not a wall: it is counted apart
+            # so the exclusion is a number and not a silence.
+            rings_off_walls.append(key)
+            continue
         entry = {"center": [round(ring["centre"][0], 1), round(ring["centre"][1], 1)],
-                 "radius": round(ring["r"], 1), "arcs": ring["arcs"], "layer": ring["layer"]}
+                 "radius": round(ring["r"], 1), "arcs": ring["arcs"], "layer": ring["layer"],
+                 "layers": sorted(ring["layers"])}
         spans = ring.get("spans") or []
         if spans:
             # A ring drawn as four arcs is four segments, not one: WC01 on 26-3 is 4 arcs of
@@ -962,6 +975,8 @@ def _merge_curved_faces(rings):
                     "radius": round((first["radius"] + second["radius"]) / 2.0, 1),
                     "r_inner": first["radius"], "r_outer": second["radius"],
                     "thickness": thickness, "arcs": first["arcs"], "layer": first["layer"],
+                    "layers": sorted(set(first.get("layers") or [])
+                                     | set(second.get("layers") or [])),
                     "faces": 2,
                     # The extent belongs to the wall, not to one of its two faces: it travels
                     # through the merge, or the merged wall is a radius with no ends again.

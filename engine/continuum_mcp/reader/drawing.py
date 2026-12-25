@@ -747,7 +747,9 @@ def _from_dxf(path: Path) -> Drawing:
     # The frame is the unit, not the file: a file with two sheets gives two papers, and a file
     # whose frames cannot be told apart says so with the number of candidates it looked at.
     from .identity import sheets as _sheet_sheets
-    _sheets = _sheet_sheets(Drawing(path, prims, layers, {}, []))
+    # The unit travels with it: a viewport's scale is paper millimetres per model unit, so the
+    # file's own unit is what turns it into 1:N.
+    _sheets = _sheet_sheets(Drawing(path, prims, layers, {}, []), units["applied_mm"])
     # A third witness on the unit, and a free one: the scale the sheet states plus the drawing's
     # own extent give the size of the paper it was printed on. 127.5 units at 1:125 is a sheet
     # 1,020 mm wide if a unit is a metre, and 26 mm wide if it is an inch - and 26 mm is not a
