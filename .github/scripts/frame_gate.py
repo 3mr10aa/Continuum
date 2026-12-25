@@ -205,6 +205,16 @@ def units_established(line):
     return True, ""
 
 
+def units_unknown_stated(line):
+    """What the app itself says about the unit: 'true', 'false', '(not stated)', or None.
+
+    Read as the field it is, never inferred from a missing scale. A line that does not carry
+    the field says nothing, and silence is not a no.
+    """
+    found = re.search(r"unit_unknown=(\(not stated\)|true|false)", line or "")
+    return found.group(1) if found else None
+
+
 def parse_counters(line):
     values = {}
     for name in FIELDS:
@@ -287,12 +297,49 @@ def selftest():
             problems.append(f"{what} must pass, and the check failed it")
         if not should_pass and code == 0:
             problems.append(f"{what} must fail, and the check passed it")
+
+    # The same ink again, with the app saying out loud that the file states no unit. Two frames
+    # that differ only in whether a case names why it may still be judged: the named one passes
+    # and prints its reason, the unnamed one fails. A pass here is never quiet.
+    unknown_units = ('gate units: declared=false unit_unknown=true source="unknown" confidence="" '
+                     'scale_to_mm=1 extent=3411857 as_mm_m=3411.857 as_m_m=3411857 '
+                     'rule="read as mm from the walls"')
+    named = frame("unknownok", thin, "gate counters: walls=5 columns=4 beams=0 openings=4 points=72",
+                  units=unknown_units)
+    unnamed = frame("unknownanon", thin, "gate counters: walls=5 columns=4 beams=0 openings=4 points=72",
+                    units=unknown_units)
+    named_manifest = os.path.join(work, "manifest.json")
+    with open(named_manifest, "w", encoding="utf-8") as handle:
+        json.dump({"cases": [{
+            "acad_version": "R14",
+            "file": "unknownok.dwg",
+            "why": "a plan with walls - the content is architectural",
+            "units_unknown_ok": "table on a sheet, units not stated - judged on ink only",
+        }]}, handle)
+    for path, extra, should_pass, what in [
+        (named, [f"--manifest={named_manifest}"], True,
+         "a frame whose file states no unit, with a reason named in the manifest"),
+        (unnamed, [], False,
+         "a frame whose file states no unit and no case names why"),
+    ]:
+        argv = sys.argv
+        sys.argv = ["frame_gate.py", baseline, path] + extra
+        try:
+            code = main()
+        finally:
+            sys.argv = argv
+        if should_pass and code != 0:
+            problems.append(f"{what} must pass, and the check failed it")
+        if not should_pass and code == 0:
+            problems.append(f"{what} must fail, and the check passed it")
     for line in problems:
         print(f"SELFTEST FAILED: {line}", file=sys.stderr)
     if problems:
         return 1
     print("SELFTEST PASSED: a thin correct plan passes, a thumbnail fails, a blank page fails, "
-          "and a frame drawn in a unit nobody established fails however much ink it has")
+          "a frame drawn in a unit nobody established fails however much ink it has, "
+          "a file that states no unit passes only when its case names why and the verdict says so, "
+          "and the same frame with no named reason fails")
     return 0
 
 
@@ -361,6 +408,18 @@ def main():
                 # Before the ink: a frame with a size nobody measured is the failure this gate
                 # exists for, and it must not be reachable by having drawn something.
                 reasons.append(units_problem)
+            elif units_unknown_stated(units_line) == "true":
+                # The app says, in its own words, that it does not know this file's unit. A frame
+                # drawn in a unit the file never stated is not a measurement of anything, however
+                # much ink it has. A case may still be judged - but only when the case itself
+                # names why, and the verdict prints that reason instead of passing quietly.
+                named = str(rule.get("units_unknown_ok") or "").strip()
+                if named:
+                    print(f"    units: the file states no unit (unit_unknown=true) - "
+                          f"accepted for a named reason: {named}")
+                else:
+                    reasons.append("units not established (the app says unit_unknown=true, and "
+                                   "the manifest names no reason for this file)")
             if coverage < MIN_COVERAGE:
                 reasons.append(f"frame shows no drawing (coverage {coverage * 100:.2f}% under "
                                f"{MIN_COVERAGE * 100:.1f}%)")

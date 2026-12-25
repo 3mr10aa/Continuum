@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-25T05:32Z",
+ "generated_at": "2026-12-25T05:59Z",
  "root": "continuum",
  "excludes": [
   "MANIFEST.json",
@@ -11,7 +11,7 @@
   "native/*/obj/",
   "native/revit-appbundle/Contents/*.dll"
  ],
- "total_bytes": 41072243,
+ "total_bytes": 41076319,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -181,8 +181,8 @@
   },
   {
    "path": ".github/scripts/drawing_gate.py",
-   "bytes": 38865,
-   "sha256": "f92912d71dcd7994bdbcd45b68117b77736676c6d577ba5bc63ead0c2b89fbff"
+   "bytes": 39333,
+   "sha256": "471c0e33db14e36498628858a30e82b0f2daec6bb69f54f9d5fbf563f6d4b6dd"
   },
   {
    "path": ".github/scripts/dwg_measure.py",
@@ -206,8 +206,8 @@
   },
   {
    "path": ".github/scripts/frame_gate.py",
-   "bytes": 19317,
-   "sha256": "f0b7aa34e08f2fbfb5aa47ab2213739b685f2be75cd69c43fa0df336988e6a9f"
+   "bytes": 22669,
+   "sha256": "81273caa935ce40285c647da5f882c58e40ea8c1b61cb514e3d8360afb34512d"
   },
   {
    "path": ".github/scripts/gate.sh",
@@ -546,8 +546,8 @@
   },
   {
    "path": "ci/drawings/manifest.json",
-   "bytes": 12118,
-   "sha256": "98ee98bbb40f3c093ee9f49b75135422f0a863a01441a7c1680e1cb1912bb86e"
+   "bytes": 12374,
+   "sha256": "bd9289b868721852b98134ccc1efc78a9eac484062728e8cfc737d38fb043a79"
   },
   {
    "path": "ci/drawings/manifest.local.example.json",

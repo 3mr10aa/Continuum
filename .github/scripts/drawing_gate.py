@@ -81,9 +81,16 @@ def expectation(case):
     """
     why = str(case.get("why") or "")
     extra = case.get("expect") if isinstance(case.get("expect"), dict) else {}
+    # A case whose file states no unit may still be judged, but only with the reason written
+    # down in the case itself: the frame gate reads this and prints it, so the pass says why
+    # instead of passing quietly. A file with no unit and no reason is a failure, not a default.
+    named_unknown = str(case.get("units_unknown_ok") or "").strip()
     for phrase, name, rule in EXPECTATIONS:
         if phrase in why:
-            return name, {**rule, **extra}
+            merged = {**rule, **extra}
+            if named_unknown:
+                merged["units_unknown_ok"] = named_unknown
+            return name, merged
     raise Failure(
         f"{case.get('acad_version')} {case.get('file')}: the manifest's why does not say what this "
         "file contains, so the gate cannot know what to require of it. Say it in the case's own "
