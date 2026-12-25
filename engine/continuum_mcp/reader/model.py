@@ -331,7 +331,7 @@ _GEOMETRY_ROLES = frozenset({"wall", "steel", "door", "glass", "aluminium", "fac
 
 
 def _coverage_verdict(drawing, walls, openings, columns, stairs, rooms, slabs,
-                     concrete_areas=None) -> dict:
+                     concrete_areas=None, piers=None) -> dict:
     """How much of the geometry reached a body, and how much of the file is ink.
 
     Two questions, two answers, and neither is the other's reason: `geometry_coverage` is about the
@@ -340,7 +340,11 @@ def _coverage_verdict(drawing, walls, openings, columns, stairs, rooms, slabs,
     not a failure.
     """
     carried = set()
-    for collection in (walls, openings, columns, stairs, rooms, slabs, concrete_areas):
+    # A pier is a body: a piece of wall or concrete the reader took out of the walls and draws
+    # under its own category. It was outside this union, so when a short wall became a pier its
+    # faces stopped counting as carried and `in_a_body` fell by three with nothing named - the
+    # floor under the coverage test then read as a regression in the reading.
+    for collection in (walls, openings, columns, stairs, rooms, slabs, concrete_areas, piers):
         for item in collection or ():
             carried.update(item.get("prims") or [])
             # A door's drawing is its symbol: the leaves are primitives the file carries, and a
@@ -1553,7 +1557,8 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         # reading, and it says so by name instead of presenting eleven bodies as the building.
         "coverage_verdict": _coverage_verdict(drawing, walls, openings, columns, stairs,
                                               plan["rooms"], plan.get("slabs") or [],
-                                              plan.get("concrete_areas") or []),
+                                              plan.get("concrete_areas") or [],
+                                              piers=plan.get("piers") or []),
         # A filled region the file closes is an element: the fill inside it has an owner.
         "concrete_areas": plan.get("concrete_areas") or [],
         # How many HATCH records the file carries, and how many of them state no boundary.
