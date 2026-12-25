@@ -40,6 +40,14 @@ fn main() {
     let dirty = !git(&["status", "--porcelain"]).is_empty();
     let said = if sha.is_empty() { "unknown".to_string() } else if dirty { format!("{sha}+dirty") } else { sha };
     println!("cargo:rustc-env=CONTINUUM_BUILD_SHA={said}");
+    // The commit the strip names has to be the commit the binary was built from. Without a
+    // dependency on git's own HEAD the build script is cached and the corner keeps naming
+    // whatever commit was current the last time it ran: frames built at 100b8d3f carried
+    // 9f13d8ab, an older commit, and every one of them looked like a traceable frame.
+    let git_dir = git(&["rev-parse", "--git-dir"]);
+    if !git_dir.is_empty() {
+        println!("cargo:rerun-if-changed={git_dir}/HEAD");
+    }
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=icon-c.ico");
 }
