@@ -282,6 +282,21 @@ impl Controller {
             eprintln!("page-cap: {capped} words taller than the view, capped to its span {:.1} mm", self.page.view2d.span);
         }
         let args = self.page.plan_args(&shapes, &ink);
+        if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+            // The height at the boundary: what the page hands the renderer, word by word.
+            // A word drawn 2048 px wide is either a double multiply inside the renderer or a
+            // word the file states as enormous; the height here says which, before the frame.
+            let mut hs: Vec<f32> = args.sheet.iter().filter(|s| !s.label.is_empty() && s.height > 0.0).map(|s| s.height).collect();
+            hs.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+            let pick = |q: f32| if hs.is_empty() { 0.0 } else { hs[((hs.len() - 1) as f32 * q) as usize] };
+            eprintln!(
+                "page-hand: words={} height_mm p50={:.2} p99={:.2} max={:.2} over_50mm={} span={:.1} px_per_mm={:.3}",
+                hs.len(), pick(0.5), pick(0.99), pick(1.0),
+                hs.iter().filter(|h| **h > 50.0).count(),
+                self.page.view2d.span,
+                if self.page.view2d.span > 0.0 { width as f32 / self.page.view2d.span } else { 0.0 },
+            );
+        }
         let (frame, labels, outside, kept, hidden) = raster::plan_frame(width, height, &args);
         // A label larger than the canvas is not a label: it is a slab drawn over the sheet.
         // It is dropped here, where the page decides what it hands to the shell, and counted -
