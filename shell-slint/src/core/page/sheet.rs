@@ -329,6 +329,27 @@ impl Sheet {
                             shape.height *= scale;
                         }
                     }
+                    if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+                        // The raw item, every field with its name, for the words whose height
+                        // came out enormous: 420 mm is not in the file (its tallest word is
+                        // 1000 units = 3.55 mm), so the field being read as a height is named
+                        // in this line - or the page reads one element twice, once small and
+                        // once large, and the counts say that too.
+                        static BIG: std::sync::atomic::AtomicUsize =
+                            std::sync::atomic::AtomicUsize::new(0);
+                        if shape.height > 50.0 {
+                            let n = BIG.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            if n < 10 {
+                                let raw = serde_json::to_string(item).unwrap_or_default();
+                                eprintln!(
+                                    "page-raw[{n}]: height_mm={:.2} label={:?} item={}",
+                                    shape.height,
+                                    shape.label.chars().take(16).collect::<String>(),
+                                    &raw[..raw.len().min(320)],
+                                );
+                            }
+                        }
+                    }
                     ink.push(shape);
                     eid.push(
                         item.get("eid")
