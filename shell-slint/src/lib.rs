@@ -8213,7 +8213,10 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
     ui.set_core_has_model(c.loaded);
     ui.set_core_demo(c.demo);
     ui.set_core_name(c.name.clone().into());
-    ui.set_core_sync(c.synced.clone().into());
+    // The strip names the tree that made the frame. The commit is read from git at build
+    // time (build.rs) and baked into the binary, so a picture can be traced to its code
+    // without a console or a debug build. `+dirty` says the tree had uncommitted changes.
+    ui.set_core_sync(format!("{} · {}", c.synced, env!("CONTINUUM_BUILD_SHA")).into());
     // Set with the frame below, because how many numbers fit is a fact about the frame.
     ui.set_core_note(c.note.clone().into());
     ui.set_core_note_detail(c.note_detail.clone().into());
@@ -10335,52 +10338,60 @@ fn core_show_answer(
                         // What the reader decided about this file's units, and whether the file
                         // said. A number that looks measured and is a rule is the worst kind of
                         // wrong, so the page says which it is.
-                        let units = v.get("unit_rule").cloned().unwrap_or(serde_json::Value::Null);
-                        // Stated or not stated. A file that said nothing about its units did
-                        // not declare them, and a default of `true` here said it had.
-                        let declared = units.get("declared").and_then(|x| x.as_bool());
-                        let rule = units.get("rule").and_then(|x| x.as_str()).unwrap_or("").to_string();
-                        // Read as stated or not stated. A missing `scale_to_mm` is not 1.0 and a
-                        // missing size is not 0: both are numbers the file never sent, and a
-                        // number on this strip that the file never sent is a made-up measurement.
-                        let scale = units.get("scale_to_mm").and_then(|x| x.as_f64());
-                        let extent = units.get("extent_units").and_then(|x| x.as_f64());
-                        let as_mm = units.get("size_as_millimetres_m").and_then(|x| x.as_f64());
-                        let as_m = units.get("size_as_metres_m").and_then(|x| x.as_f64());
-                        // The reader's own words, as it wrote them: the rule it applied, how
-                        // sure it is and where the rule came from. This line used to write its
-                        // own sentence - "the unit is not from the file" - whenever the file did
-                        // not declare one, while the reader was saying "3 of 3 checks agree,
-                        // confidence high, source derived". Two sentences, two stories, one
-                        // drawing. Data becomes a display; it is not interpreted.
-                        {
-                            let conf = units.get("confidence").and_then(|x| x.as_str()).unwrap_or("");
-                            let src = units.get("source").and_then(|x| x.as_str()).unwrap_or("");
-                            let said_rule = if rule.is_empty() { "(rule not stated)".to_string() } else { rule.clone() };
-                            let said_conf = if conf.is_empty() { "(confidence not stated)".to_string() } else { conf.to_string() };
-                            let said_src = if src.is_empty() { "(source not stated)".to_string() } else { src.to_string() };
-                            c.status = format!("{} · الوحدة: {} · confidence: {} · source: {}",
-                                               c.status, said_rule, said_conf, said_src);
-                        }
+                        // The reader's own names, read as it writes them: `units_detail` is
+                        // its decision, `scale_mm` the number it applied, `units` the unit's
+                        // name. No aliases - two names for one number is two sources of truth,
+                        // and that is how a sentence the reader never wrote got on this strip.
+                        let detail = v.get("units_detail").cloned().unwrap_or(serde_json::Value::Null);
+                        // The reader states the applied scale inside `units_detail` as
+                        // `scale_to_mm`; the root `scale_mm` is only there when it is stated
+                        // at the root. Both are read as the reader names them.
+                        let scale = detail.get("scale_to_mm").and_then(|x| x.as_f64())
+                            .or_else(|| v.get("scale_mm").and_then(|x| x.as_f64()));
+                        let unit_name = v.get("units").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                        let source = detail.get("source").and_then(|x| x.as_str()).unwrap_or("");
+                        let declared_mm = detail.get("declared_mm").and_then(|x| x.as_f64());
+                        let applied_mm = detail.get("applied_mm").and_then(|x| x.as_f64());
+                        let unresolved = detail.get("unresolved").and_then(|x| x.as_bool());
+                        let reason = detail.get("choice_reason").and_then(|x| x.as_str()).unwrap_or("");
+                        let num = |v: f64| {
+                            let t = format!("{v:.4}");
+                            let t = t.trim_end_matches('0').trim_end_matches('.').to_string();
+                            if t.is_empty() { "0".to_string() } else { t }
+                        };
+                        let per_unit = applied_mm.or(declared_mm)
+                            .map(|m| format!("{} مم للوحدة", num(m)))
+                            .unwrap_or_else(|| "(applied_mm not stated)".to_string());
+                        let candidates = detail.get("geometry_candidates").and_then(|x| x.as_array())
+                            .map(|a| a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", "))
+                            .unwrap_or_default();
+                        let unit_unknown = detail.get("unit_unknown").and_then(|x| x.as_bool());
+                        let said = if detail.is_null() {
+                            "الوحدة: (المحرك مابلّغش بـ units_detail)".to_string()
+                        } else if unresolved == Some(true) {
+                            format!("الوحدة مش متحددة: {}", if reason.is_empty() { "(السبب مش مبلّغ)" } else { reason })
+                        } else if unit_unknown == Some(true) {
+                            // The reader itself says the unit is not settled: its own words,
+                            // its own candidates, no sentence of mine.
+                            format!("الوحدة مش محسومة: {} — {} (المرشحات: {})",
+                                    if reason.is_empty() { "(السبب مش مبلّغ)" } else { reason }, per_unit,
+                                    if candidates.is_empty() { "(مفيش)" } else { &candidates })
+                        } else if declared_mm.is_some() && source == "file_header" {
+                            format!("الوحدة من الملف: {} — {}", if unit_name.is_empty() { "(units not stated)" } else { &unit_name }, per_unit)
+                        } else {
+                            format!("الرسمة مابلّغتش عن وحدتها، واتقريت من أرقام الملف: {} — {}",
+                                    if reason.is_empty() { "(السبب مش مبلّغ)" } else { reason }, per_unit)
+                        };
+                        c.status = format!("{} · {} · source: {} · scale_mm: {}",
+                                           c.status, said,
+                                           if source.is_empty() { "(not stated)" } else { source },
+                                           scale.map(num).unwrap_or_else(|| "(not stated)".to_string()));
                         #[cfg(feature = "frames")]
                         {
-                            let said = |o: Option<f64>| match o {
-                                Some(v) => format!("{v}"),
-                                None => "(not stated)".to_string(),
-                            };
-                            let declared_said = match declared {
-                                Some(v) => format!("{v}"),
-                                None => "(not stated)".to_string(),
-                            };
-                            // `unit_unknown` is printed as the field the reader states, not
-                            // inferred from a missing scale: an inferred fact and a stated one
-                            // are not the same evidence, and the gate reads this line.
-                            let unknown = units.get("unit_unknown").and_then(|x| x.as_bool());
-                            let source = units.get("source").and_then(|x| x.as_str()).unwrap_or("");
-                            let confidence = units.get("confidence").and_then(|x| x.as_str()).unwrap_or("");
-                            println!("gate units: declared={declared_said} unit_unknown={} source=\"{source}\" confidence=\"{confidence}\" scale_to_mm={} extent={} as_mm_m={} as_m_m={} rule=\"{rule}\"",
-                                match unknown { Some(v) => v.to_string(), None => "(not stated)".to_string() },
-                                said(scale), said(extent), said(as_mm), said(as_m));
+                            // The gate reads the reader's fields, verbatim, so a number on the
+                            // strip can be traced to the field it came from.
+                            println!("gate units: units_detail={} scale_mm={} units=\"{}\"",
+                                     detail, scale.map(num).unwrap_or_else(|| "(not stated)".to_string()), unit_name);
                         }
                         // The walls are plan lines: the height they were given is a rule, not
                         // something the drawing said. Said on the header, in the same place the

@@ -29,6 +29,17 @@ fn main() {
         .map(|d| d.as_secs())
         .unwrap_or(0);
     println!("cargo:rustc-env=CONTINUUM_BUILD_STAMP={now}");
+    // The frame says which tree made it: the commit the binary was built from, and whether
+    // that tree had uncommitted changes. Read from git at build time, never typed by hand.
+    let git = |args: &[&str]| -> String {
+        std::process::Command::new("git").args(args).current_dir(env!("CARGO_MANIFEST_DIR"))
+            .output().ok().filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
+    };
+    let sha = git(&["rev-parse", "HEAD"]);
+    let dirty = !git(&["status", "--porcelain"]).is_empty();
+    let said = if sha.is_empty() { "unknown".to_string() } else if dirty { format!("{sha}+dirty") } else { sha };
+    println!("cargo:rustc-env=CONTINUUM_BUILD_SHA={said}");
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=icon-c.ico");
 }
