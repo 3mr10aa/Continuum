@@ -969,7 +969,9 @@ mod tests {
                 "schema": "canonical-bim/1",
                 "levels": [{ "id": "L1", "name": "الأرضي", "elevation": 0 }],
                 "walls": [{ "id": "w1", "level": "L1", "start": [0, 0], "end": [3000, 0],
-                            "thickness": 200, "height": 3000 }]
+                            "thickness": 200, "height": 3000,
+                            "face_left": [[0, 100], [3000, 100]],
+                            "face_right": [[0, -100], [3000, -100]] }]
             },
             "draw": [
                 { "k": "wall_face", "t": "line", "lay": "A-WALL", "eid": "w1", "sp": "model", "w": 0.7, "p": [[0, 0], [3000, 0]] },
