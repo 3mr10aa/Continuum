@@ -265,8 +265,38 @@ impl Controller {
         let shapes = self.page.plan_shapes();
         let mut ink = self.page.page_ink();
         ink.extend(self.overlay.shapes(self.page.view2d.span));
+        // No word is drawn wider than the canvas. A word whose height in the file makes it
+        // larger than the whole view is not a label, it is a slab over the drawing - 580 of
+        // them were drawn at 2048 px on a 1000 px canvas. The height is capped at the view's
+        // own span, the widest a word can be and still be a word, and the count is printed
+        // rather than left to be noticed.
+        let mut capped = 0usize;
+        {
+            let span = self.page.view2d.span.max(1e-6);
+            for sh in ink.iter_mut() {
+                if sh.label.is_empty() || sh.height <= 0.0 { continue; }
+                if sh.height > span { sh.height = span; capped += 1; }
+            }
+        }
+        if capped > 0 && std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+            eprintln!("page-cap: {capped} words taller than the view, capped to its span {:.1} mm", self.page.view2d.span);
+        }
         let args = self.page.plan_args(&shapes, &ink);
         let (frame, labels, outside, kept, hidden) = raster::plan_frame(width, height, &args);
+        // A label larger than the canvas is not a label: it is a slab drawn over the sheet.
+        // It is dropped here, where the page decides what it hands to the shell, and counted -
+        // a rule that removes something and says nothing is the kind of silence this project
+        // refuses. 580 words came back at 2048 px on a 1000 px canvas.
+        let labels = {
+            let cw = frame.width as f32;
+            let before = labels.len();
+            let kept_labels: Vec<Label> = labels.into_iter().filter(|l| l.size <= cw).collect();
+            let dropped = before - kept_labels.len();
+            if dropped > 0 && std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+                eprintln!("page-drop: {dropped} labels larger than the {cw:.0} px canvas, dropped (of {before})");
+            }
+            kept_labels
+        };
         // The words, counted where they are decided: how many the frame wrote, how many it
         // left out because at this scale they are under six pixels, and the shapes in and out
         // of the sheet. The old screen's frame on this file was 769 words of 5104 - the same
@@ -317,6 +347,27 @@ impl Controller {
             }
             let one_model = ink.iter().filter(|s| !s.label.is_empty() && s.pts.len() == 1 && s.space == "model").count();
             let one_paper = ink.iter().filter(|s| !s.label.is_empty() && s.pts.len() == 1 && s.space == "paper").count();
+            // A word bigger than the screen is not a word, it is a slab over the drawing.
+            // How many cross the canvas, which ones, and the height the file states for them.
+            let (cw, chh) = (frame.width as f32, frame.height as f32);
+            let big: Vec<&Label> = labels.iter().filter(|l| l.size > cw).collect();
+            eprintln!(
+                "page-big: over_canvas={} canvas={:.0}x{:.0}",
+                big.len(), cw, chh
+            );
+            for l in big.iter().take(5) {
+                let src = ink.iter().find(|s| !s.label.is_empty() && s.label == l.text);
+                match src {
+                    Some(s) => eprintln!(
+                        "page-big-word: {:?} drawn_px={:.1} file_height_mm={:.3} space={} rank={} pts={}",
+                        l.text.chars().take(24).collect::<String>(), l.size, s.height, s.space, s.rank, s.pts.len()
+                    ),
+                    None => eprintln!(
+                        "page-big-word: {:?} drawn_px={:.1} (no source shape found)",
+                        l.text.chars().take(24).collect::<String>(), l.size
+                    ),
+                }
+            }
             eprintln!(
                 "page-text: labelled={with_label} one_point={label_one_pt} model={one_model} paper={one_paper} many_points={label_many_pt} no_height={label_no_h} ink={}",
                 ink.len(),
