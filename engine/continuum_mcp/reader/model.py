@@ -190,11 +190,21 @@ def _reader_identity() -> dict:
             "reader_commit_source": source}
 
 
-def _coverage_verdict(drawing, walls, openings, columns, stairs, rooms, slabs) -> dict:
-    """How much of the file reached a body, and what did not, by layer and by type.
+#: The layer roles whose primitives are supposed to end up on a body. Everything else is the
+#: drawing's ink - dimensions, text, hatch and fill, the sheet's frame and its references - and ink
+#: that is on no body has not failed to be a body. On 26-3 that is 19,900 of 20,669 primitives, and
+#: reading that number as a failure verdict was reading a civil drawing as a broken one.
+_GEOMETRY_ROLES = frozenset({"wall", "steel", "door", "glass", "aluminium", "facing", "stone",
+                             "insulation", "stair", "window"})
 
-    Nothing here is a threshold: a primitive either belongs to a body the model carries or it does
-    not, and every primitive that does not is counted under the layer and type it sits on.
+
+def _coverage_verdict(drawing, walls, openings, columns, stairs, rooms, slabs) -> dict:
+    """How much of the geometry reached a body, and how much of the file is ink.
+
+    Two questions, two answers, and neither is the other's reason: `geometry_coverage` is about the
+    primitives on layers that should become a body, and `annotation_share` is about the rest, named
+    by role. A drawing whose plan is fully read and whose dimensions are not walls is a drawing,
+    not a failure.
     """
     carried = set()
     for collection in (walls, openings, columns, stairs, rooms, slabs):
@@ -219,13 +229,44 @@ def _coverage_verdict(drawing, walls, openings, columns, stairs, rooms, slabs) -
               for name, kinds in by_layer.items()]
     layers.sort(key=lambda row: -row["primitives"])
     total = len(model_space)
+    roles = {name: (state or {}).get("role") for name, state in (drawing.layers or {}).items()}
+    geometry = [prim for prim in model_space if roles.get(prim.get("layer")) in _GEOMETRY_ROLES]
+    ink = [prim for prim in model_space if roles.get(prim.get("layer")) not in _GEOMETRY_ROLES]
+    geometry_missing = [prim for prim in geometry if prim.get("id") not in carried]
+    geometry_by_layer = defaultdict(lambda: defaultdict(int))
+    for prim in geometry_missing:
+        geometry_by_layer[prim.get("layer") or ""][prim.get("type") or "unknown"] += 1
+    geometry_layers = [{"layer": name, "primitives": sum(kinds.values()),
+                        "types": dict(sorted(kinds.items(), key=lambda kv: -kv[1]))}
+                       for name, kinds in geometry_by_layer.items()]
+    geometry_layers.sort(key=lambda row: -row["primitives"])
+    ink_by_role = defaultdict(int)
+    for prim in ink:
+        ink_by_role[roles.get(prim.get("layer")) or "no role"] += 1
     return {"primitives": total, "scope": "model space", "paper_space_primitives": len(paper),
-            "in_a_body": total - len(missing), "not_in_a_body": len(missing),
-            "complete": not missing,
-            "reason": None if not missing else
-                      (f"{len(missing)} of {total} primitives are on no body the model carries; "
-                       f"they are counted by layer and type in `not_in_a_body_by_layer`"),
-            "not_in_a_body_by_layer": layers}
+            # The geometry: the primitives on a layer that is supposed to become a body. This is
+            # the number that says whether the plan was read.
+            "geometry_coverage": {
+                "primitives": len(geometry),
+                "in_a_body": len(geometry) - len(geometry_missing),
+                "not_in_a_body": len(geometry_missing),
+                "complete": not geometry_missing,
+                "roles": sorted(_GEOMETRY_ROLES & set(roles.values())),
+                "reason": None if not geometry_missing else
+                          (f"{len(geometry_missing)} of {len(geometry)} primitives on a layer that "
+                           f"should become a body are on no body; they are counted by layer and "
+                           f"type in `not_in_a_body_by_layer`"),
+                "not_in_a_body_by_layer": geometry_layers},
+            # The ink: everything else, by role, named. Dimensions, text, hatch and fill, the
+            # sheet's frame and its references are the drawing's annotation, and counting them as
+            # geometry that failed is the mistake this field exists to stop.
+            "annotation_share": {
+                "primitives": len(ink),
+                "of": total,
+                "share": (round(len(ink) / total, 3) if total else None),
+                "by_role": dict(sorted(ink_by_role.items(), key=lambda kv: -kv[1])),
+                "note": ("the drawing's ink - dimensions, text, hatch and fill, the sheet's frame "
+                         "and its references - and not geometry that failed to become a body")}}
 
 
 def _unclassified(drawing) -> list:
