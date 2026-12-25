@@ -8805,6 +8805,12 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
     }
     ui.set_core_reason_h(reason_h);
     ui.set_core_status_reason(reason.into());
+    #[cfg(feature = "frames")]
+    if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+        // The last thing core_apply did to the strip, printed after everything else in the call:
+        // the only place that can say what the window was actually told.
+        eprintln!("strip_final: {:?}", ui.get_core_status().as_str());
+    }
     ui.set_core_perf(core_perf_line(c.ss_used).into());
     let labels: Vec<CoreLabel> = c
         .labels

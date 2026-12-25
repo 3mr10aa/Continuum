@@ -388,6 +388,13 @@ impl Scene {
     }
 
     pub fn center(&self) -> [f32; 3] {
+        // A scene with no geometry has no box: its extremes are still the sentinels it started
+        // with, and averaging +inf and -inf gives NaN. A camera built on NaN puts the eye nowhere
+        // and the canvas draws nothing - which on 25 December looked exactly like a window that
+        // had stopped repainting, and cost an hour of chasing the wrong defect.
+        if self.vertices.is_empty() || !self.bbox_min[0].is_finite() || !self.bbox_max[0].is_finite() {
+            return [0.0, 0.0, 0.0];
+        }
         [
             (self.bbox_min[0] + self.bbox_max[0]) * 0.5,
             (self.bbox_min[1] + self.bbox_max[1]) * 0.5,
@@ -396,6 +403,9 @@ impl Scene {
     }
 
     pub fn span(&self) -> f32 {
+        if self.vertices.is_empty() || !self.bbox_min[0].is_finite() || !self.bbox_max[0].is_finite() {
+            return 0.0;
+        }
         (self.bbox_max[0] - self.bbox_min[0]).max(self.bbox_max[1] - self.bbox_min[1])
     }
 }
