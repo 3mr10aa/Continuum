@@ -966,6 +966,16 @@ mod tests {
     }
 
     #[test]
+    fn a_stated_polyline_closes_without_a_duplicate_vertex() {
+        // The DXF closure flag is the truth, not whether the last corner repeats the first.
+        let mut item = serde_json::json!({"t":"poly", "closed":true,
+            "p":[[0,0],[10,0],[10,10],[0,10]], "sp":"model"});
+        assert!(shape_of(&item).unwrap().closed);
+        item["closed"] = Value::Bool(false);
+        assert!(!shape_of(&item).unwrap().closed);
+    }
+
+    #[test]
     fn a_hex_colour_from_the_drawing_becomes_the_colour_the_page_draws() {
         assert_eq!(colour_of(&serde_json::json!("#ff8000")), [1.0, 128.0 / 255.0, 0.0]);
         assert_eq!(colour_of(&serde_json::json!("nonsense")), [0.86, 0.90, 0.95]);

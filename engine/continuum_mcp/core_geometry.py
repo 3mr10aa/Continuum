@@ -845,6 +845,10 @@ def draw_items(drawing, model=None) -> list[dict]:
                           "t": "poly" if prim.get("type") == "poly" else "line",
                           "c": colour, "w": round(weight, 2), "l": prim.get("layer") or "",
                           "p": [[round(x, 1), round(y, 1)] for x, y in pts]})
+            # DXF stores closure as a flag, not by repeating the first vertex. Preserve it
+            # without inventing a value for a backend that did not state it.
+            if prim.get("type") == "poly" and isinstance(prim.get("closed"), bool):
+                items[-1]["closed"] = prim["closed"]
         elif prim.get("type") == "circle" and prim.get("center"):
             cx, cy = prim["center"]
             items.append({"k": kind, "sp": prim.get("space") or "model",
