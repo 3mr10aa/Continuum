@@ -433,6 +433,31 @@ in this repository. The 2026-12-07 run against that supplied vocabulary passed 1
 5. Only then extend the resolution layer: the phrase layer covers one product per
    product, and coverage against a real command list is unmeasured (the brief's D2).
 
+## Applying a bundle
+
+The reader's work travels as git bundles: `reader-full-<sha>.bundle` is a whole clone,
+`reader-<from>-to-<to>.bundle` is the commits since a commit you already have. Split parts are
+joined first, and the join is checked before anything is applied:
+
+```
+cat reader-full-<sha>.part00 reader-full-<sha>.part01 reader-full-<sha>.part02 > reader-full-<sha>.bundle
+sha256sum reader-full-<sha>.bundle
+```
+
+Then, in a clone that has the commit the incremental starts from:
+
+```
+git bundle verify ../reader-<from>-to-<to>.bundle   # names the prerequisite commit it needs
+git bundle unbundle ../reader-<from>-to-<to>.bundle # writes the objects, prints the ref it carries
+git update-ref refs/heads/reader/twenty-one <sha printed above>
+```
+
+`git fetch <bundle>` works only when the prerequisite commit is already in the repository. When it
+is not, the fetch fails and says nothing useful about why; `git bundle unbundle` writes the objects
+regardless and prints the commit, which is the path that works on a tree that is behind. Check the
+prerequisite with `git bundle verify` first: it is the one command that says which commit is
+missing.
+
 ## The weakest part
 
 The mass report: it is the only one of the three asks that is still a design, and
