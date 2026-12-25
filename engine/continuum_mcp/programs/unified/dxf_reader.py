@@ -1460,6 +1460,12 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
             # empty file hides a converter failure behind a drawing that looks blank.
             raise Unreadable(f"{path.name}: the converter produced a DXF with no entities in "
                              "ENTITIES - converter_loss, not an empty drawing")
+        if binary:
+            # The file carried the binary signature and the group stream after it produced
+            # nothing. Asking whether it is an ASCII DXF sends the reader to a question the file
+            # already answered.
+            raise Unreadable(f"{path.name}: a binary DXF with no readable entities - the binary "
+                             "signature is there and the group stream after it is not")
         raise Unreadable(f"{path.name}: no readable entities (is this an ASCII DXF?)")
     scale = mm_per_unit(insunits)
     assumed = scale is None
