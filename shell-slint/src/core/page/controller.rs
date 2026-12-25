@@ -570,7 +570,12 @@ impl Controller {
         }];
         let groups: [(&str, &[&str]); 4] = [
             ("الهوية", &["id", "kind", "level", "type", "form"]),
-            ("الهندسة", &["length", "span_mm", "thickness", "width", "height", "axis", "path", "bbox", "area_mm2"]),
+            // `length` and `span_mm` are not in this group. On 26-3-b the reader's `length`
+            // is 10650 and the one primitive that is W001 is a 600 x 8400 rectangle: 10650 is
+            // the merged body, and the wall that is drawn is 8.40. The drawn length comes from
+            // the faces and the merged span gets its own name below, so the panel shows the
+            // wall that exists and not the body it was merged from.
+            ("الهندسة", &["thickness", "width", "height", "axis", "path", "bbox", "area_mm2"]),
             ("الطبقة", &["layer", "الطبقة"]),
             ("التظليل والأوجه", &["hatched", "face_left", "face_right", "face_span_mm", "الأرقام"]),
         ];
@@ -578,29 +583,27 @@ impl Controller {
         // and a reader expression belong in the log, not on the element.
         let hidden = ["source", "prims", "certainty", "hatch_prims"];
         let mut shown = 0usize;
-        // One length, one name. `length` and `span_mm` both said 10650 on this wall, and the
-        // axis said 8400: the same wall read as two different lengths. The axis is the wall's
-        // own line and the path is where it runs; the second copy of the same number is dropped
-        // and the count of dropped repeats is printed rather than left to be noticed.
-        let mut seen_values: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        // A row this panel worked out from the record is not a field of the record, and the two
+        // are counted apart: a counter that adds them together says the reader sent a field it
+        // never sent, and then the counters cannot be closed against the record.
+        let mut derived = 0usize;
+        // Sections that were actually drawn, not sections that were declared: an empty group is
+        // skipped, so `groups.len()` would print four over a picture with three.
+        let mut sections_drawn = 0usize;
+        // One number, one name. A length field that repeats a number already on the panel is
+        // dropped and counted, not shown twice under two words.
         let mut repeats = 0usize;
         for (title, keys) in groups {
             let fields: Vec<&(String, String)> = sel
                 .fields
                 .iter()
                 .filter(|(k, _)| keys.iter().any(|want| want.eq_ignore_ascii_case(k)))
-                .filter(|(k, v)| {
-                    if k == "length" || k == "span_mm" {
-                        if seen_values.contains(v) { repeats += 1; return false; }
-                        seen_values.insert(v.clone());
-                    }
-                    true
-                })
                 .collect();
             if fields.is_empty() {
                 continue;
             }
             out.push(section(title));
+            sections_drawn += 1;
             for (k, v) in fields {
                 let (name, value) = engineer_text(k, v);
                 out.push(crate::core::Row {
@@ -612,13 +615,87 @@ impl Controller {
                 });
                 shown += 1;
             }
+            // The wall's two endpoint readings, side by side, when they disagree. `axis` and
+            // `path` are both the line between the wall's two points and on this file they are
+            // 8.40 m and 10.65 m: the length field agrees with the path and the face span
+            // agrees with the axis. Showing one of them and dropping the other would turn a
+            // contradiction in the reading into a decision of this panel, so both stay and the
+            // gap is said out loud, in one line, until the reader says which one is the wall.
+            if title == "الهندسة" {
+                // The length of the wall that is drawn: the faces' own span.
+                let field = |key: &str| sel.fields.iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case(key))
+                    .map(|(_, v)| v.trim().to_string());
+                let faces = field("face_span_mm");
+                let merged = field("length");
+                let span = field("span_mm");
+                if let Some(faces) = faces.as_deref() {
+                    out.push(crate::core::Row {
+                        kind: 1,
+                        a: "طول الحيطة (من الوجوه)".to_string(),
+                        b: length_text(faces),
+                        c: String::new(),
+                        tint: 0,
+                    });
+                    shown += 1;
+                }
+                if let Some(merged) = merged.as_deref() {
+                    if Some(merged) == faces.as_deref() || Some(merged) == span.as_deref() {
+                        repeats += 1;
+                    } else {
+                        // Named for what it is: the body the element was merged from, not the
+                        // length of the wall on the drawing.
+                        out.push(crate::core::Row {
+                            kind: 1,
+                            a: "المدى المدمج".to_string(),
+                            b: length_text(merged),
+                            c: String::new(),
+                            tint: 0,
+                        });
+                        shown += 1;
+                    }
+                }
+                if let Some(span) = span.as_deref() {
+                    if Some(span) == faces.as_deref() || Some(span) == merged.as_deref() {
+                        repeats += 1;
+                    } else {
+                        out.push(crate::core::Row {
+                            kind: 1,
+                            a: "بحر الحيطة".to_string(),
+                            b: length_text(span),
+                            c: String::new(),
+                            tint: 0,
+                        });
+                        shown += 1;
+                    }
+                }
+                if let Some(line) = endpoints_disagree(&sel.fields) {
+                    out.push(crate::core::Row {
+                        kind: 1,
+                        a: "المحور والمسار".to_string(),
+                        b: line,
+                        c: String::new(),
+                        tint: 0,
+                    });
+                    derived += 1;
+                }
+            }
         }
         let skipped: usize = sel.fields.iter().filter(|(k, _)| hidden.iter().any(|h| h.eq_ignore_ascii_case(k))).count();
+        // Every field of the record lands in exactly one of these, and the guard in the shot
+        // script refuses the frame when they do not add up to the record. A field that is in
+        // none of them is a field nobody can account for, which is how a counter lies.
+        let ungrouped = sel.fields.len().saturating_sub(shown + skipped + repeats);
         if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
             eprintln!(
-                "page-profile: elements={} selected={:?} sections={} fields_shown={} fields_total={} not_shown={} repeats_dropped={}",
-                all.len(), sel.id, groups.len(), shown, sel.fields.len(), skipped, repeats
+                "page-profile: model_elements={} profile_elements=1 selected={:?} sections_planned={} sections_drawn={} rows={} fields_shown={} fields_total={} not_shown={} repeats_dropped={} ungrouped={} derived={}",
+                all.len(), sel.id, groups.len(), sections_drawn, out.len(), shown, sel.fields.len(), skipped, repeats, ungrouped, derived
             );
+        }
+        if std::env::var("PROTO_GATE_ROWS").is_ok() {
+            for r in &out {
+                eprintln!("page-row: kind={} a={:?} b={:?}", r.kind, r.a, r.b);
+            }
         }
         out
     }
@@ -850,6 +927,45 @@ mod tests {
     }
 }
 
+/// A length in millimetres as an engineer reads it: metres first, the millimetre it came from
+/// beside it, and both numbers in their own left-to-right run so neither lands on a word.
+fn length_text(mm: &str) -> String {
+    match mm.trim().parse::<f32>() {
+        Ok(mm) => format!(
+            "{} م ({} مم)",
+            super::state::PageState::isolated(format!("{:.2}", mm / 1000.0)),
+            super::state::PageState::isolated(format!("{:.0}", mm))
+        ),
+        Err(_) => mm.to_string(),
+    }
+}
+
+/// The two endpoint readings of the same wall, said in one line, when they disagree.
+///
+/// `axis` and `path` are both "the line between the wall's two points". On this file the axis
+/// is 8.40 m and the path is 10.65 m, and each agrees with a different field: the length with
+/// the path, the face span with the axis. Picking one and hiding the other would make the
+/// panel look decided about a wall the reader has not decided. The gap is stated instead, so
+/// the contradiction is visible until the reader answers which one is the wall.
+fn endpoints_disagree(fields: &[(String, String)]) -> Option<String> {
+    let value = |key: &str| fields.iter().find(|(k, _)| k.eq_ignore_ascii_case(key)).map(|(_, v)| v.clone());
+    let length_m = |text: &str| -> Option<f64> {
+        let n: Vec<f64> = text.split_whitespace().filter_map(|t| t.parse::<f64>().ok()).collect();
+        if n.len() < 4 { return None; }
+        Some(((n[2] - n[0]).powi(2) + (n[3] - n[1]).powi(2)).sqrt() / 1000.0)
+    };
+    let axis = length_m(&value("axis")?)?;
+    let path = length_m(&value("path")?)?;
+    if (axis - path).abs() < 0.005 { return None; }
+    let n = super::state::PageState::isolated;
+    Some(format!(
+        "المحور {} م والمدى المدمج {} م والفرق {} م",
+        n(format!("{:.2}", axis)),
+        n(format!("{:.2}", path)),
+        n(format!("{:.2}", (axis - path).abs()))
+    ))
+}
+
 /// A field as an engineer reads it: the Arabic term, and the value with its unit. The key
 /// stays in the log; this is the panel. A number without a unit in a geometry panel is a
 /// defect, and four bare numbers in a row are two points, not a list.
@@ -865,7 +981,7 @@ fn engineer_text(key: &str, value: &str) -> (String, String) {
         "form" => "الشكل",
         "type" => "النوع",
         "layer" | "الطبقة" => "الطبقة",
-        "hatched" => "مظلّل",
+        "hatched" => "مظلل",
         "face_left" => "الوجه الأيسر",
         "face_right" => "الوجه الأيمن",
         "axis" => "المحور (طوله محسوب من نقطتيه)",
@@ -891,7 +1007,11 @@ fn engineer_text(key: &str, value: &str) -> (String, String) {
         )
     } else if key.ends_with("_mm") || key == "length" || key == "thickness" || key == "width" || key == "height" {
         match value.trim().parse::<f32>() {
-            Ok(mm) => format!("{:.2} م ({:.0} مم)", mm / 1000.0, mm),
+            Ok(mm) => format!(
+                "{} م ({} مم)",
+                super::state::PageState::isolated(format!("{:.2}", mm / 1000.0)),
+                super::state::PageState::isolated(format!("{:.0}", mm))
+            ),
             Err(_) => value.to_string(),
         }
     } else if key == "form" {
@@ -936,10 +1056,70 @@ mod the_record_reads_the_numbers_it_was_given {
         assert!(!text.contains("(") && !text.contains(")"), "no pair in parentheses: {text}");
     }
 
-    /// A length is read in metres first, with the millimetre it came from beside it.
+    /// A length is read in metres first, with the millimetre it came from beside it, and both
+    /// numbers carry their own left-to-right run so neither can be reordered onto a word.
     #[test]
     fn a_length_carries_its_unit() {
         let (_, text) = engineer_text("span_mm", "10650");
-        assert_eq!(text, "10.65 م (10650 مم)");
+        assert_eq!(text, "\u{2066}10.65\u{2069} م (\u{2066}10650\u{2069} مم)");
+    }
+
+    /// Main's gate: no line this panel writes may carry a Latin full stop inside an Arabic
+    /// word, and no number may sit in an Arabic line without its own left-to-right run.
+    ///
+    /// Both defects were on screen on frame 10. `مظلّل` was drawn as `مطا.ًا.` because of the
+    /// shadda, so the name lost its diacritic; and the header's four labelled counts were
+    /// reordered into "5104 بداية مش على الصفحة 1509". A gate on the string is what keeps
+    /// either from coming back after the next change.
+    #[test]
+    fn no_line_puts_a_latin_dot_inside_an_arabic_word() {
+        let cases: [(&str, &str); 8] = [
+            ("axis", "-29700 -21000 -21300 -21000"),
+            ("path", "-29700 -21000 -19050 -21000"),
+            ("length", "10650"),
+            ("face_span_mm", "8400"),
+            ("hatched", "نعم"),
+            ("face_left", "-29700 -21300 -21300 -21300"),
+            ("layer", "a_bu_concrete_s"),
+            ("form", "wall"),
+        ];
+        for (key, value) in cases {
+            let (name, text) = engineer_text(key, value);
+            super::super::state::PageState::display_gate(&name).unwrap_or_else(|why| panic!("{key}: {why}"));
+            super::super::state::PageState::display_gate(&text).unwrap_or_else(|why| panic!("{key}: {why}"));
+            assert!(!name.contains('ّ'), "a shadda in a name is what broke the shaping: {name}");
+        }
+        for title in ["الهوية", "الهندسة", "الطبقة", "التظليل والأوجه"] {
+            super::super::state::PageState::display_gate(title).unwrap();
+        }
+    }
+
+    /// The gate has to be able to fail, or it is a line that always passes.
+    #[test]
+    fn the_gate_catches_the_two_lines_that_were_on_screen() {
+        let gate = super::super::state::PageState::display_gate;
+        assert!(gate("مطا.ًا. نعم").is_err(), "a latin dot inside an arabic word passes");
+        assert!(gate("5104 بدائي · 1509 شكل بلان").is_err(), "a bare number passes");
+        assert!(gate("\u{2066}5104\u{2069} بدائي · \u{2066}1509\u{2069} شكل بلان").is_ok());
+        assert!(gate("مظلل: نعم").is_ok());
+    }
+
+    /// The wall's two endpoint readings disagree on this file, and the panel says so in one
+    /// line instead of choosing one of them.
+    #[test]
+    fn the_two_endpoint_readings_are_stated_when_they_disagree() {
+        let fields = vec![
+            ("axis".to_string(), "-29700 -21000 -21300 -21000".to_string()),
+            ("path".to_string(), "-29700 -21000 -19050 -21000".to_string()),
+        ];
+        let line = super::endpoints_disagree(&fields).expect("8.40 against 10.65 is a disagreement");
+        assert!(line.contains("8.40") && line.contains("10.65") && line.contains("2.25"), "{line}");
+        assert!(line.contains("المدى المدمج"), "the merged span is named for what it is: {line}");
+        super::super::state::PageState::display_gate(&line).unwrap();
+        let same = vec![
+            ("axis".to_string(), "-29700 -21000 -21300 -21000".to_string()),
+            ("path".to_string(), "-29700 -21000 -21300 -21000".to_string()),
+        ];
+        assert!(super::endpoints_disagree(&same).is_none(), "one reading is not a disagreement");
     }
 }

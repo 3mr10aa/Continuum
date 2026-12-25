@@ -700,18 +700,70 @@ impl PageState {
 
     // ---------------------------------------------------------------- the lines
 
+    /// A number on an Arabic line, isolated left-to-right.
+    ///
+    /// A bare number inside a right-to-left sentence is reordered by the text layout: the
+    /// header said "5104 بداية مش على الصفحة 1509" for four labelled counts, and the numbers
+    /// landed on words that were not theirs. U+2066 (LRI) and U+2069 (PDI) put each number in
+    /// its own left-to-right run, so the line reads in the order it was written.
+    pub fn isolated<T: std::fmt::Display>(value: T) -> String {
+        format!("\u{2066}{value}\u{2069}")
+    }
+
+    /// The two defects that put a right-to-left line on screen reading as a different line.
+    ///
+    /// A Latin full stop between two Arabic letters is the shape of a word that came apart:
+    /// `مظلّل` was drawn as `مطا.ًا.`. A number inside an Arabic sentence without its own
+    /// left-to-right run is how four labelled counts came out as "5104 بداية مش على الصفحة
+    /// 1509". Both are checked on the string before it is shown, so neither can come back
+    /// quietly after a change.
+    pub fn display_gate(line: &str) -> Result<(), String> {
+        let chars: Vec<char> = line.chars().collect();
+        let arabic = |c: char| matches!(c as u32, 0x0600..=0x06FF | 0x0750..=0x077F);
+        for (i, ch) in chars.iter().enumerate() {
+            if *ch == '.' {
+                let before = i.checked_sub(1).map(|j| chars[j]);
+                let after = chars.get(i + 1).copied();
+                if before.map_or(false, arabic) && after.map_or(false, arabic) {
+                    return Err(format!("نقطة لاتينية جوّه كلمة عربية: {line}"));
+                }
+            }
+            if ch.is_ascii_digit() {
+                let prev = i.checked_sub(1).map(|j| chars[j]);
+                // A run starts at the first digit that is not preceded by a digit and not by
+                // the point of its own decimal part: "8.40" is one number, not two.
+                let starts_run = !prev.map_or(false, |p| p.is_ascii_digit() || p == '.');
+                if starts_run {
+                    // A number may carry its sign, and the sign has to be inside the same
+                    // left-to-right run: "-29.70" is one number with an LRI in front of the
+                    // minus, not a number that starts after the minus.
+                    let inside = match prev {
+                        Some('\u{2066}') => true,
+                        Some('-' | '+') => i.checked_sub(2).map(|j| chars[j]) == Some('\u{2066}'),
+                        _ => false,
+                    };
+                    if !inside {
+                        return Err(format!("رقم في سطر عربي من غير عزل: {line}"));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// The numbers the page states about what it is showing. Every one is counted from what
     /// is drawn, never repeated from the answer as a claim.
     pub fn counts_line(&self) -> String {
         let Some(s) = self.sheet.as_ref() else { return "مفيش رسمة".to_string() };
         let c = s.counts;
-        let mut line = format!("{} بدائي · {} شكل بلان · {} بعد", c.ink, c.plan, c.dims);
+        let n = |v: usize| Self::isolated(v);
+        let mut line = format!("{} بدائي · {} شكل بلان · {} بعد", n(c.ink), n(c.plan), n(c.dims));
         if c.mismatch > 0 {
-            line.push_str(&format!(" · {} مش مطابق", c.mismatch));
+            line.push_str(&format!(" · {} مش مطابق", n(c.mismatch)));
         }
-        line.push_str(&format!(" · {} طبقة", c.layers));
+        line.push_str(&format!(" · {} طبقة", n(c.layers)));
         if let Some(ms) = self.read_ms {
-            line.push_str(&format!(" · قرأ في {} مللي", ms));
+            line.push_str(&format!(" · قرأ في {} مللي", Self::isolated(ms)));
         }
         line
     }
@@ -719,9 +771,10 @@ impl PageState {
     /// What the layers are doing, when they are doing something.
     pub fn layers_line(&self) -> String {
         let (visible, hidden, on, frozen) = self.layers.counts();
-        let mut line = format!("{visible} ظاهر · {hidden} مخفي · {on} طبقة شغالة");
+        let n = |v: usize| Self::isolated(v);
+        let mut line = format!("{} ظاهر · {} مخفي · {} طبقة شغالة", n(visible), n(hidden), n(on));
         if frozen > 0 {
-            line.push_str(&format!(" · {frozen} مجمّد"));
+            line.push_str(&format!(" · {} مجمّد", n(frozen)));
         }
         let names = self.layers.hidden_names();
         if !names.is_empty() {

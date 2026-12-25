@@ -10006,6 +10006,12 @@ fn core_show_answer(
                                         }
                                         other => eprintln!("page-tab: '{other}' is not a tab the page has"),
                                     }
+                                } else {
+                                    // Said out loud, not left unsaid: a guard cannot tell "no
+                                    // panel is open" from "the page never got as far as its
+                                    // panel" if the page only speaks when a tab is asked for.
+                                    // The shot script reads this line on every Core frame.
+                                    println!("page-tab: none");
                                 }
                             }
                             Err(e) => eprintln!(
@@ -10571,21 +10577,22 @@ fn core_show_answer(
                                 ] {
                                     let n = kread(kind).min(left);
                                     if n > 0 {
-                                        ar.push(format!("{n} {name_ar}"));
+                                        ar.push(format!("{} {name_ar}", crate::core::page::state::PageState::isolated(n)));
                                         en.push(format!("{n} {name_en}"));
                                         left -= n;
                                     }
                                 }
                                 if left > 0 {
-                                    ar.push(format!("{left} من نوع مش مسمّى"));
+                                    ar.push(format!("{} من نوع مش مسمّى", crate::core::page::state::PageState::isolated(left)));
                                     en.push(format!("{left} of an unnamed kind"));
                                 }
-                                said_ar = format!("{gap} بدائية مش على الصفحة ({})", ar.join("، "));
+                                said_ar = format!("{} بدائية مش على الصفحة ({})", crate::core::page::state::PageState::isolated(gap), ar.join("، "));
                                 said_en = format!("{gap} primitives not on the page ({})", en.join(", "));
                             }
                             if records > 0 {
+                                let iso = crate::core::page::state::PageState::isolated;
                                 c.status = trf(
-                                    format!("الملف {records} سجل · بعد فك البلوكات {expanded} · {}بدائيات {} · مرسوم {drawn}", if primitives <= expanded { "منها " } else { "" }, primitives),
+                                    format!("الملف {} سجل · بعد فك البلوكات {} · {}بدائيات {} · مرسوم {}", iso(records), iso(expanded), if primitives <= expanded { "منها " } else { "" }, iso(primitives), iso(drawn)),
                                     format!("file {records} records · expanded {expanded} · {}primitives · drawn {drawn}", if primitives <= expanded { "of them " } else { "" }),
                                 )
                                 .to_string();
@@ -10610,9 +10617,10 @@ fn core_show_answer(
                             // it is drawn: counting it as missing would say the page dropped
                             // what the page is showing.
                             let drawn_now = c.sheet.len() as i64 + n("inserts");
+                            let iso = crate::core::page::state::PageState::isolated;
                             c.status = trf(
                                 format!("الملف {} سجل · بعد فك البلوكات {} · بدائيات {} · مرسوم {}",
-                                        n("records"), n("expanded"), n("primitives"), drawn_now),
+                                        iso(n("records")), iso(n("expanded")), iso(n("primitives")), iso(drawn_now)),
                                 format!("file {} records · expanded {} · primitives {} · drawn {}",
                                         n("records"), n("expanded"), n("primitives"), drawn_now),
                             )
