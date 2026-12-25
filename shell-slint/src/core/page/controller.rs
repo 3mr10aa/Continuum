@@ -687,6 +687,11 @@ impl Controller {
                 },
                 tint: 8,
             });
+            if en == "Wall" && std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+                // Print the exact row supplied to the UI, not another calculation.
+                let row = out.last().expect("wall heading just added");
+                eprintln!("wall_table_row: {} | {} | {}", row.a, row.b, row.c);
+            }
             for e in group {
                 // The numbers an engineer reads, each with its label. Not the element's whole
                 // field set: the first version printed the first three fields whatever they were,
