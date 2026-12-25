@@ -167,6 +167,44 @@ def plan_for(frame):
     return None
 
 
+def units_for(frame):
+    """The app's own line about the unit it read this frame in, or None when it printed none."""
+    stem = frame[:-4] if frame.lower().endswith(".png") else frame
+    sidecar = stem + ".units"
+    if not os.path.exists(sidecar):
+        return None
+    with open(sidecar, encoding="utf-8", errors="replace") as handle:
+        for line in handle:
+            if line.strip().startswith("gate units:"):
+                return line.strip()
+    return None
+
+
+def units_established(line):
+    """Whether this frame's drawing has a size at all: a scale, and the rule that chose it.
+
+    A drawing measured in the wrong unit is not the drawing: on 25 December a 58.5 metre sheet
+    was read as 58.5 millimetres, every word on it fell under one pixel, and the gate passed the
+    frame because it had ink. Ink is not the question this gate exists to answer on its own -
+    `unit_rule.scale_to_mm=(not stated)` means the number on the screen is nobody's measurement.
+    """
+    if not line:
+        return False, "the app printed no units line for this frame"
+    found = re.search(r"scale_to_mm=(\(not stated\)|[^\s]+)", line)
+    scale = found.group(1) if found else ""
+    if not scale or scale.startswith("(not"):
+        return False, f"units not established (scale_to_mm {scale or 'missing'})"
+    try:
+        if float(scale) <= 0.0:
+            return False, f"units not established (scale_to_mm {scale})"
+    except ValueError:
+        return False, f"units not established (scale_to_mm {scale})"
+    rule = re.search(r'rule="(.*)"', line)
+    if rule is not None and not rule.group(1).strip():
+        return False, "units not established (the app stated no rule for the unit)"
+    return True, ""
+
+
 def parse_counters(line):
     values = {}
     for name in FIELDS:
@@ -195,7 +233,7 @@ def selftest():
     width, height = RIGHT, BOTTOM
     problems = []
 
-    def frame(name, ink, counters):
+    def frame(name, ink, counters, units=None):
         image = Image.new("RGB", (width, height), (12, 12, 14))
         draw = ImageDraw.Draw(image)
         ink(draw)
@@ -203,6 +241,11 @@ def selftest():
         image.save(path)
         with open(os.path.join(work, name + ".counters"), "w", encoding="utf-8") as handle:
             handle.write(counters + "\n")
+        if units is None:
+            units = ('gate units: declared=false scale_to_mm=1000 extent=58.5 as_mm_m=0.0585 '
+                     "as_m_m=58.5 rule=\"one unit is 1000 mm - m from the file own numbers\"")
+        with open(os.path.join(work, name + ".units"), "w", encoding="utf-8") as handle:
+            handle.write(units + "\n")
         return path
 
     def thin(draw):
@@ -225,6 +268,13 @@ def selftest():
          False, "one small rectangle"),
         (frame("blank", nothing, "gate counters: walls=0 columns=0 beams=0 openings=0 points=0"),
          False, "a blank page with zero counters"),
+        # Ink is not a measurement: the same frame as `thin`, with the unit nobody established.
+        # This is the before-frame of 25 December - 4,131 primitives drawn, 39.61% coverage, and
+        # a 58.5 metre sheet printed as 58.5 millimetres under it.
+        (frame("nounit", thin, "gate counters: walls=5 columns=4 beams=0 openings=4 points=72",
+               units='gate units: declared=(not stated) scale_to_mm=(not stated) extent=(not stated) '
+                     'as_mm_m=(not stated) as_m_m=(not stated) rule=""'),
+         False, "a frame drawn in a unit nobody established"),
     ]
     for path, should_pass, what in cases:
         argv = sys.argv
@@ -241,7 +291,8 @@ def selftest():
         print(f"SELFTEST FAILED: {line}", file=sys.stderr)
     if problems:
         return 1
-    print("SELFTEST PASSED: a thin correct plan passes, a thumbnail fails, and a blank page fails")
+    print("SELFTEST PASSED: a thin correct plan passes, a thumbnail fails, a blank page fails, "
+          "and a frame drawn in a unit nobody established fails however much ink it has")
     return 0
 
 
@@ -288,6 +339,8 @@ def main():
 
         line = counters_for(path)
         values = parse_counters(line) if line else None
+        units_line = units_for(path)
+        units_ok, units_problem = units_established(units_line)
         total = sum(values.values()) if values else None
         rule_name, rule, rule_note = expectation_for(path, manifest_path)
         no_walls = str(rule.get("walls")) == "zero"
@@ -304,6 +357,10 @@ def main():
             counters_shown = f"incomplete ({line})"
         else:
             counters_shown = ", ".join(f"{name} {values[name]}" for name in FIELDS) + f", total {total}"
+            if not units_ok:
+                # Before the ink: a frame with a size nobody measured is the failure this gate
+                # exists for, and it must not be reachable by having drawn something.
+                reasons.append(units_problem)
             if coverage < MIN_COVERAGE:
                 reasons.append(f"frame shows no drawing (coverage {coverage * 100:.2f}% under "
                                f"{MIN_COVERAGE * 100:.1f}%)")
