@@ -482,6 +482,13 @@ def _facade_walls(segs, walls, roles, partner_segs):
         partners.setdefault((seg["o"], round(seg["off"], 1)), []).append(seg)
     facade, unpaired = [], []
     interior_rejected = []
+    # Every stage of the pairing publishes how many faces reached it and how many left, because
+    # a rule that narrows 136 faces to 24 without saying which step took them cannot be argued
+    # with - and a count that only prints its result cannot be told apart from a broken filter.
+    stages = {"faces_on_wall_layers": 0, "faces_already_in_a_wall": 0, "faces_too_short": 0,
+              "faces_on_the_envelope": 0, "faces_with_a_partner": 0, "faces_with_no_partner": 0,
+              "partners_found": 0, "walls_made": 0, "walls_dropped_under_minimum": 0,
+              "nearest_partner_under_minimum": 0}
     alternatives = 0
     # The building's own boundary, from the wall layers: the two extreme offsets of their faces.
     offsets = [seg["off"] for seg in segs]
@@ -489,11 +496,14 @@ def _facade_walls(segs, walls, roles, partner_segs):
     for seg in segs:
         if roles.get(seg["layer"]) != "wall":
             continue
+        stages["faces_on_wall_layers"] += 1
         prim_id = (seg.get("prim") or {}).get("id")
         if prim_id in used:
+            stages["faces_already_in_a_wall"] += 1
             continue
         length = seg["b"] - seg["a"]
         if length < FACADE_OVERLAP_MIN_MM:
+            stages["faces_too_short"] += 1
             continue
         # A partner is a face that runs the same way: two parallel lines, never a horizontal one
         # paired with a vertical. The first version looked in the other direction and made nine
@@ -507,6 +517,7 @@ def _facade_walls(segs, walls, roles, partner_segs):
         # number typed here. What it rejects is named, with its coordinates.
         if boundary and not (abs(seg["off"] - boundary[0]) <= FACADE_EDGE_TOL_MM
                              or abs(seg["off"] - boundary[1]) <= FACADE_EDGE_TOL_MM):
+            stages["faces_off_the_envelope"] = stages.get("faces_off_the_envelope", 0) + 1
             interior_rejected.append({"layer": seg["layer"], "axis": seg["o"],
                                       "from_mm": round(seg["a"], 1), "to_mm": round(seg["b"], 1),
                                       "at_mm": round(seg["off"], 1),
@@ -523,7 +534,10 @@ def _facade_walls(segs, walls, roles, partner_segs):
                 if overlap < FACADE_OVERLAP_MIN_MM or overlap < shorter * FACADE_OVERLAP_SHARE:
                     continue
                 found.append((gap, partner))
+        stages["faces_on_the_envelope"] += 1
+        stages["partners_found"] += len(found)
         if not found:
+            stages["faces_with_no_partner"] += 1
             unpaired.append({"layer": seg["layer"], "axis": seg["o"],
                              "from_mm": round(seg["a"], 1), "to_mm": round(seg["b"], 1),
                              "at_mm": round(seg["off"], 1),
@@ -541,6 +555,9 @@ def _facade_walls(segs, walls, roles, partner_segs):
             lo = max(seg["a"], partner["a"])
             hi = min(seg["b"], partner["b"])
             if hi - lo < FACADE_OVERLAP_MIN_MM:
+                stages["walls_dropped_under_minimum"] += 1
+                if made == 0:
+                    stages["nearest_partner_under_minimum"] += 1
                 continue
             if seg["o"] == "H":
                 start = [round(lo, 1), round(seg["off"], 1)]
@@ -563,6 +580,9 @@ def _facade_walls(segs, walls, roles, partner_segs):
                 "source": "a wall-layer face paired with a face on a layer that is not a wall",
             })
             made += 1
+            stages["walls_made"] += 1
+        if made:
+            stages["faces_with_a_partner"] += 1
         if not made:
             unpaired.append({"layer": seg["layer"], "axis": seg["o"],
                              "from_mm": round(seg["a"], 1), "to_mm": round(seg["b"], 1),
@@ -583,6 +603,7 @@ def _facade_walls(segs, walls, roles, partner_segs):
     facade = unique
     counts = {"facade_walls_formed": len(facade),
               "duplicate_walls_merged": merged,
+              "facade_pairing_stages": stages,
               "interior_pair_rejected": {"count": len(interior_rejected),
                                          "named": interior_rejected[:50],
                                          "named_truncated_to": 50 if len(interior_rejected) > 50 else None},
