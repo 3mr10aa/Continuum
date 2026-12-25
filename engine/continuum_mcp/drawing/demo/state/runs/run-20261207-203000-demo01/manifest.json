@@ -3,14 +3,56 @@
   "route": "desktop-revit",
   "entities_total": 65,
   "counts": {
-    "resolved_by_mapping": 6,
-    "resolved_by_project_answer": 1,
+    "resolved_by_mapping": 8,
+    "resolved_by_project_answer": 0,
     "resolved_by_correction": 1,
-    "needed_question": 8,
+    "needed_question": 10,
     "refused": 0,
     "refusals_decided": 1
   },
   "questions": [
+    {
+      "question_id": "Q-LAYER-TARGET",
+      "asked": "Layer X-LAYER-3 holds 3 Line. Which element are they in this drawing?",
+      "gap": {
+        "kind": "layer_unmapped",
+        "layer": "X-LAYER-3",
+        "count": 3,
+        "curve_classes": "Line",
+        "script": "latin"
+      },
+      "options": [
+        {
+          "value": "wall",
+          "label": "walls"
+        },
+        {
+          "value": "column",
+          "label": "columns"
+        },
+        {
+          "value": "grid",
+          "label": "grid lines"
+        },
+        {
+          "value": "floor",
+          "label": "slabs or floors"
+        },
+        {
+          "value": "refuse",
+          "label": "neither, leave it out"
+        }
+      ],
+      "status": "answered",
+      "asked_at": "2026-12-25T19:37:21Z",
+      "answer": "wall",
+      "answered_by": "Amr",
+      "answered_at": "2026-12-25T19:37:21Z",
+      "effect": {
+        "kind": "map",
+        "target": "wall"
+      }
+    },
     {
       "question_id": "Q-LAYER-TARGET",
       "asked": "Layer S-BEAM holds 34 Line. Which element are they in this drawing?",
@@ -44,13 +86,55 @@
         }
       ],
       "status": "answered",
-      "asked_at": "2026-12-25T19:35:08Z",
-      "answer": "wall",
+      "asked_at": "2026-12-25T19:37:21Z",
+      "answer": "grid",
       "answered_by": "Amr",
-      "answered_at": "2026-12-25T19:35:08Z",
+      "answered_at": "2026-12-25T19:37:21Z",
       "effect": {
         "kind": "map",
-        "target": "wall"
+        "target": "grid"
+      }
+    },
+    {
+      "question_id": "Q-LAYER-TARGET",
+      "asked": "Layer S-BEAM holds 34 Line. Which element are they in this drawing?",
+      "gap": {
+        "kind": "layer_unmapped",
+        "layer": "S-BEAM",
+        "count": 34,
+        "curve_classes": "Line",
+        "script": "latin"
+      },
+      "options": [
+        {
+          "value": "wall",
+          "label": "walls"
+        },
+        {
+          "value": "column",
+          "label": "columns"
+        },
+        {
+          "value": "grid",
+          "label": "grid lines"
+        },
+        {
+          "value": "floor",
+          "label": "slabs or floors"
+        },
+        {
+          "value": "refuse",
+          "label": "neither, leave it out"
+        }
+      ],
+      "status": "answered",
+      "asked_at": "2026-12-25T19:37:21Z",
+      "answer": "grid",
+      "answered_by": "Amr",
+      "answered_at": "2026-12-25T19:37:21Z",
+      "effect": {
+        "kind": "map",
+        "target": "grid"
       }
     },
     {
@@ -75,10 +159,10 @@
         }
       ],
       "status": "answered",
-      "asked_at": "2026-12-25T19:35:08Z",
+      "asked_at": "2026-12-25T19:37:21Z",
       "answer": "column",
       "answered_by": "Amr",
-      "answered_at": "2026-12-25T19:35:08Z",
+      "answered_at": "2026-12-25T19:37:21Z",
       "effect": {
         "kind": "correct",
         "correction": "C-COLUMN-FROM-LOOP"
@@ -103,10 +187,10 @@
         }
       ],
       "status": "answered",
-      "asked_at": "2026-12-25T19:35:08Z",
+      "asked_at": "2026-12-25T19:37:21Z",
       "answer": "refuse",
       "answered_by": "Amr",
-      "answered_at": "2026-12-25T19:35:08Z",
+      "answered_at": "2026-12-25T19:37:21Z",
       "effect": {
         "kind": "refuse",
         "reason": "answered: dimensions must become driven dimensions, which this run does not create"
@@ -145,10 +229,10 @@
         }
       ],
       "status": "answered",
-      "asked_at": "2026-12-25T19:35:08Z",
+      "asked_at": "2026-12-25T19:37:21Z",
       "answer": "grid",
       "answered_by": "Amr",
-      "answered_at": "2026-12-25T19:35:08Z",
+      "answered_at": "2026-12-25T19:37:21Z",
       "effect": {
         "kind": "map",
         "target": "grid"
@@ -187,10 +271,10 @@
         }
       ],
       "status": "answered",
-      "asked_at": "2026-12-25T19:35:08Z",
+      "asked_at": "2026-12-25T19:37:21Z",
       "answer": "grid",
       "answered_by": "Amr",
-      "answered_at": "2026-12-25T19:35:08Z",
+      "answered_at": "2026-12-25T19:37:21Z",
       "effect": {
         "kind": "map",
         "target": "grid"
@@ -229,10 +313,10 @@
         }
       ],
       "status": "answered",
-      "asked_at": "2026-12-25T19:35:08Z",
+      "asked_at": "2026-12-25T19:37:21Z",
       "answer": "grid",
       "answered_by": "Amr",
-      "answered_at": "2026-12-25T19:35:08Z",
+      "answered_at": "2026-12-25T19:37:21Z",
       "effect": {
         "kind": "map",
         "target": "grid"
@@ -271,10 +355,10 @@
         }
       ],
       "status": "answered",
-      "asked_at": "2026-12-25T19:35:08Z",
+      "asked_at": "2026-12-25T19:37:21Z",
       "answer": "grid",
       "answered_by": "Amr",
-      "answered_at": "2026-12-25T19:35:08Z",
+      "answered_at": "2026-12-25T19:37:21Z",
       "effect": {
         "kind": "map",
         "target": "grid"
@@ -313,10 +397,10 @@
         }
       ],
       "status": "answered",
-      "asked_at": "2026-12-25T19:35:08Z",
+      "asked_at": "2026-12-25T19:37:21Z",
       "answer": "grid",
       "answered_by": "Amr",
-      "answered_at": "2026-12-25T19:35:08Z",
+      "answered_at": "2026-12-25T19:37:21Z",
       "effect": {
         "kind": "map",
         "target": "grid"
@@ -337,7 +421,7 @@
         "height_mm": 300,
         "curve_classes": "Line"
       },
-      "at": "2026-12-25T19:35:08Z",
+      "at": "2026-12-25T19:37:21Z",
       "definition": "place a column at the centroid of a small closed rectangle; record the size in mm"
     }
   ],
@@ -348,18 +432,11 @@
       "question_id": "Q-DIMENSION-ROLE",
       "answer": "refuse",
       "reason": "answered: dimensions must become driven dimensions, which this run does not create",
-      "at": "2026-12-25T19:35:08Z"
+      "at": "2026-12-25T19:37:21Z"
     }
   ],
-  "drawing": "C:/jobs/zagazig-tower/plan.dwg",
   "catalogue_version": "80fbc55d7431c2d0",
   "knowledge_version": "1f17b9eb1bb25ef0",
-  "status": "running",
-  "resolved_from_project": [
-    {
-      "layer": "S-BEAM",
-      "target": "wall",
-      "asked_at": "2026-12-25T19:35:08Z"
-    }
-  ]
+  "drawing": "C:/jobs/zagazig-tower/plan.dwg",
+  "status": "running"
 }

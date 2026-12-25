@@ -2,17 +2,17 @@
   "project": "zagazig-tower",
   "mappings": [
     {
-      "decision_id": "dec-042de380aebc",
+      "decision_id": "dec-b1f4b215caab",
       "supersedes_decision_id": null,
-      "layer": "S-BEAM",
+      "layer": "X-LAYER-3",
       "target": "wall",
       "question_id": "Q-LAYER-TARGET",
       "answer": "wall",
       "answered_by": "Amr",
-      "ts": "2026-12-25T19:35:08Z",
+      "ts": "2026-12-25T19:37:21Z",
       "dwg_sha256": "",
       "evidence": {
-        "count": 34,
+        "count": 3,
         "curve_classes": "Line",
         "catalogue_version": "80fbc55d7431c2d0"
       }
