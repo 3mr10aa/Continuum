@@ -85,10 +85,16 @@ pub fn parse(v: &Value) -> Result<Model, String> {
     if let Some(list) = storey_list {
         for h in list {
             if let Some(n) = h.as_f64() {
-                // The engine states elevations in metres (18.0 for +18.00); the model's own
-                // levels are millimetres. One unit per field, converted once here, or every
-                // threshold that compares them is off by a thousand.
-                m.storeys.push((n as f32) * 1000.0);
+                // The unit comes from the model, not from habit. The reader states these
+                // elevations as `elevation_mm` - millimetres - and this line used to multiply
+                // them by 1000 on the assumption that they were metres: an 18 m level became
+                // 18,000,000 mm and the scene box 18 km tall, which is what the camera was
+                // then asked to fit. A model that states its unit is read in that unit; a
+                // model that states none is read as the field name says.
+                let unit = v.get("storeys_unit").or_else(|| v.get("unit_rule"))
+                    .and_then(|x| x.as_str()).unwrap_or("elevation_mm");
+                let in_mm = unit.contains("mm") || unit.is_empty();
+                m.storeys.push(if in_mm { n as f32 } else { (n as f32) * 1000.0 });
             }
         }
     }

@@ -1622,6 +1622,26 @@ pub fn build_scene(model: &Model) -> Scene {
                 bx1 = bx1.max(p[0]); by1 = by1.max(p[1]);
             }
         }
+        {
+            // What makes the scene tall: the highest quads and the element each belongs to.
+            // A box 18 km high is not a building, and the camera fits the box.
+            let mut top: Vec<(f32, String)> = Vec::new();
+            for (i, id) in s.quad_ids.iter().enumerate() {
+                let z = s.vertices[i * 4..(i * 4 + 4).min(s.vertices.len())]
+                    .iter().map(|v| v.pos[2]).fold(f32::MIN, f32::max);
+                top.push((z, if id.is_empty() { "(no element)".to_string() } else { id.clone() }));
+            }
+            top.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+            let mut seen: Vec<String> = Vec::new();
+            let mut line = String::from("scene_top:");
+            for (z, id) in &top {
+                if seen.iter().any(|x| x == id) { continue; }
+                seen.push(id.clone());
+                line.push_str(&format!(" {}={:.0}mm", id, z));
+                if seen.len() >= 4 { break; }
+            }
+            eprintln!("{}", line);
+        }
         eprintln!("wall_extremes: longest={:.0}mm ({}) thickest={:.0}mm ({}) tallest={:.0}mm ({}) box={:.0}x{:.0}mm",
                   longest.0, longest.1, thickest.0, thickest.1, tallest.0, tallest.1,
                   bx1 - bx0, by1 - by0);
@@ -1701,6 +1721,18 @@ impl Camera {
     pub fn fit(&mut self, scene: &Scene, _width: f32, _height: f32) {
         self.target = scene.center();
         self.distance = (scene.span() * 2.5).max(1000.0);
+        // The camera is a number before it is a picture: the eye, what it looks at, and the
+        // box it was computed from, so a frame that reads wrong can be argued with.
+        #[cfg(feature = "frames")]
+        if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+            let e = self.eye();
+            eprintln!(
+                "camera: target=({:.0}, {:.0}, {:.0}) eye=({:.0}, {:.0}, {:.0}) span={:.0}mm distance={:.0}mm yaw={:.1}deg pitch={:.1}deg fov={:.0}deg box={:.0}x{:.0}x{:.0}mm",
+                self.target[0], self.target[1], self.target[2], e[0], e[1], e[2],
+                scene.span(), self.distance, self.yaw.to_degrees(), self.pitch.to_degrees(), self.fov_deg,
+                scene.bbox_max[0] - scene.bbox_min[0], scene.bbox_max[1] - scene.bbox_min[1],
+                scene.bbox_max[2] - scene.bbox_min[2]);
+        }
     }
 
     pub fn orbit(&mut self, dx: f32, dy: f32) {
