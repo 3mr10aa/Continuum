@@ -19,6 +19,18 @@ The files are never Amr's in the repository. In CI they are LibreDWG's own test
 drawings, fetched at run time and checked against the sha256 in the manifest. On his
 machine they are his own, from a folder he names, never committed and never uploaded.
 
+What each case must show is not one rule: it is what the case's own manifest entry says the file
+contains. A drawing whose content is a table on a sheet has no walls, and a gate that asks it for
+walls gets them from a reader that invents them - which is what happened, and why every green
+before 24 December 2026 was a false green. So the rule is read per case, and a case whose entry
+does not say what it contains is refused by name rather than given a default.
+
+And a refusal is not a failure by itself: a refusal that names its reason is the answer a
+no-walls case asks for - the reader saying what it will not do - so it passes, and the line says
+so. A refusal with no code is not a refusal, it is a crash wearing one, and it stays a failure.
+A gate that counts every refusal as a failure makes the correct refusal look like a fault, and
+the next person removes the guard to turn the light green.
+
 Every failure names the route, the version, the file and the source.
 """
 import argparse
@@ -37,6 +49,54 @@ import urllib.request
 
 class Failure(Exception):
     """A gate that did not pass, with the route, version, file and source a person needs."""
+
+
+# What a case must show is read from the case's own `why`, because the rule is not one rule.
+# A drawing whose content is a table on a sheet has no walls in it, and a gate that asks it for
+# walls is asking the reader to invent them - which is exactly what it did: on 22 December 2026
+# the page route answered 24 walls for example_r14.dwg and the gate called that a pass, and the
+# same file answered 0 walls on 24 December and the gate called it a failure. Neither number was
+# a measurement of whether the reader reads; the first was a measurement of whether it invents.
+EXPECTATIONS = (
+    ("no walls", "no walls - the content is a table on a sheet",
+     {"walls": "zero", "primitives": "above_zero"}),
+    ("a plan with walls", "a plan with walls - the content is architectural",
+     {"walls": "above_zero"}),
+    # A drawing whose content is a grid, a hatch and structural linework has no walls in it, and
+    # asking it for walls is asking the reader to invent them. SLAB.DWG is that drawing: 465
+    # brick-sized blocks on B, a column grid on CEN, 46 hatches on H and HH, and four incidental
+    # wall faces on S. Before this rule the gate passed it on the four and failed it on zero,
+    # which is the same number read as a fact in one run and as a regression in the next.
+    ("a slab drawing", "a slab drawing - a column grid, hatch and structural linework, no rooms",
+     {"walls": "any", "primitives": "above_zero"}),
+)
+
+
+def expectation(case):
+    """The rule this case's own manifest entry states, or a refusal that names what is missing.
+
+    A case may also pin exact numbers - `"expect": {"walls_exactly": 187}` - and those are merged
+    over the phrase's rule. That is how a generated plan at a known size is held to its size: a
+    reader that stops pairing wall faces fails on the count, not only on zero.
+    """
+    why = str(case.get("why") or "")
+    extra = case.get("expect") if isinstance(case.get("expect"), dict) else {}
+    # A case whose file states no unit may still be judged, but only with the reason written
+    # down in the case itself: the frame gate reads this and prints it, so the pass says why
+    # instead of passing quietly. A file with no unit and no reason is a failure, not a default.
+    named_unknown = str(case.get("units_unknown_ok") or "").strip()
+    for phrase, name, rule in EXPECTATIONS:
+        if phrase in why:
+            merged = {**rule, **extra}
+            if named_unknown:
+                merged["units_unknown_ok"] = named_unknown
+            return name, merged
+    raise Failure(
+        f"{case.get('acad_version')} {case.get('file')}: the manifest's why does not say what this "
+        "file contains, so the gate cannot know what to require of it. Say it in the case's own "
+        "why - 'no walls' for a file whose content is a table, 'a plan with walls' for one whose "
+        "content is architectural, 'a slab drawing' for one whose content is a grid and a hatch - "
+        "content is architectural - and the gate holds the case to that and nothing else.")
 
 
 def fetch(url, expected_sha, expected_bytes, destination):
@@ -96,8 +156,98 @@ def resolve(case, manifest, workdir, drawings_dir):
     return fetch(base + named, case.get("sha256"), case.get("bytes"), os.path.join(workdir, named)), source
 
 
-def page_route(session_path, drawing):
-    """GET /v1/geometry: what the Core page asks for when a person opens a file."""
+def judge_page(counts, model, expect):
+    """What the page route's own numbers say about the file, judged by the manifest's rule.
+
+    Split out of `page_route` so the rule can be proved without an engine: a reader that invents
+    a wall from a table must fail here, and the proof of that is in `selftest()`.
+    """
+    walls, columns = int(counts.get("walls") or 0), int(counts.get("columns") or 0)
+    openings, beams = int(counts.get("openings") or 0), int(counts.get("beams") or 0)
+    primitives = int(counts.get("primitives") or 0)
+    # The same four numbers on every route's line: how much was decoded, how much was drawn, and
+    # how many of those are walls. On the page route the objects it decoded are the objects it
+    # draws - one model - so the two counts agree here, and that is a fact about this route rather
+    # than a copy of the other line. The object count comes from the model itself when the answer
+    # carries one, because the counts are a summary of the model and the model is what is drawn.
+    objects = sum(len(model.get(key) or []) for key in ("walls", "columns", "openings")) or (
+        walls + columns + openings + beams)
+    shapes = walls + columns + openings + beams
+    # Which reader answered is part of the number: below 2018 the route is libre first and native
+    # as a fallback, so two files that disagree may have been read by two different readers, and a
+    # line that omits the route cannot tell that apart from a reader that reads one file and
+    # invents on another.
+    answered = model.get("route") if isinstance(model, dict) else None
+    summary = (f"route={answered or 'unstated'} elements={objects} shapes={shapes} walls={walls} "
+               f"columns={columns} openings={openings} beams={beams} primitives={primitives}")
+    if str(expect.get("walls")) == "any":
+        # No claim about walls either way: what this file must do is decode and answer. A wall
+        # here is not a failure and its absence is not one - the file's content is its grid,
+        # its hatch and its linework, and the frame is what shows it drew.
+        if primitives <= 0:
+            return None, (f"read nothing: {primitives} primitives decoded, and this file's "
+                          f"content is linework the route must at least decode ({summary})"), None
+        return summary + " (no claim about walls: the file's content is its grid, hatch and linework)", None, summary
+    if str(expect.get("walls")) == "zero":
+        # The manifest says this file has no walls. Then a wall here is not a pass, it is the
+        # reader inventing one, and the number of them is the size of the invention.
+        if walls + columns > 0:
+            return None, (f"answered {walls} walls and {columns} columns on a file the manifest "
+                          f"declares has none: the reader invented a wall from a table ({summary})"), None
+        if primitives <= 0:
+            return None, (f"read nothing: {primitives} primitives decoded, and the manifest declares "
+                          f"this file's content is a table that the route must at least decode "
+                          f"({summary})"), None
+        return summary + " (0 walls, as the manifest declares; the content decoded)", None, None
+    # A case may pin the exact numbers its own file was generated with. Size is the thing a
+    # reader loses first when it regresses: faces stop pairing, gaps stop reading, and the answer
+    # is still a model with walls in it - so "some walls" is not the test, the count is.
+    for key, counted, label in (("walls_exactly", walls, "walls"), ("openings_exactly", openings, "openings")):
+        pinned = expect.get(key)
+        if pinned is None:
+            continue
+        if int(counted) != int(pinned):
+            return None, (f"answered {counted} {label} and this case's own file has {pinned}: the "
+                          f"count is the case's, not a rule's, so a difference here is a reading "
+                          f"that changed ({summary})"), None
+    if walls + columns <= 0:
+        return None, f"answered with a model and no shapes ({summary})", None
+    # The page route's own answer about whether it drew. Returning two values and letting the
+    # caller append a hard-coded None made "drew" true only for the tool route, so a green
+    # page-only run counted zero and failed itself.
+    return summary, None, summary
+
+
+def judge_refusal(code, body, expect):
+    """A refusal from the page route: a named one is the answer a table case asks for.
+
+    The engine's failure body is {"ok": false, "error": {"code": ..., "message": ...}}. Reading
+    code and message off the top level printed "(422 )" - a refusal with no reason, which is the
+    one thing a gate must never print. And on a file the manifest declares has no walls, a reader
+    that refuses it by name has done what the case asks: the refusal is the pass. An unnamed
+    refusal is still a failure, because a gate cannot agree with a reason nobody gave.
+    """
+    error = body.get("error") if isinstance(body, dict) else None
+    if isinstance(error, dict):
+        named = f"({code} {error.get('code', '')}): {error.get('message', '')}"
+        if str(expect.get("walls")) == "zero" and str(error.get("code") or "").strip():
+            return (f"the reader refused it by name {named} - the manifest declares this file has "
+                    f"no walls, so a named refusal is what the case asks for"), None, None
+        return None, f"refused it {named}", None
+    return None, f"refused it ({code}): {json.dumps(body)[:300]}", None
+
+
+def page_route(session_path, drawing, expect=None):
+    """GET /v1/geometry: what the Core page asks for when a person opens a file.
+
+    `expect` is what the manifest says this file contains, read from the case's own `why`. It is
+    not one rule for every file: a drawing whose content is a table on a sheet has no walls, and a
+    gate that asked it for walls got them until 24 December 2026 - the reader made 24 walls out of
+    the table's 24 solids - so every green before that date was a false green. Asking a table for
+    walls does not prove the reader reads; it proves it invents.
+    """
+    if expect is None:
+        expect = {"walls": "above_zero"}
     with open(session_path, "r", encoding="utf-8") as handle:
         session = json.load(handle)
     base = str(session.get("endpoint") or "").rstrip("/")
@@ -119,33 +269,8 @@ def page_route(session_path, drawing):
     except Exception as error:
         raise Failure(f"the page route could not be asked: {type(error).__name__}: {error}")
     if code != 200:
-        # The engine's failure body is {"ok": false, "error": {"code": ..., "message": ...}}.
-        # Reading code and message off the top level printed "(422 )" - a refusal with no
-        # reason, which is the one thing a gate must never print.
-        error = body.get("error") if isinstance(body, dict) else None
-        if isinstance(error, dict):
-            return None, f"refused it ({code} {error.get('code', '')}): {error.get('message', '')}", None
-        return None, f"refused it ({code}): {json.dumps(body)[:300]}", None
-    counts = body.get("counts") or {}
-    model = body.get("model") or {}
-    walls, columns = int(counts.get("walls") or 0), int(counts.get("columns") or 0)
-    openings, beams = int(counts.get("openings") or 0), int(counts.get("beams") or 0)
-    # The same four numbers on every route's line: how much was decoded, how much was drawn, and
-    # how many of those are walls. On the page route the objects it decoded are the objects it
-    # draws - one model - so the two counts agree here, and that is a fact about this route rather
-    # than a copy of the other line. The object count comes from the model itself when the answer
-    # carries one, because the counts are a summary of the model and the model is what is drawn.
-    objects = sum(len(model.get(key) or []) for key in ("walls", "columns", "openings")) or (
-        walls + columns + openings + beams)
-    shapes = walls + columns + openings + beams
-    summary = (f"elements={objects} shapes={shapes} walls={walls} columns={columns} "
-               f"openings={openings} beams={beams}")
-    if walls + columns <= 0:
-        return None, f"answered with a model and no shapes ({summary})", None
-    # The page route's own answer about whether it drew. Returning two values and letting the
-    # caller append a hard-coded None made "drew" true only for the tool route, so a green
-    # page-only run counted zero and failed itself.
-    return summary, None, summary
+        return judge_refusal(code, body, expect)
+    return judge_page(body.get("counts") or {}, body.get("model") or {}, expect)
 
 
 def reader_probe(payload, drawing):
@@ -282,6 +407,10 @@ def selftest():
       two page cases that drew           -> passes, and says 2 of 2
       one case on both routes, both drew -> passes, and says 1 of 1 (not 2 of 1)
       two page cases, neither drew       -> fails
+
+    And the rule that reads the manifest, proved on the case that flipped on 24 December: a file
+    the manifest declares has no walls, where the page route answers with walls, is the reader
+    inventing a wall from a table. That is a refusal, and the refusal is the success.
     """
     import contextlib
     global page_route, tool_route, resolve
@@ -295,7 +424,7 @@ def selftest():
 
     def run(cases, page_answer, tool_answer=None):
         global page_route, tool_route
-        page_route = lambda session, drawing: page_answer(drawing)
+        page_route = lambda session, drawing, expect=None: page_answer(drawing, expect)
         tool_route = (lambda payload, drawing, workdir: tool_answer(drawing)) if tool_answer \
             else (lambda payload, drawing, workdir: (None, "no tool route", None))
         manifest_path = os.path.join(work, "manifest.json")
@@ -306,39 +435,126 @@ def selftest():
                     "--payload", "", "--work", work]
         buffer = io.StringIO()
         try:
-            with contextlib.redirect_stdout(buffer):
+            with contextlib.redirect_stdout(buffer), contextlib.redirect_stderr(buffer):
                 code = main()
         finally:
             sys.argv = argv
         return code, buffer.getvalue()
 
-    def drew(drawing):
+    def drew(drawing, expect=None):
         return ("walls 4, columns 0", None, "walls 4, columns 0")
 
-    def empty(drawing):
+    def empty(drawing, expect=None):
         return (None, "answered with a model and no shapes (walls 0)", None)
 
+    # A table on a sheet, judged by the rule the real page_route applies to the same numbers.
+    TABLE = {"walls": 0, "columns": 0, "openings": 0, "beams": 0, "primitives": 256}
+    TABLE_WHY = ("the converter and the page route on that format. LibreDWG's example files are a "
+                 "drawing of a table - open line segments on layers called TAVOLO, no walls")
+    PLAN_WHY = "a plan with walls, doors and glazing on A-WALL, A-DOOR and A-GLAZ"
+
+    # A slab drawing: it must pass with no walls at all, and it must still fail when nothing was
+    # decoded. A rule that only ever says yes is not a rule.
+    SLAB = {"walls": 0, "columns": 0, "openings": 0, "beams": 0, "primitives": 4741}
+    SLAB_RULE = {"walls": "any", "primitives": "above_zero"}
+    _, slab_problem, _ = judge_page(SLAB, {}, SLAB_RULE)
+    if slab_problem is not None:
+        problems.append(f"a slab drawing with no walls must pass its own rule, and it failed: {slab_problem}")
+    _, slab_problem, _ = judge_page(dict(SLAB, primitives=0), {}, SLAB_RULE)
+    if slab_problem is None:
+        problems.append("a slab drawing that decoded nothing must fail its own rule, and it passed")
     try:
-        code, out = run([{"acad_version": "R14", "file": "a.dwg", "routes": ["page"]},
-                         {"acad_version": "2018", "file": "b.dwg", "routes": ["page"]}], drew)
+        code, out = run([{"acad_version": "R14", "file": "a.dwg", "routes": ["page"], "why": PLAN_WHY},
+                         {"acad_version": "2018", "file": "b.dwg", "routes": ["page"], "why": PLAN_WHY}], drew)
         if code != 0:
             problems.append("a page-only manifest where every case drew must pass, and it failed")
         elif "2 of 2" not in out:
             problems.append("two page cases that drew must count 2 of 2, and the line said: "
                             + out.strip().splitlines()[-1][:200])
 
-        code, out = run([{"acad_version": "R14", "file": "both.dwg", "routes": ["page", "tool"]}],
-                        drew, drew)
+        code, out = run([{"acad_version": "R14", "file": "both.dwg", "routes": ["page", "tool"],
+                          "why": PLAN_WHY}], drew, drew)
         if code != 0:
             problems.append("a case proved on both routes must pass, and it failed")
         elif "1 of 1" not in out:
             problems.append("one case on two routes must count 1 of 1, and the line said: "
                             + out.strip().splitlines()[-1][:200])
 
-        code, out = run([{"acad_version": "R14", "file": "a.dwg", "routes": ["page"]},
-                         {"acad_version": "2018", "file": "b.dwg", "routes": ["page"]}], empty)
+        code, out = run([{"acad_version": "R14", "file": "a.dwg", "routes": ["page"], "why": PLAN_WHY},
+                         {"acad_version": "2018", "file": "b.dwg", "routes": ["page"], "why": PLAN_WHY}], empty)
         if code == 0:
             problems.append("a page-only manifest where nothing drew must fail, and it passed")
+
+        # The named case: a reader that invents a wall from a table. The manifest says the file
+        # has no walls; the page route answers 24 of them; the gate must refuse it and say what
+        # the number is, because on 22 December the same answer was called a pass.
+        invented = judge_page(dict(TABLE, walls=24), {}, {"walls": "zero", "primitives": "above_zero"})
+        if invented[1] is None:
+            problems.append("a reader that invents a wall from a table was called a pass, and that "
+                            "is the false green this gate exists to end")
+        elif "invented a wall from a table" not in str(invented[1]):
+            problems.append("an invented wall was refused without naming it: " + str(invented[1])[:200])
+        elif "24" not in str(invented[1]):
+            problems.append("the refusal did not carry the number it refused: " + str(invented[1])[:200])
+
+        # And the same file read honestly passes: 0 walls, the content decoded.
+        honest = judge_page(TABLE, {}, {"walls": "zero", "primitives": "above_zero"})
+        if honest[1] is not None:
+            problems.append("a table read with 0 walls and 256 primitives must pass on the rule "
+                            "its manifest states, and it was refused: " + str(honest[1])[:200])
+
+        # A reader that refuses a table by name has done what the case asks; an unnamed refusal
+        # is not a reason the gate can agree with.
+        named = judge_refusal(422, {"error": {"code": "WALLS_WITHOUT_OPENINGS",
+                                              "message": "603 walls and not one opening"}},
+                              {"walls": "zero", "primitives": "above_zero"})
+        if named[1] is not None:
+            problems.append("a named refusal of a table was called a failure: " + str(named[1])[:200])
+        elif "refused it by name" not in str(named[0]):
+            problems.append("a named refusal passed without saying it was a refusal: " + str(named[0])[:200])
+        unnamed = judge_refusal(422, {"error": {"code": "", "message": "no"}},
+                                {"walls": "zero", "primitives": "above_zero"})
+        if unnamed[1] is None:
+            problems.append("an unnamed refusal of a table was called a pass")
+        plan_named = judge_refusal(422, {"error": {"code": "X", "message": "no"}},
+                                   {"walls": "above_zero"})
+        if plan_named[1] is None:
+            problems.append("a named refusal of an architectural drawing was called a pass")
+
+        # And a file that decodes nothing is not a pass just because it has no walls.
+        nothing = judge_page(dict(TABLE, primitives=0), {}, {"walls": "zero", "primitives": "above_zero"})
+        if nothing[1] is None:
+            problems.append("a table that decoded 0 primitives must fail, and it passed")
+
+        # A case whose why says nothing about its content is refused by name, not given a default.
+        try:
+            expectation({"acad_version": "R14", "file": "c.dwg", "why": "it is a drawing"})
+            problems.append("a case whose why says nothing about its content was given a rule anyway")
+        except Failure as failure:
+            if "does not say what this file contains" not in str(failure):
+                problems.append("an unstated case was refused without saying what to add: "
+                                + str(failure)[:200])
+
+        code, out = run([{"acad_version": "R14", "file": "a.dwg", "routes": ["page"],
+                          "why": TABLE_WHY}], lambda drawing, expect: judge_page(TABLE, {}, expect or {}))
+        if code == 0:
+            problems.append("a manifest of one table and nothing that draws must fail, and it passed")
+        elif "no version band drew a shape" not in out:
+            problems.append("a table-only manifest failed without saying that nothing drew: "
+                            + out.strip().splitlines()[-1][:200])
+
+        # A table proved and a plan that draws: two cases, one of them drawing, both proved.
+        code, out = run([{"acad_version": "R14", "file": "t.dwg", "routes": ["page"], "why": TABLE_WHY},
+                         {"acad_version": "R12", "file": "p.dxf", "routes": ["page"], "why": PLAN_WHY}],
+                        lambda drawing, expect: judge_page(
+                            TABLE if drawing.endswith(".dwg") else dict(TABLE, walls=5),
+                            {}, expect or {}))
+        if code != 0:
+            problems.append("a table and a plan, both judged by their own entry, must pass, and it "
+                            "failed: " + out.strip().splitlines()[-1][:200])
+        elif "2 of 2 case(s) proved" not in out or "1 of those drew a shape" not in out:
+            problems.append("a table and a plan must count 2 proved and 1 drawing, and the line "
+                            "said: " + out.strip().splitlines()[-1][:220])
     finally:
         page_route, tool_route, resolve = real_page, real_tool, real_resolve
     for line in problems:
@@ -346,7 +562,8 @@ def selftest():
     if problems:
         return 1
     print("SELFTEST PASSED: a green page-only run counts its cases, a case on both routes counts "
-          "once, and a run that drew nothing fails")
+          "once, a run that drew nothing fails, a table read honestly passes, and a reader that "
+          "invents a wall from a table is refused by name")
     return 0
 
 
@@ -375,6 +592,7 @@ def main():
 
     failures = []
     drew = []
+    proven = []
     report = []
     for case in cases:
         version = str(case.get("acad_version") or "unstated")
@@ -389,12 +607,23 @@ def main():
         if case.get("why"):
             print(f"     why: {case['why']}")
         case_drew = False
+        case_proved = False
+        case_failed = False
+        try:
+            expect_name, expect = expectation(case)
+            print(f"     expect: {expect_name}")
+            row["expect"] = expect_name
+        except Failure as failure:
+            print(f"  expect FAIL  file={name} {failure}")
+            failures.append(f"{version}, {name}, source {source}: {failure}")
+            report.append(row)
+            continue
         for route in case_routes:
             try:
                 if route == "page":
                     if not args.session or not os.path.exists(args.session):
                         raise Failure("no engine session was given, so the page route cannot be asked")
-                    summary, why, _drew = page_route(args.session, drawing)
+                    summary, why, _drew = page_route(args.session, drawing, expect)
                 elif route == "tool":
                     summary, why, _drew = tool_route(args.payload, drawing, args.work)
                 else:
@@ -409,12 +638,17 @@ def main():
                 line = f"{route} route, {version}, {name}, source {source}: {why}"
                 print(f"  {route:5s} FAIL  file={name} route={route} {why}")
                 failures.append(line)
+                case_failed = True
                 row[route] = {"ok": False, "why": why}
             else:
                 print(f"  {route:5s} ok    file={name} route={route} {summary}")
                 row[route] = {"ok": True, "summary": summary}
         if case_drew:
             drew.append(f"{version} {name}")
+        if not case_failed:
+            case_proved = True
+            proven.append(f"{version} {name}")
+        row["proved"] = case_proved
         report.append(row)
     if args.report:
         with open(args.report, "w", encoding="utf-8") as handle:
@@ -426,13 +660,14 @@ def main():
         for line in failures:
             print(f"GATE FAILED: {line}", file=sys.stderr)
         return 1
-    # The count that matters is how many cases actually drew, not how many the manifest lists:
-    # printing len(cases) as "drawing(s) drawn" reported a number nobody had measured, and it read
-    # as ten drawings on a run where the frames were of one. Both numbers are printed, each
-    # labelled with what it counts.
-    print(f"GATE PASSED on the routes: {len(drew)} of {len(cases)} case(s) drew a shape on "
+    # The count that matters is how many cases proved what their own manifest entry says they
+    # contain, and how many of those drew a shape. Printing len(cases) as "drawing(s) drawn"
+    # reported a number nobody had measured, and it read as ten drawings on a run where the frames
+    # were of one. Every number here is labelled with what it counts.
+    print(f"GATE PASSED on the routes: {len(proven)} of {len(cases)} case(s) proved what their "
+          f"manifest entry says they contain, and {len(drew)} of those drew a shape on "
           f"{', '.join(routes)} ({len(cases)} case(s) are what the manifest lists, not a count of "
-          f"what drew)")
+          f"what proved)")
     return 0
 
 

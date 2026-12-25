@@ -662,11 +662,76 @@ class LocalRuntime:
         kept = [line for line in text.splitlines() if line.strip()][-lines:]
         return " | ".join(kept)
 
+    def _orphans(self) -> list[int]:
+        """Servers left running on this machine's own weights that this engine does not own.
+
+        A killed engine leaves its child behind, and the next run starts a second copy of the
+        same 1.1 GB model: on 25 December two were alive at once, the machine ran out of
+        memory, one was killed, and the chat answered the person with
+        `continuum-local ... stream failed: ConnectError` - an internal failure shown as a
+        product error. A server whose command line names this models folder can only be a
+        leftover from this app, so it is stopped before another one starts.
+        """
+        weights = str(self.weights_path)
+        found: list[int] = []
+        proc = Path("/proc")
+        if not proc.is_dir():
+            return found
+        for entry in proc.iterdir():
+            if not entry.name.isdigit():
+                continue
+            pid = int(entry.name)
+            if pid == os.getpid() or (self._proc is not None and pid == self._proc.pid):
+                continue
+            try:
+                raw = (entry / "cmdline").read_bytes()
+            except OSError:
+                continue
+            line = raw.replace(b"\x00", b" ").decode("utf-8", "replace")
+            if "llama-server" not in line or weights not in line:
+                continue
+            found.append(pid)
+        return found
+
+    def _stop_orphans(self) -> list[int]:
+        stopped: list[int] = []
+        for pid in self._orphans():
+            try:
+                os.kill(pid, 15)
+                stopped.append(pid)
+            except OSError:
+                continue
+        if stopped:
+            self._record("local_runtime_orphans_stopped", {"pids": stopped,
+                                                           "why": "a second copy of the same weights"})
+            time.sleep(1.0)
+        return stopped
+
+    def _context_ladder(self) -> list[int]:
+        """The context sizes to try, largest first, ending at the smallest that is useful.
+
+        The manifest's number is a ceiling, not an order. On 25 December the 1.7B was pinned
+        at 8192 on a machine with 1,992 MiB of memory: llama-server printed
+        `failed to fit model into system memory by reducing context, abort`, and the chat
+        answered with an internal connection error. The number that works is the largest one
+        this machine actually starts with, and it is printed rather than assumed.
+        """
+        ceiling = int(self.context or 0) or 2048
+        steps = [ceiling]
+        for smaller in (4096, 2048):
+            if smaller < ceiling and smaller not in steps:
+                steps.append(smaller)
+        return steps
+
     def _start_locked(self) -> dict:
         reclaimed = self._reclaim()
         if reclaimed:
             return self.status()
+        self._stop_orphans()
         weights = self.weights_path
+        # The ceiling as it was before any step down, so the record says what was asked for
+        # and what the machine gave, not the same number twice.
+        ceiling = int(self.context or 0) or 2048
         tried: list[str] = []
         for backend, _asset in backend_assets(self.preferred_backend):
             binary = self._binary_for(backend)
@@ -674,10 +739,40 @@ class LocalRuntime:
                 tried.append(f"{backend}: its build is not on this machine")
                 self._backend_note(f"{backend} skipped: its build is not on this machine")
                 continue
-            if self._start_one(backend, binary, weights):
+            started = False
+            for context in self._context_ladder():
+                self.context = context
+                if self._start_one(backend, binary, weights):
+                    started = True
+                    break
+                # The reason a start failed is usually memory, and the next rung is the
+                # answer to it: one step down is a real attempt, not a guess at a number.
+                self._record("local_runtime_context_step_down",
+                             {"context": context, "why": self._error[:200]})
+            if started:
+                self._record("local_runtime_context_fitted",
+                             {"context": self.context, "ceiling": ceiling})
                 return self.status()
             tried.append(f"{backend}: {self._error}")
             self._backend_note(f"{backend} failed, trying the next backend: {self._error}")
+        # No context fits this model on this machine. The smallest tier is the next real
+        # attempt, not a guess: it is a different file with its own size, and the person is
+        # told which model is answering and why the big one did not.
+        from .manifest import DEFAULT_MODEL, model_spec
+        if self.model_id != DEFAULT_MODEL:
+            small = model_spec(DEFAULT_MODEL)
+            small_path = Path(self.models_dir) / str(small.get("file") or "")
+            if small_path.exists():
+                big, big_context = self.model_id, ceiling
+                self.model_id, self.spec = DEFAULT_MODEL, small
+                self.context = int(small.get("context") or 2048)
+                self._record("local_runtime_model_step_down",
+                             {"from": big, "to": DEFAULT_MODEL, "context_was": big_context,
+                              "why": "no context of the bigger model fits in this machine's memory"})
+                for backend, _asset in backend_assets(self.preferred_backend):
+                    binary = self._binary_for(backend)
+                    if binary and self._start_one(backend, binary, self.weights_path):
+                        return self.status()
         with self._lock:
             self._state = "failed"
             self._error = ("no backend started the model: " + "; ".join(tried)) if tried else self._error

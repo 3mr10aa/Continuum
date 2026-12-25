@@ -1,0 +1,183 @@
+"""The gate's photographs, moved out of the workflow and into a file that can be read.
+
+This is the block that used to sit inline in build-windows.yml, moved here with its commands,
+its output names and its messages unchanged, because the workflow file is at 499,813 bytes
+against a hard ceiling of 500,000 and the solid view's frame needs a line of its own. Nothing
+in here decides anything: it takes the pictures, copies them beside the verdict, and prints
+what it copied. The verdict belongs to frame_gate.py.
+
+What it photographs, exactly as before:
+  the empty canvas   ci/drawings/empty.dxf, the baseline every frame is measured against
+  each drawn case    the cases whose page route drew, one frame each, from core_shot.py
+and for each frame the three sidecars the app printed for it: .counters, .plan, .units.
+"""
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+
+WINDOW = "core-plan-window.png"
+COUNTERS = "core-plan-counters.txt"
+PLAN = "core-plan-plan.txt"
+UNITS = "core-plan-units.txt"
+
+
+class Failure(Exception):
+    """A photograph that did not happen, with the reason the person reading the log needs."""
+
+
+def newest(root, name, after):
+    """The newest file called `name` under `root` that was written after `after`.
+
+    PowerShell's `Get-ChildItem -Recurse -Filter | Where LastWriteTime -gt | Sort | Select -Last 1`,
+    with the filter matched case-insensitively as `-Filter` does on Windows.
+    """
+    found = []
+    for base, _dirs, files in os.walk(root):
+        for entry in files:
+            if entry.lower() != name.lower():
+                continue
+            path = os.path.join(base, entry)
+            try:
+                stamp = os.path.getmtime(path)
+            except OSError:
+                continue
+            if stamp > after:
+                found.append((stamp, path))
+    if not found:
+        return None
+    found.sort()
+    return found[-1][1]
+
+
+def read(path):
+    with open(path, encoding="utf-8", errors="replace") as handle:
+        return handle.read().strip()
+
+
+def summary(line):
+    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if not path:
+        return
+    with open(path, "a", encoding="utf-8") as handle:
+        handle.write(line + "\n")
+
+
+def run(command, what):
+    done = subprocess.run(command, shell=isinstance(command, str))
+    if done.returncode != 0:
+        raise Failure(f"{what} (exit {done.returncode})")
+
+
+def sidecar(out, name, suffix, found, label, none_line):
+    """Copy a sidecar beside the frame, or write an empty one, and print the same line as before."""
+    path = os.path.join(out, os.path.splitext(name)[0] + suffix)
+    if found:
+        shutil.copyfile(found, path)
+        print(f"gate {label}: {name} {read(path)}")
+    else:
+        open(path, "w", encoding="utf-8").close()
+        print(f"gate {label}: {name} {none_line}")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--exe", required=True, help="the app the setup installed")
+    parser.add_argument("--report", required=True, help="drawing_gate.py --report")
+    parser.add_argument("--out", default="out")
+    parser.add_argument("--baseline", default=os.path.join("ci", "drawings", "empty.dxf"))
+    parser.add_argument("--runner-temp", default=os.environ.get("RUNNER_TEMP") or ".")
+    args = parser.parse_args()
+
+    drawn = []
+    if os.path.exists(args.report):
+        with open(args.report, encoding="utf-8") as handle:
+            drawn = [case for case in (json.load(handle).get("cases") or [])
+                     if (case.get("page") or {}).get("ok")]
+    if not drawn:
+        return 0
+
+    # The screen the frames are taken on, at the size the frame check was proved at.
+    subprocess.run(["powershell", "-NoProfile", "-Command",
+                    "Add-Type -AssemblyName System.Windows.Forms; "
+                    "try { Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction Stop } "
+                    "catch { Write-Host ('Set-DisplayResolution did not run: ' + $_.Exception.Message) }"],
+                   shell=False)
+    time.sleep(3)
+    run([sys.executable, "-m", "pip", "install", "--quiet", "pillow"], "pillow did not install")
+
+    # The empty canvas: the same app and build with a drawing this repository owns whose ENTITIES
+    # section is empty. "No file at all" leaves the page's own sample plan on the screen, and a
+    # frame measured against that is measured against another drawing.
+    started = time.time()
+    run([sys.executable, os.path.join(".github", "scripts", "core_shot.py"),
+         args.exe, "plan", args.baseline, "--baseline"],
+        "GATE FAILED: the empty canvas could not be photographed, so no frame has anything to be "
+        "compared against")
+    empty = newest(args.runner_temp, WINDOW, started)
+    if empty is None:
+        raise Failure("GATE FAILED: no frame was written for the empty canvas")
+    baseline = os.path.join(args.out, "gate-baseline.png")
+    shutil.copyfile(empty, baseline)
+    empty_counters = newest(args.runner_temp, COUNTERS, started)
+    empty_line = "none printed by the app"
+    if empty_counters:
+        shutil.copyfile(empty_counters, os.path.join(args.out, "gate-baseline.counters"))
+        empty_line = read(os.path.join(args.out, "gate-baseline.counters"))
+    # The unit decision for the empty canvas too: the baseline's own reading, so the two frames
+    # are compared knowing what each one was told its size was.
+    empty_units = newest(args.runner_temp, UNITS, started)
+    empty_units_line = "none printed by the app"
+    if empty_units:
+        shutil.copyfile(empty_units, os.path.join(args.out, "gate-baseline.units"))
+        empty_units_line = read(os.path.join(args.out, "gate-baseline.units"))
+    print(f"gate baseline: gate-baseline.png {os.path.getsize(baseline)} bytes - the same build "
+          f"with nothing open, counters: {empty_line}, units: {empty_units_line}")
+
+    frames = []
+    for case in drawn:
+        leaf = os.path.basename(case["file"])
+        print(f"photographing {case.get('acad_version')}: {leaf}")
+        started = time.time()
+        run([sys.executable, os.path.join(".github", "scripts", "core_shot.py"),
+             args.exe, "plan", case["file"]],
+            f"GATE FAILED on the screen, page route, {case.get('acad_version')}, {leaf}: "
+            f"the model drew and the page did not")
+        shot = newest(args.runner_temp, WINDOW, started)
+        if shot is None:
+            raise Failure(f"GATE FAILED: no frame was written for {case.get('acad_version')}, {leaf}")
+        name = f"gate-{case.get('acad_version')}-{os.path.splitext(leaf)[0]}.png"
+        path = os.path.join(args.out, name)
+        shutil.copyfile(shot, path)
+        frames.append(path)
+        print(f"gate frame: {name} {os.path.getsize(path)} bytes")
+        # The counters the app printed for this same frame, from the same process. The gate
+        # refuses a frame without them instead of reading the picture as an empty drawing.
+        sidecar(args.out, name, ".counters", newest(args.runner_temp, COUNTERS, started),
+                "counters", "none printed by the app")
+        # The plan's own numbers, for a frame that draws a mark instead of a drawing: span,
+        # centre, the plan's own box and the wall lengths, from the app, for this frame.
+        sidecar(args.out, name, ".plan", newest(args.runner_temp, PLAN, started),
+                "plan", "none printed by the app")
+        # The unit the page read this drawing in, with the numbers the decision used: an
+        # undeclared drawing's size comes from a rule, so the frame says which rule and
+        # which numbers, next to the frame it applies to.
+        sidecar(args.out, name, ".units", newest(args.runner_temp, UNITS, started),
+                "units", "none printed by the app")
+        summary(f"gate: {case.get('acad_version')} {leaf} drawn and photographed, {name}")
+
+    with open(os.path.join(args.runner_temp, "gate-frames.txt"), "w", encoding="utf-8") as handle:
+        for frame in frames:
+            handle.write(frame + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Failure as failure:
+        print(str(failure), file=sys.stderr)
+        sys.exit(1)

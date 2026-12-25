@@ -213,13 +213,19 @@ def main() -> int:
                     "core-plan-plan.txt": "gate-installed.plan",
                     "core-plan-units.txt": "gate-installed.units"}[sidecar]
             shutil.copyfile(beside, os.path.join(out, name))
+        # Which case this frame is, so the screen gate can judge it by its own manifest entry:
+        # a table on a sheet has nothing to count, and a frame of it with zero counters is the
+        # file being read correctly, not a failure.
+        with open(os.path.join(out, "gate-installed.case"), "w", encoding="utf-8") as handle:
+            handle.write(os.path.basename(drawing))
         print(f"gate frame: gate-installed.png {os.path.getsize(target)} bytes - "
               f"{os.path.basename(drawing)} in the installed app")
         baseline = args.get("--baseline") or os.path.join(out, "gate-baseline.png")
         if not os.path.exists(baseline):
             raise Failure(f"no baseline at {baseline}, so the installed frame has nothing to be "
                           "measured against")
-        gate = subprocess.run([sys.executable, os.path.join(HERE, "frame_gate.py"), baseline, target])
+        gate = subprocess.run([sys.executable, os.path.join(HERE, "frame_gate.py"), baseline, target,
+                               "--manifest=" + os.path.join("ci", "drawings", "manifest.json")])
         if gate.returncode != 0:
             raise Failure("the installed app's frame did not pass the screen gate; its own line "
                           "above says which measure failed")

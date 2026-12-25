@@ -27,7 +27,7 @@ TOOL_MAX_TOKENS = 4096
 # A budget larger than the room left after the prompt is not a budget: llama-server stops at once
 # with finish_reason "length" and no content, which the chat then reports as a reply cut short and
 # no tool call. So for a caller that knows its context the tool budget is what the context leaves.
-TOOL_MIN_TOKENS = 256
+TOOL_MIN_TOKENS = 512
 PROMPT_MARGIN_TOKENS = 64
 CHARS_PER_TOKEN = 3.0
 
@@ -117,6 +117,13 @@ def sampling_for(messages: list, tools: list | None = None,
 # anything for it. Short waits: this is a transient socket failure, not a rate limit.
 STREAM_ATTEMPTS = 3
 STREAM_RETRY_BACKOFF = (0.4, 0.9)
+# The machine's own model is not a socket that blipped: it is 1.1 GB being read into memory
+# by one core, and it takes 60-90 seconds before the port listens. Three attempts 400 ms
+# apart all landed before it was up, and the chat told Amr "no model" while the model was
+# loading (25 December). Waiting on this provider is waiting on a start, not a retry.
+LOCAL_PROVIDER = "continuum-local"
+LOCAL_ATTEMPTS = 6
+LOCAL_RETRY_BACKOFF = (5.0, 10.0, 20.0, 30.0, 45.0)
 
 
 class ModelCallError(RuntimeError):
@@ -432,16 +439,22 @@ class ModelCaller:
                 # delta has been yielded - so the same request can be made again without the
                 # person seeing a doubled answer. Once a piece has gone out, a retry would
                 # print the reply twice, so from that point the error is the honest answer.
-                retryable = not pieces and attempt < STREAM_ATTEMPTS
+                local = str(provider or "") == LOCAL_PROVIDER
+                attempts = LOCAL_ATTEMPTS if local else STREAM_ATTEMPTS
+                retryable = not pieces and attempt < attempts
                 self.runlog.append({"event": "model_call_retry" if retryable else "model_call",
                                     "answered": False, "provider": provider, "model": model,
                                     "purpose": purpose, "status": status, "attempt": attempt,
-                                    "of": STREAM_ATTEMPTS, "error": type(exc).__name__,
-                                    "reply_chars": 0})
+                                    "of": attempts, "error": type(exc).__name__,
+                                    # The address is the missing half of the report: a
+                                    # ConnectError without one describes the symptom, not
+                                    # the cause, and this line is what the next run reads.
+                                    "base_url": base_url, "reply_chars": 0})
                 if not retryable:
                     raise ModelCallError(f"{provider}/{model} stream failed: {type(exc).__name__}",
                                          status=status, provider=provider, model=model) from exc
-                time.sleep(STREAM_RETRY_BACKOFF[min(attempt, len(STREAM_RETRY_BACKOFF)) - 1])
+                waits = LOCAL_RETRY_BACKOFF if local else STREAM_RETRY_BACKOFF
+                time.sleep(waits[min(attempt, len(waits)) - 1])
                 # A fresh attempt carries nothing over from the one that failed.
                 status, pieces, finish_reason, usage, tool_calls = None, [], "", {}, []
             else:

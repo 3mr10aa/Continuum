@@ -386,6 +386,8 @@ impl Sheet {
                     label: String::new(),
                     height: 0.0,
                     layer: String::new(),
+                    id: String::new(),
+                    space: "paper".to_string(),
                 });
                 eid.push(String::new());
                 ink.push(SheetShape {
@@ -397,6 +399,8 @@ impl Sheet {
                     label: text,
                     height: 420.0,
                     layer: String::new(),
+                    id: String::new(),
+                    space: "paper".to_string(),
                 });
             }
         }
@@ -660,6 +664,19 @@ fn shape_of(item: &Value) -> Option<SheetShape> {
         label,
         height: if geom_type == "text" { height.max(0.0) } else { 0.0 },
         layer,
+        // The primitive's own name in the file, and the space it lives in: a model
+        // millimetre and a paper millimetre are not the same length on the page.
+        id: item
+            .get("pid")
+            .or_else(|| item.get("id"))
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string(),
+        space: item
+            .get("sp")
+            .and_then(|x| x.as_str())
+            .unwrap_or("model")
+            .to_string(),
     })
 }
 

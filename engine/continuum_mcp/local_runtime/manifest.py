@@ -65,7 +65,7 @@ MODELS: dict[str, dict] = {
         "file": "Qwen3-1.7B-Q4_K_M.gguf",
         "bytes": 1107409472,
         "sha256": "b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897",
-        "context": 2048,
+        "context": 8192,
         "chat_template_kwargs": {"enable_thinking": False},
         # Two RAM numbers, named, because they answer two different questions. peak_rss_mib is
         # what a session costs - the number a person needs to know whether the model fits on

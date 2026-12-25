@@ -293,6 +293,10 @@ def run_with_tools(call_model, registry: ToolRegistry, messages: list[dict], *,
 # rather than a slice of the registry so the set can shrink to two without touching the loop,
 # the executor or the route.
 CHAT_TOOL_ALLOW = (
+    # draw.rectangle is deliberately NOT here. It is 1,134 characters - a fifth of the surface
+    # for one verb - and a small model does not need it in every message to draw a rectangle:
+    # a sentence that states a size reaches it by name through the catalogue, and code mode
+    # finds it with tools.search. Taking it off the surface is not taking it away.
     "dwg.inspect",      # what is open: layers and curve counts, read through the drawing server
     # model.build IS on the surface, and it is a write behind the approval gate. It was taken off
     # once, because on a machine without Revit it refuses itself and a build needs a plan. Amr's
@@ -371,7 +375,23 @@ def chat_registry(base: ToolRegistry | None = None, *,
                                      input_schema=_s["parameters"]))
             continue
         try:
-            picked.register(full.get(name))
+            spec = full.get(name)
+            if spec.permission != "read":
+                # A mutating tool may ask before it writes, and asking is two arguments: the
+                # ticket it handed out and the answers to it. They were missing from every
+                # drawing tool's schema, so the second call was refused with
+                # "Unknown tool argument: answers" - a question the person had already answered
+                # could never be answered at all.
+                schema = json.loads(json.dumps(spec.input_schema or {"type": "object"}))
+                props = schema.setdefault("properties", {})
+                props.setdefault("ticket", {"type": "string",
+                                            "description": "the ticket a needs_answers reply gave"})
+                props.setdefault("answers", {"type": "object",
+                                             "description": "answers to that ticket's questions, by id"})
+                spec = ToolSpec(name=spec.name, handler=spec.handler, permission=spec.permission,
+                                requires_approval=spec.requires_approval,
+                                description=spec.description, input_schema=schema)
+            picked.register(spec)
         except Exception:
             # A tool the drawing server did not offer this build is left out rather than
             # failing the request; chat_tool_names() reports what was actually offered.
@@ -464,13 +484,21 @@ def registry_with_platform(base: ToolRegistry | None = None) -> ToolRegistry:
         from .tool_classes import declared
         permission, where = declared(name)
         if where == "undeclared":
-            # Said out loud, in the log, rather than assumed read: a tool nobody has classed is
-            # the shape of the bug that let model.build run without approval.
+            # Said out loud, in the log and in the run's own record, rather than assumed read: a
+            # tool nobody has classed is the shape of the bug that let model.build run without
+            # approval. The safe default is still the default - it just stops being silent.
             logging.getLogger("continuum.tools").warning(
                 "undeclared tool class: %s - classed %s, which asks for approval", name, permission)
+            try:
+                runlog = getattr(server_module, "app_run_log", None)
+                if runlog is not None:
+                    runlog.append({"event": "unclassified_tool_treated_as_write", "tool": name,
+                                   "class": permission})
+            except Exception:  # noqa: BLE001 - a log that cannot be reached changes nothing
+                pass
         registry.register(ToolSpec(
             name=name, handler=handler, permission=permission,
-            requires_approval=permission != "read",
+            requires_approval=permission not in ("read", "session"),
             description=str(getattr(tool, "description", "") or name)[:400],
             input_schema=getattr(tool, "parameters", None)
             or {"type": "object", "properties": {}}))
@@ -530,6 +558,18 @@ def registry_with_drawing(base: ToolRegistry | None = None) -> ToolRegistry:
             logging.getLogger("continuum.tools").warning(
                 "drawing tool %s has no declared class (fell back to %s)", name, where)
         writes = kind != "read"
+        if writes:
+            # A mutating tool may ask before it writes, and the question protocol is two
+            # arguments: the ticket it handed out and the answers to it. They were missing from
+            # every drawing tool's schema, so the second call was refused with
+            # "Unknown tool argument: answers" and a question the person had already answered
+            # could never be answered at all.
+            schema = json.loads(json.dumps(schema))
+            props = schema.setdefault("properties", {})
+            props.setdefault("ticket", {"type": "string",
+                                        "description": "the ticket a needs_answers reply gave"})
+            props.setdefault("answers", {"type": "object",
+                                         "description": "answers to that ticket's questions, by id"})
         registry.register(ToolSpec(name=name,
                                    handler=(lambda n: lambda **kw: call_drawing_tool(n, kw))(name),
                                    permission="write" if writes else "read",

@@ -210,19 +210,69 @@ def excluded(path):
         return True
     if path.startswith("native/revit-appbundle/Contents/") and name.endswith(".dll"):
         return True
+    # The drawing suite results record one run on one machine, and its whole point is that it is
+    # regenerated before every bundle. A manifest line for it would make the tree disagree with
+    # itself every time it is written, and the manifest is the thing that has to stay true.
+    if path == "ci/drawings/suite-results.json":
+        return True
     return path in ("native/revit-appbundle/Contents.sha256", "native/revit-appbundle/SHA256SUMS.txt")
+
+
+def blob_entries(root, paths, revision=":"):
+    """The bytes git stores for each path, hashed - not the bytes in the working tree.
+
+    A working-tree file is a checkout, and a checkout is not the content: core.autocrlf rewrites
+    line endings on Windows, .gitattributes can rewrite them anywhere, and a file somebody opened
+    and saved is not the file that was committed. A manifest that pins a working-tree hash pins
+    whatever the checkout did, and that is how the gate refused a drawing on 24 December 2026 for
+    a difference git made: 456ddd32 on the Windows runner against a050b988 where the file was
+    generated.
+
+    So the hash comes from the blob. `git cat-file --batch` answers every path in one process -
+    one subprocess per file over 1,400 files is a wait nobody would keep paying.
+    """
+    request = "".join(revision + path + "\n" for path in paths).encode()
+    completed = subprocess.run(["git", "-C", root, "cat-file", "--batch"],
+                               input=request, capture_output=True)
+    if completed.returncode != 0:
+        raise RuntimeError("git cat-file --batch failed: %s"
+                           % completed.stderr.decode("utf-8", "replace")[:300])
+    data, at, entries = completed.stdout, 0, []
+    for path in paths:
+        end = data.index(b"\n", at)
+        header = data[at:end].decode("utf-8", "replace").split()
+        at = end + 1
+        if len(header) < 3 or header[-1] == b"missing".decode():
+            raise RuntimeError("git has no blob for %s: %s" % (path, " ".join(header)))
+        size = int(header[2])
+        body = data[at:at + size]
+        at += size + 1  # the newline git writes after each body
+        entries.append({"path": path, "bytes": size,
+                        "sha256": hashlib.sha256(body).hexdigest()})
+    return entries
+
+def collect_head(root):
+    """The tree as a fresh checkout of HEAD gets it, which is what CI sees.
+
+    --check-manifest compares the manifest with the index, and the manifest is written from the
+    index, so the two agree even when the index is a commit behind the work: d6e8d4f75, f9e6e51ce
+    and d29ce75bf all passed the local check and were refused by premerge four minutes into a
+    build. A check that cannot disagree with what it checks is not a check. This one reads HEAD.
+    """
+    completed = subprocess.run(["git", "-C", root, "ls-tree", "-r", "--name-only", "-z", "HEAD"],
+                               capture_output=True)
+    if completed.returncode != 0:
+        raise RuntimeError("git has no HEAD to compare the manifest with")
+    names = [name.decode("utf-8", "replace") for name in completed.stdout.split(b"\0") if name]
+    entries = blob_entries(root, [name for name in names if not excluded(name)], revision="HEAD:")
+    entries.sort(key=lambda item: item["path"])
+    return entries
 
 
 def collect(root):
     tracked = tracked_paths(root)
     if tracked is not None:
-        entries = []
-        for path in tracked:
-            if excluded(path):
-                continue
-            with open(os.path.join(root, path), "rb") as handle:
-                data = handle.read()
-            entries.append({"path": path, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()})
+        entries = blob_entries(root, [path for path in tracked if not excluded(path)])
         entries.sort(key=lambda item: item["path"])
         return entries
     entries = []
@@ -274,7 +324,12 @@ def write_manifest(root, entries):
         files.append(row)
     document = {"package": "continuum", "form": "repository tree",
                 "generated_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%MZ"),
-                "file_count": len(files), "files": files,
+                # No file_count here. A count stored beside the list it counts goes stale the
+                # moment a file is added, and a reader that trusts it reads a number that was
+                # true once - which is how a tree with 1491 files was described as 1489 and the
+                # gate refused it. The list is the count: len(files) is computed where it is
+                # needed, from the same list the check compares.
+                "files": files,
                 "unclassified": [row["path"] for row in files if row["state"] == "unclassified"]}
     with open(path, "w", encoding="utf-8") as handle:
         json.dump(document, handle, indent=1)
@@ -301,14 +356,22 @@ def check_manifest(root, entries):
     # that touches any file, and a gate that is always red teaches people to skip it.
     # What this catches is the defect it exists for: a manifest that describes part of
     # the tree. File contents are SHA256SUMS' job, and that file is checked on its own.
+    # A hash in the manifest that is not the hash of the blob is a hash of a checkout: it was
+    # computed from a working-tree file, and the working tree is what git rewrites. It is refused
+    # rather than reported, because a manifest that describes something other than the content is
+    # worse than no manifest - the gate reads it and refuses a file that never changed.
     changed = [name for name in sorted(set(actual) & set(recorded))
                if actual[name]["sha256"] != recorded[name].get("sha256")]
+    if changed:
+        problems.append("%d file(s) hash differently from their blob, so the manifest was written "
+                        "from a working tree rather than from git: first %s"
+                        % (len(changed), ", ".join(changed[:5])))
     # Off by default, because a clean clone would print it on every run and a gate that
     # talks about work it does not gate teaches people to skim its output. Ask for it with
     # MANIFEST_REPORT_CHANGED=1 when you actually want the list.
-    if changed and os.environ.get("MANIFEST_REPORT_CHANGED"):
-        print("contents changed since the manifest was written (%d file(s)); hashes are "
-              "SHA256SUMS' job, not this check" % len(changed))
+    if changed:
+        print("contents changed since the manifest was written (%d file(s)): regenerate it, the "
+              "hash comes from the blob and not from the working tree" % len(changed))
     for line in problems[:20]:
         sys.stderr.write(line + "\n")
     if problems:
@@ -320,7 +383,44 @@ def check_manifest(root, entries):
 
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
+    # Two jobs, two flags, and a bare call is neither. It used to write SHA256SUMS.* and leave
+    # MANIFEST.json as it was while printing a file count that read like success - and that is
+    # exactly how a commit shipped a manifest missing three new files and carrying five stale
+    # hashes until premerge refused it (d6e8d4f75). A tool that reports a number for work it
+    # did not do is worse than a tool that stops.
+    if not ({"--manifest", "--check-manifest", "--check-head", "--sums"} & set(argv)):
+        sys.stderr.write(
+            "refusing to run with no flag: a bare call writes SHA256SUMS.* and leaves "
+            "MANIFEST.json untouched, so the number it prints is not the work it did.\n"
+            "  python3 native/tools/make-manifest.py --manifest        # write MANIFEST.json\n"
+            "  python3 native/tools/make-manifest.py --sums            # write SHA256SUMS.*\n"
+            "  python3 native/tools/make-manifest.py --check-manifest  # compare the index\n"
+            "  python3 native/tools/make-manifest.py --check-head      # compare the commit (pre-push)\n")
+        return 2
     root = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+    # This tool reads the git index, not the working tree: a new file that is not staged is not
+    # in `git ls-files` yet, and an edited file that is not staged hashes as its old blob. So a
+    # manifest written over a dirty tree is a manifest of a tree that does not exist - which is
+    # how d6e8d4f75 and then d29ce75bf shipped a manifest missing a file and carrying one stale
+    # hash, each time refused by premerge four minutes into a build.
+    if "--check-head" in argv:
+        return check_manifest(root, collect_head(root))
+    if "--check-manifest" not in argv:
+        status = subprocess.run(["git", "-C", root, "status", "--porcelain"],
+                                capture_output=True, text=True).stdout
+        # Only what the index does not already hold: a staged change (`M ` in the first column)
+        # is what this tool reads, and refusing on it would refuse the very order that works.
+        dirty = [line for line in status.splitlines()
+                 if line.startswith("??") or (len(line) > 1 and line[1] != " ")]
+        if dirty:
+            sys.stderr.write(
+                "refusing to write a manifest over an unstaged tree: %d path(s) differ from the "
+                "index, so their hashes would be the old ones and a new file would be missing.\n"
+                "  git add -A && python3 native/tools/make-manifest.py --manifest && "
+                "python3 native/tools/make-manifest.py --sums && git add -A\n" % len(dirty))
+            for line in dirty[:5]:
+                sys.stderr.write("  " + line + "\n")
+            return 3
     entries = collect(root)
     if "--manifest" in argv or "--check-manifest" in argv:
         # Git-ignored files are not part of the tree a reader gets: the run log, the key
@@ -343,7 +443,9 @@ def main(argv=None):
         "generated_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%MZ"),
         "root": "continuum",
         "excludes": EXCLUDES,
-        "file_count": len(entries),
+        # The same rule as the tree manifest: the list is the count. total_bytes stays because
+        # it is a sum a reader can recompute from the same rows, and nothing compares it to a
+        # stored expectation.
         "total_bytes": sum(item["bytes"] for item in entries),
         "build_dependencies": BUILD_DEPENDENCIES,
         "reference_sets": REFERENCE_SETS,

@@ -406,9 +406,18 @@ def plan_svg(model: dict, drawing, width_px: int = 1800, title: str = "", frame:
               f"{counts.get('curved_walls', 0)} curved{form_bit}"]
     line_one = " · ".join(parts)
     extent = (x0 + margin, y0 + margin, x1 - margin, y1 - margin)
+    # A count is a count in any unit; a length is not. When the file declares no unit and its own
+    # size does not decide one, the size of this frame is not a measurement and is not printed as
+    # metres - 12-.dwg read at 1 mm per unit is 0.19 m across and 193 m across, and only one of
+    # those can be written down, so neither is.
+    units = model.get("units_detail") or {}
+    size_bit = ("size unit_unknown · the file declares no unit and its size fits more than one"
+                if units.get("unit_unknown") else
+                f"{(extent[2] - extent[0]) / 1000.0:.2f} x {(extent[3] - extent[1]) / 1000.0:.2f} m")
     line_two = (f"{drawing.name} · {model.get('kind', 'plan')} ({model.get('confidence', '')}) · "
-                f"{(extent[2] - extent[0]) / 1000.0:.2f} x {(extent[3] - extent[1]) / 1000.0:.2f} m · "
-                f"units {drawing.meta.get('units', 'mm')} · {len(drawing.layers)} layers · "
+                f"{size_bit} · "
+                f"units {'unknown' if units.get('unit_unknown') else drawing.meta.get('units', 'mm')}"
+                f" · {len(drawing.layers)} layers · "
                 f"{len(drawing.prims)} primitives read")
     if not frame:
         out.append("</svg>")
@@ -423,8 +432,12 @@ def plan_svg(model: dict, drawing, width_px: int = 1800, title: str = "", frame:
     rows.append((line_two, two_font, LABEL))
     # Which unit these numbers are in, and where that unit came from. A unit read off the walls
     # is an inference, and an unresolved unit means no length here is a measurement.
-    units = model.get("units_detail") or {}
-    if units.get("unresolved"):
+    if units.get("unit_unknown"):
+        candidates = ", ".join(units.get("geometry_candidates") or ()) or "none"
+        rows.append((f"unit unknown · {units.get('choice_reason')} · candidates {candidates} · "
+                     f"counts are counts, but no length, thickness or area on this frame is a "
+                     f"measurement", font * 0.72, "#b00020"))
+    elif units.get("unresolved"):
         rows.append((f"units unresolved · the header declares {units.get('declared_mm'):g} mm per "
                      f"unit and the walls measure another · no length on this frame is a "
                      f"measurement", font * 0.72, "#b00020"))

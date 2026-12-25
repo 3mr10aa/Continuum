@@ -39,6 +39,17 @@ class GeometryRefused(Exception):
         self.message = message
 
 
+# A format with no reader at all, and the reason. It is one entry and not a family: a DWG is not
+# in here because the reader has its own answer for it (dwg_needs_converter - LibreDWG's dwg2dxf,
+# which runs here, is what stands between this machine and a DWG), an IFC is not in here because
+# it is read (_from_ifc), and a DGN is in here because there is nothing to read it with. Three
+# formats, three different walls; one word for all three - "needs cloud" - named none of them.
+NOT_READ_HERE = {
+    ".dgn": (
+        "no_reader",
+        "A DGN is not read on this machine: this build has no reader for it.",
+    ),
+}
 
 
 # The reader's own patterns, imported rather than mirrored. They were copied here once, with
@@ -94,10 +105,73 @@ def unknown_elements(entities: list[dict]) -> list[dict]:
     return out
 
 
+REVIT_SUFFIXES = (".rvt", ".rfa", ".rte")
+
+
 def _counts(model: dict) -> dict:
     return {
         key: len(model.get(key) or [])
-        for key in ("levels", "walls", "openings", "columns", "beams", "stairs", "foundations", "rooms")
+        for key in ("levels", "walls", "openings", "columns", "beams", "stairs", "foundations", "rooms", "slabs")
+    }
+
+
+def read_revit(path: Path) -> dict:
+    """A .rvt/.rfa/.rte on this machine -> the same envelope a DXF read returns.
+
+    The reader is `programs/unified/rvt_reader.py`; the model and the gate are
+    `rvt_model`. A read below the geometry threshold is a refusal that carries the
+    manifest's own sentence, because the page must say "elements, no drawing" rather
+    than draw boxes that read as the building.
+    """
+    from .programs.unified.rvt_model import assess, model_from_reading, verify
+    from .programs.unified.rvt_reader import RvtReadError, read_rvt
+
+    try:
+        reading = read_rvt(str(path))
+    except RvtReadError as exc:
+        text = str(exc)
+        if getattr(exc, "exit_code", 2) == 4:
+            code = "rvt_reader_missing"
+        elif "killed by the operating system" in text or "did not finish" in text:
+            # No verdict: the file was not read, so there is nothing to be right or wrong about.
+            code = "rvt_no_verdict"
+        else:
+            code = "rvt_read_failed"
+        raise GeometryRefused(code, text)
+    model = model_from_reading(reading)
+    manifest = reading.get("manifest") or {}
+    gate = assess(manifest)
+    if gate["state"] == "memory_bound_reached":
+        # Its own code, not the coverage refusal: the page must be able to say the read
+        # stopped at a memory bound rather than that the file has no drawable geometry.
+        raise GeometryRefused("rvt_memory_bound_reached", gate["headline"])
+    if gate["state"] != "drawn":
+        raise GeometryRefused("rvt_no_drawable_geometry", gate["headline"])
+    check = verify(model)
+    counts = model["counts"]
+    if counts["walls"] == 0 and counts["columns"] == 0 and counts["beams"] == 0:
+        raise GeometryRefused(
+            "no_elements",
+            f"{path.name}: the file was read ({counts['elements']} elements) but no wall, column or beam "
+            "was among them, so there is nothing a plan can show.")
+    return {
+        "ok": True,
+        "path": str(path),
+        "name": path.stem,
+        "schema": model["schema"],
+        "units": model["units"],
+        "model": model,
+        "verify": check,
+        "counts": counts,
+        "unknown": model.get("unhosted_openings") or [],
+        "layers": sorted({str(e.get("category")) for e in model["elements"] if e.get("category")}),
+        "reader": reading.get("reader"),
+        "revit_version": reading.get("version"),
+        "revit_build": reading.get("build"),
+        "manifest": manifest,
+        "coverage": gate,
+        "headline": gate["headline"],
+        "read_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     }
 
 
@@ -118,9 +192,27 @@ def read_drawing(path: str, wall_height: float = 3000.0, svg_path: str | None = 
     named = (path or "").strip()
     if not named:
         raise GeometryRefused("no_path", "no drawing was named: call /v1/geometry?path=<file>")
+    # The file is asked about before the cache is: a file that was deleted or moved must not be
+    # served a model out of memory, because that is an answer about a file that is not there.
+    file = Path(named)
+    if not file.exists():
+        raise GeometryRefused("not_found", f"there is no file at {named}")
+    if not file.is_file():
+        raise GeometryRefused("not_a_file", f"{named} is not a file")
     cached = _cache_get(named, wall_height, include_svg)
     if cached is not None:
         return cached
+
+    # One place decides the format, and the Revit reader is a backend called from it - not a
+    # second road beside it. Everything that is a drawing goes through build_model below, which
+    # is the same call the MCP tools make; a .rvt is not a drawing of lines, so its backend
+    # answers with the same envelope instead of a Drawing.
+    suffix = file.suffix.lower()
+    if suffix in REVIT_SUFFIXES:
+        return read_revit(file)
+    if suffix in NOT_READ_HERE:
+        code, message = NOT_READ_HERE[suffix]
+        raise GeometryRefused(code, message)
     try:
         built, drawing, plan = build_model(named, wall_height=wall_height, svg_path=svg_path,
                                            pdf_scale=pdf_scale, keep=True)
@@ -185,14 +277,37 @@ def read_drawing(path: str, wall_height: float = 3000.0, svg_path: str | None = 
         "evidence": built["evidence"],
         "discipline": verdict.get("discipline"),
         "model": model,
-        # The sheets, at the top level as well: a page asks the answer for its layouts, not for
-        # the model's meta and then the meta's layouts, and finding nothing there it drew a
-        # drawing with no sheet.
+        # Which reader made this answer, at the top level and not only inside the model: a number
+        # without the code that made it is not comparable with another number, and a field that
+        # exists only inside a helper is a field the caller never sees. 25 December: the reader
+        # reported the tree's commit under this name, then the app path returned None.
+        "reader_version": (model.get("reader") or {}).get("reader_version"),
+        # The fingerprint first: the files are the identity, the commit is the history behind it.
+        "reader_stamp": (model.get("reader") or {}).get("reader_stamp"),
+        "reader_stamp_source": (model.get("reader") or {}).get("reader_stamp_source"),
+        "reader_commit": (model.get("reader") or {}).get("reader_commit"),
+        "reader_commit_source": (model.get("reader") or {}).get("reader_commit_source"),
+        # What the read covered, and how much of the ink is annotation rather than building. The
+        # reader states both; left under `meta` they were fields the shell never saw, and a number
+        # the page cannot read is a number the page does not have. 25 December: `complete` and
+        # `not_in_a_body` were removed from the root by the reader and nothing said so.
+        "geometry_coverage": (model.get("coverage_verdict") or {}).get("geometry_coverage"),
+        "annotation_share": (model.get("coverage_verdict") or {}).get("annotation_share"),
+        # The two shapes that live under `meta`, promoted to the root together: `layouts` and
+        # `sheets` are siblings in `meta`, and promoting one of them alone is how the shell read
+        # the root, found no `sheets`, and drew a page with no paper while the reader was holding
+        # four sheets. If you add one of these here, add the other. `meta` stays the source; what
+        # is here is a copy of it, and `model.meta.sheets` is the same object.
+        # DEPRECATED 2026-12-25 as a way to reach a sheet's windows: each sheet carries its own in
+        # `sheets[].views`, with the scale every window shows. This line stays while the shell
+        # still reads it, and goes when it reads `sheets`.
         "layouts": (model.get("meta") or {}).get("layouts") or [],
-        # What each sheet holds, counted from the items themselves, plus the paper geometry the
-        # file gives no sheet name at all: a page opens a tab per line here instead of inferring
-        # which sheet an element belongs to from its coordinates.
-        "sheet_index": _with_empty_attribs(_sheet_index(model, draw_items(drawing, model), drawing),
+        "sheets": (model.get("meta") or {}).get("sheets"),
+        # DEPRECATED 2026-12-25: the old per-sheet shape, kept only until the shell reads
+        # `sheets`. Read payload["sheets"] (or model.meta.sheets) instead: this row set is
+        # counted from the drawn items and carries no paper, no window and no scale witness.
+        "sheet_index": _with_empty_attribs(_sheet_index(model, draw_items(drawing, model), drawing,
+                                                        (model.get("meta") or {}).get("sheets")),
                                            drawing),
         "draw": draw_items(drawing, model),
         # The same annotation the sheet needs, in one list a page can draw without walking the
@@ -253,6 +368,11 @@ def read_drawing(path: str, wall_height: float = 3000.0, svg_path: str | None = 
     # same fields; this one is what a log or a report has when only the rule is kept.
     if detail["declared"]:
         detail["rule"] = f"declared as {unit_name}"
+    elif detail.get("basis"):
+        # The rule that decided it, in the file's own numbers: a scale a person cannot check is
+        # a scale they have to take on trust, and this one is checkable in a sentence.
+        detail["rule"] = (f"one unit is {float(detail.get('scale_to_mm') or 1.0):g} mm - "
+                          f"{detail['basis']}")
     else:
         detail["rule"] = (
             f"read as {unit_name} from the walls: {detail.get('extent_units')} units across, "
@@ -260,6 +380,13 @@ def read_drawing(path: str, wall_height: float = 3000.0, svg_path: str | None = 
             f"{detail.get('size_as_metres_m')} m read as metres")
     model["units_detail"] = detail
     answer["units_detail"] = detail
+    # The page reads `unit_rule` (shell-slint/src/lib.rs, the block that prints "declared" and
+    # the scale). The tool route has always published that name; this route published
+    # `units_detail` only, so the page asked for a key nothing set and fell back to millimetres
+    # on a drawing that had been read as metres - 58.5 units printed as 58.5 mm. One object,
+    # both names, so the page and the tool cannot disagree about what a unit is.
+    model["unit_rule"] = detail
+    answer["unit_rule"] = detail
     _cache_put(named, wall_height, include_svg, answer)
     return answer
 
@@ -290,11 +417,17 @@ def _reader_stamp() -> str:
 
     here = Path(__file__).resolve()
     folder = here.parent / "reader"
+    # The reader's own files are hashed by one function, shared with the identity the payload
+    # reports: two hashes of the same files, built differently, is two answers to one question.
+    from .reader.model import _reader_fingerprint
+
     # The DXF/DWG decode lives beside the reader, not in it: a cache keyed on the reader alone
-    # served answers decoded by the older decoder.
+    # served answers decoded by the older decoder. This file transforms the model after the read,
+    # so its own content belongs in the key too.
     decoder = folder.parent / "programs" / "unified" / "dxf_reader.py"
     digest = hashlib.sha256()
-    for file in [here, decoder] + sorted(folder.glob("*.py")):
+    digest.update((_reader_fingerprint(folder) or "").encode("utf-8"))
+    for file in [here, decoder]:
         try:
             digest.update(file.name.encode("utf-8"))
             digest.update(file.read_bytes())
@@ -308,8 +441,13 @@ def _cache_key(path: str, wall_height: float, include_svg: bool) -> str:
     import hashlib
 
     stat = Path(path).stat()
+    # The commit is in the key with the content stamp: the stamp says the code did not change, and
+    # the commit says which code is being named. Without it a cached answer reported the commit
+    # that was HEAD when it was built, which is not the commit whose files produced it.
+    from .reader.model import _reader_identity
+
     raw = (f"{Path(path).resolve()}|{stat.st_size}|{int(stat.st_mtime)}|{wall_height}|"
-           f"{include_svg}|{_reader_stamp()}")
+           f"{include_svg}|{_reader_stamp()}|{_reader_identity().get('reader_commit')}")
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
 
 
@@ -495,8 +633,14 @@ def _unclassified(drawing, built) -> dict:
             "per_layer": {name: n for name, n in ordered}}
 
 
-def _sheet_index(model, items, drawing=None) -> list[dict]:
-    """Every sheet the drawing declares, with what it carries, and the sheetless remainder."""
+def _sheet_index(model, items, drawing=None, sheets=None) -> list[dict]:
+    """Every sheet the drawing declares, with what it carries, and the sheetless remainder.
+
+    The sheet's own numbers come from `sheets`, by layout name, and not from the layout record:
+    on 25 December a row carried the layout's paper size while the page drew the sheet from
+    `sheets`, so one sheet had two boxes - the frame's and the element's - twenty-eight
+    millimetres apart. A row that draws a boundary must carry the box the boundary is.
+    """
     counts = {}
     for item in items:
         if item.get("sp") != "paper":
@@ -529,11 +673,24 @@ def _sheet_index(model, items, drawing=None) -> list[dict]:
     rows = []
     paper_total = sum(1 for item in items if item.get("sp") == "paper")
     model_total = len(items) - paper_total
+    by_layout = {sheet.get("layout"): sheet
+                 for sheet in ((sheets or {}).get("sheets") or []) if sheet.get("layout")}
     for layout in (model.get("meta") or {}).get("layouts") or []:
         name = layout.get("name") or ""
+        sheet = by_layout.get(name) or {}
         row = {"name": name, "items": counts.get(name, 0),
-               "paper_width_mm": layout.get("paper_width_mm"),
-               "paper_height_mm": layout.get("paper_height_mm"),
+               # The sheet's paper, measured from its own frame and crosses: the number the page
+               # draws. The layout record's own numbers are kept beside it under their own names,
+               # because they answer a different question and the two were read as one.
+               "paper_width_mm": sheet.get("paper_width_mm"),
+               "paper_height_mm": sheet.get("paper_height_mm"),
+               "paper": sheet.get("paper"),
+               "paper_orientation": sheet.get("paper_orientation"),
+               "frame_box_mm": sheet.get("frame_box_mm"),
+               "scale": sheet.get("scale"),
+               "scales": sheet.get("scales"),
+               "layout_paper_width_mm": layout.get("paper_width_mm"),
+               "layout_paper_height_mm": layout.get("paper_height_mm"),
                "viewports": len(layout.get("viewports") or [])}
         if drawing is not None:
             row["prims"] = prims_by_layout.get(name, 0)

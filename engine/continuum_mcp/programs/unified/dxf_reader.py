@@ -457,7 +457,18 @@ class _Expander:
         self.unsupported_records = []
         self.ignored = {}
         self.read_by_kind = {}
-        self.hatch_counts = {"boundaries": 0, "lines_generated": 0, "capped": 0}
+        # No `capped`: there is no budget, so a counter that could only ever read zero would be
+        # a reassurance that cannot fail. What is counted instead is what actually happened to
+        # every boundary - it drew its pattern, or it is a solid fill - and the two are checked
+        # against the total at the end of the read.
+        self.hatch_counts = {"boundaries": 0, "lines_generated": 0,
+                             "patterned": 0, "solid": 0}
+        # The boundary of every hatch, kept as a region rather than only as the lines its pattern
+        # puts inside it. The lines are the pattern; the boundary is the area the drawing fills,
+        # and that area is the only thing that can say which element the fill belongs to. It is
+        # not emitted as a primitive: the sheet draws the pattern, and a boundary drawn on top
+        # of it would be a line the drawing does not have.
+        self.hatch_regions = []
         self._extents = {}
         self.max_depth = 0          # how deep block references were expanded
         self.expanded = 0           # block references expanded
@@ -552,17 +563,6 @@ class _Expander:
                 for prim in self.out[before:]:
                     prim["space"] = "paper"
                 if len(self.out) > before or r.kind in ("HATCH", "INSERT"):
-                    continue
-                self.unsupported[r.kind] = self.unsupported.get(r.kind, 0) + 1
-                self.unsupported_records.append({"kind": r.kind, "handle": r.first(5, "").strip()})
-                continue
-                e = self._block_layer(_primitive(r), layer)
-                if e is not None:
-                    e["space"] = "paper"
-                    # A record on the sheet is read like any other: the sheet's own text and the
-                    # legend's circles are part of the drawing, so they are counted as read.
-                    self.read_by_kind[r.kind] = self.read_by_kind.get(r.kind, 0) + 1
-                    self.emit(e)
                     continue
                 self.unsupported[r.kind] = self.unsupported.get(r.kind, 0) + 1
                 self.unsupported_records.append({"kind": r.kind, "handle": r.first(5, "").strip()})
@@ -715,22 +715,48 @@ class _Expander:
             # 10/20 is the hatch's elevation point, not a vertex, and is skipped.
             loops = [[_apply(transform, point) for point in loop]
                      for loop in self._inline_loop(r) if len(loop) >= 3]
+        # The hatch's own name for itself. A record with no handle still has to own its fill:
+        # a line with no owner is a line no element can ever claim, and 56 of them on 26-3 were
+        # exactly that - hatches written without a handle, whose lines and whose region were
+        # both left nameless and could not be matched to each other.
+        owner_key = r.first(5, "") or f"hatch@{len(self.hatch_regions) + 1}"
         base = {"layer": _layer_of(r, layer), "closed": True,
                 "handle": r.first(5, "") or "", "parent": parent,
                 "pattern": info["name"], "solid": info["solid"],
-                "pattern_scale": info["scale"], "pattern_angle": info["angle_deg"]}
+                "pattern_scale": info["scale"], "pattern_angle": info["angle_deg"],
+                "hatch_owner": owner_key}
         self.read_by_kind["HATCH"] = self.read_by_kind.get("HATCH", 0) + 1
         self.hatch_counts["boundaries"] += len(loops)
-        if not info["solid"] and loops:
+        lines = []
+        # Counted per boundary, which is a loop: one hatch record can carry several loops, and
+        # counting records against loops is the mismatch the invariant below caught on its first
+        # run - 254 boundaries against 258 records, a difference that was never four lost fills.
+        if info["solid"]:
+            self.hatch_counts["solid"] += len(loops)
+        elif loops:
+            self.hatch_counts["patterned"] += len(loops)
             lines = hatch_module.generate(loops, info["pattern_lines"], info["scale"],
                                           info["angle_deg"], info["double"])
             for index, segment in enumerate(lines):
                 self.emit({**base, "type": "hatch_line", "closed": False,
                            "pts": [tuple(segment[0]), tuple(segment[1])],
+                           # The hatch that generated this line. It is the one owner the file
+                           # states: the pattern was computed from this boundary, so a line is
+                           # inside this area and no other without a single geometric test.
+                           "hatch": base.get("hatch_owner") or base["handle"],
                            "handle": f"{base['handle']}/h{index}"})
             self.hatch_counts["lines_generated"] += len(lines)
-            if lines:
-                return
+        # The region itself, kept whether or not the pattern produced lines: a solid fill emits
+        # a poly below, a patterned one used to emit nothing but its lines, and the area - the
+        # only thing that can say what the fill belongs to - was thrown away.
+        self.hatch_regions.append({
+            "handle": owner_key, "layer": base["layer"], "parent": parent,
+            "space": "paper" if layer == "paper" else "model",
+            "loops": [list(loop) for loop in loops],
+            "pattern": info["name"], "solid": bool(info["solid"]),
+            "lines": len(lines) if not info["solid"] else 0})
+        if lines:
+            return
         for index, loop in enumerate(loops):
             self.emit({**base, "type": "poly", "pts": loop, "fill": bool(info["solid"]),
                        "handle": f"{base['handle']}/b{index}"})
@@ -821,11 +847,56 @@ def records_of_text(text: str) -> dict:
     return counts
 
 
-def _decode(raw: bytes) -> str:
+#: The codepages a DXF header can declare, by the name AutoCAD writes in $DWGCODEPAGE.
+CODEPAGES = {
+    "ANSI_1250": "cp1250", "ANSI_1251": "cp1251", "ANSI_1252": "cp1252",
+    "ANSI_1253": "cp1253", "ANSI_1254": "cp1254", "ANSI_1255": "cp1255",
+    "ANSI_1256": "cp1256", "ANSI_1257": "cp1257", "ANSI_1258": "cp1258",
+    "ANSI_874": "cp874", "ANSI_932": "cp932", "ANSI_936": "gbk",
+    "ANSI_949": "cp949", "ANSI_950": "cp950", "DOS437": "cp437",
+    "DOS850": "cp850", "DOS852": "cp852", "DOS866": "cp866",
+    "UTF8": "utf-8", "UTF-8": "utf-8",
+}
+
+
+def declared_codepage(raw: bytes) -> str | None:
+    """The codepage the file itself declares, or None when it declares none."""
+    head = raw[:400000]
+    marker = b"$DWGCODEPAGE"
+    at = head.find(marker)
+    if at < 0:
+        return None
+    lines = head[at:at + 200].split(b"\r\n")
+    for index, line in enumerate(lines[:-2]):
+        if line.strip() == marker and lines[index + 1].strip() == b"3":
+            return lines[index + 2].strip().decode("ascii", "replace") or None
+    return None
+
+
+def decode_with_name(raw: bytes) -> tuple[str, str]:
+    """The file's text, and the decoder that produced it.
+
+    Every non-UTF-8 drawing used to be decoded as cp1256 - "older Arabic drawings" - and that
+    is a guess applied to every file: 26-3 declares ANSI_1252 and its Vietnamese "NGÀY THÁNG"
+    arrived as "NGہY THءNG", Arabic letters standing in for Vietnamese ones. Text decoded into
+    the wrong alphabet reads as text, which is worse than text left unread, because nothing on
+    the page says it is wrong.
+
+    So the decoder comes from the file: UTF-8 when the bytes are UTF-8, else the codepage the
+    header declares, and only when it declares none is the AutoCAD default - cp1252 - used. The
+    name travels with the answer so a wrong alphabet can be seen rather than guessed at.
+    """
     try:
-        return raw.decode("utf-8-sig")
+        return raw.decode("utf-8-sig"), "utf-8"
     except UnicodeDecodeError:
-        return raw.decode("cp1256", errors="replace")  # older Arabic drawings
+        pass
+    declared = (declared_codepage(raw) or "").upper()
+    encoding = CODEPAGES.get(declared, "cp1252")
+    return raw.decode(encoding, errors="replace"), encoding
+
+
+def _decode(raw: bytes) -> str:
+    return decode_with_name(raw)[0]
 
 
 def _converter_version(tool: str) -> str:
@@ -982,7 +1053,16 @@ def binary_to_ascii(data: bytes) -> str:
     position = len(BINARY_DXF_SENTINEL)
     code_size = 1
     if head > 0:
-        if data[head - 2:head] == b"\x00\x00":
+        # Which width the codes are written in is decided by what follows the first record's
+        # string, not by what precedes the code: the sentinel itself ends with 0x00, so a
+        # one-byte stream has 00 00 there too and every narrow file was read as a wide one -
+        # the drawing then came back with no entities at all. After the NUL that ends
+        # "SECTION", a wide stream puts the next code's second byte, and that byte is 0x00
+        # because no code in a section boundary is above 255.
+        string_end = data.find(b"\x00", head)
+        wide = (string_end > 0 and string_end + 2 < len(data)
+                and data[string_end + 1] != 0x00 and data[string_end + 2] == 0x00)
+        if wide:
             code_size = 2
             position = head - 2
         else:
@@ -1042,6 +1122,86 @@ def binary_to_ascii(data: bytes) -> str:
     return "".join(out)
 
 
+# What a drawing is drawn at, when the file does not say. 1.0 is not a reading of a file with
+# no unit in it - it is the reader deciding millimetres on the file's behalf, and on SLAB.DWG
+# that decision put a 60 x 36 metre sheet at 60 x 36 millimetres: 4,131 primitives drew, all
+# 235 words fell under one pixel (text_height_mm 0.1, text_too_small 235 of 235), and the page
+# came out 0 mm wide. So the unit is inferred from three independent measurements of the file
+# itself, and the basis and the confidence travel with the answer. A stated unit still wins,
+# and a file whose own numbers fit no unit keeps the caller's default instead of being forced
+# into one on a coin toss.
+_UNIT_CANDIDATES = ((1.0, "mm"), (1000.0, "m"), (10.0, "cm"), (25.4, "in"), (304.8, "ft"))
+
+
+def _rect_module(entities):
+    """The smallest repeated closed-rectangle side, in drawing units.
+
+    A brick, a block, a tile and a column are the same shape on the page, and their size is
+    the drawing's module: 200 x 400 mm on a structural drawing, 600 x 600 on a ceiling plan.
+    Unlike the extents it does not change with how much of the site the sheet covers, so it is
+    the measurement that tells metres from inches on a file that states neither.
+    """
+    sizes = []
+    for e in entities:
+        if e.get("type") != "poly" or not e.get("closed"):
+            continue
+        pts = e.get("pts") or ()
+        if len(pts) not in (4, 5):
+            continue
+        ring = pts[:4]
+        short = min(math.hypot(ring[(i + 1) % 4][0] - ring[i][0],
+                               ring[(i + 1) % 4][1] - ring[i][1]) for i in range(4))
+        if short > 0:
+            sizes.append(short)
+    if len(sizes) < 20:
+        return None
+    sizes.sort()
+    # The fifth-percentile size, not the smallest one: a single hairline rectangle is an
+    # artefact, and dozens of the same size are a module.
+    return sizes[max(0, len(sizes) // 20)]
+
+
+def _infer_units(entities, extents, fallback):
+    """The file's unit, read from the file, with the basis and the confidence that chose it."""
+    lo = extents.get("extmin") or [None, None]
+    hi = extents.get("extmax") or [None, None]
+    span = None
+    if None not in lo and None not in hi:
+        span = max(abs(hi[0] - lo[0]), abs(hi[1] - lo[1])) or None
+    heights = sorted(h for h in (e.get("height") or 0.0
+                                 for e in entities if e.get("type") == "text") if h)
+    text = heights[len(heights) // 2] if heights else None
+    module = _rect_module(entities)
+    # Each check asks the same question of a different part of the file: is the drawing this
+    # big in this unit? A building or a sheet spans 200 mm to 3 km; a model's text stands 30 mm
+    # to 5 m; a brick, block or column module is 30 mm to 1,200 mm. A unit has to satisfy the
+    # checks it has evidence for - at least two - and beat every other unit outright.
+    checks = (("extent", span, 200.0, 3000000.0),
+              ("text", text, 30.0, 5000.0),
+              ("module", module, 150.0, 1200.0))
+    scored = []
+    for scale, name in _UNIT_CANDIDATES:
+        passed, notes = [], []
+        for key, value, low, high in checks:
+            if value is None:
+                continue
+            mm = value * scale
+            if low <= mm <= high:
+                passed.append(key)
+            notes.append(f"{key}={mm:.4g}mm")
+        scored.append((len(passed), scale, name, passed, notes))
+    scored.sort(key=lambda s: s[0], reverse=True)
+    best = scored[0]
+    if best[0] < 2 or (len(scored) > 1 and scored[1][0] == best[0]):
+        basis = "; ".join(f"{name} would make {', '.join(notes)}"
+                          for _, _, name, _, notes in scored)
+        return fallback, f"no unit fits the file's own numbers - {basis}", "low"
+    _, scale, name, passed, notes = best
+    basis = (f"{name} from the file's own numbers: {', '.join(notes)}"
+             f" - {len(passed)} of {len(notes)} checks agree ({', '.join(passed)})")
+    return scale, basis, "high" if best[0] == len(best[4]) else "medium"
+
+
 def read_dxf(path, unitless_mm: float = 1.0) -> dict:
     path = Path(path)
     if path.stat().st_size > MAX_BYTES:
@@ -1060,11 +1220,12 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
     # string, and holding all three at once is what a 2 GB machine cannot do. The record
     # counts are taken in the one pass that reads them, instead of decoding the whole file a
     # second time for the count.
-    text = _decode(raw)
+    text, text_decoder = decode_with_name(raw)
     del raw, original
     counted = {} if converted else None
     structural = {"BLOCK", "ENDBLK", "SECTION", "ENDSEC", "EOF", "TABLE", "ENDTAB", "CLASS"}
     insunits, section, blocks = 0, None, {}
+    extents = {}
     # What a file carries and what it draws are two different numbers, and a count that
     # conflates them reads as loss. A block definition is a stencil: its records are defined,
     # not placed. Only an INSERT in ENTITIES puts one on the drawing, and those are counted
@@ -1115,6 +1276,16 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
                             plot_paper_units = int(value.strip())
                         except ValueError:
                             plot_paper_units = 1
+                    elif variable in ("$EXTMIN", "$EXTMAX") and code in (10, 20):
+                        # The drawing's own extents, as the header states them. They are the
+                        # drawing's size; the primitives' bounding box is not, once a block is
+                        # expanded at its own insertion point far from the origin - on 26-3 the
+                        # header says 131,822.6 by 151,448.8 mm and the expanded primitives span
+                        # 9,472,727, and the second number is where the blocks sit, not how big
+                        # the drawing is.
+                        slot = "extmin" if variable == "$EXTMIN" else "extmax"
+                        pair = extents.setdefault(slot, [None, None])
+                        pair[0 if code == 10 else 1] = float(value.strip())
                     elif variable == "$MEASUREMENT" and code == 70:
                         # $MEASUREMENT is the file's own statement about the system it was drawn
                         # in: 1 is metric, 0 is imperial. It is not a unit - metric could be
@@ -1333,6 +1504,16 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
         # No $INSUNITS, but the file says it is metric: millimetres, and the reason is recorded
         # rather than left as an assumption with no source.
         scale = 1.0
+        units_basis, units_confidence = "$MEASUREMENT says metric, so millimetres", "medium"
+    units_inferred = False
+    if scale is None:
+        scale, units_basis, units_confidence = _infer_units(expander.out, extents, unitless_mm)
+        # Whether the number came from the file's own measurements or from the caller's default:
+        # the page prints the difference, and a rule that reads as a measurement is the one thing
+        # a size on the screen must never be.
+        units_inferred = units_confidence != "low"
+    elif not assumed:
+        units_basis, units_confidence = f"$INSUNITS={insunits} states it", "high"
     scale = scale or unitless_mm
     # A sheet is not drawn in the model's unit. Paper space is already in paper units (mm for
     # $PLOTPAPERUNITS=1), and multiplying it by the model scale a second time put a 1,643 mm
@@ -1355,8 +1536,26 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
         for key in ("insertion_pt", "align_pt", "dim_line"):
             if key in e:
                 e[key] = [e[key][0] * factor, e[key][1] * factor]
+    # The invariant, checked rather than printed: every boundary the reader found either drew
+    # its pattern or is a solid fill. A boundary in neither is a fill that went missing, and the
+    # read refuses with the two numbers instead of handing back a model that quietly lost one.
+    counted_boundaries = expander.hatch_counts["patterned"] + expander.hatch_counts["solid"]
+    if counted_boundaries != expander.hatch_counts["boundaries"]:
+        # The reader's own refusal type, imported here because this module is loaded before the
+        # reader package is, and a refusal has to travel as a refusal.
+        from ...reader.drawing import Refusal
+        raise Refusal(
+            "hatch_boundaries_lost",
+            f"{expander.hatch_counts['boundaries']} hatch boundaries were read, and "
+            f"{expander.hatch_counts['patterned']} drew their pattern plus "
+            f"{expander.hatch_counts['solid']} solid fills make {counted_boundaries}: "
+            f"{expander.hatch_counts['boundaries'] - counted_boundaries} boundaries are "
+            "neither, so their fills are missing from the model")
     return {"file": path.name, "sha256": digest, "insunits": insunits, "binary": binary,
             "measurement": measurement, "units_assumed": assumed, "scale_mm": scale,
+            "units_basis": units_basis, "units_confidence": units_confidence,
+            "units_inferred": units_inferred,
+            "extmin": extents.get("extmin"), "extmax": extents.get("extmax"),
             "paper_scale_mm": paper_scale,
             "plot_paper_units": plot_paper_units,
             "entities": expander.out, "exit_code": EXIT_READ,
@@ -1368,11 +1567,31 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
             "layouts": read_layouts,
             "hatch": {"boundaries": expander.hatch_counts["boundaries"],
                       "lines_generated": expander.hatch_counts["lines_generated"],
-                      "hatches_capped": expander.hatch_counts["capped"]},
+                      # Every boundary either drew its pattern or is a solid fill, and the
+                      # two are checked against the total below. A boundary that is neither is
+                      # a defect, not a number to print.
+                      "patterned": expander.hatch_counts["patterned"],
+                      "solid": expander.hatch_counts["solid"],
+                      # The fills that are on the printed sheet, not in the building: counted
+                      # here because the model's own primitive list drops paper space, and a
+                      # total that leaves them out does not reconcile with the file.
+                      "lines_on_sheet": sum(1 for e in expander.out
+                                            if e.get("type") == "hatch_line"
+                                            and (e.get("space") or "") == "paper"),
+                      # The area under every pattern, in the drawing's own units, one record per
+                      # hatch: the only thing that can say which element a fill belongs to.
+                      "regions": [{"handle": r["handle"], "layer": r["layer"],
+                                   "space": r["space"], "pattern": r["pattern"],
+                                   "solid": r["solid"], "lines": r["lines"],
+                                   "loops": [[(p[0] * (paper_scale if r["space"] == "paper" else scale),
+                                               p[1] * (paper_scale if r["space"] == "paper" else scale))
+                                              for p in loop] for loop in r["loops"]]}
+                                  for r in expander.hatch_regions]},
             "unused_block_records": dict(sorted(unused_blocks.items(), key=lambda kv: -kv[1])),
             # A DWG is decoded by dwg2dxf first, so these are the converter's records, not the
             # DWG container's: the container declares no per-type count of its own.
             "records": dict(sorted(counted.items())) if counted is not None else None,
+            "text_decoder": text_decoder,
             "records_source": (f"converted DXF from dwg2dxf ({_converter_version(shutil.which('dwg2dxf') or 'dwg2dxf')})"
                                if converted else "the file itself"),
             "expansion": {"max_depth": expander.max_depth, "blocks_expanded": expander.expanded,
@@ -1411,7 +1630,8 @@ def summarize(drawing: dict) -> dict:
     for e in drawing["entities"]:
         layers[e["layer"]] = layers.get(e["layer"], 0) + 1
         kinds[e["type"]] = kinds.get(e["type"], 0) + 1
-    return {k: drawing[k] for k in ("file", "sha256", "insunits", "units_assumed", "scale_mm", "unsupported")} | {
+    return {k: drawing[k] for k in ("file", "sha256", "insunits", "units_assumed", "scale_mm",
+                                    "units_basis", "units_confidence", "unsupported")} | {
         "entity_count": len(drawing["entities"]), "layers": dict(sorted(layers.items())), "types": kinds}
 
 

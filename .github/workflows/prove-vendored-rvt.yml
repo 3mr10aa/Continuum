@@ -1,0 +1,27 @@
+# Does the bundled .rvt wheel unpack and import on the platform the app ships to?
+#
+# The logic is in `engine/tools/prove-vendored-wheel-load.py`, not here: it builds the engine
+# as it ships, installs that build into a fresh venv with --no-index, shows `import rvt` fails
+# there, then imports the reader from the package's own wheel with `tools/netblock/sitecustomize.py`
+# on PYTHONPATH (every socket raises) and checks the module came from the vendor cache.
+#
+# What this does NOT prove is a read on Windows: that needs a Revit file whose licence allows
+# it in a public repository, and none is. `engine/docs/RVT-VENDOR-PROOF.md` says so in words.
+name: prove the bundled rvt wheel
+
+on:
+  workflow_dispatch:
+  push:
+    paths: ["engine/continuum_mcp/_vendor/**", "engine/tools/prove-vendored-wheel-load.py"]
+
+jobs:
+  load-on-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: build, install offline, import from the package's wheel, network closed
+        working-directory: engine
+        run: python tools/prove-vendored-wheel-load.py

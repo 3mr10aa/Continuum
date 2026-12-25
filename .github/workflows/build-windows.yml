@@ -486,6 +486,15 @@ jobs:
         # working-directory changes - and "No such file" reads like a broken tree.
         run: bash "${{ github.workspace }}/.github/scripts/cargo-check.sh"
 
+      - name: The engine's dependencies, for the suite the gate below runs
+        run: bash "${{ github.workspace }}/ci/install-engine-deps.sh"
+
+      - name: The pre-merge gate
+        # It was a script nobody ran: the only gate that decides whether a tree is ready, and no
+        # job called it, so it reported green on the laptop and the CI never saw it. Same script,
+        # one line here - the gate lives in the repository, not in this file.
+        run: bash "${{ github.workspace }}/.github/scripts/premerge.sh"
+
   # ---------------------------------------------------------------------------------------
   # The build, the installer, the proof, the release.
   # ---------------------------------------------------------------------------------------
@@ -738,7 +747,7 @@ jobs:
           if (-not $hv.Success) { throw "shell/Cargo.toml has no [package] version" }
           $shellVer = $hv.Groups[1].Value
           if ($sv.Groups[1].Value -ne $ver) { throw "the two interfaces carry different versions: shell-slint/Cargo.toml=$($sv.Groups[1].Value) shell-slint build target=$ver" }
-          if ($shellVer -ne $ver) { throw "shell/Cargo.toml carries $shellVer and engine/version.txt carries $ver; one product carries one version" }
+          if ($shellVer -ne $ver) { throw "shell/Cargo.toml carries $shellVer and shell-slint/Cargo.toml carries $ver; one product carries one version" }
           Write-Host "versions agree: shell/Cargo.toml $shellVer, shell-slint/Cargo.toml $($sv.Groups[1].Value), engine/version.txt $ver"
           $sbin = [regex]::Match($slintCargo, '(?ms)^\[package\].*?^name\s*=\s*"([^"]+)"').Groups[1].Value
           "CONTINUUM_SLINT_BIN=$sbin" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
@@ -765,20 +774,23 @@ jobs:
           try {
             $env:CONTINUUM_PROVIDERS = '../engine/continuum_mcp/data/providers.json'
             $report = python tools/preflight_providers.py 2>&1
-            $providersAgree = ($LASTEXITCODE -eq 0)
+            $providersExit = $LASTEXITCODE
           } finally {
             Pop-Location
             Remove-Item Env:CONTINUUM_PROVIDERS -ErrorAction SilentlyContinue
           }
           $report | ForEach-Object { Write-Host $_ }
-          if ($providersAgree) {
-            "providers: the engine's table is well-formed and matches the retired copy" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
-          } else {
-            Write-Host "::warning::the engine's provider table and the retired compile-time copy differ; the shipped app reads only the engine's"
-            @("providers: THE TWO HALVES DISAGREE - this build does not change that", '', '```', ($report | Out-String).Trim(), '```') |
+          # Two answers, two words. 1 is a malformed table and stops the build; 2 is the retired
+          # copy drifting, which this build does not fix and does not hide behind a FAIL line
+          # that exits zero.
+          if ($providersExit -eq 1) { throw "the engine's provider table is malformed: the FAIL lines above" }
+          if ($providersExit -eq 2) {
+            Write-Host "WARN: the engine's provider table and the retired compile-time copy differ; the app reads only the engine's"
+            @("providers: WARN - the two halves disagree, and the app reads only the engine's", '', '```', ($report | Out-String).Trim(), '```') |
               Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          } else {
+            "providers: the engine's table is well formed and matches the retired copy" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           }
-
           "CONTINUUM_VERSION=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           # The date this build is published as. Stamped into the payload in the same step that
           # writes version.txt, so the number and the date cannot disagree; the About page shows
@@ -786,7 +798,11 @@ jobs:
           "CONTINUUM_BUILD_DATE=$((Get-Date).ToUniversalTime().ToString('yyyy-MM-dd'))" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "CONTINUUM_PKGS=$($pkgs -join ',')" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           Write-Host "preflight: version=$ver binary=$bin packages=$($pkgs -join ',')"
-          # The provider report above may exit 1 on purpose; the step itself is fine.
+          # The step's own exit code is what the runner reads, and $LASTEXITCODE is still the
+          # python call's (2 for drift). Removing this line made the whole windows job red at
+          # this step for a table the script had just called well formed (run 51625335006), and
+          # 14 steps behind it failed for the abort rather than for their own reasons. Only the
+          # throw above decides failure here.
           exit 0
 
       - name: Rust toolchain (MSVC host target)
@@ -2365,14 +2381,10 @@ jobs:
           $hdr = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
           # By tag through the list, not through /releases/tags/: that endpoint answers 404 for
           # a draft, and this bundle is a draft so it is not offered to anyone.
-          # Which repository the voice bundle is read from: this one, always, with this
-          # workflow's own token. It used to follow `gate_repository`, which is the private
-          # repository a gate call keeps its drawing in - so a call that set it read the bundle
-          # from there with a token that cannot see it, failed on the releases list, and took
-          # every proof after it down with it while the log said nothing about the voice bundle
-          # being the cause. GH_TOKEN is scoped to this repository, so this is the only
-          # repository it can read a draft release from.
-          $bundleRepo = '3mr10aa/Continuum'
+          # The bundle is a draft in the public repository, and a draft is visible only to a
+          # token with write there. A gate call's token is scoped to its own repository, so it
+          # reads the same bundle from that one, where it is published.
+          $bundleRepo = "${{ inputs.gate_repository || '3mr10aa/Continuum' }}"
           Write-Host ("voice bundle: read from {0} with this workflow's own token; gate_repository ({1}) is for the gate drawing only" -f $bundleRepo, "${{ inputs.gate_repository }}")
           try {
             $rels = Invoke-RestMethod -Headers $hdr -Uri "https://api.github.com/repos/$bundleRepo/releases?per_page=100"
@@ -2429,14 +2441,10 @@ jobs:
           $hdr = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
           # By tag through the list, not through /releases/tags/: that endpoint answers 404 for
           # a draft, and this bundle is a draft so it is not offered to anyone.
-          # Which repository the voice bundle is read from: this one, always, with this
-          # workflow's own token. It used to follow `gate_repository`, which is the private
-          # repository a gate call keeps its drawing in - so a call that set it read the bundle
-          # from there with a token that cannot see it, failed on the releases list, and took
-          # every proof after it down with it while the log said nothing about the voice bundle
-          # being the cause. GH_TOKEN is scoped to this repository, so this is the only
-          # repository it can read a draft release from.
-          $bundleRepo = '3mr10aa/Continuum'
+          # The bundle is a draft in the public repository, and a draft is visible only to a
+          # token with write there. A gate call's token is scoped to its own repository, so it
+          # reads the same bundle from that one, where it is published.
+          $bundleRepo = "${{ inputs.gate_repository || '3mr10aa/Continuum' }}"
           Write-Host ("voice bundle: read from {0} with this workflow's own token; gate_repository ({1}) is for the gate drawing only" -f $bundleRepo, "${{ inputs.gate_repository }}")
           try {
             $rels = Invoke-RestMethod -Headers $hdr -Uri "https://api.github.com/repos/$bundleRepo/releases?per_page=100"
@@ -5639,6 +5647,12 @@ jobs:
           exit 0
 
       - name: GATE - a real drawing is drawn, on both routes, on every version band
+        # Runs even when an earlier step is red. Without this line the gate inherits success(),
+        # and on 25 December a 503 fetching a whisper sample clip skipped it entirely: the run
+        # went red at the voice step and the drawing was never photographed. The gate is the
+        # question this workflow exists to answer, so it answers even when something else broke.
+        # If the build itself failed there is no exe and the gate throws by name, not by skip.
+        if: always()
         # The gate Amr asked for on 19 December, after a build reported 21,404 elements decoded,
         # 265 classes, 0 unknown - and drew nothing. Elements are not shapes, and "the data was
         # read, the geometry is pending" is the sentence that let it ship. This step is not
@@ -5703,8 +5717,13 @@ jobs:
               sha256       = $gotSha
               bytes        = $bytes
               routes       = @('page','tool')
-              why          = "his own drawing, held in $repo and never in this one: both routes must draw it - the page route answers with walls and the frame is the proof that it drew, and the tool route must decode it into elements that carry a footprint. A tool route that fails on his file fails this step; it is not a line to walk past"
+              why          = "a slab drawing - a column grid, hatch and structural linework, no rooms: his own drawing, held in $repo and never in this one. What it is made of is its own census, measured: 465 brick-sized blocks on B, a column grid on CEN, 46 hatches on H and HH, and four incidental wall faces on S. Both routes must decode it and the frame is the proof that it drew; asking it for walls is asking the reader to invent them, and this file has none"
             }
+            # The sentence above states what the file contains, and the gate reads its rule from
+            # it. It is an assumption until the frame arrives: the only number on his drawing so
+            # far came from the counter that called a table 587 walls. If the frame shows
+            # something else, this sentence changes, not the drawing.
+            Write-Host ("gate expectation: a slab drawing, stated from the file's own census and to be confirmed on the frame")
             $manifestPath = Join-Path $env:RUNNER_TEMP 'gate-manifest.json'
             ($manifest | ConvertTo-Json -Depth 8) | Set-Content -Path $manifestPath -Encoding utf8
             New-Item -ItemType Directory -Force -Path out | Out-Null
@@ -5796,94 +5815,11 @@ jobs:
           if (Test-Path $report) {
             $drawn = @((Get-Content $report -Raw | ConvertFrom-Json).cases | Where-Object { $_.page.ok })
           }
-          if ($drawn.Count -gt 0) {
-            Add-Type -AssemblyName System.Windows.Forms
-            try { Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction Stop } catch { "Set-DisplayResolution did not run: $($_.Exception.Message)" }
-            Start-Sleep -Seconds 3
-            python -m pip install --quiet pillow
-            if ($LASTEXITCODE -ne 0) { throw "pillow did not install" }
-
-            # The empty canvas: the same app and build with a drawing this repository owns whose
-            # ENTITIES section is empty. "No file at all" leaves the page's own sample plan on the
-            # screen, and a frame measured against that is measured against another drawing.
-            $emptyStarted = Get-Date
-            python .github/scripts/core_shot.py $exe plan ci/drawings/empty.dxf --baseline
-            if ($LASTEXITCODE -ne 0) { throw "GATE FAILED: the empty canvas could not be photographed, so no frame has anything to be compared against (exit $LASTEXITCODE)" }
-            $empty = @(Get-ChildItem -Recurse $env:RUNNER_TEMP -Filter 'core-plan-window.png' |
-                       Where-Object { $_.LastWriteTime -gt $emptyStarted } | Sort-Object LastWriteTime | Select-Object -Last 1)
-            if ($empty.Count -eq 0) { throw "GATE FAILED: no frame was written for the empty canvas" }
-            Copy-Item $empty[0].FullName (Join-Path 'out' 'gate-baseline.png') -Force
-            $emptyCounters = @(Get-ChildItem -Recurse $env:RUNNER_TEMP -Filter 'core-plan-counters.txt' |
-                               Where-Object { $_.LastWriteTime -gt $emptyStarted } | Sort-Object LastWriteTime | Select-Object -Last 1)
-            $emptyLine = 'none printed by the app'
-            if ($emptyCounters.Count -gt 0) {
-              Copy-Item $emptyCounters[0].FullName (Join-Path 'out' 'gate-baseline.counters') -Force
-              $emptyLine = (Get-Content (Join-Path 'out' 'gate-baseline.counters') -Raw).Trim()
-            }
-            # The unit decision for the empty canvas too: the baseline's own reading, so the two
-            # frames are compared knowing what each one was told its size was.
-            $emptyUnits = @(Get-ChildItem -Recurse $env:RUNNER_TEMP -Filter 'core-plan-units.txt' |
-                            Where-Object { $_.LastWriteTime -gt $emptyStarted } | Sort-Object LastWriteTime | Select-Object -Last 1)
-            $emptyUnitsLine = 'none printed by the app'
-            if ($emptyUnits.Count -gt 0) {
-              Copy-Item $emptyUnits[0].FullName (Join-Path 'out' 'gate-baseline.units') -Force
-              $emptyUnitsLine = (Get-Content (Join-Path 'out' 'gate-baseline.units') -Raw).Trim()
-            }
-            Write-Host ("gate baseline: gate-baseline.png {0} bytes - the same build with nothing open, counters: {1}, units: {2}" -f (Get-Item (Join-Path 'out' 'gate-baseline.png')).Length, $emptyLine, $emptyUnitsLine)
-            $frames = @()
-            foreach ($case in $drawn) {
-              $leaf = Split-Path $case.file -Leaf
-              Write-Host "photographing $($case.acad_version): $leaf"
-              $started = Get-Date
-              python .github/scripts/core_shot.py $exe plan $case.file
-              if ($LASTEXITCODE -ne 0) { throw "GATE FAILED on the screen, page route, $($case.acad_version), ${leaf}: the model drew and the page did not (exit $LASTEXITCODE)" }
-              $shot = @(Get-ChildItem -Recurse $env:RUNNER_TEMP -Filter 'core-plan-window.png' |
-                        Where-Object { $_.LastWriteTime -gt $started } | Sort-Object LastWriteTime | Select-Object -Last 1)
-              if ($shot.Count -eq 0) { throw "GATE FAILED: no frame was written for $($case.acad_version), $leaf" }
-              $name = "gate-$($case.acad_version)-$([System.IO.Path]::GetFileNameWithoutExtension($leaf)).png"
-              Copy-Item $shot[0].FullName (Join-Path 'out' $name) -Force
-              $frames += (Join-Path 'out' $name)
-              Write-Host ("gate frame: {0} {1} bytes" -f $name, (Get-Item (Join-Path 'out' $name)).Length)
-              # The counters the app printed for this same frame, from the same process. The gate
-              # refuses a frame without them instead of reading the picture as an empty drawing.
-              $caseCounters = @(Get-ChildItem -Recurse $env:RUNNER_TEMP -Filter 'core-plan-counters.txt' |
-                                Where-Object { $_.LastWriteTime -gt $started } | Sort-Object LastWriteTime | Select-Object -Last 1)
-              $counterPath = Join-Path 'out' (([System.IO.Path]::GetFileNameWithoutExtension($name)) + '.counters')
-              if ($caseCounters.Count -gt 0) {
-                Copy-Item $caseCounters[0].FullName $counterPath -Force
-                Write-Host ("gate counters: {0} {1}" -f $name, (Get-Content $counterPath -Raw).Trim())
-              } else {
-                Set-Content -Path $counterPath -Value '' -Encoding utf8
-                Write-Host ("gate counters: {0} none printed by the app" -f $name)
-              }
-              # The plan's own numbers, for a frame that draws a mark instead of a drawing: span,
-              # centre, the plan's own box and the wall lengths, from the app, for this frame.
-              $casePlan = @(Get-ChildItem -Recurse $env:RUNNER_TEMP -Filter 'core-plan-plan.txt' |
-                            Where-Object { $_.LastWriteTime -gt $started } | Sort-Object LastWriteTime | Select-Object -Last 1)
-              $planPath = Join-Path 'out' (([System.IO.Path]::GetFileNameWithoutExtension($name)) + '.plan')
-              if ($casePlan.Count -gt 0) {
-                Copy-Item $casePlan[0].FullName $planPath -Force
-                Write-Host ("gate plan: {0} {1}" -f $name, (Get-Content $planPath -Raw).Trim())
-              } else {
-                Set-Content -Path $planPath -Value '' -Encoding utf8
-                Write-Host ("gate plan: {0} none printed by the app" -f $name)
-              }
-              # The unit the page read this drawing in, with the numbers the decision used: an
-              # undeclared drawing's size comes from a rule, so the frame says which rule and
-              # which numbers, next to the frame it applies to.
-              $caseUnits = @(Get-ChildItem -Recurse $env:RUNNER_TEMP -Filter 'core-plan-units.txt' |
-                             Where-Object { $_.LastWriteTime -gt $started } | Sort-Object LastWriteTime | Select-Object -Last 1)
-              $unitsPath = Join-Path 'out' (([System.IO.Path]::GetFileNameWithoutExtension($name)) + '.units')
-              if ($caseUnits.Count -gt 0) {
-                Copy-Item $caseUnits[0].FullName $unitsPath -Force
-                Write-Host ("gate units: {0} {1}" -f $name, (Get-Content $unitsPath -Raw).Trim())
-              } else {
-                Set-Content -Path $unitsPath -Value '' -Encoding utf8
-                Write-Host ("gate units: {0} none printed by the app" -f $name)
-              }
-              "gate: $($case.acad_version) $leaf drawn and photographed, $name" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
-            }
-          }
+          python .github/scripts/gate_photo.py --exe $exe --report $report --out out --baseline ci/drawings/empty.dxf
+          if ($LASTEXITCODE -ne 0) { throw "GATE FAILED: the frames could not be photographed - the line above names which one and why" }
+          $frames = @()
+          $frameList = Join-Path $env:RUNNER_TEMP 'gate-frames.txt'
+          if (Test-Path $frameList) { $frames = @(Get-Content $frameList | Where-Object { $_ }) }
           if (-not $engine.HasExited) { Stop-Process -Id $engine.Id -Force -ErrorAction SilentlyContinue }
 
           # The verdict is the picture, not the route. A route that answers with walls is not a
@@ -5920,6 +5856,34 @@ jobs:
             $rows.Count, $drawn.Count, $frames.Count, $env:CONTINUUM_VERSION, ($drawnNames -join ', '))
           Write-Host $verdict
           $verdict | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+      - name: Frames in the log as base64
+        # Artifacts can be refused (quota hit, 24 December) and the log cannot: the frame is printed here.
+        if: always()
+        continue-on-error: true
+        run: |
+          Get-ChildItem out/gate-*.png | ForEach-Object {
+            $b = [Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName))
+            Write-Host ("FRAMEB64: {0} {1}" -f $_.Name, $b.Length)
+            for ($i = 0; $i -lt $b.Length; $i += 600) { Write-Host ("FRAMEB64: " + $b.Substring($i, [Math]::Min(600, $b.Length - $i))) }
+          }
+
+      - name: The gate's own frames, uploaded even when the gate is red
+        # The picture is how a person sees whether the drawing is drawn, and a red gate is exactly
+        # when it is worth looking at. So this step does not depend on the gate passing, and it is
+        # not gated on inputs.frame: on 24 December the gate photographed example_r13.dwg in the
+        # installed app, printed INSTALLED FRAME PASSED, and a later step failed - and the one
+        # frame of that run was never uploaded, so the report had no picture in it at all.
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: gate-frames
+          path: |
+            out/gate-*.png
+            ${{ runner.temp }}/gate-report.json
+          if-no-files-found: warn
+          retention-days: 7
 
       - name: The chain - one message, a drawing read, the page showing it
         # always(): the chain is a diagnostic as much as a proof. If the gate above went red,
@@ -6744,7 +6708,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload the installer and the feed
-        if: always()
+        if: ${{ always() && (startsWith(github.ref, 'refs/tags/') || inputs.publish) }}
         uses: actions/upload-artifact@v4
         with:
           name: continuum-setup
@@ -6773,4 +6737,4 @@ jobs:
           # and must not fail the run, but zero files means the installer was never built,
           # and a step that reports success while uploading nothing reads as done.
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 1

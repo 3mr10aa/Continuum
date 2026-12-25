@@ -1,0 +1,248 @@
+{
+ "corpus": "ci/drawings/corpus.json",
+ "corpus_root_env": "CONTINUUM_DRAWINGS_DIR",
+ "drawings": [
+  {
+   "categories": {
+    "column": 99,
+    "door": 77,
+    "pier": 13,
+    "slab": 26,
+    "space": 3,
+    "stair": 4,
+    "wall": 187,
+    "window": 32
+   },
+   "classified": 441,
+   "elements": 441,
+   "exclusions_declared": 0,
+   "file": "26-3-fb5024a9.dxf",
+   "hash_ok": true,
+   "layers_without_a_body": 9,
+   "layers_without_a_body_names": [
+    "_lin_con_010 (576)",
+    "_lin_ges_018_g (230)",
+    "_sol_251-u5 (88)",
+    "aa-zp-plk--- (64)",
+    "0 (32)",
+    "a_ad_fire_extinguisher-o2 (8)",
+    "a_ad_fire_compartment-u1 (3)",
+    "_beschr_allg-o8 (2)",
+    "aa-bt-san--- (1)"
+   ],
+   "modelled": 1310,
+   "name": "26-3",
+   "outcome": "read",
+   "primitives": 28552,
+   "primitives_excluded_by_declared_reason": 0,
+   "primitives_on_layers_with_no_role": 1004,
+   "primitives_unread": 27242,
+   "primitives_unread_on_layers_that_name_a_role": 26238,
+   "primitives_without_a_body": 1004,
+   "reason": "",
+   "sha256_actual": "db0053b3e6d0846a4dc224a1d3bd8a2f033585374054bbbb73006071c082dc01",
+   "sha256_expected": "db0053b3e6d0846a4dc224a1d3bd8a2f033585374054bbbb73006071c082dc01",
+   "unclassified": 0,
+   "unmodelled": 27242
+  },
+  {
+   "file": "FLOOR-835be3c5.dxf",
+   "hash_ok": null,
+   "name": "FLOOR",
+   "outcome": "missing",
+   "reason": "not there: /workspace/continuum-drawings/FLOOR-835be3c5.dxf",
+   "sha256_actual": null,
+   "sha256_expected": null
+  },
+  {
+   "categories": {
+    "door": 1,
+    "space": 3,
+    "wall": 7
+   },
+   "classified": 11,
+   "elements": 11,
+   "exclusions_declared": 0,
+   "file": "multipurpose-hall-plan-1-100-24-x-15-m-with-stage-and-courts-3e02c603.dxf",
+   "hash_ok": true,
+   "layers_without_a_body": 6,
+   "layers_without_a_body_names": [
+    "M-THIN (35)",
+    "M-HIDDEN (29)",
+    "A-CASE (21)",
+    "A-FURN (7)",
+    "VIEWPORTS (2)",
+    "0 (1)"
+   ],
+   "modelled": 7,
+   "name": "hall",
+   "outcome": "read",
+   "primitives": 858,
+   "primitives_excluded_by_declared_reason": 0,
+   "primitives_on_layers_with_no_role": 95,
+   "primitives_unread": 851,
+   "primitives_unread_on_layers_that_name_a_role": 756,
+   "primitives_without_a_body": 95,
+   "reason": "",
+   "sha256_actual": "808d9bf20b3fd7300366ad940ed45d6d7bcc5a6ccd9c81eae35aa29fefcf5537",
+   "sha256_expected": "808d9bf20b3fd7300366ad940ed45d6d7bcc5a6ccd9c81eae35aa29fefcf5537",
+   "unclassified": 0,
+   "unmodelled": 851
+  },
+  {
+   "file": "HOLDOUT_DIR",
+   "hash_ok": null,
+   "name": "holdout",
+   "outcome": "missing",
+   "reason": "the corpus is not declared: set HOLDOUT_DIR (ci/drawings/corpus.json)",
+   "sha256_actual": null,
+   "sha256_expected": null
+  },
+  {
+   "categories": {
+    "door": 32,
+    "wall": 12,
+    "window": 5
+   },
+   "classified": 49,
+   "elements": 49,
+   "exclusions_declared": 0,
+   "file": "museum-1-ascii-801b6999.dxf",
+   "hash_ok": true,
+   "layers_without_a_body": 11,
+   "layers_without_a_body_names": [
+    "Terreno (48426)",
+    "1 (910)",
+    "muebles (845)",
+    "SectionCutEdges (641)",
+    "0 (604)",
+    "Admon (165)",
+    "2 (30)",
+    "gri1 (19)",
+    "SOLAPA (4)",
+    "CPU (4)",
+    "corte (3)"
+   ],
+   "modelled": 79,
+   "name": "museum",
+   "outcome": "read",
+   "primitives": 52077,
+   "primitives_excluded_by_declared_reason": 0,
+   "primitives_on_layers_with_no_role": 51651,
+   "primitives_unread": 51998,
+   "primitives_unread_on_layers_that_name_a_role": 347,
+   "primitives_without_a_body": 51651,
+   "reason": "",
+   "sha256_actual": "801b6999e37831c6b67df66e4dfd1afaf07705b1f476a4010486d5d08ed94872",
+   "sha256_expected": "801b6999e37831c6b67df66e4dfd1afaf07705b1f476a4010486d5d08ed94872",
+   "unclassified": 0,
+   "unmodelled": 51998
+  },
+  {
+   "categories": {
+    "door": 32,
+    "wall": 12,
+    "window": 5
+   },
+   "classified": 49,
+   "elements": 49,
+   "exclusions_declared": 0,
+   "file": "museum-1-binary-457d2bd8.dxf",
+   "hash_ok": true,
+   "layers_without_a_body": 11,
+   "layers_without_a_body_names": [
+    "Terreno (48426)",
+    "1 (910)",
+    "muebles (845)",
+    "SectionCutEdges (641)",
+    "0 (604)",
+    "Admon (165)",
+    "2 (30)",
+    "gri1 (19)",
+    "SOLAPA (4)",
+    "CPU (4)",
+    "corte (3)"
+   ],
+   "modelled": 79,
+   "name": "museum-binary",
+   "outcome": "read",
+   "primitives": 52077,
+   "primitives_excluded_by_declared_reason": 0,
+   "primitives_on_layers_with_no_role": 51651,
+   "primitives_unread": 51998,
+   "primitives_unread_on_layers_that_name_a_role": 347,
+   "primitives_without_a_body": 51651,
+   "reason": "",
+   "sha256_actual": "a07937f68fc3805234200c153eacf0c81508e0e01489eba352eba79b046a587d",
+   "sha256_expected": "a07937f68fc3805234200c153eacf0c81508e0e01489eba352eba79b046a587d",
+   "unclassified": 0,
+   "unmodelled": 51998
+  },
+  {
+   "categories": {
+    "door": 1,
+    "space": 1
+   },
+   "classified": 2,
+   "elements": 2,
+   "exclusions_declared": 0,
+   "file": "t_binary-7-entities-aaa6398f.dxf",
+   "hash_ok": true,
+   "layers_without_a_body": 1,
+   "layers_without_a_body_names": [
+    "LEAD (1)"
+   ],
+   "modelled": 2,
+   "name": "tiny",
+   "outcome": "read",
+   "primitives": 19,
+   "primitives_excluded_by_declared_reason": 0,
+   "primitives_on_layers_with_no_role": 1,
+   "primitives_unread": 17,
+   "primitives_unread_on_layers_that_name_a_role": 16,
+   "primitives_without_a_body": 1,
+   "reason": "",
+   "sha256_actual": "5b0510a6af5844836d5012c15bea323c2b9c75a7930190b8174e4ced037a0176",
+   "sha256_expected": "5b0510a6af5844836d5012c15bea323c2b9c75a7930190b8174e4ced037a0176",
+   "unclassified": 0,
+   "unmodelled": 17
+  }
+ ],
+ "form": "drawing suite results",
+ "machine": "modal",
+ "measured_at": "2026-12-24T15:40:20Z",
+ "measured_tree": "de5922c43bdd0c785da174feaf3a955c0db8fc91",
+ "suite": {
+  "exit": 0,
+  "failed": 0,
+  "passed": 40,
+  "runs": [
+   {
+    "exit": 0,
+    "failed": 0,
+    "file": "test_reader.py",
+    "passed": 14,
+    "skipped": 1,
+    "summary": "14 passed, 1 skipped, 23 deselected in 43.01s",
+    "xfailed": 0
+   },
+   {
+    "exit": 0,
+    "failed": 0,
+    "file": "the rest of the reader tests",
+    "passed": 26,
+    "skipped": 3,
+    "summary": "26 passed, 3 skipped, 60 deselected in 63.07s (0:01:03)",
+    "xfailed": 0
+   }
+  ],
+  "skipped": 4,
+  "summary": "test_reader.py: 14 passed, 1 skipped, 23 deselected in 43.01s; the rest of the reader tests: 26 passed, 3 skipped, 60 deselected in 63.07s (0:01:03)",
+  "xfailed": 0
+ },
+ "suite_logs": [
+  "/tmp/suiteA.json",
+  "/tmp/suiteB.json"
+ ],
+ "why": "The reader's drawing tests skip on a machine without the drawings, and the CI has none of them. This file is the evidence that they ran somewhere, on a named tree, over a named corpus. ci/bundle.sh refuses a bundle that does not carry it."
+}

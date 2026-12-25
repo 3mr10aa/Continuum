@@ -513,6 +513,63 @@ def main():
     if walls:
         thickness = [w.get("thickness") for w in walls]
         print(f"dwg measure: reader wall thickness min={min(thickness)} max={max(thickness)} mm")
+
+    # The page route is a second reader over the same file, and on 24 December the two of them
+    # disagreed by a factor of fourteen: this one found 1119 walls, the page put 235 primitives on
+    # the screen. Which reader a person sees is not a detail, so both are read here, from the same
+    # bytes, and each says what it made of them.
+    with open(dxf, "rb") as handle:
+        print(f"dwg measure: dxf sha256={hashlib.sha256(handle.read()).hexdigest()}")
+    try:
+        from continuum_mcp.programs.unified import dxf_reader as page_reader
+    except Exception as error:  # noqa: BLE001 - the reason is the answer
+        print(f"dwg measure: page reader could not be imported: {type(error).__name__}: {error}")
+        return 0
+    try:
+        page = page_reader.read_dxf(dxf)
+    except Exception as error:  # noqa: BLE001 - a refusal is a result too
+        print(f"dwg measure: page reader refused: {type(error).__name__}: {error}")
+        return 0
+    counts = page.get("records") or {}
+    named = " ".join(f"{k}={v.get('in_file')}" for k, v in sorted(counts.items()))
+    print(f"dwg measure: page reader records={len(page.get('entities') or [])} {named}")
+    print(f"dwg measure: page reader source={page.get('records_source')}")
+
+    # The file's own census, so a gate's text says what the drawing is instead of what its name
+    # suggests. A file called SLAB turned out to be 465 brick-sized blocks on layer B, a column
+    # grid, 46 hatches and 4 incidental wall faces - and none of that is in the name. The unit
+    # comes with the evidence that chose it, because "millimetres" and "metres" are a factor of
+    # 1000 apart and the drawing that got it wrong had every word under one pixel.
+    print(f"dwg measure: page reader units scale_mm={page.get('scale_mm')} "
+          f"confidence={page.get('units_confidence')} basis={page.get('units_basis')}")
+    items = [e for e in (page.get("entities") or []) if isinstance(e, dict)]
+    kinds, layers = {}, {}
+    for item in items:
+        kinds[item.get("type")] = kinds.get(item.get("type"), 0) + 1
+        layers[item.get("layer") or "(none)"] = layers.get(item.get("layer") or "(none)", 0) + 1
+    print("dwg measure: census entities=" + str(len(items)) + " "
+          + " ".join(f"{k}={v}" for k, v in sorted(kinds.items(), key=lambda kv: -kv[1])[:8]))
+    print("dwg measure: census layers "
+          + " ".join(f"{k}={v}" for k, v in sorted(layers.items(), key=lambda kv: -kv[1])[:10]))
+    heights = sorted(h for h in (i.get("height") or 0 for i in items if i.get("type") == "text") if h)
+    if heights:
+        print(f"dwg measure: census words={len(heights)} height_mm min={heights[0]:.3f} "
+              f"median={heights[len(heights) // 2]:.3f} max={heights[-1]:.3f}")
+    rects = []
+    for item in items:
+        pts = item.get("pts") or ()
+        if item.get("type") == "poly" and item.get("closed") and len(pts) in (4, 5):
+            ring = pts[:4]
+            try:
+                rects.append(min(math.hypot(ring[(i + 1) % 4][0] - ring[i][0],
+                                            ring[(i + 1) % 4][1] - ring[i][1]) for i in range(4)))
+            except (TypeError, IndexError):
+                continue
+    if len(rects) >= 20:
+        rects.sort()
+        print(f"dwg measure: census repeated rectangles={len(rects)} short_side_mm "
+              f"min={rects[0]:.1f} p5={rects[len(rects) // 20]:.1f} "
+              f"median={rects[len(rects) // 2]:.1f} max={rects[-1]:.1f}")
     return 0
 
 

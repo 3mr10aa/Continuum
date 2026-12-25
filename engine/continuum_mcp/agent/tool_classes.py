@@ -23,6 +23,11 @@ from __future__ import annotations
 
 READ = "read"
 WRITE = "write"
+# A tool that changes the application's own session model and no file of the person's. The
+# question a gate asks is not "does it write" but "whose thing does it write": a rectangle drawn
+# on the plan is a draft the person asked for in the message that asked for it, while the same
+# rectangle written to their file is an obligation. Same verb, different owner.
+SESSION = "session"
 DESTRUCTIVE = "destructive"
 SPEND = "spend"
 
@@ -30,6 +35,7 @@ SPEND = "spend"
 # dwg.inspect says "It is a read: nothing of the person's is changed"; model.build says "It
 # writes: <base>/job.txt, runs/<run_id>/, and the model Revit saves at output".
 DECLARED = {
+    "draw.rectangle": SESSION,    # draws in the application's session model, never the person's file
     "dwg.inspect": READ,          # opens a drawing and reports what is in it
     "model.build": WRITE,         # writes job.txt, runs/<run_id>/ and the saved model
     "rebar.generate": WRITE,      # places rebar on a host

@@ -71,9 +71,31 @@ pub struct Facade {
 /// plan that reads only straight faces has no atrium at all.
 #[derive(Debug, Clone, Default)]
 pub struct CurvedWall {
+    pub id: String,
     pub center: [f32; 2],
     pub radius: f32,
+    /// The two faces of the ring, so the plan draws a band and not a circle: 26-3 states
+    /// r 12,900 and 13,300 as one wall 400 mm thick.
+    pub r_inner: f32,
+    pub r_outer: f32,
+    pub thickness: f32,
     pub layer: String,
+    /// How much of the circle is built. A ring's centre and radius say where the circle is, not
+    /// how much of it exists; these three are the extent the drawing states, and on 26-3 all
+    /// three are absent for WC01.
+    pub start: Option<[f32; 2]>,
+    pub end: Option<[f32; 2]>,
+    pub length: Option<f32>,
+}
+
+impl CurvedWall {
+    /// A curved wall with no start, no end and no length has no extent: it is a centre and a
+    /// radius. Drawing it as a whole ring is a decision, not a reading - WC01 has radius 13,100
+    /// and no extent, and a full ring of it is the 26 m body that stood in the middle of the
+    /// frame. Such a wall is refused by name and counted, never drawn.
+    pub fn extent_known(&self) -> bool {
+        (self.start.is_some() && self.end.is_some()) || self.length.map(|l| l > 0.0).unwrap_or(false)
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -82,9 +104,24 @@ pub struct Opening {
     pub kind: String, // "door" | "window"
     pub host: String,
     pub offset: f32,
+    /// The distance along the wall where the opening starts, as the reader states it. `offset`
+    /// is the axis the wall sits on, not a distance: substituting one for the other drew a
+    /// 15,600 mm wall 38,425 mm long. Absent means the reader did not state a station, and an
+    /// opening with no station is not placed anywhere.
+    pub station_mm: Option<f32>,
+    /// What the opening says it is hosted by: a wall, a facade (curtain wall), or nothing the
+    /// model knows. A facade is not a wall - giving it a wall's thickness would mix a pane with
+    /// a structure - so its openings are counted apart, not placed.
+    pub host_type: String,
     pub width: f32,
     pub height: f32,
     pub sill: f32,
+    /// Where the opening sits on the plan, as the reader states it. Without this the shell cannot
+    /// tell a station measured from the wall's start from one measured from its end: both produce
+    /// a centre inside the wall's length, so the convention is unjudgeable. With it, the
+    /// convention is the one whose predicted centre lands nearest this point, and the error is a
+    /// number in millimetres rather than a choice.
+    pub center: Option<[f32; 2]>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -186,6 +223,10 @@ pub struct ElementRec {
 
 #[derive(Debug, Clone, Default)]
 pub struct Model {
+    /// A read the page must not report as "nothing": another recogniser found walls in this
+    /// file and they were not adopted. The reason travels with the count, so a zero on the
+    /// screen always has its explanation beside it.
+    pub recogniser_rejected: Option<(String, usize, String)>,
     pub elements: Vec<ElementRec>,
     pub schema: String,
     pub units: String,
@@ -204,6 +245,12 @@ pub struct Model {
     /// the structural level and once as the finished level - so the list is not a storey count.
     /// `levels` is what the model layer recognised; this is what the drawing states.
     pub storeys: Vec<f32>,
+    /// Records the file calls walls that do not meet the minimum a wall has to meet - a
+    /// thickness, a height and two faces. They are not drawn as walls and they are not hidden:
+    /// each one is named here with its reason, so the screen can say how many were set aside and
+    /// why. On SLAB.DXF the four "walls" are open polylines on layer S with no thickness and no
+    /// height; drawing them put four large rectangles over the plan.
+    pub walls_unqualified: Vec<(String, String)>,
 }
 
 impl Model {
@@ -274,7 +321,13 @@ impl Scene {
         let base = self.vertices.len() as u32;
         for p in [a, b, c, d] {
             self.vertices.push(Vertex { pos: p, normal: n, color, kind, alpha });
-            self.note(p);
+            // The scene's box is the box of its elements. A quad that belongs to no element -
+            // a level's wire box - is drawn but is not part of the model's extent: on 26-3 it
+            // put the box's top at 18 m above a building whose walls stop at 3 m, and the
+            // camera was fitted to that.
+            if !owner.is_empty() {
+                self.note(p);
+            }
         }
         self.indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
         self.quad_ids.push(owner.to_string());
@@ -390,8 +443,52 @@ fn wall_pieces(wall: &Wall, base: f32, openings: &[Opening]) -> Vec<(f32, f32, f
     let mut hosted: Vec<&Opening> = openings.iter().filter(|o| o.host == wall.id).collect();
     hosted.sort_by(|a, b| a.offset.partial_cmp(&b.offset).unwrap_or(std::cmp::Ordering::Equal));
     for o in hosted {
-        let t0 = o.offset;
-        let t1 = o.offset + o.width;
+        // `offset` is the wall's fixed axis, not a distance along it: the distance is
+        // `station_mm`. And `station_mm` itself arrives in two conventions - a distance from
+        // the wall's start (this reader, on 26-3: 9525 on a wall starting at -29700) and an
+        // absolute coordinate along the axis (the same opening as -20175). A station inside
+        // the wall's own length is a distance; one outside it is a coordinate, and the distance
+        // is that coordinate minus where the wall starts. Named in the counter, not assumed.
+        let (dxw, dyw) = (wall.end[0] - wall.start[0], wall.end[1] - wall.start[1]);
+        let lenw = (dxw * dxw + dyw * dyw).sqrt().max(1e-6);
+        let (uxw, uyw) = (dxw / lenw, dyw / lenw);
+        let raw = o.station_mm.unwrap_or(o.offset);
+        let start_on_axis = wall.start[0] * uxw + wall.start[1] * uyw;
+        // Five conventions, each asked the same question: does the centre it produces land
+        // inside this wall's own length? `distance` measures from the wall's start, `from_end`
+        // from its far end, `absolute` is the coordinate along the axis, `absolute_from_end` the
+        // same mirrored. They are counted, not guessed - and a station that none of them puts
+        // inside the wall is `outside`: its host is wrong, so it is named and NOT cut. Clamping
+        // it into the wall was inventing a piece of wall the drawing does not have.
+        let cands: [(&str, f32); 4] = [
+            ("distance", raw),
+            ("from_end", lenw - raw),
+            ("absolute", raw - start_on_axis),
+            ("absolute_from_end", lenw - (raw - start_on_axis)),
+        ];
+        let mut fits: Vec<(&str, f32)> = Vec::new();
+        for (name, c) in cands.iter() {
+            if *c >= -1.0 && *c <= lenw + 1.0 {
+                fits.push((name, *c));
+            }
+        }
+        let bucket = if fits.is_empty() {
+            "outside"
+        } else if fits.len() > 1 {
+            "ambiguous"
+        } else {
+            fits[0].0
+        };
+        if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+            eprintln!("opening_station: {} host={} bucket={bucket} fits={} raw={raw:.0} len={lenw:.0} w={:.0} h={:.0} sill={:.0} t={:.0}",
+                      o.id, wall.id, fits.len(), o.width, o.height, o.sill, wall.thickness);
+        }
+        if fits.is_empty() {
+            continue; // named above, never cut, never clamped
+        }
+        let centre = fits[0].1;
+        let t0 = centre - o.width * 0.5;
+        let t1 = centre + o.width * 0.5;
         let sill = o.sill;
         let top = o.sill + o.height;
         cuts.push((t0, t1, sill, top, if o.kind == "door" { C_DOOR } else { C_WINDOW }, 1.0));
@@ -1111,8 +1208,22 @@ pub fn joined_walls(model: &Model) -> Vec<Wall> {
     walls
 }
 
+/// The height a wall is given when the drawing states none. A plan has no z, so this is a
+/// decision and not a reading: it is the standard storey height, it is named on the screen, and
+/// it is the one number in the 3D that a person can change. A wall drawn 3 m tall and called
+/// measured would be the same defect as a wall drawn 200 mm tall and called read.
+pub const WALL_HEIGHT_ASSUMED_MM: f32 = 3000.0;
+
 pub fn build_scene(model: &Model) -> Scene {
     let mut s = Scene::new();
+    // What the 3D view is made of, counted where it is built: whether it is a model or a
+    // picture is decided by these numbers, not by how it looks.
+    let mut wall_boxes = 0usize;
+    let mut void_boxes = 0usize;
+    let mut walls_with_boxes = 0usize;
+    let mut slab_quads = 0usize;
+    let mut heights_unknown = 0usize;
+    let mut hosted_seen = 0usize;
 
     // The elevations the drawing writes, with each floor's two entries collapsed - not the
     // model's own list, which holds only the level a plate was recognised on. See
@@ -1149,13 +1260,30 @@ pub fn build_scene(model: &Model) -> Scene {
             // hidden behind a variable.
             // The level's own box, wire only: faces at alpha 0 so the edge pass
             // draws the frame's thin outline and nothing fills it.
-            let ht = model
+            // A number that is not there is said as absent, by name - never turned into a
+            // default. The same defect has now been fixed in the plate (a plate made from four
+            // walls), in `lateral_mm` (read as 0 where the reader states none), in
+            // `primitives_unread`, in `closed_regions` (one name for two numbers) and here: the
+            // level box used to be 3,000 mm tall whenever the drawing stated no height, and a
+            // solid built on an invented height is a picture of a decision nobody made.
+            let stated = model
                 .walls
                 .iter()
                 .filter(|w| &w.level == id)
                 .map(|w| w.height)
                 .fold(0.0f32, f32::max);
-            let ht = if ht > 1.0 { ht } else { 3000.0 };
+            if stated <= 1.0 {
+                s.refusals.push(Refusal {
+                    code: "wall_height_unknown".into(),
+                    element: id.clone(),
+                    detail: format!(
+                        "level {} states no wall height, so no level box is built: an unknown height is not 3,000 mm",
+                        id
+                    ),
+                });
+                continue;
+            }
+            let ht = stated;
             let b = box_axis(cx, cy, *elev, *elev + ht, sx, sy);
             // The level's own box is an outline, not a lid. Drawn with a face, the boxes of the
             // levels above sit over the whole plan and the building reads as a pale haze with
@@ -1179,6 +1307,7 @@ pub fn build_scene(model: &Model) -> Scene {
         let before = s.regions.len();
         let vertices_before = s.vertices.len();
         build_floor(&mut s, &joined, &wall_level, *elev, slab_on);
+        slab_quads += (s.vertices.len() - vertices_before) / 4;
         let mut hide_above = |s: &mut Scene, from: usize| {
             // A plate above the lowest level is the ceiling of the rooms below it. Filled, it is
             // a lid over the whole interior and the building reads as a box with nothing in it;
@@ -1318,7 +1447,19 @@ pub fn build_scene(model: &Model) -> Scene {
     // The walls the drawing states as arcs. A ring is the same wall all the way round: it is
     // run out in segments fine enough that the circle reads as a circle at the size it is
     // drawn, and the count is the circle's, not a cap.
+    let mut curved_unbounded = 0usize;
     for cw in &model.curved_walls {
+        if !cw.extent_known() {
+            curved_unbounded += 1;
+            s.refusals.push(Refusal {
+                code: "curved_wall_without_extent".into(),
+                element: cw.id.clone(),
+                detail: format!(
+                    "curved_wall {} states centre ({:.0}, {:.0}) and radius {:.0} mm but no start, no end and no length; no body is built",
+                    cw.id, cw.center[0], cw.center[1], cw.radius),
+            });
+            continue;
+        }
         let r = cw.radius.max(1.0);
         let steps = ((r * 6.283 / 250.0).ceil() as u32).clamp(24, 720);
         let base = 0.0f32;
@@ -1352,11 +1493,31 @@ pub fn build_scene(model: &Model) -> Scene {
         let storey = storey_top(base) - base;
         if storey > 1.0 {
             storey_wall.height = storey;
+        } else if storey_wall.height <= 1.0 {
+            // A plan has no z, so a drawing that states no height has no height to read: any
+            // number here would be a decision, not a measurement, and a wall extruded to 3,000 mm
+            // would be a picture of that decision. The wall is refused by name and no body is
+            // built for it. This is the same rule as the level box above: an absent number is
+            // said as absent, never replaced by a default.
+            s.refusals.push(Refusal {
+                code: "wall_height_unknown".into(),
+                element: w.id.clone(),
+                detail: format!(
+                    "wall {} on level {} states no height and the level states no storey above it, so no body is built for it: an unknown height is not {} mm",
+                    w.id, w.level, WALL_HEIGHT_ASSUMED_MM as i64
+                ),
+            });
+            heights_unknown += 1;
+            continue;
         }
+        let mut pushed_here = 0usize;
+        hosted_seen += model.openings.iter().filter(|o| o.host == w.id).count();
         for (t0, t1, z0, z1, color, kind) in wall_pieces(&storey_wall, base, &model.openings) {
             if t1 - t0 < 1e-6 || z1 - z0 < 1e-6 {
                 continue;
             }
+            pushed_here += 1;
+            if kind > 0.5 { void_boxes += 1; } else { wall_boxes += 1; }
             let a = [w.start[0] + ux * t0, w.start[1] + uy * t0];
             let b = [w.start[0] + ux * t1, w.start[1] + uy * t1];
             let c = oriented_box(a, b, ht, z0, z1);
@@ -1368,6 +1529,64 @@ pub fn build_scene(model: &Model) -> Scene {
                 s.push_quad_of(c[f[0]], c[f[1]], c[f[2]], c[f[3]], color, kind, face, &w.id);
             }
         }
+        if pushed_here > 0 {
+            walls_with_boxes += 1;
+        }
+    }
+
+    // A facade opening is a pane in a curtain wall, not a hole in a wall: it is not cut out of
+    // anything, and it is not left out either. Absent, the facade reads as a blank sheet and the
+    // building is wrong in a way a person can see. Each one is drawn at the point the reader
+    // states, oriented along the nearest facade - the only direction the model gives for it -
+    // and counted, so the screen can say how many were drawn rather than leave them unnamed.
+    let mut facade_openings_drawn = 0usize;
+    let mut facade_openings_unplaced = 0usize;
+    for o in &model.openings {
+        if o.host_type != "facade" {
+            continue;
+        }
+        let p = match o.center {
+            Some(c) => c,
+            None => {
+                facade_openings_unplaced += 1;
+                continue;
+            }
+        };
+        let mut best: Option<(f32, [f32; 2], [f32; 2])> = None;
+        for fa in &model.facades {
+            let (a, b) = (fa.start, fa.end);
+            let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+            let l2 = dx * dx + dy * dy;
+            if l2 <= 1e-6 {
+                continue;
+            }
+            let t = (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2).max(0.0).min(1.0);
+            let q = [a[0] + t * dx, a[1] + t * dy];
+            let d = ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2)).sqrt();
+            if best.map(|(bd, _, _)| d < bd).unwrap_or(true) {
+                let l = l2.sqrt();
+                best = Some((d, q, [dx / l, dy / l]));
+            }
+        }
+        let (_, q, u) = match best {
+            Some(v) => v,
+            None => {
+                facade_openings_unplaced += 1;
+                continue;
+            }
+        };
+        let half = o.width * 0.5;
+        let a = [q[0] - u[0] * half, q[1] - u[1] * half];
+        let b = [q[0] + u[0] * half, q[1] + u[1] * half];
+        let base = levels.first().map(|(_, e)| *e).unwrap_or(0.0);
+        let c = oriented_box(a, b, 20.0, base + o.sill, base + o.sill + o.height);
+        for f in BOX_FACES {
+            // Kept at the point the reader states, and drawn translucent so the wall in front of
+            // it does not hide it: moving the pane to the facade line would make the picture
+            // agree with the reader by hiding a disagreement instead of stating it.
+            s.push_quad_of(c[f[0]], c[f[1]], c[f[2]], c[f[3]], C_WINDOW, 0.0, 0.45, &o.id);
+        }
+        facade_openings_drawn += 1;
     }
 
     for col in &model.columns {
@@ -1377,6 +1596,66 @@ pub fn build_scene(model: &Model) -> Scene {
             s.push_quad_of(c[f[0]], c[f[1]], c[f[2]], c[f[3]], C_COLUMN, 0.0, 1.0, &col.id);
         }
     }
+
+    #[cfg(feature = "frames")]
+    if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+        // `closed_regions` used to be one number for two things: the faces the walls actually
+        // close, and the envelope the facades make when they close nothing. They are counted
+        // apart now, and every refusal says its code and its element, so a floor that is not
+        // built says why instead of reading as a level with no rooms.
+        let traced = s.regions.iter().filter(|r| r.source == "face_trace").count();
+        let envelope = s.regions.iter().filter(|r| r.source != "face_trace").count();
+        eprintln!(
+            "scene3d: curved_walls_in_model={} curved_walls_unbounded={} walls_unqualified={} facade_openings_drawn={} facade_openings_unplaced={} walls_in_model={} wall_records={} walls_boxed={} wall_boxes={} void_boxes={} closed_regions={} floor_regions_traced={} envelope_regions={} slab_quads={} openings_in_model={} openings_hosted_on_these_walls={} openings_cut={} wall_height_unknown={}x{}mm",
+            model.curved_walls.len(), curved_unbounded, model.walls_unqualified.len(), facade_openings_drawn, facade_openings_unplaced, model.walls.len(), joined.len(), walls_with_boxes, wall_boxes, void_boxes, s.regions.len(), traced, envelope, slab_quads,
+            model.openings.len(), hosted_seen, void_boxes, heights_unknown, WALL_HEIGHT_ASSUMED_MM);
+        for r in &s.refusals {
+            eprintln!("refusal: {} {} {}", r.code, r.element, r.detail);
+        }
+        // The walls' own extremes and the model's box, so a camera and a frame can be argued
+        // with numbers before anyone looks at a picture.
+        let mut longest = (0.0f32, String::new());
+        let mut thickest = (0.0f32, String::new());
+        let mut tallest = (0.0f32, String::new());
+        let (mut bx0, mut by0, mut bx1, mut by1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+        for w in &joined {
+            let l = ((w.end[0] - w.start[0]).powi(2) + (w.end[1] - w.start[1]).powi(2)).sqrt();
+            if l > longest.0 { longest = (l, w.id.clone()); }
+            if w.thickness > thickest.0 { thickest = (w.thickness, w.id.clone()); }
+            if w.height > tallest.0 { tallest = (w.height, w.id.clone()); }
+            for p in [w.start, w.end] {
+                bx0 = bx0.min(p[0]); by0 = by0.min(p[1]);
+                bx1 = bx1.max(p[0]); by1 = by1.max(p[1]);
+            }
+        }
+        {
+            // What makes the scene tall: the highest quads and the element each belongs to.
+            // A box 18 km high is not a building, and the camera fits the box.
+            let mut top: Vec<(f32, String)> = Vec::new();
+            for (i, id) in s.quad_ids.iter().enumerate() {
+                let z = s.vertices[i * 4..(i * 4 + 4).min(s.vertices.len())]
+                    .iter().map(|v| v.pos[2]).fold(f32::MIN, f32::max);
+                top.push((z, if id.is_empty() { "(no element)".to_string() } else { id.clone() }));
+            }
+            top.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+            let mut seen: Vec<String> = Vec::new();
+            let mut line = String::from("scene_top:");
+            for (z, id) in &top {
+                if seen.iter().any(|x| x == id) { continue; }
+                seen.push(id.clone());
+                line.push_str(&format!(" {}={:.0}mm", id, z));
+                if seen.len() >= 4 { break; }
+            }
+            eprintln!("{}", line);
+        }
+        eprintln!("wall_extremes: longest={:.0}mm ({}) thickest={:.0}mm ({}) tallest={:.0}mm ({}) box={:.0}x{:.0}mm",
+                  longest.0, longest.1, thickest.0, thickest.1, tallest.0, tallest.1,
+                  bx1 - bx0, by1 - by0);
+        for w in &joined {
+            eprintln!("wall_id: {}", w.id);
+        }
+    }
+
 
     s
 }
@@ -1394,12 +1673,22 @@ pub struct Camera {
 
 impl Camera {
     pub fn for_scene(scene: &Scene) -> Self {
+        // A quarter view, not from above and not from the side: the two horizontal axes are
+        // both foreshortened the same way, which is how a building is read in a picture. The
+        // distance is the model's own longest side times 2.5, so a 93 m plan is looked at from
+        // 233 m and the whole of it is in the frame.
+        #[cfg(feature = "frames")]
+        if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+            let c = scene.center();
+            eprintln!("for_scene: span={:.0}mm distance={:.0}mm target=({:.0}, {:.0}, {:.0})",
+                      scene.span(), (scene.span() * 2.5).max(1000.0), c[0], c[1], c[2]);
+        }
         Self {
             target: scene.center(),
-            distance: (scene.span() * 1.5).max(1000.0),
-            yaw: -1.05,
-            pitch: 0.55,
-            fov_deg: 42.0,
+            distance: (scene.span() * 2.5).max(1000.0),
+            yaw: std::f32::consts::FRAC_PI_4,
+            pitch: 35.264_f32.to_radians(),
+            fov_deg: 45.0,
         }
     }
 
@@ -1437,37 +1726,25 @@ impl Camera {
     /// one gives a lower bound on the distance for both axes; the answer is
     /// the largest bound, so a flat model viewed obliquely still fills the
     /// frame instead of fitting an oversized bounding sphere.
-    pub fn fit(&mut self, scene: &Scene, width: f32, height: f32) {
+    /// The camera for the whole model: the target is the box's centre and the distance is the
+    /// box's longest side times 2.5. It used to be fitted by sampling scene vertices, and a
+    /// sample that misses the extremes puts the eye inside the building - the frame that was
+    /// rejected as "not a building". The box is exact and costs nothing.
+    pub fn fit(&mut self, scene: &Scene, _width: f32, _height: f32) {
         self.target = scene.center();
-        let aspect = if height > 0.0 { width / height } else { 1.0 };
-        let tan_v = (self.fov_deg.to_radians() * 0.5).tan();
-        let tan_h = tan_v * aspect;
-
-        let dir = [
-            self.pitch.cos() * self.yaw.cos(),
-            self.pitch.cos() * self.yaw.sin(),
-            self.pitch.sin(),
-        ];
-        let f = [-dir[0], -dir[1], -dir[2]];
-        let right = normalize(cross(f, [0.0, 0.0, 1.0]));
-        let up = cross(right, f);
-
-        // Real vertices, not the bounding box: a rotated box has empty corners
-        // and fitting them leaves the model small in the frame.
-        let mut d: f32 = 1.0;
-        let stride = (scene.vertices.len() / 20_000).max(1);
-        for v in scene.vertices.iter().step_by(stride) {
-            let r = sub(v.pos, self.target);
-            let s = dot(r, f);
-            let need = (dot(r, right).abs() / tan_h).max(dot(r, up).abs() / tan_v) - s;
-            if need > d {
-                d = need;
-            }
+        self.distance = (scene.span() * 2.5).max(1000.0);
+        // The camera is a number before it is a picture: the eye, what it looks at, and the
+        // box it was computed from, so a frame that reads wrong can be argued with.
+        #[cfg(feature = "frames")]
+        if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+            let e = self.eye();
+            eprintln!(
+                "camera: target=({:.0}, {:.0}, {:.0}) eye=({:.0}, {:.0}, {:.0}) span={:.0}mm distance={:.0}mm yaw={:.1}deg pitch={:.1}deg fov={:.0}deg box={:.0}x{:.0}x{:.0}mm",
+                self.target[0], self.target[1], self.target[2], e[0], e[1], e[2],
+                scene.span(), self.distance, self.yaw.to_degrees(), self.pitch.to_degrees(), self.fov_deg,
+                scene.bbox_max[0] - scene.bbox_min[0], scene.bbox_max[1] - scene.bbox_min[1],
+                scene.bbox_max[2] - scene.bbox_min[2]);
         }
-        // The frame's own margin: 1.06 fitted the model 10% wider than
-        // f_corelayers_all (824 vs 748 px at 1600), so the fit is opened up to
-        // the frame's size rather than left at the old constant.
-        self.distance = (d * 1.270).max(200.0);
     }
 
     pub fn orbit(&mut self, dx: f32, dy: f32) {
@@ -1550,6 +1827,10 @@ pub enum PlanKind {
 pub struct PlanShape {
     pub kind: PlanKind,
     pub points: Vec<[f32; 2]>,
+    /// Whether the points close into a face. A straight wall is a closed quad and is filled;
+    /// a curved wall's two faces are open rings and are drawn as lines, because filling a ring
+    /// draws a disc where the drawing has a 400 mm band.
+    pub closed: bool,
     /// The element this shape belongs to, so a click can name what it hit.
     pub id: String,
     /// What the plan writes on the shape itself (a room's name and area).
@@ -1582,6 +1863,14 @@ pub struct SheetShape {
     /// and it is the only handle the page has for hiding a part of the sheet: an eye on a layer
     /// removes that layer's ink, and nothing else on the page moves.
     pub layer: String,
+    /// The primitive's own name in the file (`P00055`), so the page can say which line it is
+    /// drawing thin and why. A helper line that is drawn but unnamed is a line the person
+    /// looking cannot tell from a wall.
+    pub id: String,
+    /// The space this primitive lives in: `model` or `paper`. The two are drawn at different
+    /// scales - a model millimetre and a paper millimetre are not the same length on the page -
+    /// and a page that gives them one scale shrinks the whole sheet into a blob in the middle.
+    pub space: String,
 }
 
 pub const PLAN_CUT_HEIGHT: f32 = 1200.0;
@@ -1653,26 +1942,10 @@ pub fn scene_from_faces(verts: &[[f32; 3]], faces: &[Vec<usize>], color: [f32; 3
 pub fn build_plan(model: &Model, level: &str) -> Vec<PlanShape> {
     let mut out = Vec::new();
     let on_level = |l: &str| level.is_empty() || l == level;
-    // The floor plate reads in the plan as a light shade under everything else,
-    // taken from the walls' own extents rather than a written rectangle.
-    let (mut x0, mut y0, mut x1, mut y1) = (f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
-    for w in &model.walls {
-        for p in [w.start, w.end] {
-            x0 = x0.min(p[0]);
-            y0 = y0.min(p[1]);
-            x1 = x1.max(p[0]);
-            y1 = y1.max(p[1]);
-        }
-    }
-    if x0.is_finite() && x1 > x0 {
-        out.push(PlanShape {
-            kind: PlanKind::Slab,
-            points: vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]],
-            id: String::from("slab"),
-            label: String::new(),
-            step: 0.0,
-        });
-    }
+    // No floor plate is invented here. A plate used to be made from the walls' own bounding
+    // box, and on a drawing whose four walls are a slab outline that plate covered the whole
+    // plan: a pale rectangle over the ink, with the drawing reading as paper stacked on paper.
+    // A plate is drawn when the model states one, and the model has no plate to state.
     // Rooms: the boundary the file gives, and the area computed from it.
     for r in &model.rooms {
         if !on_level(&r.level) || r.boundary.len() < 3 {
@@ -1682,12 +1955,22 @@ pub fn build_plan(model: &Model, level: &str) -> Vec<PlanShape> {
         out.push(PlanShape {
             kind: PlanKind::Room,
             points: r.boundary.clone(),
+                closed: true,
             id: r.id.clone(),
             label: format!("{} · {:.1} م²", if r.name.is_empty() { &r.number } else { &r.name }, a),
             step: 0.0,
         });
     }
     let level_walls: Vec<&Wall> = model.walls.iter().filter(|w| on_level(&w.level)).collect();
+    // The three numbers the plan is judged by, counted here where the plan is built: how many
+    // walls are drawn, how many openings are drawn, and how many are counted instead of placed.
+    let mut walls_drawn = 0usize;
+    let mut openings_drawn = 0usize;
+    let mut not_placed_missing = 0usize;
+    let mut not_placed_outside = 0usize;
+    let mut openings_host_not_wall = 0usize;
+    let mut openings_on_facade = 0usize;
+    let mut openings_dead_reference = 0usize;
     for w in &model.walls {
         if !on_level(&w.level) {
             continue;
@@ -1715,26 +1998,157 @@ pub fn build_plan(model: &Model, level: &str) -> Vec<PlanShape> {
             }
         }
 
-        // solid runs between openings at cut height
+        // solid runs between openings at cut height. An opening is placed by its station along
+        // the wall; one whose station the reader did not state, or which falls outside the
+        // wall's own body, is counted and left out - a wall drawn solid is a fact, an opening
+        // drawn in the wrong place is a lie about where the door is.
         let mut gaps: Vec<(f32, f32, PlanKind)> = Vec::new();
         for o in model.openings.iter().filter(|o| o.host == w.id) {
-            if o.sill < PLAN_CUT_HEIGHT {
-                gaps.push((o.offset, o.offset + o.width,
-                           if o.kind == "door" { PlanKind::Door } else { PlanKind::Window }));
+            if o.sill >= PLAN_CUT_HEIGHT {
+                continue;
+            }
+            match o.station_mm {
+                // The opening's own width has to lie inside the wall: a door half outside its
+                // wall is not a door in that wall.
+                Some(st) if st - o.width / 2.0 >= -1.0 && st + o.width / 2.0 <= len + 1.0 => {
+                    openings_drawn += 1;
+                    gaps.push((st - o.width / 2.0, st + o.width / 2.0,
+                               if o.kind == "door" { PlanKind::Door } else { PlanKind::Window }));
+                }
+                Some(st) => {
+                    not_placed_outside += 1;
+                    if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+                        eprintln!("opening_outside_wall_body: {} on {} (station {:.0}, length {:.0})", o.id, w.id, st, len);
+                    }
+                }
+                None => {
+                    not_placed_missing += 1;
+                    if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+                        eprintln!("opening_without_station: {} on {}", o.id, w.id);
+                    }
+                }
             }
         }
         gaps.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        // An opening's offset is measured along the wall, so it cannot lie past the wall's own
+        // end. On 26-3 three walls state a length and carry openings beyond it - W183 is 15,600
+        // mm long with an opening at 38,425 - and drawing the wall out to that offset drew a
+        // 38,425 mm face for a 15,600 mm wall, 22,825 mm of wall that the model does not have.
+        // The wall is drawn to its own stated end, and an opening past that end is counted.
+        for (g0, g1, _) in gaps.iter() {
+            if *g1 > len + 1.0 || *g0 > len + 1.0 {
+                if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+                    let over = g1.max(*g0) - len;
+                    let o = model
+                        .openings
+                        .iter()
+                        .filter(|o| o.host == w.id)
+                        .find(|o| (o.offset - g0).abs() < 0.5);
+                    eprintln!(
+                        "opening_outside_wall_body: {} on {} (station {:.0}, length {:.0}, over by {:.0})",
+                        o.map(|o| o.id.as_str()).unwrap_or("?"),
+                        w.id,
+                        g0,
+                        len,
+                        over
+                    );
+                }
+            }
+        }
+        let gaps: Vec<(f32, f32, PlanKind)> = gaps
+            .into_iter()
+            .map(|(g0, g1, kind)| (g0.clamp(0.0, len), g1.clamp(0.0, len), kind))
+            .filter(|(g0, g1, _)| g1 > g0)
+            .collect();
         let mut cursor = -ext_s;
         for (g0, g1, kind) in gaps {
             if g0 > cursor {
-                out.push(PlanShape { kind: PlanKind::Wall, points: quad(w.start, w.end, ux, uy, nx, ny, cursor, g0), id: w.id.clone(), label: String::new(), step: 0.0 });
+                walls_drawn += 1;
+                out.push(PlanShape { kind: PlanKind::Wall, points: quad(w.start, w.end, ux, uy, nx, ny, cursor, g0), closed: true, id: w.id.clone(), label: String::new(), step: 0.0 });
             }
-            out.push(PlanShape { kind, points: quad(w.start, w.end, ux, uy, nx, ny, g0, g1), id: w.id.clone(), label: String::new(), step: 0.0 });
+            out.push(PlanShape { kind, points: quad(w.start, w.end, ux, uy, nx, ny, g0, g1), closed: true, id: w.id.clone(), label: String::new(), step: 0.0 });
             cursor = cursor.max(g1);
         }
         if cursor < len + ext_e {
-            out.push(PlanShape { kind: PlanKind::Wall, points: quad(w.start, w.end, ux, uy, nx, ny, cursor, len + ext_e), id: w.id.clone(), label: String::new(), step: 0.0 });
+            walls_drawn += 1;
+            out.push(PlanShape { kind: PlanKind::Wall, points: quad(w.start, w.end, ux, uy, nx, ny, cursor, len + ext_e), closed: true, id: w.id.clone(), label: String::new(), step: 0.0 });
         }
+    }
+    // The drawing's curved walls are walls too: a ring is drawn as the two faces the file
+    // states, and it counts as one wall. On 26-3 this is the 186th - without it the plan is a
+    // wall short and the comparison with his own drawing is wrong without anyone noticing.
+    let mut curved_drawn = 0usize;
+    for cw in &model.curved_walls {
+        if !cw.extent_known() {
+            continue;
+        }
+        let (ri, ro) = if cw.r_outer > cw.r_inner && cw.r_inner > 0.0 {
+            (cw.r_inner, cw.r_outer)
+        } else {
+            let half = cw.thickness.max(1.0) / 2.0;
+            (cw.radius - half, cw.radius + half)
+        };
+        let steps = ((ro * 6.283 / 250.0).ceil() as usize).clamp(24, 720);
+        for r in [ri, ro] {
+            let mut ring = Vec::with_capacity(steps);
+            for i in 0..steps {
+                let a = (i as f32) * std::f32::consts::TAU / steps as f32;
+                ring.push([cw.center[0] + r * a.cos(), cw.center[1] + r * a.sin()]);
+            }
+            out.push(PlanShape {
+                kind: PlanKind::Wall,
+                points: ring,
+                closed: false,
+                id: cw.id.clone(),
+                label: String::new(),
+                step: 0.0,
+            });
+        }
+        curved_drawn += 1;
+    }
+    {
+        // An opening hosted by something that is not a wall in this model - a curtain wall, a
+        // wall the reader did not place - is a reference, not a hole: counted, never placed.
+        let wall_ids: std::collections::HashSet<&str> = model
+            .walls
+            .iter()
+            .map(|w| w.id.as_str())
+            .chain(model.curved_walls.iter().map(|c| c.id.as_str()))
+            .collect();
+        for o in model.openings.iter() {
+            // Two different things, and one name each: an opening that names no host at all
+            // (the file never said which wall it belongs to) is no_host; an opening that names
+            // a host this model does not hold is a dead reference. Counting the first as the
+            // second says the file pointed at something when it pointed at nothing.
+            if o.host.trim().is_empty() {
+                not_placed_missing += 1;
+                if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+                    eprintln!("opening_with_no_host: {}", o.id);
+                }
+            } else if !wall_ids.contains(o.host.as_str()) {
+                openings_host_not_wall += 1;
+                if o.host_type == "facade" {
+                    openings_on_facade += 1;
+                } else {
+                    openings_dead_reference += 1;
+                }
+                if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+                    eprintln!(
+                        "opening_host_not_a_wall: {} host={} host_type={}",
+                        o.id, o.host, if o.host_type.is_empty() { "?" } else { o.host_type.as_str() }
+                    );
+                }
+            }
+        }
+    }
+    if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+        let total = openings_drawn + not_placed_missing + not_placed_outside + openings_host_not_wall;
+        eprintln!(
+            "plan_summary: walls_drawn={} (straight {walls_drawn} + curved {curved_drawn}; {} wall records cut by {} openings) openings_total={total} drawn={openings_drawn} beyond_body={not_placed_outside} facade={openings_on_facade} dead_reference={openings_dead_reference} no_host={not_placed_missing}",
+            walls_drawn + curved_drawn,
+            model.walls.len() + model.curved_walls.len(),
+            openings_drawn
+        );
     }
     // Stairs: the flight's own rectangle, cut at plan height, and the going so
     // the treads can be drawn. The model carries the riser and the rise; the
@@ -1747,6 +2161,7 @@ pub fn build_plan(model: &Model, level: &str) -> Vec<PlanShape> {
         out.push(PlanShape {
             kind: PlanKind::Stair,
             points: vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]],
+                closed: true,
             id: st.id.clone(),
             // A count of zero is not a count: the field may be absent in the model,
             // and a wrong number on a drawing is worse than no number.
@@ -1773,6 +2188,7 @@ pub fn build_plan(model: &Model, level: &str) -> Vec<PlanShape> {
         out.push(PlanShape {
             kind: PlanKind::Beam,
             points: quad(b.start, b.end, ux, uy, nx, ny, 0.0, len),
+                closed: true,
             id: b.id.clone(),
             label: String::new(),
             step: 0.0,
@@ -1786,6 +2202,7 @@ pub fn build_plan(model: &Model, level: &str) -> Vec<PlanShape> {
         out.push(PlanShape {
             kind: PlanKind::Foundation,
             points: vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]],
+                closed: true,
             id: f.id.clone(),
             label: String::new(),
             step: 0.0,
@@ -1801,6 +2218,7 @@ pub fn build_plan(model: &Model, level: &str) -> Vec<PlanShape> {
             id: c.id.clone(),
             label: String::new(),
             step: 0.0,
+            closed: true,
             kind: PlanKind::Column,
             points: vec![
                 [c.center[0] - hw, c.center[1] - hd],
@@ -1856,7 +2274,7 @@ mod tests {
         for (id, s, e) in walls {
             m.walls.push(Wall { id: id.into(), level: "L1".into(), start: s, end: e, thickness: 200.0, height: 3000.0 });
         }
-        m.openings.push(Opening { id: "O1".into(), kind: "door".into(), host: "W1".into(), offset: 3000.0, width: 900.0, height: 2100.0, sill: 0.0 });
+        m.openings.push(Opening { id: "O1".into(), kind: "door".into(), host: "W1".into(), offset: 3000.0, station_mm: Some(3000.0), host_type: "wall".into(), width: 900.0, height: 2100.0, sill: 0.0, center: None });
         m.columns.push(Column { id: "C1".into(), level: "L1".into(), center: [400.0, 400.0], width: 300.0, depth: 300.0, height: 3000.0 });
         m
     }
@@ -1871,10 +2289,10 @@ mod tests {
         m.walls.push(Wall { id: "W3".into(), level: "L1".into(), start: [12000.0f32, 8000.0f32], end: [0.0f32, 8000.0f32], thickness: 200.0f32, height: 3000.0f32 });
         m.walls.push(Wall { id: "W4".into(), level: "L1".into(), start: [0.0f32, 8000.0f32], end: [0.0f32, 0.0f32], thickness: 200.0f32, height: 3000.0f32 });
         m.walls.push(Wall { id: "W5".into(), level: "L1".into(), start: [6000.0f32, 200.0f32], end: [6000.0f32, 7800.0f32], thickness: 200.0f32, height: 3000.0f32 });
-        m.openings.push(Opening { id: "O1".into(), kind: "door".into(), host: "W1".into(), offset: 3000.0f32, width: 900.0f32, height: 2100.0f32, sill: 0.0f32 });
-        m.openings.push(Opening { id: "O2".into(), kind: "door".into(), host: "W1".into(), offset: 9000.0f32, width: 900.0f32, height: 2100.0f32, sill: 0.0f32 });
-        m.openings.push(Opening { id: "O3".into(), kind: "window".into(), host: "W3".into(), offset: 3000.0f32, width: 1350.0f32, height: 1200.0f32, sill: 900.0f32 });
-        m.openings.push(Opening { id: "O4".into(), kind: "window".into(), host: "W3".into(), offset: 9000.0f32, width: 1350.0f32, height: 1200.0f32, sill: 900.0f32 });
+        m.openings.push(Opening { id: "O1".into(), kind: "door".into(), host: "W1".into(), offset: 3000.0f32, station_mm: Some(3000.0), host_type: "wall".into(), width: 900.0f32, height: 2100.0f32, sill: 0.0f32, center: None });
+        m.openings.push(Opening { id: "O2".into(), kind: "door".into(), host: "W1".into(), offset: 9000.0f32, station_mm: Some(9000.0), host_type: "wall".into(), width: 900.0f32, height: 2100.0f32, sill: 0.0f32, center: None });
+        m.openings.push(Opening { id: "O3".into(), kind: "window".into(), host: "W3".into(), offset: 3000.0f32, station_mm: Some(3000.0), host_type: "wall".into(), width: 1350.0f32, height: 1200.0f32, sill: 900.0f32, center: None });
+        m.openings.push(Opening { id: "O4".into(), kind: "window".into(), host: "W3".into(), offset: 9000.0f32, station_mm: Some(9000.0), host_type: "wall".into(), width: 1350.0f32, height: 1200.0f32, sill: 900.0f32, center: None });
         m.columns.push(Column { id: "C1".into(), level: "L1".into(), center: [400.0f32, 400.0f32], width: 300.0f32, depth: 300.0f32, height: 3000.0f32 });
         m.columns.push(Column { id: "C2".into(), level: "L1".into(), center: [11600.0f32, 400.0f32], width: 300.0f32, depth: 300.0f32, height: 3000.0f32 });
         m.columns.push(Column { id: "C3".into(), level: "L1".into(), center: [11600.0f32, 7600.0f32], width: 300.0f32, depth: 300.0f32, height: 3000.0f32 });
@@ -1924,9 +2342,16 @@ mod tests {
             layer: "a_bu_glass_s".into(),
         });
         m.curved_walls.push(CurvedWall {
+            id: "WC1".into(),
             center: [6000.0, 4000.0],
             radius: 3000.0,
+            r_inner: 12900.0,
+            r_outer: 13300.0,
+            thickness: 400.0,
             layer: "a_bu_concrete_s".into(),
+            start: Some([0.0, 0.0]),
+            end: Some([0.0, 1000.0]),
+            length: None,
         });
         let s = build_scene(&m);
         assert!(s.quad_ids.iter().any(|id| id == "FA001"), "the facade is in the scene");
@@ -2277,7 +2702,7 @@ mod opening_flag {
         m.walls.push(Wall { id: "W1".into(), level: "L1".into(), start: [0.0, 0.0],
             end: [6000.0, 0.0], thickness: 200.0, height: 3000.0 });
         m.openings.push(Opening { id: "O1".into(), kind: "door".into(), host: "W1".into(),
-            offset: 2000.0, width: 900.0, height: 2100.0, sill });
+            offset: 2000.0, station_mm: Some(2000.0), host_type: "wall".into(), width: 900.0, height: 2100.0, sill, center: None });
         m
     }
 

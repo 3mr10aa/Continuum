@@ -1,0 +1,244 @@
+{
+ "file": "rmebasic2026.rvt",
+ "sha256": "37127cf55f7488f16124c6149c0d46e974faf64fe1a87d541149c8715f3ead94",
+ "revit_version": 2026,
+ "revit_build": "20250227_1515(x64)",
+ "elements_read": 7167,
+ "elements_in_ifc": 6994,
+ "building_elements_decoded": 7167,
+ "building_elements_total": 6994,
+ "building_elements_drawn": 6798,
+ "building_elements_solid": 6798,
+ "table_rows_decoded": 7167,
+ "table_rows_total": 28132,
+ "table_rows_note": "table_rows_decoded is the rows that became a building element record; most of an element table is not building geometry - parameters, parts, types and views are rows too - so a small share here is the file being what it is, not the reader failing",
+ "elements_with_geometry": 6798,
+ "geometry_share_of_ifc_solids": 0.995169,
+ "geometry_share_of_ifc_all": 0.971976,
+ "geometry_share_of_read": 0.948514,
+ "bounding_boxes": 0,
+ "no_shape": 0,
+ "ifc_seconds": 4.04,
+ "total_seconds": 34.87,
+ "gate": "drawn",
+ "headline": "rmebasic2026.rvt (Revit 2026): 6798 elements, 6798 with their own geometry (100%); 0 drawn from their bounding box. 33 more are hosts whose geometry is in the parts they aggregate. Counted: building elements only - element types, views, sheets, levels, grids, dimensions, annotations, tags and materials are not in this number.",
+ "ifc_sha256": "64acaab77fc1d6fc365109456937ca877bc1d94864128fba39c49e3937322ae2",
+ "drawn_share": 1.0,
+ "with_real": 6798,
+ "with_box": 0,
+ "with_parts": 33,
+ "openings": {
+  "doors_and_windows_with_no_host_named": 17,
+  "doors_and_windows_without_a_usable_host": 21,
+  "doors": 124,
+  "windows": 0,
+  "with_a_host": 107,
+  "without_a_host": 17,
+  "host_sources_agree": 107,
+  "host_sources_disagree": 0,
+  "ifc_rel_voids": 116,
+  "ifc_rel_fills": 107,
+  "openings_without_a_filling": 9,
+  "ifc_door_products": 124,
+  "ifc_window_products": 0,
+  "doors_zero_because": null,
+  "windows_zero_because": "the export contains 0 IfcWindow products and no element in the table is named as one",
+  "note": "a door does not name its wall: the export says it through IfcRelVoidsElement (the opening voids the wall) and IfcRelFillsElement (the door fills the opening). The element table's own host_revit_element_id is compared against that chain, and an element with neither is counted as without a host rather than guessed from its family name. In these files the IfcOpeningElement carries the same Tag as the door it serves (107 of 107 on rmbasic2026), so `opening` repeats the door's element id: what the chain adds is the wall, not the opening's identity",
+  "doors_and_windows_without_a_usable_host_reasons": {
+   "its host wall carries no plan box, so its offset cannot be measured": 4,
+   "the file names no host wall for it": 17
+  },
+  "doors_and_windows_without_a_usable_host_source": "the model's unhosted list, which is what the plan skips: a door or window that names no host wall, or one whose host wall carries no plan box, so its offset along the wall cannot be measured. The reader's doors_and_windows_with_no_host_named is the first cause alone, and is not added to this number twice"
+ },
+ "parameters": {
+  "rows": 120359,
+  "rows_named_by_the_file": 34946,
+  "rows_built_in": 85413,
+  "rows_named_from_the_table": 85025,
+  "rows_built_in_without_a_name": 388,
+  "rows_with_no_name": 388,
+  "built_in_ids": 108,
+  "built_in_ids_named_from_the_table": 104,
+  "built_in_ids_not_in_the_table": [
+   {
+    "parameter_id": -1001111,
+    "rows": 166,
+    "classes": [
+     "CurtainWall",
+     "Wall"
+    ],
+    "storage_types": [
+     "Double"
+    ],
+    "rows_whose_value_the_same_element_carries_under_a_named_parameter": 166,
+    "named_parameter_with_the_same_value": null
+   },
+   {
+    "parameter_id": -1001101,
+    "rows": 166,
+    "classes": [
+     "CurtainWall",
+     "Wall"
+    ],
+    "storage_types": [
+     "Double"
+    ],
+    "rows_whose_value_the_same_element_carries_under_a_named_parameter": 1,
+    "named_parameter_with_the_same_value": "WALL_USER_HEIGHT_PARAM"
+   },
+   {
+    "parameter_id": -1001115,
+    "rows": 29,
+    "classes": [
+     "CurtainWall"
+    ],
+    "storage_types": [
+     "Double"
+    ],
+    "rows_whose_value_the_same_element_carries_under_a_named_parameter": 8,
+    "named_parameter_with_the_same_value": null
+   },
+   {
+    "parameter_id": -1001116,
+    "rows": 27,
+    "classes": [
+     "CurtainWall"
+    ],
+    "storage_types": [
+     "Double"
+    ],
+    "rows_whose_value_the_same_element_carries_under_a_named_parameter": 6,
+    "named_parameter_with_the_same_value": null
+   }
+  ],
+  "attached_rows": 83682,
+  "attached_elements": 7152,
+  "not_attached": {
+   "no_value": 1534,
+   "double_without_a_unit": 34755
+  },
+  "by_kind": {
+   "built_in": 85413,
+   "family": 34679,
+   "shared": 267
+  },
+  "table": {
+   "source": "https://help.autodesk.com/cloudhelp/2026/ENU/Revit-API-MainReference/files/html/fb011c91-be7e-f737-28c7-3f1e1917a0e0.htm",
+   "api_version": "26.4.0.0",
+   "members": 3700,
+   "sha256": "c85d1294b9807a3c9bb9e90efece38e76c7cc66cc8e8e391b8dab538c3310ba9",
+   "ids_with_two_published_names": 24,
+   "generated_by": "tools/revit-builtin-parameters.py",
+   "missing": null
+  },
+  "note": "rows is every parameter row the reader decoded, and each one is counted once: attached_rows (a name and a value), not_attached.no_value (the file stores no value), not_attached.double_without_a_unit (a double whose unit the reader did not report), or rows_with_no_name (a built-in id Autodesk does not publish). A parameter key that carries a quantity carries its unit: WALL_BASE_OFFSET_m is metres because the reader reported the SI unit it converted to"
+ },
+ "unsupported_features": [
+  "partial_element_geometry"
+ ],
+ "covered_features": [
+  {
+   "feature": "typed_door_window_discrimination_and_host_binding",
+   "covered_by": "doors and windows are typed from the IFC type and bound to their wall through IfcRelVoidsElement and IfcRelFillsElement",
+   "remainder": "21 doors and windows without a usable host",
+   "note": "removed from unsupported_features because this build does it; the part that is still not done is named in remainder, with its count",
+   "remainder_source": "the model's own unhosted list, which is what the plan skips"
+  },
+  {
+   "feature": "schema_field_wall_instances",
+   "covered_by": "the model emits walls as instances with a start, an end, a thickness and a height",
+   "remainder": "0 walls without a plan axis",
+   "note": "removed from unsupported_features because this build does it; the part that is still not done is named in remainder, with its count",
+   "remainder_source": "the model's own wall list"
+  },
+  {
+   "feature": "partial_revit_element_parameters",
+   "covered_by": "every parameter row the reader decodes is named: the file names its own, and a built-in id is named from the table generated from Autodesk's published BuiltInParameter enumeration (coverage.parameters.table)",
+   "remainder": "388 built-in parameter rows on 4 id(s) Autodesk does not publish, each listed in coverage.parameters.built_in_ids_not_in_the_table with its rows, its classes and the rows whose value the same element carries under a named parameter",
+   "note": "removed from unsupported_features because this build does it; the part that is still not done is named in remainder, with its count"
+  }
+ ],
+ "model": {
+  "counts": {
+   "levels": 4,
+   "walls": 133,
+   "openings": 103,
+   "columns": 135,
+   "beams": 1450,
+   "stairs": 8,
+   "foundations": 0,
+   "rooms": 163,
+   "slabs": 718,
+   "elements": 6994
+  },
+  "walls_with_thickness": 133,
+  "walls_without_thickness": 0,
+  "wall_thicknesses": {
+   "115.0": 68,
+   "175.0": 29,
+   "200.0": 18,
+   "300.0": 10,
+   "50.0": 7,
+   "370.0": 1
+  },
+  "walls_with_height": 133,
+  "walls_without_height": 0,
+  "wall_heights": {
+   "3200.0": 46,
+   "3405.8": 33,
+   "3300.0": 31,
+   "10505.8": 8,
+   "3705.8": 5,
+   "6800.0": 3,
+   "7205.8": 2,
+   "3100.0": 2
+  },
+  "openings_bound": 103,
+  "openings_unhosted": 21,
+  "unhosted_reasons": {
+   "its host wall carries no plan box, so its offset cannot be measured": 4,
+   "the file names no host wall for it": 17
+  },
+  "walls_with_an_opening": 32,
+  "example_wall": {
+   "id": "573595",
+   "level": "Level 1",
+   "start": [
+    9471.0,
+    -4559.7
+   ],
+   "end": [
+    50132.1,
+    -4559.7
+   ],
+   "thickness": 115.0,
+   "height": 3405.8,
+   "openings": [
+    "575091",
+    "575092",
+    "575093",
+    "575094",
+    "575095",
+    "575096",
+    "575097",
+    "575098",
+    "575099"
+   ]
+  },
+  "note": "walls are instances with an axis, a thickness and a height; an opening names its host and its offset along that axis - the same shape the DXF reader produces, so the plan does not know which reader drew it"
+ },
+ "ifc_solids": 6831,
+ "ifc_spaces": 163,
+ "spaces_with_body": 163,
+ "without_geometry": 0,
+ "parts_note": "an element here has no IfcProductDefinitionShape of its own and aggregates parts that do; it is not counted as an element without geometry, because the geometry is in the model under its parts",
+ "cause": {
+  "geometry_failures": {},
+  "unsupported_features": [
+   "partial_element_geometry"
+  ],
+  "levels_source": "the IFC storeys the export wrote",
+  "elements_without_geometry": 0,
+  "elements_with_bounding_box_only": 0
+ }
+}

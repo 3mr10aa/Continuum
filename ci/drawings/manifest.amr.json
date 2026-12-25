@@ -1,0 +1,53 @@
+{
+ "why": "The gate, on Amr's own drawings. This file carries names and hashes, never the drawings: point --drawings-dir at the folder that holds them and the gate opens each one through the app, counts what reached the screen, and photographs it. Nothing here is uploaded and nothing is committed but this list. The version band is the file's own $ACADVER, read from the file, not guessed from its name.",
+ "routes": [
+  "page",
+  "tool"
+ ],
+ "his_drawings": true,
+ "cases": [
+  {
+   "name": "26-3",
+   "acad_version": "2004",
+   "source": "his-machine",
+   "sha256": "db0053b3e6d0846a4dc224a1d3bd8a2f033585374054bbbb73006071c082dc01",
+   "measured": {
+    "primitives": 28552,
+    "walls": 187,
+    "openings": 109
+   },
+   "file": "26-3-fb5024a9.dxf",
+   "why": "a plan with walls - the content is architectural"
+  },
+  {
+   "name": "hall",
+   "acad_version": "2010",
+   "source": "his-machine",
+   "sha256": "808d9bf20b3fd7300366ad940ed45d6d7bcc5a6ccd9c81eae35aa29fefcf5537",
+   "measured": {
+    "primitives": 858,
+    "walls": 7,
+    "openings": 1,
+    "windows": 0
+   },
+   "file": "multipurpose-hall-plan-1-100-24-x-15-m-with-stage-and-courts-3e02c603.dxf",
+   "why": "a plan with walls - the content is architectural"
+  },
+  {
+   "name": "museum",
+   "acad_version": "2018",
+   "source": "his-machine",
+   "sha256": "801b6999e37831c6b67df66e4dfd1afaf07705b1f476a4010486d5d08ed94872",
+   "measured": {
+    "primitives": 52077,
+    "walls": 12,
+    "windows": 5
+   },
+   "file": "museum-1-ascii-801b6999.dxf",
+   "why": "a plan with walls - the content is architectural"
+  }
+ ],
+ "what_this_proves": "A case passes when the app opened the file and the screen drew shapes. The counts under measured are what the reader produced on 24 December 2026 at commit d1df347c7; the gate compares the screen against them, so a build that reads the file and draws nothing fails here instead of passing quietly.",
+ "how_to_run": "python .github/scripts/drawing_gate.py --manifest ci/drawings/manifest.amr.json --drawings-dir <the folder that holds the files> --session <session.json> --payload <app> --work <temp dir> --report <json> --frame",
+ "encodings_not_cases": "museum also exists as a binary-encoded DXF with the same content and the same counts. That is one drawing in two encodings, not two cases: it is covered by the reader's own tests, and putting it here would make 2 of 4 read better than it is."
+}

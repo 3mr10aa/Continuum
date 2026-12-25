@@ -22,6 +22,14 @@ fn quad4(v: &Value, key: &str) -> [f32; 4] {
     out
 }
 
+/// A point the file may not state at all. An absent point is absent, not (0, 0): a curved
+/// wall's start is unknown when the file does not give it, and the shell says so.
+fn opt_pair(v: &Value, k: &str) -> Option<[f32; 2]> {
+    let a = v.get(k)?.as_array()?;
+    if a.len() < 2 { return None; }
+    Some([a[0].as_f64()? as f32, a[1].as_f64()? as f32])
+}
+
 fn pair(v: &Value, key: &str) -> [f32; 2] {
     let a = v.get(key).and_then(|x| x.as_array());
     match a {
@@ -38,20 +46,35 @@ pub fn parse(v: &Value) -> Result<Model, String> {
     // The engine's own model is continuum/model-1. canonical-bim/1 is the store
     // contract's name and used to be this file's too; it is still read so an old
     // project opens, but it is never written back.
-    if schema != "continuum/model-1" && schema != "canonical-bim/1" {
-        return Err(format!("schema غير معروف: {}", if schema.is_empty() { "?" } else { &schema }));
+    // A file that states no schema has not claimed one, so it is not refused: the reader's own
+    // saved model carries its shape in its fields, and a file the person has is a drawing they
+    // can open. A file that states a schema this build does not know is refused by name - that
+    // one did claim something, and guessing at it would draw a shape nobody wrote.
+    if !schema.is_empty() && schema != "continuum/model-1" && schema != "canonical-bim/1" {
+        return Err(format!("schema غير معروف: {schema}"));
     }
     let mut m = Model {
         schema,
         units: s(v, "units"),
         ..Default::default()
     };
+    // A fallback that was refused is a fact about the read, not an internal detail: the page
+    // said "no walls" over a file another recogniser called 93 walls.
+    if let Some(r) = v.get("recogniser_rejected").filter(|x| !x.is_null()) {
+        let who = r.get("recogniser").and_then(|x| x.as_str()).unwrap_or("");
+        let walls = r.get("walls").and_then(|x| x.as_u64()).unwrap_or(0) as usize;
+        let why = r.get("reason").and_then(|x| x.as_str()).unwrap_or("");
+        m.recogniser_rejected = Some((who.to_string(), walls, why.to_string()));
+    }
     if let Some(levels) = v.get("levels").and_then(|x| x.as_array()) {
         for l in levels {
             m.levels.push(Level {
                 id: s(l, "id"),
                 name: s(l, "name"),
-                elevation: f(l, "elevation", 0.0),
+                // The unit is in the name: the old `elevation` was metres and said nothing, so
+                // it is read under its new name and the old one only as a fallback for files
+                // written before the rename.
+                elevation: f(l, "elevation_mm", f(l, "elevation", 0.0)),
             });
         }
     }
@@ -62,22 +85,51 @@ pub fn parse(v: &Value) -> Result<Model, String> {
     if let Some(list) = storey_list {
         for h in list {
             if let Some(n) = h.as_f64() {
-                // The engine states elevations in metres (18.0 for +18.00); the model's own
-                // levels are millimetres. One unit per field, converted once here, or every
-                // threshold that compares them is off by a thousand.
-                m.storeys.push((n as f32) * 1000.0);
+                // The unit comes from the model, not from habit. The reader states these
+                // elevations as `elevation_mm` - millimetres - and this line used to multiply
+                // them by 1000 on the assumption that they were metres: an 18 m level became
+                // 18,000,000 mm and the scene box 18 km tall, which is what the camera was
+                // then asked to fit. A model that states its unit is read in that unit; a
+                // model that states none is read as the field name says.
+                let unit = v.get("storeys_unit").or_else(|| v.get("unit_rule"))
+                    .and_then(|x| x.as_str()).unwrap_or("elevation_mm");
+                let in_mm = unit.contains("mm") || unit.is_empty();
+                m.storeys.push(if in_mm { n as f32 } else { (n as f32) * 1000.0 });
             }
         }
     }
     if let Some(walls) = v.get("walls").and_then(|x| x.as_array()) {
         for w in walls {
+            // What a wall has to have to be a wall: a thickness, a height, and two faces. A
+            // record without them is a line the reader met on a wall layer, and drawing it as a
+            // wall puts a rectangle over the plan. It is set aside by name, never silently.
+            let id = s(w, "id");
+            let thickness = w.get("thickness").and_then(|x| x.as_f64()).map(|v| v as f32);
+            let height = w.get("height").and_then(|x| x.as_f64()).map(|v| v as f32);
+            let faces = w.get("face_left").map(|v| !v.is_null()).unwrap_or(false)
+                && w.get("face_right").map(|v| !v.is_null()).unwrap_or(false);
+            let mut missing: Vec<&str> = Vec::new();
+            if !(thickness.unwrap_or(0.0) > 0.0) {
+                missing.push("no thickness");
+            }
+            if !(height.unwrap_or(0.0) > 0.0) {
+                missing.push("no height");
+            }
+            if !faces {
+                missing.push("no faces");
+            }
+            if !missing.is_empty() {
+                m.walls_unqualified
+                    .push((id.clone(), missing.join(", ")));
+                continue;
+            }
             m.walls.push(Wall {
-                id: s(w, "id"),
+                id,
                 level: s(w, "level"),
                 start: pair(w, "start"),
                 end: pair(w, "end"),
-                thickness: f(w, "thickness", 200.0),
-                height: f(w, "height", 3000.0),
+                thickness: thickness.unwrap_or(0.0),
+                height: height.unwrap_or(0.0),
             });
         }
     }
@@ -105,9 +157,20 @@ pub fn parse(v: &Value) -> Result<Model, String> {
     if let Some(list) = curved_list {
         for c in &list {
             m.curved_walls.push(CurvedWall {
+                id: s(c, "id"),
                 center: pair(c, "center"),
                 radius: f(c, "radius", 0.0),
+                // The two faces the file states: a ring drawn as one circle is a line where the
+                // drawing has a 400 mm wall.
+                r_inner: f(c, "r_inner", 0.0),
+                r_outer: f(c, "r_outer", 0.0),
+                thickness: f(c, "thickness", 0.0),
                 layer: s(c, "layer"),
+                // Absent, not zero: a curved wall with no start, no end and no length has no
+                // extent, and the shell refuses it by name instead of drawing a whole ring.
+                start: opt_pair(c, "start"),
+                end: opt_pair(c, "end"),
+                length: c.get("length").and_then(|x| x.as_f64()).map(|x| x as f32),
             });
         }
     }
@@ -117,10 +180,26 @@ pub fn parse(v: &Value) -> Result<Model, String> {
                 id: s(o, "id"),
                 kind: s(o, "kind"),
                 host: s(o, "host"),
+                // The station along the wall, not the wall's fixed coordinate: the reader
+                // writes `station_mm` for the distance along the wall and `offset` for the
+                // axis the wall sits on, and reading the axis as a distance drew a 15,600 mm
+                // wall 38,425 mm long on 26-3.
                 offset: f(o, "offset", 0.0),
+                // The station, and only the station. `offset` is the wall's fixed coordinate
+                // and is not a substitute: an opening with no station is counted, not moved.
+                station_mm: o.get("station_mm").and_then(|x| x.as_f64()).map(|v| v as f32),
+                host_type: s(o, "host_type"),
                 width: f(o, "width", 900.0),
                 height: f(o, "height", 2100.0),
                 sill: f(o, "sill", 0.0),
+                // Only if the file states it. A defaulted [0,0] would be a point at the drawing's
+                // origin pretending to be the opening's own position.
+                center: o.get("center").and_then(|x| x.as_array()).filter(|a| a.len() >= 2).map(|a| {
+                    [
+                        a[0].as_f64().unwrap_or(0.0) as f32,
+                        a[1].as_f64().unwrap_or(0.0) as f32,
+                    ]
+                }),
             });
         }
     }

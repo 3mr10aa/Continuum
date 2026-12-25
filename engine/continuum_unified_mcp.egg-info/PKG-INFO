@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: continuum-unified-mcp
-Version: 0.2.5
+Version: 0.4.12
 Summary: Unified MCP server with APS auth, multimodal local RAG, safe web fetching, and a constrained local tool agent.
 License: Proprietary
 Requires-Python: >=3.10

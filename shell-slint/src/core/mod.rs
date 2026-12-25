@@ -7,8 +7,8 @@
 //! this can be read and tested on its own.
 
 pub mod geom;
-pub mod model_json;
 pub mod page;
+pub mod model_json;
 pub mod raster;
 pub mod tools;
 
@@ -41,12 +41,19 @@ pub struct Row {
 }
 
 pub struct Core {
+    /// The page's own runtime: the tab, the view, and the frame it draws.
+    pub page_runtime: page::Controller,
     pub loaded: bool,
     pub demo: bool,
     pub name: String,
     pub path: String,
     pub synced: String,
     pub status: String,
+    /// The sentence that explains the numbers on the counter line, and nothing else. It has a
+    /// line of its own under the counters: a reason that shares the counters' line pushes them
+    /// off the window when it is long, and a number pushed off the window is a number that is
+    /// not on the screen.
+    pub reason: String,
     /// What the last frame was drawn at: QUALITY settled, DRAG while moving. The page
     /// says which one, so a softer frame is never a mystery.
     pub ss_used: usize,
@@ -148,19 +155,35 @@ pub struct Core {
     pub def_key: String,
     pub def_term: String,
     pub def_kind: String,
-    /// Runtime of the integrated Core page: one command/row resolver, executor state and log.
-    pub page_runtime: page::Controller,
+}
+
+impl Core {
+    /// A sentence that explains the numbers rather than being one of them. It goes on the
+    /// reason line, under the counters, where a long explanation cannot push a number off the
+    /// window. Empty is not said: an empty segment would leave a separator with nothing after it.
+    pub fn add_reason(&mut self, said: String) {
+        if said.is_empty() {
+            return;
+        }
+        if self.reason.is_empty() {
+            self.reason = said;
+        } else {
+            self.reason = format!("{} · {}", self.reason, said);
+        }
+    }
 }
 
 impl Default for Core {
     fn default() -> Self {
         Self {
+            page_runtime: page::Controller::new(),
             loaded: false,
             demo: false,
             name: String::new(),
             path: String::new(),
             synced: String::new(),
             status: String::new(),
+            reason: String::new(),
             ss_used: raster::QUALITY,
             note: String::new(),
             note_detail: String::new(),
@@ -224,7 +247,6 @@ impl Default for Core {
             def_key: String::new(),
             def_term: String::new(),
             def_kind: "other".to_string(),
-            page_runtime: page::Controller::new(),
         }
     }
 }
@@ -235,9 +257,6 @@ impl Core {
     pub fn load_demo(&mut self) -> Result<(), String> {
         let value: serde_json::Value =
             serde_json::from_str(DEMO_JSON).map_err(|e| format!("demo: {e}"))?;
-        self.page_runtime.open(&value, "").map_err(|e| format!("core page: {e}"))?;
-        self.page_runtime.set_tab(if self.mode_3d { page::Tab::Solid } else { page::Tab::Plan });
-        self.page_runtime.page.view3d.solid = self.solid;
         self.load_value(&value, "تجريبي", "", true)?;
         self.history = demo_history(&value);
         Ok(())
@@ -261,21 +280,6 @@ impl Core {
             .unwrap_or("")
             .to_string();
         let verify = value.get("verify").cloned().unwrap_or(serde_json::Value::Null);
-        // The page and the legacy record are two views of this same reader answer. Open the
-        // page first: a refused canonical model must not leave a stale drawing on its canvas.
-        // The sheet the app has open, by the app's own index - never a sheet chosen here.
-        let open_sheet = value
-            .get("sheets")
-            .and_then(|s| s.get("sheets"))
-            .and_then(|l| l.as_array())
-            .and_then(|l| l.get(self.sheet_i))
-            .and_then(|s| s.get("layout"))
-            .and_then(|x| x.as_str())
-            .unwrap_or("")
-            .to_string();
-        self.page_runtime.open(value, &open_sheet).map_err(|e| format!("core page: {e}"))?;
-        self.page_runtime.set_tab(if self.mode_3d { page::Tab::Solid } else { page::Tab::Plan });
-        self.page_runtime.page.view3d.solid = self.solid;
         self.load_value(&model, &name, &path, false)?;
         // The dimensions sit beside the model in the engine's answer, not inside it.
         self.load_annotations(value);
@@ -359,6 +363,8 @@ impl Core {
                 label: String::new(),
                 height: 0.0,
                 layer: String::new(),
+                id: String::new(),
+                space: "model".to_string(),
             });
             self.sheet.push(geom::SheetShape {
                 pts: vec![mid],
@@ -369,6 +375,8 @@ impl Core {
                 label: text,
                 height: 420.0,
                 layer: String::new(),
+                id: String::new(),
+                space: "model".to_string(),
             });
         }
         self.dims_drawn = self
@@ -398,42 +406,6 @@ impl Core {
             return Err("the file states no geometry and no sheet".to_string());
         }
         let scene = geom::build_scene(&model);
-        if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
-            let mut lo = [f32::INFINITY, f32::INFINITY];
-            let mut hi = [f32::NEG_INFINITY, f32::NEG_INFINITY];
-            for sh in &self.plan {
-                for q in &sh.points {
-                    lo[0] = lo[0].min(q[0]); lo[1] = lo[1].min(q[1]);
-                    hi[0] = hi[0].max(q[0]); hi[1] = hi[1].max(q[1]);
-                }
-            }
-            eprintln!(
-                "plan-shapes page=old count={} first=({:.1},{:.1}) bbox=({:.1},{:.1})..({:.1},{:.1})",
-                self.plan.len(),
-                self.plan.first().and_then(|s| s.points.first()).map(|q| q[0]).unwrap_or(0.0),
-                self.plan.first().and_then(|s| s.points.first()).map(|q| q[1]).unwrap_or(0.0),
-                lo[0], lo[1], hi[0], hi[1]);
-            let first = model
-                .elements
-                .iter()
-                .find_map(|e| {
-                    e.data
-                        .get("pts")
-                        .and_then(|p| p.as_array())
-                        .and_then(|p| p.first())
-                        .and_then(|p| p.as_array())
-                        .and_then(|p| {
-                            let x = p.first()?.as_f64()? as f32;
-                            let y = p.get(1)?.as_f64()? as f32;
-                            Some([x, y])
-                        })
-                })
-                .unwrap_or([0.0, 0.0]);
-            eprintln!(
-                "plan-model page=old field=model elements={} first=({:.1},{:.1}) bbox=({:.1},{:.1})..({:.1},{:.1})",
-                model.elements.len(), first[0], first[1],
-                scene.bbox_min[0], scene.bbox_min[1], scene.bbox_max[0], scene.bbox_max[1]);
-        }
         // A drawing with no walls in it is still a drawing. The reader was told to hand over
         // whatever the file holds, so the page draws what came instead of refusing it: an empty
         // solid view is a fact about the 3D view, said in the note, and never a reason to drop
@@ -462,6 +434,11 @@ impl Core {
             .map(|l| (l.id.clone(), l.name.clone(), l.elevation))
             .collect();
         self.hidden = vec![false; self.levels.len()];
+        // The scene is stored before the camera is fitted to it. It used to be the other way
+        // round: the camera was fitted to whatever scene was there before, then the new scene
+        // was stored - so the eye was fitted to the 12 m sample and the frame drew the 95 m
+        // building. The camera is fitted to what is drawn, so what is drawn goes in first.
+        self.scene = Some(scene.clone());
         self.cam = Camera::for_scene(&scene);
         // The camera is rebuilt from the scene here; the box the page is fitted to is the
         // page's, so it goes back on top of that or the solid view jumps to the whole file
@@ -478,16 +455,130 @@ impl Core {
         self.profile = false;
         self.clock = false;
         self.details = false;
-        self.status = format!(
-            "{} حائط · {} فتحة · {} عمود · {} كمرة · {} سلم · {} أساس · {} غرفة",
-            model.walls.len(),
-            model.openings.len(),
-            model.columns.len(),
-            model.beams.len(),
-            model.stairs.len(),
-            model.foundations.len(),
-            model.rooms.len()
-        );
+        // A zero on the screen is explained after it is counted. The header's first number is
+        // the model's own; a read another recogniser made and this tree refused is named after
+        // it, short.
+        //
+        // The refusal used to lead the header with its whole reason, and on example_2000 that
+        // reason is twenty-four thicknesses in a row: the model's own "0 حائط" was pushed off
+        // the edge of the window, so the only number left on the screen was the one that had
+        // been refused. The enumeration belongs in the model's notes, where it already is; the
+        // header keeps the first clause, which names the test that refused the read.
+        let refusal = model.recogniser_rejected.as_ref().map(|(who, walls, why)| {
+            let first = why.split(';').next().unwrap_or(why.as_str()).trim();
+            format!("{walls} حيطة مرشّحة من {who} اترفضت (مجموعة تانية، مش اللي في الموديل): {first}")
+        });
+        self.status = String::new();
+        self.reason = String::new();
+        // The curved walls are walls. The header counts them in and says how many of the
+        // number are curved, because "187 walls" over a drawing with a curved wall in it is a
+        // number that leaves out one of the things on the page.
+        let curved_n = model.curved_walls.len();
+        // A wall of no thickness is a line, and saying "4 walls" over four lines is a name that
+        // promises a body the drawing does not have. Same rule as a wall read as a column.
+        let lines_n = model.walls.iter().filter(|w| w.thickness <= 0.0).count();
+        let solid_walls = model.walls.len() + curved_n - lines_n;
+        // What the page draws, not what the file holds: 73 of 109 openings reach the plan and
+        // the other 36 are named on the counters. A header saying "109" over a drawing with 73
+        // doors in it sends the reader looking for 36 doors that are not there.
+        let drawn_openings = self
+            .plan
+            .iter()
+            .filter(|s| matches!(s.kind, geom::PlanKind::Door | geom::PlanKind::Window))
+            .count();
+        // Every number names the set it counts, on the same line. Four different sets reach the
+        // header - what the model accepted as a wall, what the file declares, what was drawn on
+        // the page, and what a record called a wall without being one - and a screen that prints
+        // 0 beside 2 beside 24 without saying which is which reads as a contradiction rather
+        // than as four answers.
+        // A room is drawn as its label only: the plan strokes walls and openings. A room with no
+        // geometry on the page is named as that, because an area written on an empty page reads
+        // like a drawing that is there.
+        // A height the drawing never stated is shown where the other numbers are shown, with
+        // the word that makes it an assumption rather than a reading.
+        let height_note = if model.walls.iter().all(|w| w.height <= 1.0) && !model.walls.is_empty() {
+            format!(" · ارتفاع الحيطة {} مم (افتراضي، مش من الرسمة)", geom::WALL_HEIGHT_ASSUMED_MM as i64)
+        } else {
+            String::new()
+        };
+        let room_note = if model.rooms.is_empty() {
+            String::new()
+        } else {
+            "الغرف: مفيش هندسة على الصفحة دي (حيوط وفتحات بس)".to_string()
+        };
+        // A facade opening is not cut out of a wall and was not drawn at all; it is drawn as a
+        // pane now, so the header says how many of those there are instead of leaving them out
+        // of every number on the screen.
+        let facade_openings = model.openings.iter().filter(|o| o.host_type == "facade").count();
+        // A record the reader called a wall that has no thickness, no height or no faces is not
+        // drawn as a wall. It is counted here with its reason, so setting it aside never reads as
+        // the element not being in the file.
+        let unqualified = model.walls_unqualified.len();
+        let unqualified_note = if unqualified > 0 {
+            let first = model
+                .walls_unqualified
+                .first()
+                .map(|(id, why)| format!("، أولها {id} ({why})"))
+                .unwrap_or_default();
+            format!(" · {unqualified} سجل اتسمّى حيطة ومش حيطة{first}")
+        } else {
+            String::new()
+        };
+        // What the header says is what is there. A zero is not news: "0 عمود · 0 كمرة · 0 سلم"
+        // on a drawing with no columns is three words that tell a person nothing, on the line he
+        // reads first. So a segment is written only when it counts something - with one
+        // exception: a record the reader called a wall that is not one is always named, with its
+        // reason, because that count is what keeps the header honest about the file and the page.
+        let mut parts: Vec<String> = Vec::new();
+        if solid_walls > 0 {
+            parts.push(format!("{} حائط في الموديل{}", solid_walls,
+                if curved_n > 0 { format!(" (منهم {curved_n} قوس)") } else { String::new() }));
+        }
+        match lines_n {
+            0 => {}
+            1 => parts.push("1 خط (مسقط) بسماكة ٠".to_string()),
+            n => parts.push(format!("{n} خطوط (مسقط) بسماكة ٠")),
+        }
+        if drawn_openings > 0 {
+            parts.push(format!("{drawn_openings} من {} فتحة في الموديل", model.openings.len()));
+        }
+        if facade_openings > 0 {
+            parts.push(format!("{facade_openings} فتحة واجهة (مش في حيطة)"));
+        }
+        if unqualified > 0 {
+            let first = model
+                .walls_unqualified
+                .first()
+                .map(|(id, why)| format!("، أولها {id} ({why})"))
+                .unwrap_or_default();
+            parts.push(format!("{unqualified} سجل اتسمّى حيطة ومش حيطة{first}"));
+        }
+        for (count, one, many) in [
+            (model.columns.len(), "عمود", "أعمدة"),
+            (model.beams.len(), "كمرة", "كمرات"),
+            (model.stairs.len(), "سلم", "سلالم"),
+            (model.foundations.len(), "أساس", "أساسات"),
+        ] {
+            if count > 0 {
+                parts.push(format!("{count} {}", if count == 1 { one } else { many }));
+            }
+        }
+        if !model.rooms.is_empty() {
+            parts.push(format!("{} غرفة", model.rooms.len()));
+            parts.push(room_note.clone());
+        }
+        self.status += &parts.join(" · ");
+        self.status.push_str(&height_note);
+        if let Some(note) = refusal {
+            self.reason = note;
+        }
+        #[cfg(feature = "frames")]
+        if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+            match &model.recogniser_rejected {
+                Some((who, walls, why)) => eprintln!("recogniser_rejected: walls={walls} recogniser={who} reason={why}"),
+                None => eprintln!("recogniser_rejected: none"),
+            }
+        }
         self.verify_errors = 0;
         self.verify_warnings = 0;
         self.no_solid = no_solid;
@@ -588,6 +679,11 @@ impl Core {
         let features = value.get("features").cloned().unwrap_or(serde_json::Value::Null);
         self.levels = vec![("S".to_string(), "solid".to_string(), scene.bbox_min[2])];
         self.hidden = vec![false];
+        // The scene is stored before the camera is fitted to it. It used to be the other way
+        // round: the camera was fitted to whatever scene was there before, then the new scene
+        // was stored - so the eye was fitted to the 12 m sample and the frame drew the 95 m
+        // building. The camera is fitted to what is drawn, so what is drawn goes in first.
+        self.scene = Some(scene.clone());
         self.cam = Camera::for_scene(&scene);
         // The camera is rebuilt from the scene here; the box the page is fitted to is the
         // page's, so it goes back on top of that or the solid view jumps to the whole file
@@ -624,6 +720,11 @@ impl Core {
         }
         self.levels = vec![("S".to_string(), "solid".to_string(), scene.bbox_min[2])];
         self.hidden = vec![false];
+        // The scene is stored before the camera is fitted to it. It used to be the other way
+        // round: the camera was fitted to whatever scene was there before, then the new scene
+        // was stored - so the eye was fitted to the 12 m sample and the frame drew the 95 m
+        // building. The camera is fitted to what is drawn, so what is drawn goes in first.
+        self.scene = Some(scene.clone());
         self.cam = Camera::for_scene(&scene);
         // The camera is rebuilt from the scene here; the box the page is fitted to is the
         // page's, so it goes back on top of that or the solid view jumps to the whole file
@@ -871,7 +972,11 @@ impl Core {
             let hidden = self.hidden_indexes();
             let Some(scene) = self.scene.as_ref() else { return };
             let args = raster::SolidArgs {
-                fit_ratio: self.fit_ratio(),
+                // The page's box is the page's, not the building's. This ratio scaled the
+                // solid's fitted distance down to the box the plan is on - 13,440 mm of page
+                // against 95,800 mm of building - so the eye that was fitted 244 m away drew
+                // from 33.6 m. The camera that is drawn is the camera that was fitted.
+                fit_ratio: None,
                 ss: self.ss_used,
                 zoom: self.zoom,
                 target: self.pivot3d,
@@ -893,10 +998,46 @@ impl Core {
 
     fn plan_args(&self) -> raster::PlanArgs<'_> {
         if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
-            eprintln!(
-                "plan-transform page=old span={:.3} zoom={:.6} center=({:.3},{:.3}) extents=({:.3},{:.3})",
-                self.plan_span, self.plan_zoom, self.plan_center[0], self.plan_center[1],
-                self.plan_extents[0], self.plan_extents[1]);
+            let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+            for sh in &self.sheet {
+                for q in &sh.pts {
+                    x0 = x0.min(q[0]); y0 = y0.min(q[1]);
+                    x1 = x1.max(q[0]); y1 = y1.max(q[1]);
+                }
+            }
+            println!("handoff: sheet={} box=({:.1},{:.1})..({:.1},{:.1}) extents=({:.1},{:.1}) centre=({:.1},{:.1})",
+                     self.sheet.len(), x0, y0, x1, y1, self.plan_extents[0], self.plan_extents[1], self.plan_center[0], self.plan_center[1]);
+            for sp in ["paper", "model", "other", ""] {
+                let (mut a0, mut b0, mut a1, mut b1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+                let mut n = 0usize;
+                for sh in self.sheet.iter().filter(|s| s.space == sp) {
+                    n += 1;
+                    for q in &sh.pts {
+                        a0 = a0.min(q[0]); b0 = b0.min(q[1]);
+                        a1 = a1.max(q[0]); b1 = b1.max(q[1]);
+                    }
+                }
+                if n > 0 {
+                    println!("handoff space {sp:?}: {n} shapes box=({a0:.1},{b0:.1})..({a1:.1},{b1:.1}) span={:.1}x{:.1}",
+                             a1 - a0, b1 - b0);
+                }
+                if sp == "paper" {
+                    let mut shown = 0;
+                    for sh in self.sheet.iter().filter(|s| s.space == sp) {
+                        let mine = sh.id == "paper" || sh.id == "frame" || sh.id == "title_block";
+                        if sh.pts.len() < 3 || (shown >= 12 && !mine) { continue; }
+                        let (mut c0, mut d0, mut c1, mut d1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+                        for q in &sh.pts {
+                            c0 = c0.min(q[0]); d0 = d0.min(q[1]);
+                            c1 = c1.max(q[0]); d1 = d1.max(q[1]);
+                        }
+                        println!("  paper closed: id={:?} layer={:?} n={} box=({c0:.1},{d0:.1})..({c1:.1},{d1:.1})",
+                                 sh.id, sh.layer, sh.pts.len());
+                        shown += 1;
+                        if mine { continue; }
+                    }
+                }
+            }
         }
         raster::PlanArgs {
             ss: self.ss_used,
@@ -910,10 +1051,6 @@ impl Core {
             hover: self.hover,
             details: if self.details { 1.0 } else { 0.0 },
             text_real: self.text_real_size,
-            // A line's own weight is honoured only when the drawing asked for it. This page
-            // plans at the weights the sheet carries, so the flag is off here exactly as it
-            // is in the other planner that builds these arguments.
-            honour_stated_weights: false,
         }
     }
 
@@ -959,7 +1096,12 @@ impl Core {
             let hidden = self.hidden_indexes();
             let scene = self.scene.as_ref()?;
             let args = raster::SolidArgs {
-                fit_ratio: self.fit_ratio(),
+                // The page's box is the page's, not the building's: this ratio scaled the
+                // solid's fitted distance down to the page box - 13,440 mm of page against
+                // 95,320 mm of building - so an eye fitted 238 m away drew from 33.6 m. The
+                // camera that is drawn is the camera that was fitted, and a pick reads the
+                // same frame, so neither takes the page's ratio.
+                fit_ratio: None,
                 ss: self.ss_used,
                 zoom: self.zoom,
                 target: self.pivot3d,
@@ -1028,6 +1170,11 @@ impl Core {
     /// times the fitted distance. The pivot never leaves the model's box, so zooming at a corner of the
     /// screen cannot walk the view off the building.
     pub fn zoom_3d(&mut self, steps: f32, at: Option<[f32; 2]>) {
+        #[cfg(feature = "frames")]
+        if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+            eprintln!("zoom_3d: steps={:.3} at={:?} mode_3d={} zoom_before={:.4} cam_distance_before={:.0}mm",
+                      steps, at, self.mode_3d, self.zoom, self.cam.distance);
+        }
         if !self.mode_3d {
             self.plan_zoom = (self.plan_zoom * 0.88f32.powf(steps)).clamp(0.2, 40.0);
             return;
@@ -1151,7 +1298,11 @@ impl Core {
         // eye stands off by the box's diagonal and looks at its middle, and the distance grows
         // until every one of the box's eight corners is inside the frame. A distance taken
         // from a file's element list would be a distance for a different drawing.
-        if self.fit_index < 0 && self.fit_file.is_none() {
+        // The camera is fitted to what is drawn. In the solid view that is the scene the
+        // renderer walks, so the scene's own box is the frame - not the page's box, which is
+        // what this used to fall back to: the page is 13,440 mm wide and the building is
+        // 95,800, so the eye stood 20 m from a 95 m building and the frame was not a building.
+        if self.scene.is_some() {
             if let Some(scene) = self.scene.as_ref() {
                 let (lo, hi) = (scene.bbox_min, scene.bbox_max);
                 if lo[0].is_finite() && hi[0].is_finite() && hi[0] > lo[0] {
@@ -1183,6 +1334,11 @@ impl Core {
                         }
                         dist *= 1.05;
                     }
+                    #[cfg(feature = "frames")]
+                    if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+                        eprintln!("fit_camera: branch=scene_box distance={:.0}mm target=({:.0}, {:.0}, {:.0}) diag={:.0}mm",
+                                  cam.distance, cam.target[0], cam.target[1], cam.target[2], diag);
+                    }
                     self.cam = cam;
                     self.pivot3d = centre;
                     self.zoom = 1.0;
@@ -1210,11 +1366,21 @@ impl Core {
             .map(|m| m.walls.iter().map(|w| w.height).fold(0.0f32, f32::max))
             .unwrap_or(0.0);
         self.cam.distance = (span * 1.5).max(tallest * 2.5).max(200.0);
+        #[cfg(feature = "frames")]
+        if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+            eprintln!("fit_camera: branch=element_list span={:.0}mm tallest={:.0}mm distance={:.0}mm",
+                      span, tallest, self.cam.distance);
+        }
         self.pivot3d = self.cam.target;
     }
 
     pub fn live_camera(&self) -> Camera {
         let mut c = self.cam.clone();
+        #[cfg(feature = "frames")]
+        if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+            eprintln!("live_camera: stored={:.0}mm zoom={:.6} -> {:.0}mm",
+                      self.cam.distance, self.zoom, (self.cam.distance * self.zoom).clamp(200.0, 400_000.0));
+        }
         c.yaw += self.yaw;
         c.pitch = (c.pitch + self.pitch).clamp(-1.45, 1.45);
         c.distance = (c.distance * self.zoom).clamp(200.0, 400_000.0);

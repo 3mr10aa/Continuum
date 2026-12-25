@@ -167,6 +167,40 @@ def default_providers_path() -> Path:
     return Path(__file__).resolve().parent / "data" / "providers.json"
 
 
+_TEMPLATE_VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+
+
+def _resolved_base(row: dict) -> str | None:
+    """The base URL a catalogue row names, or None when it cannot name one yet.
+
+    Four providers have no literal base: the host carries the person's own account (Neon's
+    gateway, Databricks' workspace, Snowflake's account, Infomaniak's product id). Those rows
+    name `api_base_template` and nothing else, so the field a caller reads is always a URL or
+    empty - never a template that looks like a URL and fails at request time as a host that
+    cannot resolve. An unset variable leaves the base empty, which the catalogue already reads
+    as "no endpoint", so the provider reports itself as needing configuration instead of
+    pretending it is configured.
+    """
+    base = row.get("api_base")
+    if isinstance(base, str) and base.strip():
+        return base.strip()
+    template = row.get("api_base_template")
+    if not isinstance(template, str) or not template.strip():
+        return None
+    missing = []
+
+    def fill(match):
+        value = os.environ.get(match.group(1), "")
+        if not value:
+            missing.append(match.group(1))
+        return value
+
+    filled = _TEMPLATE_VAR.sub(fill, template.strip())
+    if missing:
+        return None
+    return filled
+
+
 def _read_catalogue(path: Path) -> list:
     """One catalogue file, in the shapes the product ships. An unreadable file is not a list."""
     try:
@@ -188,7 +222,8 @@ def _read_catalogue(path: Path) -> list:
             rows.append({"id": row.get("id"), "name": row.get("display_name") or row.get("id"),
                          "homepage": row.get("homepage") or row.get("provider_site_url"),
                          "key_url": key_url,
-                         "api_base": row.get("api_base"), "state": state,
+                         "api_base": _resolved_base(row),
+                         "api_base_template": row.get("api_base_template"), "state": state,
                          "openai_compatible": facts.get("openai_compatible") or row.get("openai_compatible") or "unknown",
                          "docs": row.get("docs") or row.get("doc_url"),
                          "category": row.get("category")})
@@ -458,6 +493,64 @@ def carries_image(body: dict) -> bool:
 # attempts, the same ten ROLLOVER_ATTEMPTS allows, so the two ceilings cannot disagree about
 # how far a turn may go.
 MAX_FALLBACKS = 10
+def tool_call_from_text(text: str) -> dict:
+    """A tool call the model wrote as words, read back as a call.
+
+    A small model offered tools sometimes answers with the call itself -
+    `{"name": "diag.selfcheck", "arguments": {}}` - instead of putting it in the
+    provider's tool_calls field. On 25 December that JSON reached Amr's chat as the
+    answer to "how many walls". The words are a request to run a tool, so they are
+    run; the raw JSON never reaches the conversation in any case.
+    """
+    raw = str(text or "").strip()
+    if not raw or "{" not in raw or "}" not in raw:
+        return {}
+    start, end = raw.find("{"), raw.rfind("}")
+    if start < 0 or end <= start:
+        return {}
+    try:
+        obj = json.loads(raw[start:end + 1])
+    except ValueError:
+        return {}
+    if not isinstance(obj, dict):
+        return {}
+    fn = obj.get("function") if isinstance(obj.get("function"), dict) else {}
+    name = obj.get("name") or obj.get("tool") or fn.get("name")
+    if not isinstance(name, str) or not name.strip():
+        return {}
+    args = obj.get("arguments", obj.get("args", fn.get("arguments")))
+    if isinstance(args, str):
+        try:
+            args = json.loads(args)
+        except ValueError:
+            args = {}
+    elif args is None:
+        args = {}
+    if not isinstance(args, (dict, list)):
+        args = {}
+    return {"id": "textcall-%d" % (abs(hash(raw)) % (10 ** 10)), "type": "function",
+            "function": {"name": name.strip(),
+                         "arguments": json.dumps(args, ensure_ascii=False)}}
+
+
+def tool_call_from_name(text: str, names) -> dict:
+    """A reply that is nothing but the name of one of the offered tools, read as a call.
+
+    The same failure as the call written as JSON, one step further: the 1.7B answered
+    `diag.selfcheck` - the name alone, no arguments - and that word reached the chat as
+    the answer on 25 December. A whole reply that is exactly one offered tool's name is a
+    request to run it; anything with a sentence around it is not, so it is left alone.
+    """
+    raw = str(text or "").strip().strip("`").strip()
+    if not raw or len(raw) > 64 or "\n" in raw or " " in raw:
+        return {}
+    offered = {str(n) for n in (names or ())}
+    if raw not in offered:
+        return {}
+    return {"id": "namecall-%d" % (abs(hash(raw)) % (10 ** 10)), "type": "function",
+            "function": {"name": raw, "arguments": "{}"}}
+
+
 def fallback_chain(app, body: dict, already: set, failed_provider: str = "") -> list[dict]:
     """The models to try after one fails, in order, each once, at most MAX_FALLBACKS of them.
 
@@ -943,6 +1036,16 @@ class ApiApp:
         read that worked is remembered - a refused path leaves the previous drawing standing.
         """
         got = read_drawing(path)
+        # The path that arrived and what came back with it, printed where the answer is handed
+        # over: the shell read four sheets while the same function read five in process, and the
+        # only place that difference can be seen is here.
+        if True:
+            import os as _os, sys as _sys
+            _sh = got.get("sheets") or {}
+            print(f"geometry: path={path!r} sheets={_sh.get('count')} "
+                  f"names={[x.get('layout') for x in (_sh.get('sheets') or [])]} "
+                  f"reader={got.get('reader_commit')} cached={got.get('cached')}",
+                  file=_sys.stderr, flush=True)
         self.last_core_drawing = str(path or "")
         return got
 
@@ -2483,6 +2586,17 @@ class ApiServer:
                             app.run_log.append({"event": "intent", "intent": _plan["intent"],
                                                 "tool": _plan.get("tool"), "asked": bool(_outcome.get("asked")),
                                                 "ok": bool((_outcome.get("result") or {}).get("ok"))})
+                            # The same event the model loop emits, from the route that ran the
+                            # tool: a person watching the screen must see the tool run whichever
+                            # layer called it, and a log that names only one of the two paths is
+                            # a log that says "no tool ran" on the turns that did.
+                            if _plan.get("tool"):
+                                _res = _outcome.get("result") or {}
+                                emit("log", {"event": "tool_call",
+                                             "tool": _plan.get("tool"),
+                                             "ok": bool(_res.get("ok")),
+                                             "route": "intent",
+                                             "result": str(_res.get("content") or "")[:300]})
                             # The window takes one step of its own - a screen, a language, a
                             # drawing it opens - and it is told before the answer so the
                             # person sees the place the sentence is talking about. The frame
@@ -2500,7 +2614,37 @@ class ApiServer:
                                                and not _outcome.get("asked")
                                                and str(model.get("provider") or ""))
                             if _read_by_engine:
-                                _numbers = str(_outcome.get("said") or "")
+                                # What the reader said, capped before it reaches the prompt.
+                                # On 25 December the whole JSON - 9,598 elements - went in and
+                                # left 269 tokens for the answer, and the model replied with 28
+                                # tokens that said nothing. A tool result is evidence for the
+                                # answer, never the answer's whole budget: the cap is stated in
+                                # the text so the model knows it is reading a summary, and the
+                                # full size is named rather than silently lost.
+                                _numbers_full = str(_outcome.get("said") or "")
+                                # The cut is what the window leaves, not a number chosen by
+                                # feel: a fixed 3,600 characters left a 3,776-token prompt and
+                                # 512 for the answer on a 4,096 window, and the local server
+                                # answered HTTP 400 - prompt plus answer larger than the context.
+                                # The answer keeps 512 tokens; the tool result takes the rest.
+                                from .security.model_call import estimate_prompt_tokens as _est
+                                _ctx_tokens = int(model.get("context") or 0) or 4096
+                                _base_tokens = _est(messages)
+                                _room_tokens = _ctx_tokens - 512 - 64 - _base_tokens
+                                if _room_tokens < 800:
+                                    # Under 800 tokens the fields the question needs, not the
+                                    # whole list: status and the counts, and a line saying where
+                                    # the rest is. The answer never loses its room.
+                                    _numbers_full = _outcome.get("said_numbers") or _numbers_full
+                                    _room_tokens = 800
+                                _numbers_cap = max(400, int(_room_tokens * 3))
+                                if len(_numbers_full) > _numbers_cap:
+                                    _numbers = (_numbers_full[:_numbers_cap] +
+                                                f" … [the reader's full result is {len(_numbers_full)} "
+                                                f"characters; this is the first {_numbers_cap}, cut at a "
+                                                f"character and not summarised - answer from what is here]")
+                                else:
+                                    _numbers = _numbers_full
                                 # The route, not a claim: the intent layer ran the tool and
                                 # gave its result to the model, which then spoke. The stream
                                 # says which layer read the drawing and what it returned, so
@@ -2864,6 +3008,24 @@ class ApiServer:
                         # comes from what the program actually did rather than from what the
                         # model remembers about what it can do. The streamed turn stays
                         # streamed; only the follow-up rounds are whole replies.
+                        if (surface is not None and not outcome.get("tool_calls")
+                                and str(text or "").strip()):
+                            # The first reply was the call itself, in words or as the bare
+                            # name - the loop below only starts on a provider tool_calls
+                            # field, so it never ran and the word reached the chat. Read
+                            # the reply as the call it is and let the loop do its work.
+                            _first_call = (tool_call_from_text(text)
+                                           or tool_call_from_name(text, surface.names()))
+                            if _first_call:
+                                app.run_log.append({"event": "tool_call_as_text",
+                                                    "tool": _first_call["function"]["name"],
+                                                    "turn": "first"})
+                                emit("log", {"event": "tool_call_as_text",
+                                             "tool": _first_call["function"]["name"],
+                                             "turn": "first",
+                                             "effect": "the first reply was the call itself; it is run, not answered"})
+                                outcome["tool_calls"] = [_first_call]
+                                text = ""
                         if surface is not None and outcome.get("tool_calls"):
                             from .agent.chat_tools import execute_call
                             convo = [dict(m) for m in messages]
@@ -2895,6 +3057,13 @@ class ApiServer:
                                 follow_streamed = 0
                                 if hasattr(app.model_caller, "stream") and surface is not None:
                                     nxt = {"text": "", "tool_calls": [], "usage": {}}
+                                    # Words are held for the length of one short call before they
+                                    # reach the screen. A model that writes its tool call as words
+                                    # had that JSON streamed to Amr on 25 December and printed as
+                                    # the answer; the call is run now, and its text is dropped
+                                    # before anyone sees it. Prose is flushed as soon as it is
+                                    # longer than any call, so an ordinary answer still streams.
+                                    held: list[str] = []
                                     for kind, payload in app.model_caller.stream(
                                             provider=model.get("provider", ""),
                                             base_url=model.get("base_url", ""),
@@ -2904,7 +3073,10 @@ class ApiServer:
                                             api_key=own_key or None, tools=surface.specs):
                                         if kind == "delta":
                                             follow_streamed += len(payload)
-                                            emit("delta", {"text": payload})
+                                            held.append(payload)
+                                            if sum(len(h) for h in held) >= 240:
+                                                emit("delta", {"text": "".join(held)})
+                                                held = []
                                         elif kind == "finish":
                                             nxt = {"text": payload.get("text") or "",
                                                    "tool_calls": payload.get("tool_calls") or [],
@@ -2926,9 +3098,32 @@ class ApiServer:
                                                                 **({"context": local_context}
                                                                    if local_context and _caller_takes(app.model_caller, "context") else {}),
                                                                 **extra)
+                                if held:
+                                    _held_text = "".join(held)
+                                    held = []
+                                    if not (tool_call_from_text(_held_text)
+                                            or tool_call_from_name(_held_text, surface.names())):
+                                        emit("delta", {"text": _held_text})
+                                    else:
+                                        emit("log", {"event": "tool_call_as_text_held",
+                                                     "effect": "the call was held back and never shown"})
                                 text = nxt.get("text") or ""
                                 usage = nxt.get("usage") or usage
                                 pending = list(nxt.get("tool_calls") or [])
+                                if not pending and str(text or "").strip():
+                                    # The call arrived as words. It is still a call: run it and
+                                    # go round again rather than printing it as the answer.
+                                    _as_call = (tool_call_from_text(text)
+                                                or tool_call_from_name(text, surface.names()))
+                                    if _as_call:
+                                        app.run_log.append({"event": "tool_call_as_text",
+                                                            "tool": _as_call["function"]["name"]})
+                                        emit("log", {"event": "tool_call_as_text",
+                                                     "tool": _as_call["function"]["name"],
+                                                     "effect": "the model wrote the call as words; it is run as a call, not printed"})
+                                        pending = [_as_call]
+                                        text = ""
+                                        continue
                                 if follow_streamed:
                                     streamed_followup = True
                                 if not pending:
@@ -3102,6 +3297,17 @@ class ApiServer:
                         except Exception as exc:  # noqa: BLE001 - the answer is already written
                             app.run_log.append({"event": "turn_not_remembered",
                                                 "error": f"{type(exc).__name__}: {exc}"})
+                        if (str(text or "").strip() and surface is not None
+                                and (tool_call_from_text(text)
+                                     or tool_call_from_name(text, surface.names()))):
+                            # Every round ended with the model still asking for a tool. The
+                            # person gets a sentence about what happened, never the JSON.
+                            app.run_log.append({"event": "answer_refused_tool_json",
+                                                "text": str(text)[:200]})
+                            emit("log", {"event": "answer_refused_tool_json",
+                                         "effect": "the model's last turn was another tool call, not an answer"})
+                            text = ("الموديل فضل يطلب أدوات ومكتبش إجابة. ابعت السؤال تاني، "
+                                    "أو غيّر الموديل من زر «تلقائي».")
                         emit("done", {"text": text, "session_id": session_id,
                                       "set_aside": set_aside,
                                       "model": model.get("model"), "usage": usage,
@@ -3231,6 +3437,14 @@ class ApiServer:
                         elif isinstance(exc, ModelCallError) and exc.status in (401, 403):
                             code = "key_refused"
                             said = ("المزوّد رفض المفتاح. راجع المفتاح على صفحة المفاتيح، وبعدها ابعت تاني.")
+                        elif model.get("keyless") and str(model.get("provider") or "") == LOCAL_PROVIDER_ID:
+                            # The machine's own model is on disk and loading. Telling the person
+                            # "no model, set one up" while it is starting is a lie about the one
+                            # thing they can check themselves (25 December: three attempts 400 ms
+                            # apart, then `keyless_none`, then the server answered a minute later).
+                            code = "local_starting"
+                            said = ("الموديل المحلي لسه بيقوم على الجهاز (تحميل الموديل بياخد دقيقة تقريبًا). "
+                                    "استنى شوية وابعت تاني.")
                         elif model.get("keyless"):
                             # The keyless chain is what a fresh install talks to, and when it
                             # answers nothing the person can do something specific: set a model.

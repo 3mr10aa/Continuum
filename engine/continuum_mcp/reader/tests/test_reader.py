@@ -43,7 +43,10 @@ DRAWING = Path("/downloads/26-3-fb5024a9.dxf")
 # A curved wall is one wall with two faces: 26-3's two rings at r=12900 and r=13300 are 400 mm
 # apart, and counting them as two walls is how the previous line said 187 while the drawing has
 # 186. `walls_total` is the number to compare with a person's own wall count.
-INTERNAL_BASELINE = {"walls": 185, "curved_walls": 1, "walls_total": 186,
+# 24 Dec: `walls` 185 -> 187 and `walls_total` 186 -> 188 when the wall bodies were extended to
+# cover their own openings. The two that appeared are W015 and W040: both are drawn walls with a
+# face pair, and before the extension the openings hosted on them pointed at ids no wall carried.
+INTERNAL_BASELINE = {"walls": 187, "curved_walls": 1, "walls_total": 188,
                      "doors": 77, "windows": 32, "openings": 109, "symbols_placed": 119,
                      "columns": 99, "stairs": 4, "plates": 20}
 # Amr's own reading of 26-3, from /downloads/openings-877f75fc.csv and his reference render.
@@ -63,6 +66,13 @@ def test_the_numbers_come_from_one_reading():
     # counted once: the two numbers that were 88 against 87 are now equal by construction.
     assert counts["doors_unmatched"] == 0 and counts["windows_unmatched"] == 0
     assert counts["door_leaves_placed"] == counts["door_symbols_placed"]
+    # Every symbol is in exactly one place, and the two places add up to the symbols the
+    # drawing carries: a symbol is either placed in an opening or left beside one. `opening_leaves`
+    # counts the ones left beside - the name is older than the rule - and `leaves_in_openings`
+    # counts the ones inside, placed or attached to the opening they stand in.
+    symbols = counts["door_symbols"] + counts["window_symbols"]
+    assert counts["opening_leaves"] + counts["symbols_placed"] == symbols, counts
+    assert counts["leaves_in_openings"] + counts["leaves_unattached"] == symbols, counts
 
 
 @pytest.mark.needs_drawing("FLOOR")
@@ -241,15 +251,31 @@ def test_a_symbol_with_no_wall_to_cut_is_not_an_opening(tmp_path):
     model = build_model(str(museum))
     counts = model["counts"]
     assert counts["walls"] == 0 and counts["openings"] == 0
+    # 36, and what VENTANARIOS carries is why it is not 37: one assembly of 35 primitives,
+    # 1,290 mm square (the file declares inches, $INSUNITS=1), a frame with a second frame
+    # 20 mm inside it, mullions and a round light of radius 173 mm. That is a window drawn as
+    # a detail, not a sash, and the sash rule refuses it by its primitive count instead of
+    # reading a detail as a window. The 36 leaves are the door symbols: 33 PUERTAS, 3 Puerta.
     assert counts["opening_leaves"] == 36
+    assert counts["window_symbols"] == 0
     note = next(n for n in model["zero_notes"] if n["count"] == "openings")
     assert "0 wall bodies" in note["line"]
     assert "36 door/window symbols" in note["line"]
+    # 36 symbols and nothing counted twice: no wall body in the file means no symbol can be
+    # placed, so all 36 are leaves beside openings, none inside.
+    symbols = counts["door_symbols"] + counts["window_symbols"]
+    assert symbols == 36
+    assert counts["opening_leaves"] + counts["symbols_placed"] == symbols
+    assert counts["leaves_in_openings"] + counts["leaves_unattached"] == symbols
 
 
 @pytest.mark.needs_drawing("26-3")
 def test_the_bracket_adds_up_to_the_number_before_it():
     """The frame read "96 openings (12 doors + 0 windows + 32 in curtain walls + 84)": 128.
+
+    The bracket now reads "109 openings (77 doors + 32 windows)", and what this test holds is
+    that each term is the count the model reports under that name - not that a sentence is
+    still worded the way it was.
 
     A bracket that does not sum to the number in front of it is the worst kind of wrong
     number, because it is the first line anyone reads. Every term inside the bracket is an
@@ -266,7 +292,14 @@ def test_the_bracket_adds_up_to_the_number_before_it():
     total, inner = int(found.group(1)), found.group(2)
     terms = [int(n) for n in re.findall(r"(\d+) ", inner)]
     assert sum(terms) == total, f"{inner} does not add to {total}"
-    assert "window symbols in curtain walls" in text
+    counts = model["counts"]
+    assert total == counts["openings"], f"{total} != {counts['openings']}"
+    doors = re.search(r"(\d+) doors", inner)
+    windows = re.search(r"(\d+) windows", inner)
+    assert doors and windows, inner
+    assert int(doors.group(1)) == counts["doors"], inner
+    assert int(windows.group(1)) == counts["windows"], inner
+    assert int(doors.group(1)) + int(windows.group(1)) == total, inner
 
 
 @pytest.mark.needs_drawing("26-3")
@@ -282,7 +315,11 @@ def test_levels_are_marks_and_floors_and_rooms_are_counted_both_ways():
     marks = model["elevations"]
     assert sum(row["marks"] for row in marks) == 80
     assert len(marks) == 7
-    assert [round(row["value_mm"], 2) for row in marks] == [-0.2, 0.0, 0.2, 16.4, 16.5, 17.9, 18.0]
+    # The drawing writes its levels in metres - "+-0.00", "+16.43", "+17.93" - and the field is
+    # named value_mm, so they are millimetres here. They used to be left as metres under that
+    # name, and the shell received 0.2-7.7 where it expected 200-7660.
+    assert [round(row["value_mm"], 2) for row in marks] == [
+        -200.0, 0.0, 200.0, 16430.0, 16500.0, 17930.0, 18000.0]
     assert model["floor_levels"]["levels"] == []
     assert "no layer" in model["floor_levels"]["reason"]
     assert model["rooms_total"] == 3
@@ -302,9 +339,15 @@ def test_a_sheets_items_add_up_to_its_primitives():
 
     read = read_drawing(str(DRAWING))
     a01 = next(row for row in read["sheet_index"] if row["name"] == "AA4-F04-A01_100")
-    assert a01["items"] == 485 and a01["prims"] == 589
+    # The identity, not two pinned numbers. A pinned 485 could not tell a sheet that gained a
+    # fill from one that drew a fill twice; this can. On the commit that removed the hatch
+    # line budget (645cda5) the sheet went 485 items / 589 primitives to 498 / 602: fourteen
+    # fills on a_bu_concrete_xxx-u1 that the budget had been cutting, and one primitive that
+    # used to be counted as a wall face. The 104 that are not drawn are the same 104.
     assert a01["not_drawn"] == {"viewport": 2, "insert_container": 10, "empty_text": 92}
-    assert a01["items"] + sum(a01["not_drawn"].values()) == a01["prims"]
+    assert a01["items"] + sum(a01["not_drawn"].values()) == a01["prims"], (
+        f"{a01['items']} items + {sum(a01['not_drawn'].values())} not drawn "
+        f"!= {a01['prims']} primitives")
     assert all(item.get("pid") for item in read["draw"] if item.get("layout") == "AA4-F04-A01_100")
 
 
@@ -377,11 +420,15 @@ def test_a_leaf_is_counted_inside_its_opening(drawing_path):
     hall = drawing_path
     model = build_model(str(hall))
     counts = model["counts"]
-    assert counts["openings"] == 1 and counts["opening_leaves"] == 2
+    # The opening is read from the symbols standing in its gap, so the leaves it names are the
+    # symbols themselves - and `opening_leaves` is now the symbols no opening claimed, which
+    # on this drawing is none. Two numbers, both true: 1 opening, 2 leaves inside it, 0 beside.
+    assert counts["openings"] == 1 and counts["doors"] == 1
+    assert counts["symbols_placed"] == 2 and counts["door_symbols_placed"] == 2
     assert counts["leaves_in_openings"] == 2 and counts["leaves_unattached"] == 0
+    assert counts["opening_leaves"] == 0
     opening = model["openings"][0]
-    assert opening["leaves"] == ["L001", "L002"]
-    assert [leaf["opening"] for leaf in model["opening_leaves"]] == ["O001", "O001"]
+    assert len(opening["leaves"]) == 2 and opening["leaves"] == opening["symbol"], opening
 
 
 @pytest.mark.needs_drawing("26-3")
@@ -648,7 +695,9 @@ def test_a_wall_left_out_of_the_plan_says_how_many_it_left_out():
     A wall above or below the storey's cut is not drawn on a floor plan - that is a decision,
     not a fault. What was a fault is that it was silent: on 26-3 three layers named for walls
     carry 168 walls between them by the same rules the plan uses, and nothing in the answer said
-    so. Anyone reading 200 walls had no way to know 168 more existed one layer over.
+    so. Anyone reading 200 walls had no way to know 112 more existed one layer over. The
+    counts moved when a face stopped being paired twice at double its thickness: the same 80 of
+    88 faces are used, so this is the wall definition, not walls lost.
     """
     from continuum_mcp.core_geometry import read_drawing
 
@@ -656,10 +705,10 @@ def test_a_wall_left_out_of_the_plan_says_how_many_it_left_out():
     excluded = read["model"].get("excluded_wall_layers") or []
     by_layer = {row["layer"]: row for row in excluded}
     assert set(by_layer) == {"a_bu_concrete_hb", "a_bu_concrete_hf", "a_bu_drywall_hb"}, by_layer
-    assert by_layer["a_bu_concrete_hf"]["walls"] == 112
+    assert by_layer["a_bu_concrete_hf"]["walls"] == 56
     assert by_layer["a_bu_drywall_hb"]["walls"] == 45
     assert by_layer["a_bu_concrete_hb"]["walls"] == 11
-    assert sum(row["walls"] for row in excluded) == 168
+    assert sum(row["walls"] for row in excluded) == 112
     for row in excluded:
         assert row["why"], row
 
@@ -814,3 +863,59 @@ def test_a_facade_of_identical_windows_is_not_a_schedule():
 
     openings = [_window(1400.0, -46475.0 + 4200.0 * i, 46475.0) for i in range(7)]
     assert _legend_items(openings) == []
+
+
+@pytest.mark.needs_drawing("26-3")
+def test_the_wall_form_sentence_counts_the_walls_that_are_there():
+    """The sentence and the list say one number, and what left the list is still named.
+
+    On 08-.dwg the form's sentence said "118 walls, each paired from two faces" beside a list of
+    109: the count was written before the piers were taken out and never rewritten, so one output
+    carried two numbers for one thing and the sentence was false about the nine that left.
+    """
+    model = build_model(str(DRAWING))
+    assert model["wall_form"] == "two_faces"
+    said = int(model["wall_form_reason"].split()[0])
+    assert said == len(model["walls"]), (said, len(model["walls"]))
+    # Taken out is not gone: every pier is carried by id, and none of them is still a wall.
+    assert model["piers"], "26-3 takes piers out of the walls, so the field must carry them"
+    wall_ids = {wall["id"] for wall in model["walls"]}
+    assert not ({pier["id"] for pier in model["piers"]} & wall_ids)
+    assert f"{len(model['piers'])} more bodies" in model["wall_form_reason"]
+
+
+@pytest.mark.needs_drawing("26-3")
+def test_every_counted_body_is_drawn_and_the_categories_add_up():
+    """The page and the table carry one number: every body counted is an element, once.
+
+    A pier leaves the wall count because it is not a wall. While it left the drawing too, 26-3
+    counted 13 bodies the page never drew, and 08-.dwg 9 - a screen that disagrees with the
+    numbers is what the gate exists to catch.
+    """
+    model = build_model(str(DRAWING))
+    elements = model["elements"]
+    categories = {}
+    for element in elements:
+        categories[element["category"]] = categories.get(element["category"], 0) + 1
+    assert categories.get("pier") == len(model["piers"]) > 0, categories
+    assert len(elements) == len({element["id"] for element in elements}), "an id drawn twice"
+    counted = (len(model["walls"]) + len(model["piers"]) + len(model["openings"])
+               + len(model["columns"]) + len(model["stairs"]) + len(model["rooms"])
+               + len(model.get("slabs") or []))
+    assert len(elements) == counted == sum(categories.values()), (len(elements), counted, categories)
+
+
+@pytest.mark.needs_drawing("26-3")
+def test_a_curved_wall_has_ends_and_a_length_or_a_named_reason():
+    """A curved wall with a radius and three nulls is a cylinder waiting to happen: WC01 had a
+    centre at the origin, a 13.1 m radius and no start, end or length, and a renderer drew a
+    body across the frame. The arc it was drawn with gives the extent; when it cannot, the reason
+    travels with the null."""
+    model = build_model(str(DRAWING))
+    curved = model["curved_walls"]
+    assert curved, "26-3 carries a curved wall"
+    for wall in curved:
+        if wall.get("start") and wall.get("end") and wall.get("length"):
+            assert wall["length"] > 0
+            continue
+        assert wall.get("extent_reason"), wall

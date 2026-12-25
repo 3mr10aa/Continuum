@@ -539,6 +539,8 @@ impl PageState {
                     label: String::new(),
                     height: 0.0,
                     layer: String::new(),
+                    id: String::new(),
+                    space: "paper".to_string(),
                 });
             }
         }
@@ -609,7 +611,6 @@ impl PageState {
             hover: None,
             details: if self.details { 1.0 } else { 0.0 },
             text_real: self.text_real,
-            honour_stated_weights: self.honour_weights,
         }
     }
 

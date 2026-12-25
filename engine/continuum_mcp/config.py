@@ -102,7 +102,11 @@ class Settings(BaseSettings):
     # model's own tokenizer, so 4096 leaves about 2100 for the answer, and 8192 cost 648 MiB more
     # than 4096 for room nothing needed. It is a setting, not a number in the source, because what
     # it costs is memory on the person's machine and that is theirs to spend.
-    local_context: int = Field(default=4096, ge=0, le=32768)
+    # 0 means "the model's own context, from the manifest": one number, one source. A fixed
+    # 4096 here was the second source - the manifest said 2048 for the 1.7B and the server ran
+    # with 4096 while the budget computed on 4096 too, and a 3,776-token prompt plus 512 for the
+    # answer could not fit the 2048 the model was actually started with.
+    local_context: int = Field(default=0, ge=0, le=32768)
     # Where the DWG converter lives, for a process started without the environment variable that
     # names it. The app's launcher starts the engine with an environment of its own, so a machine
     # can have dwg2dxf installed and still hand the engine no way to find it - which is exactly

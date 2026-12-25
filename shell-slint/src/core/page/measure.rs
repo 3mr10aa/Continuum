@@ -166,6 +166,8 @@ impl Measure {
                 label: String::new(),
                 height: 0.0,
                 layer: String::new(),
+                id: String::new(),
+                space: "paper".to_string(),
             });
         }
         for p in &self.points {
@@ -178,6 +180,8 @@ impl Measure {
                 label: String::new(),
                 height: 0.0,
                 layer: String::new(),
+                id: String::new(),
+                space: "paper".to_string(),
             });
         }
         out

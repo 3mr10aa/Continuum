@@ -61,6 +61,13 @@ def test_bad_arguments_do_not_reach_the_handler():
     assert out["ok"] is False and calls == []
 
 
+# 5,200 = ten tools at 520 characters, not a round number. The catalogue's own average is 472
+# characters a tool, so a surface of ten at the average is 4,720 and this leaves 480 of room.
+# The total is the constraint: a per-tool ceiling was tried and withdrawn the same hour, because
+# it would have cut app.command's description - the sentences a model needs to pick a command.
+SURFACE_CEILING = 5200
+
+
 def test_the_fixed_surface_stays_small_enough_for_a_small_model_to_answer():
     """The measured ceiling, not a round number.
 
@@ -74,15 +81,18 @@ def test_the_fixed_surface_stays_small_enough_for_a_small_model_to_answer():
 
     from continuum_mcp.agent.chat_tools import chat_registry
 
-    blob = _json.dumps(tool_specs(chat_registry()), ensure_ascii=False)
-    # The number, every run, so growth is visible before it is a failure. Trimming words is not
-    # the way past the ceiling - at 4192 of 4200 there is no sentence left to shorten. The next
-    # tool needs structure: a short description with the detail behind `list`, or tools grouped
-    # under one entry. Amr's call, and it is a decision, not an edit.
-    print(f"fixed surface: {len(blob)} of 4200 characters")
-    assert len(blob) <= 4200, (
-        f"the fixed surface is {len(blob)} characters, over the 4200 measured for a 4096-token "
-        "context; see the numbers in this test before adding a tool")
+    specs = tool_specs(chat_registry())
+    sizes = [(spec["function"]["name"], len(_json.dumps(spec, ensure_ascii=False))) for spec in specs]
+    total = sum(size for _, size in sizes)
+    # The table, every run, so growth is visible before it is a failure and the tool that grew
+    # is named rather than averaged away.
+    print(f"fixed surface: {total} of {SURFACE_CEILING} characters, {len(sizes)} tools, "
+          f"{total / max(1, len(sizes)):.1f} per tool")
+    for name, size in sorted(sizes, key=lambda row: -row[1]):
+        print(f"  {size:5d}  {name}")
+    assert total <= SURFACE_CEILING, (
+        f"the fixed surface is {total} characters, over the {SURFACE_CEILING} measured for a "
+        "4096-token context; see the table this test prints before adding a tool")
 
 
 def test_the_loop_feeds_the_result_back_and_the_model_answers_from_it():

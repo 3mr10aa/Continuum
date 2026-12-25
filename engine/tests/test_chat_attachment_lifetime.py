@@ -15,6 +15,7 @@ from __future__ import annotations
 from unittest import mock
 import base64
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -22,7 +23,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 # Asked before pytest is imported, because importing it here would make the answer "yes".
-_RUNNING_UNDER_PYTEST = "pytest" in sys.modules
+# And "pytest is importable" is not the question either: the build's proof runner installs a
+# stand-in pytest so a file that imports it still loads, and it says so in the environment. The
+# question is whether the real pytest, the one that runs fixtures, is running this file.
+_RUNNING_UNDER_PYTEST = ("pytest" in sys.modules
+                         and not os.environ.get("CONTINUUM_PROOF_RUNNER"))
 
 import pytest  # noqa: E402
 

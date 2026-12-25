@@ -25,6 +25,7 @@ engine/data/
 # committed from it once and the licence gate caught them.
 /data/
 engine/.venv/
+engine/build/
 
 # installer payload and output: built by .github/workflows/build-windows.yml, never committed
 out/
@@ -43,3 +44,9 @@ package/server.py
 build-signing-key.pem
 installer/payload-manifest.txt
 shell-slint/off/
+
+# the gate manifest for a drawing that stays on this machine (ci/drawings/make_local_manifest.py)
+local.manifest.json
+ci/drawings/local.manifest.json
+# Runtime chat transcripts the shell writes; never code, never committed.
+shell-slint/conversations/

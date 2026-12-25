@@ -40,6 +40,7 @@ _TOOL_NAMES = [
     "workspace_read","workspace_write","solid_extrude","knowledge_ingest","knowledge_search",
     "knowledge_search_images","knowledge_search_by_image","knowledge_hub_search","web_search","web_fetch","web_ingest",
     "agent_run","agent_execute_plan","discover",
+    "draw.rectangle",
     "dwg.inspect","model.build","rebar.generate","drawing.export","map.list","map.set",
     "run.manifest","entities.list","run.status","run.log","questions.catalog","questions.pending",
     "questions.answer","knowledge.list","knowledge.propose","knowledge.test","knowledge.promote",
@@ -541,6 +542,46 @@ def create_mcp_server():
         except SolidRefused as refused:
             raise ValueError(f"{refused.code}: {refused.message}") from refused
         return json.dumps(report, ensure_ascii=False, separators=(",", ":"))
+
+    @mcp.tool(name="draw.rectangle", description=(
+        "Draw a rectangle on the plan from a size the sentence states, with no geometry kernel and "
+        "no thickness. Inputs: width_mm and height_mm (millimetres, already converted), at_mm (the "
+        "bottom-left corner, default [0,0]), unit (the unit the words used: m, cm or mm) and said "
+        "(the words themselves). Output: the session model's path, the element id, size_mm, "
+        "converted_from and the area, so every number on the screen can be read back to the words "
+        "it came from. Writes only the application's own session model, never the person's file; "
+        "reads no file, calls no network, needs no kernel."))
+    def draw_rectangle(width_mm:float,height_mm:float,at_mm:list[float]|None=None,
+                       unit:str="mm",said:str="")->str:
+        import uuid
+        from pathlib import Path
+        w=float(width_mm); h=float(height_mm)
+        if w<=0 or h<=0:
+            raise ValueError(f"size_refused: a rectangle needs two sides above zero, and this one is {w} x {h} mm")
+        corner=(list(at_mm or [0.0,0.0])+[0.0,0.0])[:2]
+        x,y=float(corner[0]),float(corner[1])
+        ring=[[x,y],[x+w,y],[x+w,y+h],[x,y+h],[x,y]]
+        area=round(w*h/1e6,3)
+        # Four walls, not a room: the plan strokes walls and writes a room's label only, so a
+        # rectangle held as a room's boundary draws its area and no outline. The thickness is 0
+        # because the sentence stated a line, not a wall - and 0 is the model saying "line",
+        # which is the size it was asked for rather than a number invented to fill a field.
+        corners=ring[:4]
+        walls=[{"id":f"W00{i+1}","level":"L1",
+                "start":corners[i],"end":corners[(i+1)%4],
+                "thickness":0.0,"height":0.0,"layer":"0","form":"wall"}
+               for i in range(4)]
+        model={"schema":"continuum/model-1","units":"mm",
+               "levels":[{"id":"L1","name":"Level 1","elevation":0.0}],
+               "walls":walls,"openings":[],
+               "rooms":[{"id":"R001","level":"L1","boundary":ring,"area_m2":area}]}
+        out_dir=Path(__file__).resolve().parent.parent/"data"/"session-models"
+        out_dir.mkdir(parents=True,exist_ok=True)
+        path=out_dir/f"rect-{uuid.uuid4().hex[:12]}.json"
+        path.write_text(json.dumps(model,ensure_ascii=False),encoding="utf-8")
+        return json.dumps({"path":str(path),"elements":[w["id"] for w in walls],"edges":4,
+                           "size_mm":[w,h],"converted_from":unit,"said":said,
+                           "area_m2":area},ensure_ascii=False,separators=(",",":"))
 
     @mcp.tool()
     def workspace_read(path:str,max_chars:int=20000)->str:

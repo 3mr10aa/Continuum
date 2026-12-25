@@ -183,6 +183,8 @@ impl Overlay {
                     label: String::new(),
                     height: 0.0,
                     layer: String::new(),
+                    id: String::new(),
+                    space: "paper".to_string(),
                 });
             }
             let said = if m.label.trim().is_empty() {
@@ -199,6 +201,8 @@ impl Overlay {
                 label: said,
                 height: word,
                 layer: String::new(),
+                id: String::new(),
+                space: "paper".to_string(),
             });
         }
         out
@@ -233,6 +237,8 @@ mod tests {
             label: String::new(),
             height: 0.0,
             layer: String::new(),
+            id: String::new(),
+            space: "paper".to_string(),
         }]);
         o.set_hint("النقطة التانية");
         assert_eq!(o.clear(), 2);

@@ -33,6 +33,62 @@ class Failure(Exception):
     pass
 
 
+def manifest_rule(drawing_path):
+    """What this repository says the attached file contains, and the rule that follows from it.
+
+    This proof used to require walls of every attachment. The DWG it attaches is example_r14.dwg,
+    which is a table on a sheet: the manifest says so in the case's own `why`, and asking it for
+    walls asks the reader to invent them - the same defect the gate had one layer up, found the
+    same day. The rule comes from the manifest, through the gate's own reader of it, so the proof
+    and the gate cannot disagree about what a file is.
+    """
+    here = os.path.dirname(os.path.abspath(__file__))
+    try:
+        sys.path.insert(0, here)
+        from drawing_gate import Failure as GateFailure, expectation
+    except Exception as error:  # noqa: BLE001 - the reason is the answer
+        raise Failure(f"the gate's rule could not be read: {error}")
+    path = os.path.normpath(os.path.join(here, "..", "..", "ci", "drawings", "manifest.json"))
+    try:
+        with open(path, encoding="utf-8") as handle:
+            manifest = json.load(handle)
+    except Exception as error:  # noqa: BLE001
+        raise Failure(f"no manifest at {path}: {error}")
+    leaf = os.path.basename(drawing_path)
+    for case in manifest.get("cases") or []:
+        if os.path.basename(str(case.get("file") or case.get("path") or "")) == leaf:
+            try:
+                return expectation(case)
+            except GateFailure as failure:
+                raise Failure(str(failure))
+    raise Failure(f"{leaf} is not a case in {path}, so the proof cannot know what to require of it")
+
+
+def holds(page, drawing_path, what):
+    """The page's own read, held to what the manifest says the file contains.
+
+    A table has no walls and asking it for walls is a request to invent them; a plan has walls and
+    a zero there is a reader that did not read. Both are checked, and neither is assumed.
+    """
+    name, rule = manifest_rule(drawing_path)
+    counts = page.get("counts") or {}
+    walls = counts.get("walls") or 0
+    primitives = counts.get("primitives") or counts.get("prims_total") or 0
+    print(f"{what}: the manifest calls this case '{name}', so the rule is {json.dumps(rule)}")
+    if rule.get("walls") == "zero":
+        if walls:
+            raise Failure(f"the page's own route read the kept {what} and found {walls} walls on a file "
+                          f"the manifest says has none: an invented wall is not a reading "
+                          f"{json.dumps(counts, ensure_ascii=False)}")
+        if not primitives:
+            raise Failure(f"the page's own route read the kept {what} and found no primitives either: "
+                          f"{json.dumps(counts, ensure_ascii=False)}")
+        return
+    if walls <= 0:
+        raise Failure(f"the page's own route read the kept {what} and found no walls: "
+                      f"{json.dumps(counts, ensure_ascii=False)}")
+
+
 def session_of(path):
     with open(path, encoding="utf-8") as handle:
         session = json.load(handle)
@@ -290,9 +346,7 @@ def main():
         print("dwg: the page's own read of the kept file: "
               f"route={page.get('route')} counts={json.dumps(page.get('counts'), ensure_ascii=False)} "
               f"unit_rule={(page.get('units_detail') or {}).get('rule')!r}")
-        if not (page.get("counts") or {}).get("walls"):
-            raise Failure("the page's own route read the kept attachment and found no walls: "
-                          f"{json.dumps(page.get('counts'), ensure_ascii=False)}")
+        holds(page, dwg, "attachment")
         found = drawing_result(events)
         if found:
             for item in found[:2]:
@@ -323,9 +377,7 @@ def main():
         page_dxf = geometry(base, token, kept_dxf)
         print("dxf: the page's own read of the kept file: "
               f"route={page_dxf.get('route')} counts={json.dumps(page_dxf.get('counts'), ensure_ascii=False)}")
-        if not (page_dxf.get("counts") or {}).get("walls"):
-            raise Failure("the page's own route read the kept DXF and found no walls: "
-                          f"{json.dumps(page_dxf.get('counts'), ensure_ascii=False)}")
+        holds(page_dxf, dxf, "DXF")
     elif "[drawing:" not in text_dxf:
         raise Failure("the engine reported no drawing line for the DXF")
 

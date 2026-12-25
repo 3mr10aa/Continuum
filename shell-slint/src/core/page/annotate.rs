@@ -122,6 +122,8 @@ impl Dim {
             label: String::new(),
             height: 0.0,
             layer: String::new(),
+            id: String::new(),
+            space: "paper".to_string(),
         };
         let word = |at: [f32; 2], said: String| SheetShape {
             pts: vec![at],
@@ -132,6 +134,8 @@ impl Dim {
             label: said,
             height: WORD,
             layer: String::new(),
+            id: String::new(),
+            space: "paper".to_string(),
         };
         match self.kind {
             DimKind::Linear | DimKind::Aligned => {
@@ -187,6 +191,8 @@ impl Dim {
                     label: String::new(),
                     height: 0.0,
                     layer: String::new(),
+                    id: String::new(),
+                    space: "paper".to_string(),
                 });
                 let end0 = [v[0] + r * a0.cos(), v[1] + r * a0.sin()];
                 let end1 = [v[0] + r * (a0 + sweep).cos(), v[1] + r * (a0 + sweep).sin()];
@@ -228,6 +234,8 @@ impl Dim {
                     label: String::new(),
                     height: 0.0,
                     layer: String::new(),
+                    id: String::new(),
+                    space: "paper".to_string(),
                 });
                 let end = [c[0] + arc_r * a1.cos(), c[1] + arc_r * a1.sin()];
                 out.extend(arrowhead(end, [-a1.sin(), a1.cos()], WORD * 0.9, INK));
@@ -293,6 +301,8 @@ fn arrowhead(at: [f32; 2], dir: [f32; 2], size: f32, ink: [f32; 3]) -> Vec<Sheet
             label: String::new(),
             height: 0.0,
             layer: String::new(),
+            id: String::new(),
+            space: "paper".to_string(),
         });
     }
     out

@@ -122,3 +122,10 @@ numpy==2.2.1
 # typing-extensions - are already pinned above.
 ezdxf==1.4.5
 fonttools==4.69.1             # compiled: cp312-cp312-win_amd64 wheel required
+
+# rvt==0.30.0 is deliberately NOT installed here. The .rvt reader is carried inside the
+# package as a wheel (`continuum_mcp/_vendor/wheels/`, recorded in WHEELS.json with its
+# sha256) and imported by `continuum_mcp/_vendor/revit_wheel.py`. A lock line is an
+# instruction to pip and pip needs a network; the machine that has to read a Revit file may
+# have none. The version above is the one WHEELS.json records, and
+# `tests/test_vendored_rvt.py` fails when the two disagree.

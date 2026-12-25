@@ -193,7 +193,20 @@ READ_PAST_TYPES = {
     # SEQEND carries nothing: it ends the run of attributes that follow a block reference, and
     # those attributes are read. Counting the terminator as unread would be counting a full stop.
     "SEQEND": "ends a block's attribute run; the attributes themselves are read",
+    # A VERTEX is not a record of its own: it is one point of the POLYLINE that owns it, and the
+    # polyline is read with those points. Counting every vertex as unread put 2,376 unread records
+    # in museum-1 while the polylines that hold them were read in full.
+    "VERTEX": "one point of the polyline that owns it, read with that polyline",
 }
+
+
+UNNAMED_RECORDS = "<a group code, not a type name>"
+"""The bucket for a record whose type name is a number.
+
+A DXF type name is never a number. When one appears, the file was read a byte off - a group code
+took the place of a name - and the census says so instead of inventing a type called "10" or
+"100" and counting it as a kind of entity the drawing contains.
+"""
 
 
 def entity_type_census(path: Path) -> dict:
@@ -237,7 +250,16 @@ def entity_type_census(path: Path) -> dict:
                 if value == "SECTION":
                     after_section = 1
                 elif section in ("ENTITIES", "BLOCKS"):
-                    counts[value] = counts.get(value, 0) + 1
+                    if value.isdigit():
+                        # A binary DXF read a byte off reports a group code where a type name
+                        # belongs. A name that is a number is not a name: it goes in a bucket that
+                        # says so, instead of inventing types called "10" and "100".
+                        counts[UNNAMED_RECORDS] = counts.get(UNNAMED_RECORDS, 0) + 1
+                    else:
+                        if value.isdigit():
+                            counts[UNNAMED_RECORDS] = counts.get(UNNAMED_RECORDS, 0) + 1
+                        else:
+                            counts[value] = counts.get(value, 0) + 1
             previous = value
         return counts
     try:
@@ -346,6 +368,60 @@ def _scaled_prims(prims, factor):
     return out
 
 
+def _geometry_unit_candidates(prims):
+    """What unit the drawing could be in, read from its own size - and only that.
+
+    A file that declares no unit and whose walls decide nothing has no unit at all, and reading
+    it at 1 mm per unit is a silent change of scale: 12-.dwg is drawn in metres, so every wall
+    in it became 0.2 "mm" thick and the 50-600 mm band could never pair one. The measure is the
+    drawing's own size - how far across it is and how long its longest linework runs - because a
+    building is metres across and a table is not. The middle edge is not used: on 12-.dwg the
+    middle of 121,715 edges is 0.014 units, which measures the fill fragments, not the plan.
+
+    Nothing here guesses. When more than one unit gives the drawing a building's size, the file
+    does not say which and no unit is applied.
+    """
+    xs, ys, longest = [], [], 0.0
+    for prim in prims:
+        # The fill the reader generated from a HATCH, the points, the dimensions and the text are
+        # not the drawing's linework.
+        if prim.get("type") in ("hatch_line", "point", "dimension", "text") or prim.get("fill"):
+            continue
+        pts = prim.get("pts") or prim.get("points") or []
+        for q in pts:
+            xs.append(float(q[0]))
+            ys.append(float(q[1]))
+        for a, b in zip(pts, pts[1:]):
+            longest = max(longest, math.hypot(float(b[0]) - float(a[0]), float(b[1]) - float(a[1])))
+    if not xs or longest <= 0.0:
+        return {"chosen": None, "reason": "no_linework_to_measure", "candidates": []}
+    extent = max(max(xs) - min(xs), max(ys) - min(ys))
+    table = {}
+    for name, mm in (("mm", 1.0), ("cm", 10.0), ("inch", 25.4), ("foot", 304.8), ("metre", 1000.0)):
+        extent_m = extent * mm / 1000.0
+        longest_m = longest * mm / 1000.0
+        # A building, a site or a sheet: 5 m to 2 km across, with its longest line in the same
+        # range. A drawing that fits no unit here is not a drawing of a building, and its unit
+        # stays unknown rather than being assumed.
+        qualifies = 5.0 <= extent_m <= 2000.0 and 5.0 <= longest_m <= 2000.0
+        table[name] = {"mm_per_unit": mm, "extent_m": round(extent_m, 3),
+                       "longest_line_m": round(longest_m, 3), "qualifies": qualifies}
+    fitting = [name for name, row in table.items() if row["qualifies"]]
+    if len(fitting) == 1:
+        row = table[fitting[0]]
+        return {"chosen": row["mm_per_unit"], "unit": fitting[0],
+                "reason": (f"{fitting[0]}: the drawing is {row['extent_m']:g} m across with a "
+                           f"{row['longest_line_m']:g} m longest line, and no other unit is a "
+                           f"building's size"),
+                "evidence": table, "extent_m": row["extent_m"],
+                "longest_line_m": row["longest_line_m"]}
+    return {"chosen": None, "candidates": fitting, "evidence": table,
+            "extent_units": round(extent, 3), "longest_line_units": round(longest, 3),
+            "reason": ("no unit gives this drawing a building's size" if not fitting else
+                       f"{len(fitting)} units give this drawing a building's size "
+                       f"({', '.join(fitting)}): the file does not say which")}
+
+
 def _implied_unit_mm(prims, layers, declared):
     """The unit the walls themselves measure, and the runner-up it beat.
 
@@ -444,9 +520,52 @@ def _implied_unit_mm(prims, layers, declared):
             "reason": reason, "evidence": table}
 
 
+#: The largest DXF this reader parses in one go. The default sits just above the largest file
+#: measured working - not in the middle of the untested gap above it - because the two failures
+#: are not symmetric: being killed is silent (no message, the session's work gone, nobody knows
+#: why), while a refusal is told (its size, the limit, and the setting that raises it). A default
+#: halfway up the gap would try the file and probably lose the session; a default here refuses a
+#: file the person can then allow with one environment variable.
+#: Measured 24 December: the museum drawing the repository carries is 11.2 MB open and reads; 14 is
+#: 76 MB, 19 is 59 MB, 20 is 77 MB and the process is gone inside the parse, before a segment.
+def _limit_mb(env_name: str, default_mb: float) -> int:
+    """A size limit that can be raised without a new build: CONTINUUM_MAX_DXF_MB / _DWG_MB.
+
+    The limit is a guard, not a measurement of what this machine can do. A person with a larger
+    machine, or a file they know is fine, raises it and reads their file; the default stays where
+    every file that works fits under it.
+    """
+    import os
+
+    raw = (os.environ.get(env_name) or "").strip()
+    try:
+        value = float(raw) if raw else default_mb
+    except ValueError:
+        value = default_mb
+    return int(max(value, 0.1) * 1024 * 1024)
+
+
+DXF_MAX_BYTES = _limit_mb("CONTINUUM_MAX_DXF_MB", 12.0)
+
+
+def _dxf_size_guard(path: Path) -> None:
+    size = path.stat().st_size
+    if size > DXF_MAX_BYTES:
+        raise Refusal(
+            "dxf_too_large_to_read",
+            f"{path.name} is {size / (1024 * 1024):.1f} MB and this reader parses at most "
+            f"{DXF_MAX_BYTES / (1024 * 1024):g} MB in one go. The file is not broken and "
+            f"nothing about it is refused as wrong - it is too large to open here, and reading "
+            f"it needs a streaming parser this build does not have. The limit is a guard, not a "
+            f"measurement at its edge: the largest DXF measured working is 11.2 MB and the "
+            f"smallest measured failing is 59 MB. Raise it with CONTINUUM_MAX_DXF_MB and this "
+            f"file is read.")
+
+
 def _from_dxf(path: Path) -> Drawing:
     from ..programs.unified import dxf_reader as dxf
 
+    _dxf_size_guard(path)
     try:
         read = dxf.read_dxf(str(path))
     except dxf.DxfError as exc:
@@ -458,6 +577,57 @@ def _from_dxf(path: Path) -> Drawing:
         code = "converter_loss" if path.suffix.lower() == ".dwg" else "no_entities"
         raise Refusal(code, f"{path.name} opened but carries no entities in its model space"
                             + (" - the converter lost the drawing" if code == "converter_loss" else ""))
+    # The unit as the file declares it, the drawing's size in that unit, and whether a building
+    # that size is possible. The declaration is a claim and the size is measured, so the two are
+    # recorded side by side: `12-.dwg` declares nothing at all ($INSUNITS 0) and its 193.4 by
+    # 77.1 units read as millimetres is a hall 19 cm wide, which is not a building. Naming that
+    # is what stops the millimetre number travelling as if the file had said it.
+    _xs = [q[0] for prim in prims for q in (prim.get("pts") or ())]
+    _ys = [q[1] for prim in prims for q in (prim.get("pts") or ())]
+    _w = round(max(_xs) - min(_xs), 1) if _xs else 0.0
+    _h = round(max(_ys) - min(_ys), 1) if _ys else 0.0
+    _declared = read.get("insunits")
+    _unit_names = {0: "absent", 1: "inches", 2: "feet", 4: "millimetres", 5: "centimetres",
+                   6: "metres", 14: "decimetres"}
+    _unit = _unit_names.get(_declared, f"INSUNITS {_declared}")
+    declared_unit = {"insunits": _declared, "name": _unit,
+                     "source": (f"DXF header $INSUNITS {_declared}" if _declared
+                                else "absent: the file declares no unit")}
+    # A hall is metres to tens of metres. The bounds are deliberately wide - they are here to
+    # catch a factor of 1000, not to judge a building.
+    _span = max(_w, _h)
+    if _span <= 0:
+        plausibility = {"verdict": "implausible", "reason": "the drawing has no extent"}
+    elif _span < 1000.0:
+        _as = "and the file declares no unit" if _unit == "absent" else f"read as {_unit}"
+        plausibility = {"verdict": "implausible",
+                        "reason": f"the drawing measures {_span:g} units across, {_as}: that is "
+                                  f"under a metre, which is not a building"}
+    elif _span > 500000.0:
+        plausibility = {"verdict": "implausible",
+                        "reason": f"the drawing measures {_span:g} units across, read as {_unit}: "
+                                  f"that is over half a kilometre"}
+    else:
+        plausibility = {"verdict": "plausible_for_a_building",
+                        "reason": f"{_span:g} units across, read as {_unit}"}
+    bbox_in_declared_unit = [_w, _h]
+    implied_sheet = None
+    # Two extents, because they answer two questions. The header's is the drawing's size; the
+    # primitives' is where the expanded blocks ended up. They are reported side by side and a
+    # large disagreement is said out loud rather than averaged into one number.
+    _emin, _emax = read.get("extmin"), read.get("extmax")
+    extent_from_header = ([round(_emax[0] - _emin[0], 1), round(_emax[1] - _emin[1], 1)]
+                          if _emin and _emax and None not in list(_emin) + list(_emax) else None)
+    extent_from_geometry = [_w, _h]
+    extent_disagreement = None
+    if extent_from_header and extent_from_geometry:
+        _hdr = max(extent_from_header)
+        _geo = max(extent_from_geometry)
+        if _hdr > 0 and _geo / _hdr > 4.0:
+            extent_disagreement = (
+                f"the header states {_hdr:g} units across and the expanded primitives span "
+                f"{_geo:g}: the blocks are placed far from the drawing's origin, so the "
+                f"primitives' box measures where the blocks sit, not the drawing's size")
     table = dxf.read_layer_table(str(path)) if hasattr(dxf, "read_layer_table") else {}
     layers = _roles_for({p["layer"] for p in prims} | set(table))
     for name, state in table.items():
@@ -466,7 +636,20 @@ def _from_dxf(path: Path) -> Drawing:
     # to decide it too, and only the plan's copy reached recognition while every drawn
     # coordinate kept the header's: FLOOR was read as metres and drawn at 1 mm per unit, so its
     # 36 m plan sat on a sheet that read 0.25 m across.
+    #
+    # Everything this function hands out is in millimetres, and nothing outside converts it
+    # again. On 24 December a report took a window symbol's width of 50.8 mm - 2.00 inches in
+    # the file, converted here once - and multiplied it by this scale a second time, putting
+    # 1,290 mm in a report for an object the file draws 50.8 mm across. A number that has been
+    # converted cannot be told from one that has not by looking at it, which is why the
+    # conversion happens here and nowhere else.
     declared = float(read.get("scale_mm") or 1.0)
+    # The reader decides the unit before this function sees the file, and it says how: the file
+    # stated it, or it was read from the file's own measurements (its extent, the height of its
+    # own text, the size of its smallest repeated rectangle). A number that came from a rule is
+    # named as a rule here, not as a declaration - on 25 December a file that states nothing was
+    # reported to the page as "declared as mm" while its own scale read 1000.
+    inferred = bool(read.get("units_inferred"))
     unit_read = _implied_unit_mm(prims, layers, declared)
     implied = unit_read.get("chosen")
     units = {"declared_mm": declared, "applied_mm": declared, "source": "file_header",
@@ -489,6 +672,30 @@ def _from_dxf(path: Path) -> Drawing:
         implied = None
     if implied is None and unit_read.get("reason") == "two_units_read_the_same_walls":
         units.update(source="ambiguous_units", unresolved=True)
+    if inferred:
+        units.update(source="inferred_from_the_file", basis=read.get("units_basis"),
+                     confidence=read.get("units_confidence"), derived_from_extents=True)
+    if implied is None and read.get("units_assumed") and not units["unresolved"] and not inferred:
+        # The header declares nothing and no unit makes walls - which is the case where the old
+        # path read the file at 1 mm per unit without saying so. The drawing's own size is asked
+        # next, and if it does not answer, the model says the unit is unknown instead of
+        # carrying a scale nobody chose.
+        geometry = _geometry_unit_candidates(prims)
+        units["geometry_evidence"] = geometry.get("evidence") or {}
+        units["geometry_candidates"] = geometry.get("candidates") or []
+        if geometry.get("chosen"):
+            factor = geometry["chosen"] / declared
+            prims = _scaled_prims(prims, factor)
+            units.update(applied_mm=geometry["chosen"], source="geometry_extents",
+                         derived_from_extents=True, choice_reason=geometry["reason"],
+                         inferred_unit=geometry.get("unit"),
+                         extent_m=geometry.get("extent_m"),
+                         longest_line_m=geometry.get("longest_line_m"))
+        else:
+            units.update(source="unit_unknown", unit_unknown=True,
+                         choice_reason=geometry.get("reason"),
+                         extent_units=geometry.get("extent_units"),
+                         longest_line_units=geometry.get("longest_line_units"))
     if implied and abs(implied - declared) > 1e-9:
         if read.get("units_assumed"):
             # The file declares no unit at all ($INSUNITS = 0): the walls decide, and the
@@ -511,6 +718,11 @@ def _from_dxf(path: Path) -> Drawing:
         notes.append(
             f"{len(off)} of {len(layers)} layers are switched off in the file (negative colour); "
             "they are read and drawn anyway, because a layer state is a view, not a fact")
+    if units.get("unit_unknown"):
+        notes.append(
+            "the file declares no drawing unit and its own size does not decide one "
+            f"({units.get('choice_reason')}): the numbers on this page are in the file's own "
+            "units, and the unit is unknown")
     if read.get("units_assumed"):
         notes.append("the file declares no drawing unit ($INSUNITS=0); lengths are read as "
                      f"{read['scale_mm']:.0f} mm per unit")
@@ -528,7 +740,28 @@ def _from_dxf(path: Path) -> Drawing:
         notes.append(f"the header declares {units['declared_mm']:g} mm per unit and the walls "
                      f"measure another unit ({implied or 'none'}); the file's unit is unresolved "
                      "and its lengths are not measurements")
+    # What the sheet says it is, before anything geometric is read off it.
+    from .identity import identity as _sheet_identity
+
+    _identity = _sheet_identity(Drawing(path, prims, layers, {}, []))
+    # A third witness on the unit, and a free one: the scale the sheet states plus the drawing's
+    # own extent give the size of the paper it was printed on. 127.5 units at 1:125 is a sheet
+    # 1,020 mm wide if a unit is a metre, and 26 mm wide if it is an inch - and 26 mm is not a
+    # sheet. Nothing is assumed here; the arithmetic either lands on a paper size or it does not.
+    _scale_text = ((_identity).get("scale") or "")
+    _denominator = None
+    if ":" in _scale_text:
+        try:
+            _denominator = float(_scale_text.split(":", 1)[1])
+        except ValueError:
+            _denominator = None
     meta = {"suffix": path.suffix.lower(), "insunits": read["insunits"],
+            "declared_unit": declared_unit, "bbox_in_declared_unit": bbox_in_declared_unit,
+            "extent_from_header": extent_from_header, "extent_from_geometry": extent_from_geometry,
+            "extmin": _emin, "extmax": _emax,
+            "identity": _identity,
+            "extent_disagreement": extent_disagreement,
+            "plausibility": plausibility,
             "units": "mm", "scale_mm": units["applied_mm"],
             # Which unit was applied and where it came from: header, walls, or a conflict.
             "units_detail": units,
@@ -552,6 +785,34 @@ def _from_dxf(path: Path) -> Drawing:
             "unused_block_records": read.get("unused_block_records") or {},
             "hatch": read.get("hatch") or {},
             "layouts": read.get("layouts") or []}
+    # The frame is the unit, not the file: a file with two sheets gives two papers, and a file
+    # whose frames cannot be told apart says so with the number of candidates it looked at. The
+    # meta goes in, not an empty dict: a layout the file declares and draws no frame for is a
+    # sheet with no bounds, and the reader can only name it if it is told which layouts exist.
+    # The unit travels with it too: a viewport's scale is paper millimetres per model unit.
+    from .identity import sheets as _sheet_sheets
+
+    meta["sheets"] = _sheet_sheets(Drawing(path, prims, layers, meta, []), units["applied_mm"])
+    _sheets = meta["sheets"]
+    implied_sheet = None
+    # A file that holds more than one sheet has no file-level paper: the extent covers every sheet
+    # and dividing it by one scale gives a size that does not exist. The per-frame answer is in
+    # `sheets`, and this field says why it is not answering instead of answering wrongly.
+    if (_sheets.get("count") or 0) > 1:
+        implied_sheet = {"scale": _scale_text or None, "paper_mm": None,
+                         "verdict": f"the file holds {_sheets['count']} sheets; each one's paper "
+                                    f"is in `sheets`, and a paper for the whole file is not a "
+                                    f"thing that exists"}
+    elif _denominator and extent_from_header:
+        _paper = max(extent_from_header) * units["applied_mm"] / _denominator
+        if 150.0 <= _paper <= 1300.0:
+            _verdict = "a known sheet size"
+        elif _paper < 150.0:
+            _verdict = "smaller than any sheet: the unit cannot be what the file declares"
+        else:
+            _verdict = "larger than any sheet: the unit cannot be what the file declares"
+        implied_sheet = {"scale": _scale_text, "paper_mm": round(_paper, 1), "verdict": _verdict}
+    meta["implied_sheet"] = implied_sheet
     return Drawing(path, prims, layers, meta, notes)
 
 
@@ -621,9 +882,30 @@ def converter(name: str = "dwg2dxf", env_var: str = "DWG2DXF",
     return None
 
 
+#: The largest DWG this build converts. The conversion itself is quick; what kills the process is
+#: parsing the DXF it produces, and that file is six to eight times the DWG. Measured on 24
+#: The largest DWG this build converts, for the same reason: just above the largest measured
+#: working. Measured 24 December: 22-2.dwg at 5.2 MB reads (108 walls, 12.7 s); 19-.dwg at 9.6 MB
+#: converts to 59 MB of DXF and kills the process. The band between them is untested, and a
+#: refusal says which setting raises the limit.
+DWG_MAX_BYTES = _limit_mb("CONTINUUM_MAX_DWG_MB", 6.0)
+
+
 def _from_dwg(path: Path) -> Drawing:
     import os
 
+    size = path.stat().st_size
+    if size > DWG_MAX_BYTES:
+        raise Refusal(
+            "dxf_too_large_to_read",
+            f"{path.name} is {size / (1024 * 1024):.1f} MB of DWG, which converts to roughly six "
+            f"to eight times that as DXF, and this reader parses at most "
+            f"{DXF_MAX_BYTES / (1024 * 1024):g} MB of DXF in one go (the largest DWG that reads "
+            f"here is 5.2 MB). The file is not broken and nothing in it is refused as wrong - it "
+            f"is too large to open here, and reading it needs a streaming parser this build does "
+            f"not have. The limit is a guard, not a measurement at its edge: the largest DWG "
+            f"measured working is 5.2 MB and the smallest measured failing is 9.6 MB. Raise it "
+            f"with CONTINUUM_MAX_DWG_MB and this file is read.")
     tool = converter()
     if not tool:
         raise Refusal(
@@ -647,6 +929,13 @@ def _from_ifc(path: Path) -> Drawing:
     except IfcReadError as exc:
         raise Refusal("read_failed", f"{path.name} could not be read: {exc}") from exc
     prims, layers = [], {}
+    # A model carries its own length unit, and this build reads it rather than assuming metres:
+    # multiplying by 1000 turned a millimetre model's 20 m segment into 20 km. A unit this build
+    # cannot convert is not guessed at - the primitives stay in the file's own units and the
+    # model says the unit is unknown, so the counts are read and the measurements are not.
+    unit = record.get("length_unit") or {}
+    mm_per_unit = unit.get("mm_per_unit")
+    scale = float(mm_per_unit) if mm_per_unit else 1.0
     products = [p for p in (record.get("products") or ()) if len(p.get("footprint") or []) >= 3]
     reclassified = _proxy_walls(products)
     for product in products:
@@ -656,7 +945,7 @@ def _from_ifc(path: Path) -> Drawing:
         layers.setdefault(layer, {"role": _ifc_role(layer.split("/")[-1])})
         prims.append({"type": "poly", "layer": layer, "handle": product.get("guid") or "",
                       "closed": True,
-                      "pts": [(q[0] * 1000.0, q[1] * 1000.0) for q in product["footprint"]]})
+                      "pts": [(q[0] * scale, q[1] * scale) for q in product["footprint"]]})
     if not prims:
         raise Refusal("no_geometry",
                       f"{path.name} opened as IFC but carries no product with a plan footprint")
@@ -673,7 +962,18 @@ def _from_ifc(path: Path) -> Drawing:
         notes.append(f"{len(skipped)} products carry no plan outline this build can read "
                      f"({', '.join(kinds[:6])})"
                      + (f"; what defeated them: {', '.join(why[:4])}" if why else ""))
-    meta = {"suffix": ".ifc", "insunits": 6, "units": "mm", "scale_mm": 1000.0,
+    if mm_per_unit:
+        units_detail = {"unit_unknown": False, "mm_per_unit": scale,
+                        "declared": unit.get("source")}
+    else:
+        units_detail = {"unit_unknown": True, "choice_reason": unit.get("reason")}
+        notes.append(
+            f"the file's length unit could not be converted ({unit.get('reason')}): the counts "
+            "are read and every number on this page is in the file's own units, not millimetres")
+    meta = {"suffix": ".ifc", "insunits": 6,
+            "units": "mm" if mm_per_unit else "unknown",
+            "scale_mm": scale if mm_per_unit else None,
+            "units_detail": units_detail,
             "sha256": _sha256(path), "unsupported": {}, "records_source": "IfcOpenShell"}
     return Drawing(path, prims, layers, meta, notes)
 
@@ -761,7 +1061,12 @@ def _from_pdf(path: Path, scale: float | None) -> Drawing:
                       f"{path.name} opened as a PDF but its pages carry no vector linework - a scanned "
                       "page is a picture, and this reader does not invent lines for one")
     layers = _roles_for({p.get("layer", "PDF") for p in prims})
+    # A PDF carries no unit at all. What makes these numbers millimetres is the scale the caller
+    # gave - 1:100 - and that is written beside them as the source, rather than "mm" standing on
+    # its own as if the file had said it.
     meta = {"suffix": ".pdf", "insunits": 0, "units": "mm", "scale_mm": 1.0,
+            "units_detail": {"unit_unknown": False, "source": "caller_scale",
+                             "drawing_scale": scale, "declared_by_file": False},
             "sha256": _sha256(path), "unsupported": {}, "records_source": "pdfplumber"}
     return Drawing(path, prims, layers, meta,
                    [f"PDF has no layers and no units; it was read at the scale you gave (1:{scale:g})"])

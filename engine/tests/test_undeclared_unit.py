@@ -75,7 +75,12 @@ def test_a_drawing_that_declares_nothing_is_read_from_its_own_extent(tmp_path):
 
 
 def test_the_same_drawing_in_millimetres_still_reads_as_millimetres(tmp_path):
-    read = read_drawing(str(_written(tmp_path, "mm.dxf", scale=1000.0)))
+    # The header is passed here, because the assertion below is about a file that declares its
+    # unit: without it the file states nothing, and the old default in the source map reported
+    # it as "declared" anyway - so this test asserted a declaration the file never made. The
+    # default is "unknown" now and the file says what it is.
+    read = read_drawing(str(_written(tmp_path, "mm.dxf", scale=1000.0,
+                                      header=["9", "$INSUNITS", "70", "4"])))
     rule = read["units_detail"]
     # The file states $INSUNITS, so the unit is the file's and not a measurement of ours.
     assert rule["declared"] is True
