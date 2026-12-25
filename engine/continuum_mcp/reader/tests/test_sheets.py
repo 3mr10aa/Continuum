@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from continuum_mcp.reader.drawing import Drawing
 from continuum_mcp.reader.identity import identity, sheets
 
@@ -242,3 +244,22 @@ def test_a_sheet_with_no_window_says_so_instead_of_carrying_an_empty_list():
                              _wall(20.0, 20.0, 300.0, 200.0)]))["sheets"][0]
     assert sheet["views"] == [], sheet
     assert "no viewport" in sheet["views_reason"], sheet
+
+
+@pytest.mark.needs_drawing("26-3")
+def test_the_sheets_reach_the_root_of_the_payload_next_to_the_layouts():
+    """A shape that lives only under `meta` is a shape the page never sees. `layouts` and `sheets`
+    are siblings there, and promoting one of them alone is how the shell read the root, found no
+    `sheets`, and drew a page with no paper while the reader was holding four sheets."""
+    from continuum_mcp.core_geometry import read_drawing
+
+    read = read_drawing("/downloads/26-3-fb5024a9.dxf")
+    keys = list(read)
+    assert "sheets" in keys, keys
+    assert keys.index("sheets") == keys.index("layouts") + 1, keys
+    # A copy, not a second source: the values are the meta's own, and the reader that builds them
+    # is the one under `meta`. Identity is not asserted: a cached answer is a JSON round trip.
+    assert read["sheets"] == read["model"]["meta"]["sheets"], "the root is a copy, meta is the source"
+    assert read["sheets"]["count"] == 4, read["sheets"]["count"]
+    assert read["sheets"]["sheets"][0]["paper"] == "A1", read["sheets"]["sheets"][0]
+    assert read["sheets"]["sheets"][0]["views"], read["sheets"]["sheets"][0]
