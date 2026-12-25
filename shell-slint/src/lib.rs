@@ -10533,6 +10533,56 @@ fn core_show_answer(
                             println!("gate units: units_detail={} scale_mm={} units=\"{}\"",
                                      detail, scale.map(num).unwrap_or_else(|| "(not stated)".to_string()), unit_name);
                         }
+    // The sheet's own furniture, from the sheet's own fields: the frame at the box the file
+    // states, a title block inside it, and the scale in the sheet's own words. A paper with no
+    // frame and no title block is a blank page with a drawing on it, and the frame is a line in
+    // the file - not the window's border.
+    if let Some(list) = v.get("sheets").and_then(|x| x.get("sheets")).and_then(|x| x.as_array()) {
+        if let Some(sh) = list.first() {
+            let ink = [0.72, 0.16, 0.12];
+            if let Some(b) = sh.get("frame_box_mm").and_then(|x| x.as_array()) {
+                let g = |i: usize| b.get(i).and_then(|x| x.as_f64()).unwrap_or(0.0) as f32;
+                let (x0, y0, x1, y1) = (g(0), g(1), g(2), g(3));
+                if x1 > x0 && y1 > y0 {
+                    c.sheet.push(core::geom::SheetShape {
+                        pts: vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]],
+                        color: ink, weight: 0.5, closed: true, rank: 0,
+                        label: String::new(), height: 0.0,
+                        layer: "frame".to_string(), id: "frame".to_string(),
+                        space: "paper".to_string(),
+                    });
+                    // The title block: a band along the frame's bottom-right corner, sized in
+                    // paper millimetres, holding the sheet's name and its scale.
+                    let (tw, th) = (170.0f32, 34.0f32);
+                    let (tx0, ty0) = (x1 - tw, y0);
+                    c.sheet.push(core::geom::SheetShape {
+                        pts: vec![[tx0, ty0], [x1, ty0], [x1, ty0 + th], [tx0, ty0 + th]],
+                        color: ink, weight: 0.35, closed: true, rank: 0,
+                        label: String::new(), height: 0.0,
+                        layer: "title_block".to_string(), id: "title_block".to_string(),
+                        space: "paper".to_string(),
+                    });
+                    let frame_name = sh.get("frame").and_then(|x| x.as_str()).unwrap_or("");
+                    let scale = sh.get("scale").and_then(|x| x.as_str()).unwrap_or("");
+                    let scale_reason = sh.get("scale_reason").and_then(|x| x.as_str()).unwrap_or("");
+                    let said = if !scale.is_empty() {
+                        format!("{frame_name}  ·  {scale}")
+                    } else if !scale_reason.is_empty() {
+                        format!("{frame_name}  ·  {scale_reason}")
+                    } else {
+                        format!("{frame_name}  ·  (المقياس مش مبلّغ)")
+                    };
+                    c.sheet.push(core::geom::SheetShape {
+                        pts: vec![[tx0 + 3.0, ty0 + 10.0]],
+                        color: ink, weight: 0.0, closed: false, rank: 8,
+                        label: said, height: 4.0,
+                        layer: "title_block".to_string(), id: "title_block".to_string(),
+                        space: "paper".to_string(),
+                    });
+                }
+            }
+        }
+    }
                         // The walls are plan lines: the height they were given is a rule, not
                         // something the drawing said. Said on the header, in the same place the
                         // unit rule is said, because a height nobody declared must not read as
