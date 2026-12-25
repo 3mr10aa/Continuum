@@ -388,6 +388,28 @@ impl Core {
             return Err("the file states no geometry and no sheet".to_string());
         }
         let scene = geom::build_scene(&model);
+        if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+            let first = model
+                .elements
+                .iter()
+                .find_map(|e| {
+                    e.data
+                        .get("pts")
+                        .and_then(|p| p.as_array())
+                        .and_then(|p| p.first())
+                        .and_then(|p| p.as_array())
+                        .and_then(|p| {
+                            let x = p.first()?.as_f64()? as f32;
+                            let y = p.get(1)?.as_f64()? as f32;
+                            Some([x, y])
+                        })
+                })
+                .unwrap_or([0.0, 0.0]);
+            eprintln!(
+                "plan-model page=old field=model elements={} first=({:.1},{:.1}) bbox=({:.1},{:.1})..({:.1},{:.1})",
+                model.elements.len(), first[0], first[1],
+                scene.bbox_min[0], scene.bbox_min[1], scene.bbox_max[0], scene.bbox_max[1]);
+        }
         // A drawing with no walls in it is still a drawing. The reader was told to hand over
         // whatever the file holds, so the page draws what came instead of refusing it: an empty
         // solid view is a fact about the 3D view, said in the note, and never a reason to drop

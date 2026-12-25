@@ -110,6 +110,32 @@ impl Sheet {
         }
 
         let scene = geom::build_scene(&model);
+        if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+            // Which key the model came from, how many elements it holds, and where the scene
+            // lands. The old screen and this page call the same builder, so a different box
+            // means a different model went in, and the field name says which one.
+            let field = if v.get("model").map(|m| m.is_object()).unwrap_or(false) { "model" } else { "(the answer itself)" };
+            let first = model
+                .elements
+                .iter()
+                .find_map(|e| {
+                    e.data
+                        .get("pts")
+                        .and_then(|p| p.as_array())
+                        .and_then(|p| p.first())
+                        .and_then(|p| p.as_array())
+                        .and_then(|p| {
+                            let x = p.first()?.as_f64()? as f32;
+                            let y = p.get(1)?.as_f64()? as f32;
+                            Some([x, y])
+                        })
+                })
+                .unwrap_or([0.0, 0.0]);
+            eprintln!(
+                "plan-model page=new field={} elements={} first=({:.1},{:.1}) bbox=({:.1},{:.1})..({:.1},{:.1})",
+                field, model.elements.len(), first[0], first[1],
+                scene.bbox_min[0], scene.bbox_min[1], scene.bbox_max[0], scene.bbox_max[1]);
+        }
 
         // The levels the page offers: what the model layer recognised, and where it recognised
         // nothing, the elevations the drawing itself writes. Lowest first, because the plan
