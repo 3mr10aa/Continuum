@@ -8741,8 +8741,9 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
             reason,
             trf(
                 format!(
-                    "مقطوع على {:.0} مم — افتراض، الرسمة مش بتقول ارتفاع القطع",
-                    core::geom::plan_cut_height_assumed
+                    "مقطوع على {} مم — افتراض، الرسمة مش بتقول ارتفاع القطع",
+                    crate::core::page::state::PageState::isolated(
+                        format!("{:.0}", core::geom::plan_cut_height_assumed))
                 ),
                 format!(
                     "cut at {:.0} mm - assumed, the sheet does not state a plan cut height",
@@ -11419,7 +11420,8 @@ fn core_show_answer(
                             if t.is_empty() { "0".to_string() } else { t }
                         };
                         let per_unit = applied_mm.or(declared_mm)
-                            .map(|m| format!("{} مم للوحدة", num(m)))
+                            .map(|m| format!("{} مم للوحدة",
+                                crate::core::page::state::PageState::isolated(num(m))))
                             .unwrap_or_else(|| "(applied_mm not stated)".to_string());
                         let candidates = detail.get("geometry_candidates").and_then(|x| x.as_array())
                             .map(|a| a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", "))
