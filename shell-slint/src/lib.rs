@@ -12214,6 +12214,20 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
             }
             c.view = (w, h);
             c.page_runtime.set_view(w as f32, h as f32);
+            #[cfg(feature = "frames")]
+            if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+                // The two sizes that describe one thing, printed together on every resize and
+                // every frame: what the page draws (canvas) and what the element is (element).
+                // A difference is named, because an image drawn at one size and placed in an
+                // element of another sits in a corner and reads as a fit that is off centre.
+                let drawn = c.view;
+                let (ew, eh) = (w as f32, h as f32);
+                let differs = (drawn.0 as f32 - ew).abs() > 0.5 || (drawn.1 as f32 - eh).abs() > 0.5;
+                eprintln!(
+                    "canvas_element: canvas={}x{} element={}x{} differ={}",
+                    drawn.0, drawn.1, ew, eh, differs
+                );
+            }
             core_apply(&ui, &mut c);
         });
     }
