@@ -621,7 +621,12 @@ impl Controller {
             // `length`, and a third row about it read as a third fact about the wall. Its place
             // is the log. What the panel keeps is the axis with its two points, the length of the
             // faces that are drawn, and one line naming the merged span.
-            ("الهندسة", &["thickness", "width", "height", "axis", "bbox", "area_mm2"]),
+            // The record reaches the panel with some fields named in Arabic and some in the
+            // reader's own keys: `height` and «الارتفاع» are one fact, and a section that knows
+            // only the English name leaves the fact out while counting it as ungrouped. Both
+            // names are listed, and the label a person sees is one.
+            ("الهندسة", &["thickness", "السماكة", "width", "height", "الارتفاع", "axis", "bbox",
+                         "area_mm2", "البداية", "النهاية", "المنسوب", "الكود"]),
             ("الطبقة", &["layer", "الطبقة"]),
             ("التظليل والأوجه", &["hatched", "face_left", "face_right", "face_span_mm", "الأرقام"]),
         ];
@@ -743,6 +748,21 @@ impl Controller {
         // script refuses the frame when they do not add up to the record. A field that is in
         // none of them is a field nobody can account for, which is how a counter lies.
         let ungrouped = sel.fields.len().saturating_sub(shown + skipped + repeats);
+        // The names of the fields no section took, so "13 ungrouped" is a list a person can act
+        // on and not a number to wonder about. Behind the same gate as the other counters.
+        if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+            let taken: Vec<&str> = groups.iter().flat_map(|(_, keys)| keys.iter().copied()).collect();
+            let loose: Vec<&str> = sel
+                .fields
+                .iter()
+                .map(|(k, _)| k.as_str())
+                .filter(|k| !taken.iter().any(|want| want.eq_ignore_ascii_case(k)))
+                .filter(|k| !hidden.iter().any(|want| want.eq_ignore_ascii_case(k)))
+                .collect();
+            if !loose.is_empty() {
+                eprintln!("page-profile ungrouped: {:?}", loose);
+            }
+        }
         // The element list and its count. `list_rows` is the number of rows the list will
         // actually show, computed from the same rows the list is built from - so when a search
         // narrows it, the number narrows with it. When it differs from the model's own count the
