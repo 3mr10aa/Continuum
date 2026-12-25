@@ -426,7 +426,7 @@ impl PageState {
         let Some(sheet) = self.sheet.as_ref() else { return };
         let mut xs: Vec<f32> = Vec::new();
         let mut ys: Vec<f32> = Vec::new();
-        for shape in &sheet.ink {
+        for shape in &sheet.paper_ink {
             if shape.rank == 7 {
                 continue;
             }

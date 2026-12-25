@@ -56,6 +56,11 @@ pub struct Sheet {
     pub plan: Vec<PlanShape>,
     /// The drawing itself, primitive by primitive.
     pub ink: Vec<SheetShape>,
+    /// The primitives the drawing puts on the paper itself (`sp == "paper"`), which is what
+    /// the page is fitted to. `ink` keeps every primitive it draws, model-space included, so
+    /// nothing that reads it changes meaning; this is the subset the old Core screen used for
+    /// its box (`src/lib.rs:9685`), and the paper is the page.
+    pub paper_ink: Vec<SheetShape>,
     /// The element each primitive belongs to, when the reader could say. Exactly as long as
     /// `ink`, one entry per primitive, because the two are pushed together in one loop: a
     /// parallel list that can drift is worse than none, so this one cannot drift.
@@ -164,9 +169,13 @@ impl Sheet {
         let mut eid: Vec<String> = Vec::new();
         let mut dims = 0usize;
         let mut mismatch = 0usize;
+        let mut paper_ink: Vec<SheetShape> = Vec::new();
         if let Some(list) = v.get("draw").and_then(|x| x.as_array()) {
             for item in list {
                 if let Some(shape) = shape_of(item) {
+                    if item.get("sp").and_then(|x| x.as_str()) == Some("paper") {
+                        paper_ink.push(shape.clone());
+                    }
                     ink.push(shape);
                     eid.push(
                         item.get("eid")
@@ -313,6 +322,7 @@ impl Sheet {
             levels,
             plan,
             ink,
+            paper_ink,
             eid,
             roles,
             counts,
