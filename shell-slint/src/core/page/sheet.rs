@@ -86,7 +86,7 @@ pub struct Sheet {
     /// Explicit file visibility states. Missing flags do not turn a layer off.
     pub file_hidden_layers: std::collections::BTreeMap<String, (bool, bool)>,
     pub file_off_count: usize,
-    pub file_off_stated: usize,
+    pub file_layer_count: usize,
     pub counts: SheetCounts,
     /// What the reader said about the file, in its own words.
     pub notes: Vec<String>,
@@ -503,14 +503,9 @@ impl Sheet {
 
         let file_layer_states = model_value.get("layers").and_then(Value::as_object)
             .or_else(|| v.get("layers").and_then(Value::as_object));
-        let mut file_off_count = 0;
-        let mut file_off_stated = 0;
-        for (_, state) in file_layer_states.into_iter().flatten() {
-            if let Some(off) = state.get("off").and_then(Value::as_bool) {
-                file_off_stated += 1;
-                file_off_count += usize::from(off);
-            }
-        }
+        let file_layer_count = file_layer_states.map_or(0, |states| states.len());
+        let file_off_count = file_layer_states.into_iter().flatten().filter(|(_, state)|
+            state.get("off").and_then(Value::as_bool) == Some(true)).count();
         let file_hidden_layers = file_layer_states.into_iter().flatten().filter_map(|(name, state)| {
                 let off = state.get("off").and_then(Value::as_bool) == Some(true);
                 let frozen = state.get("frozen").and_then(Value::as_bool) == Some(true);
@@ -675,7 +670,7 @@ impl Sheet {
             roles,
             file_hidden_layers,
             file_off_count,
-            file_off_stated,
+            file_layer_count,
             counts,
             notes,
             refusals,
@@ -977,7 +972,7 @@ mod tests {
                             "thickness": 200, "height": 3000 }]
             },
             "draw": [
-                { "k": "wall_face", "t": "line", "lay": "A-WALL", "eid": "w1", "p": [[0, 0], [3000, 0]] },
+                { "k": "wall_face", "t": "line", "lay": "A-WALL", "eid": "w1", "sp": "model", "w": 0.7, "p": [[0, 0], [3000, 0]] },
                 { "k": "axis", "t": "line", "lay": "A-AXIS", "p": [[0, -500], [3000, -500]] }
             ],
             "annotation": [{ "p": [[0, 0], [3000, 0]], "stated_mm": 3000 }]
@@ -986,6 +981,9 @@ mod tests {
         assert_eq!(sheet.ink.len(), sheet.eid.len(), "one id per primitive, always");
         assert_eq!(sheet.eid[0], "w1", "the wall primitive names its wall");
         assert_eq!(sheet.eid[1], "", "a primitive with no element says so with nothing");
+        assert_eq!(sheet.ink[0].space, "model");
+        assert_eq!(sheet.ink[0].weight, 0.7);
+        assert_eq!(sheet.model.walls[0].thickness, 200.0);
     }
 
     #[test]

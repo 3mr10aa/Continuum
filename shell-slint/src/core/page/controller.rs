@@ -1041,14 +1041,17 @@ impl Controller {
         let (w, h) = self.page.view;
         if w <= 0.0 || h <= 0.0 { return None; }
         let shapes = self.page.plan_shapes();
-        let ink = self.page.page_ink();
+        let sheet = self.page.sheet.as_ref()?;
+        let (sheet_indices, ink): (Vec<usize>, Vec<_>) = sheet.ink.iter().enumerate()
+            .filter(|(_, shape)| self.page.reveal_layers || self.page.layers.keep(shape))
+            .map(|(index, shape)| (index, shape.clone())).unzip();
         // The class of every line, decided from the element it belongs to: geometry first, then
         // any element, then a line nobody claimed, then the dimensions and the words.
         let class: Vec<u8> = ink
             .iter()
             .enumerate()
             .map(|(i, sh)| {
-                let id = self.page.element_at(i).unwrap_or("");
+                let id = self.page.element_at(sheet_indices[i]).unwrap_or("");
                 if !id.is_empty() {
                     // `DM0282` is a dimension, not a door: a structural id is a wall, a
                     // column or a slab, and an opening's id is D or WD followed by digits.
@@ -1066,7 +1069,7 @@ impl Controller {
             .collect();
         let args = self.page.plan_args(&shapes, &ink);
         let (index, distance, tol) = raster::pick_ink(&args, &class, x, y, w as u32, h as u32)?;
-        let named = self.page.element_at(index).map(|s| s.to_string()).filter(|s| !s.is_empty());
+        let named = self.page.element_at(sheet_indices[index]).map(str::to_string);
         if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
             eprintln!(
                 "pick-ink: point ({}, {}) distance {:.2} mm tol {:.2} mm index {} id {:?} class {}",

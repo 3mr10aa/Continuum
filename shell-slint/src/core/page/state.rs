@@ -257,14 +257,14 @@ impl PageState {
     pub fn open(&mut self, answer: &Value, sheet_name: &str) -> Result<(), PageError> {
         let sheet = Sheet::from_answer(answer, sheet_name)?;
         let mut layers = LayerTable::from_ink(&sheet.ink, &sheet.roles);
-        // A blanket off flag is not a useful default view. Only compare flags actually stated
-        // by the file; an absent flag is no vote. Do not conflate `off` with `frozen`.
-        let ignored = ignore_off_flags(sheet.file_off_count, sheet.file_off_stated);
+        // A blanket off flag is not a useful default view. Compare explicit off flags to
+        // the layer table size, and do not conflate `off` with `frozen`.
+        let ignored = ignore_off_flags(sheet.file_off_count, sheet.file_layer_count);
         if ignored {
             layers.show_all();
             if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
                 eprintln!("layer_off_flag_ignored: {} of {} layers read off; treated as a possible converter artifact; all layers drawn unless explicitly frozen",
-                    sheet.file_off_count, sheet.file_off_stated);
+                    sheet.file_off_count, sheet.file_layer_count);
             }
         }
         for row in &mut layers.rows {
@@ -274,9 +274,11 @@ impl PageState {
             }
         }
         if std::env::var("PROTO_GATE_COUNTERS").is_ok() && !sheet.file_hidden_layers.is_empty() {
-            let names: Vec<_> = sheet.file_hidden_layers.iter().map(|(name, &(off, frozen))|
-                format!("{name}[off={off},frozen={frozen}]")).collect();
-            eprintln!("layers_off: source_flag_count={} off_flags_ignored={} names={}", names.len(), ignored, names.join(", "));
+            let names: Vec<_> = sheet.file_hidden_layers.iter()
+                .filter(|(_, flags)| flags.1 || (flags.0 && !ignored))
+                .map(|(name, &(off, frozen))| format!("{name}[off={off},frozen={frozen}]"))
+                .collect();
+            eprintln!("layers_off: count={} names={}", names.len(), names.join(", "));
         }
         let solid = View3D::new(&sheet.scene, sheet.levels.len());
         let margin = if sheet.ink.is_empty() { 0.86 } else { 0.99 };
@@ -751,6 +753,7 @@ impl PageState {
     /// the plan only while the sheet has no ink of its own, which is a rule about drawing; a
     /// pick is not drawing, and asking it through that rule made every click miss.
     pub fn plan_for_pick(&self) -> Vec<crate::core::geom::PlanShape> {
+        if self.all_ink_hidden() { return Vec::new(); }
         self.sheet.as_ref().map(|s| s.plan.clone()).unwrap_or_default()
     }
 
@@ -946,9 +949,9 @@ impl PageState {
             format!("{} طبقة", Self::counted(c.layers)),
             format!("{} مستوى", Self::counted(self.levels().len())),
         ];
-        if ignore_off_flags(s.file_off_count, s.file_off_stated) {
+        if ignore_off_flags(s.file_off_count, s.file_layer_count) {
             parts.insert(0, format!("اتجاهلنا علامة قفل الطبقات: {} من {} مقفولة في الملف، ممكن يكون أثر التحويل",
-                Self::counted(s.file_off_count), Self::counted(s.file_off_stated)));
+                Self::counted(s.file_off_count), Self::counted(s.file_layer_count)));
         }
         // The bodies the solid view has, counted from the scene the page holds - and when there
         // are none, the reason on the same line. A page that read a drawing and built nothing

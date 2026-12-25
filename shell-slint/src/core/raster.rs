@@ -557,7 +557,7 @@ fn draw_sheet(
             let cx = pts.iter().map(|p| p[0]).sum::<f32>() / n;
             let cy = pts.iter().map(|p| p[1]).sum::<f32>() / n;
             let named = if s.id.is_empty() { "بلا اسم".to_string() } else { s.id.clone() };
-            let text = format!("خط مساعدة {named} · {}", s.layer);
+            let text = format!("عنصر {named} · {}", s.layer);
             let size = 11.0f32;
             let wl = text.chars().count() as f32 * size * 0.62 + 8.0;
             labels.push(Label {

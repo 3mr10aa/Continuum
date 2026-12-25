@@ -14,3 +14,12 @@ def test_polyline_closure_is_carried_without_a_duplicate_vertex():
     assert opened["closed"] is False
     assert "closed" not in unknown
     assert closed["p"] == [[x, y] for x, y in corners]
+
+
+def test_draw_items_keep_space_and_element_separate_from_line_weight():
+    prim = {"type": "line", "id": "p1", "layer": "wall", "pts": [(0, 0), (10, 0)]}
+    drawing = SimpleNamespace(layers={"wall": {"lineweight": 70}},
+                              prims=[dict(prim, space="paper"), dict(prim, space=""), prim])
+    items = draw_items(drawing, {"walls": [{"id": "w1", "prims": ["p1"], "thickness": 200}]})
+    assert [item["sp"] for item in items] == ["paper", "", "model"]
+    assert all(item["eid"] == "w1" and item["w"] == 0.7 and "thickness" not in item for item in items)
