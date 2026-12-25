@@ -580,6 +580,35 @@ impl Controller {
         ];
         let mut out: Vec<crate::core::Row> = Vec::new();
         let mut elements = 0usize;
+        // Why a size is missing, said once above the table. A dash repeated on 227 rows is not an
+        // explanation, and a volume filled in with an invented height is the defect this whole
+        // round exists to remove: a size the drawing does not state is "مش ممكن" with its reason.
+        let unread = |code: &str| {
+            sheet.scene.refusals.iter().filter(|r| r.code == code).count()
+        };
+        let walls_h = unread("wall_height_unknown");
+        let cols_h = unread("column_height_unknown");
+        let openings_h = unread("opening_height_unstated");
+        if walls_h + cols_h + openings_h > 0 {
+            let mut said: Vec<String> = Vec::new();
+            if walls_h > 0 {
+                said.push(format!("{walls_h} حيطة"));
+            }
+            if cols_h > 0 {
+                said.push(format!("{cols_h} عمود"));
+            }
+            if openings_h > 0 {
+                said.push(format!("{openings_h} فتحة"));
+            }
+            out.push(crate::core::Row {
+                kind: 0,
+                a: format!("الرسمة مش كاتبة الارتفاع: {}", said.join(" · ")),
+                b: "عشان كده الارتفاع والحجم مش ممكن يتقالوا — والمساحة محسوبة من السماكة × الطول"
+                    .to_string(),
+                c: String::new(),
+                tint: 7,
+            });
+        }
         for (en, ar, key) in order {
             let group: Vec<&super::record::ElementRow> =
                 all.iter().filter(|r| r.kind_en == en).collect();
@@ -587,26 +616,66 @@ impl Controller {
                 continue;
             }
             // The heading says how many, and how many of those are not what they were called.
-            let mut head = String::new();
+            // The summary block: what an engineer reads before any element row. A count alone is
+            // not a quantity, so the block carries the spread, the total length, the area the
+            // elements actually cover, and the volume - or the reason there is no volume.
+            let num = |e: &super::record::ElementRow, k: &str| -> Option<f32> {
+                e.fields
+                    .iter()
+                    .find(|(kk, _)| kk == k)
+                    .and_then(|(_, v)| v.trim().parse::<f32>().ok())
+            };
+            let mut parts: Vec<String> = vec![format!("{} عنصر", group.len())];
+            let thick: Vec<f32> = group.iter().filter_map(|e| num(e, "السماكة")).collect();
+            let lens: Vec<f32> = group.iter().filter_map(|e| num(e, "الطول")).collect();
+            let heights: Vec<f32> = group.iter().filter_map(|e| num(e, "الارتفاع")).collect();
+            if !thick.is_empty() {
+                let lo = thick.iter().cloned().fold(f32::INFINITY, f32::min);
+                let hi = thick.iter().cloned().fold(0.0f32, f32::max);
+                parts.push(format!("سماكة {lo:.0}–{hi:.0} مم"));
+            }
+            if !lens.is_empty() {
+                parts.push(format!("مجموع الأطوال {:.0} مم", lens.iter().sum::<f32>()));
+            }
+            let pairs: Vec<(f32, f32)> = group
+                .iter()
+                .filter_map(|e| Some((num(e, "السماكة")?, num(e, "الطول")?)))
+                .collect();
+            if !pairs.is_empty() {
+                let area: f32 = pairs.iter().map(|(t, l)| t * l).sum();
+                parts.push(format!("المساحة {:.2} م² (سماكة × طول)", area / 1_000_000.0));
+                if heights.is_empty() {
+                    parts.push("الحجم مش ممكن: الارتفاع مش مقروء".to_string());
+                } else {
+                    let vol: f32 = group
+                        .iter()
+                        .filter_map(|e| Some(num(e, "السماكة")? * num(e, "الطول")? * num(e, "الارتفاع")?))
+                        .sum();
+                    parts.push(format!("الحجم {:.2} م³", vol / 1_000_000_000.0));
+                }
+            }
+            // How many of them are not what they were called, from the reader's own count.
+            let mut outside_said = String::new();
             if en == "Opening" {
                 for (k, name) in [("door", "باب"), ("window", "شباك")] {
                     if let Some(r) = range_of(k) {
-                        head.push_str(&format!("{} {name} بره المدى من {} · ", r.out_of_range, r.count));
+                        outside_said.push_str(&format!("{name} {} · ", r.out_of_range));
                     }
                 }
             } else if !key.is_empty() {
                 if let Some(r) = range_of(key) {
-                    head.push_str(&format!("{} بره المدى من {}", r.out_of_range, r.count));
+                    outside_said = format!("{}", r.out_of_range);
                 }
-            }
-            if head.is_empty() {
-                head = format!("{} عنصر", group.len());
             }
             out.push(crate::core::Row {
                 kind: 0,
                 a: format!("{ar} · {}", group.len()),
-                b: head,
-                c: en.to_string(),
+                b: parts.join(" · "),
+                c: if outside_said.is_empty() {
+                    String::new()
+                } else {
+                    format!("بره المدى {outside_said}")
+                },
                 tint: 8,
             });
             for e in group {
@@ -616,7 +685,9 @@ impl Controller {
                 // program's bookkeeping where the measurement belongs. A field is a number here
                 // only when its label is one a person reads a size from, and a field the element
                 // does not state is left out instead of being printed as a dash.
-                const SIZES: [&str; 6] = ["السماكة", "العرض", "العمق", "الارتفاع", "الطول", "المساحة"];
+                // The height is not one of them: the line above the table already says the
+                // drawing states none, and a dash on every row repeats it 227 times.
+                const SIZES: [&str; 5] = ["السماكة", "العرض", "العمق", "الطول", "المساحة"];
                 let b = {
                     let mut parts: Vec<String> = Vec::new();
                     for want in SIZES {

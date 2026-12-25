@@ -3969,7 +3969,11 @@ slint::slint! {
                             // بداية مش على الصفحة 1509" for four labelled counts. Two columns
                             // cannot interleave, and each one is read on its own.
                             Text {
-                                x: root.is-rtl ? parent.width * 0.70 : 22px; y: 0;
+                                // The id's column ends before the swatch: at 0.70 + 0.28 it ran
+                                // under the colour square and "W001" was cut. A column that cuts
+                                // its own text is the defect Main refuses, so the column ends
+                                // where the swatch begins.
+                                x: root.is-rtl ? parent.width * 0.64 : 22px; y: 0;
                                 width: parent.width * 0.28 - 8px; height: parent.height; vertical-alignment: center;
                                 text: row.a;
                                 color: row.head ? #ffffffff : #ffffffd0; font-size: row.head ? 11.5px : 11px;
