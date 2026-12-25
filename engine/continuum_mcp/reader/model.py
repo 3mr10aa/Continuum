@@ -1234,6 +1234,10 @@ def build_model(path, wall_height: float | None = None, svg_path: str | None = N
                  "cut_by": "gap" if o.get("gap_between") else "no_gap",
                  "opening_source": o.get("source"),
                  "prims": o.get("prims") or [], "prim_handles": o.get("prim_handles") or [],
+                 # The walls the opening's own edges meet. In this reader an opening is the gap
+                 # between two walls, so "which wall contains it" is a question the drawing does
+                 # not answer: the sides are the answer it does give.
+                 "opening_sides": o.get("opening_sides") or [],
                  "certainty": "observed",
                  # The leaves that fill this opening, by the same index the leaves carry: a
                  # leaf is counted inside its opening, not as a symbol loose on the page.

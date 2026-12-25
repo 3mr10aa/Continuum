@@ -4299,6 +4299,36 @@ def _recognise(drawing, wall_height: float | None = None) -> dict:
     # unhosted with the reason "the name is not in the list" - which names the failure and not
     # the wall. Only when no wall lies on that line is the opening unhosted, and the reason says
     # so.
+    # An opening in this reader is the gap between two walls, so its host is not one wall: it is
+    # the two walls its edges meet. `host` answers a question this representation does not ask -
+    # "which wall contains it" - and an opening is never inside a wall's span by construction.
+    # The sides are the walls on the opening's own line whose ends meet its edges.
+    _side_counts = {"two": 0, "one": 0, "none": 0}
+    for opening in openings:
+        centre = opening.get("center") or opening.get("axis_point") or (0.0, 0.0)
+        width = opening.get("width") or 0.0
+        sides = []
+        for wall in walls:
+            start, end = wall.get("start"), wall.get("end")
+            if not start or not end:
+                continue
+            (x1, y1), (x2, y2) = start, end
+            slack = (wall.get("thickness") or 0.0) / 2.0 + 25.0
+            if abs(y1 - y2) < 1.0:
+                if abs(centre[1] - y1) > slack:
+                    continue
+                a, b = min(x1, x2), max(x1, x2)
+                if a - width - 1.0 <= centre[0] <= b + width + 1.0:
+                    sides.append(wall["id"])
+            elif abs(x1 - x2) < 1.0:
+                if abs(centre[0] - x1) > slack:
+                    continue
+                a, b = min(y1, y2), max(y1, y2)
+                if a - width - 1.0 <= centre[1] <= b + width + 1.0:
+                    sides.append(wall["id"])
+        opening["opening_sides"] = sides
+        _side_counts["two" if len(sides) >= 2 else ("one" if sides else "none")] += 1
+    _opening_sides = _side_counts
     _by_id = {wall["id"]: wall for wall in walls}
     _rebound = []
     for opening in openings:
@@ -4779,6 +4809,7 @@ def _recognise(drawing, wall_height: float | None = None) -> dict:
     # refused, and how many alternatives it dropped. A wall built by a rule with no count of what
     # the rule did is a number nobody can check.
     counts.update(facade_counts)
+    counts["opening_sides"] = _opening_sides
     counts["openings_rebound"] = _opening_rebounds
     counts["openings_with_a_handle"] = _opening_handles
     # What the collinear merge took: pieces absorbed into a longer wall, the faces carried over
