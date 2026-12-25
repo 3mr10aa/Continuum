@@ -11,7 +11,9 @@ import pytest
 
 from continuum_mcp.reader import Refusal, build_model, classify, open_drawing, recognise
 
-DRAWING = Path("/downloads/26-3-fb5024a9.dxf")
+from .corpus import require
+
+DRAWING = require("26-3")
 # 200 walls, not 206: the 12 paper-space primitives on a_bu_drywall_s are a wall-type legend
 # (x 1,712,016-1,740,015, a legend's width from a building whose model space runs to
 # x -9,406,837). They are read as lines, never as walls - a legend is a picture of a wall.
@@ -87,7 +89,7 @@ def test_the_unit_that_is_computed_is_the_unit_that_is_applied():
     every drawn coordinate kept the header's: the walls came out 36 m wide and the sheet said
     0.25 m. One path now: the drawing decides, applies, and reports the same number.
     """
-    floor = Path("/downloads/FLOOR-835be3c5.dxf")
+    floor = require("FLOOR")
     drawing = open_drawing(str(floor))
     units = drawing.meta["units_detail"]
     assert drawing.meta["scale_mm"] == units["applied_mm"] == 1000.0

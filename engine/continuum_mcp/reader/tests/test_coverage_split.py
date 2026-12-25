@@ -61,7 +61,7 @@ def test_on_26_3_the_two_parts_add_up_to_the_whole():
     machine may not have. The DWG is read where the numbers are reported."""
     from continuum_mcp.core_geometry import read_drawing
 
-    verdict = read_drawing("/downloads/26-3-fb5024a9.dxf")["model"]["coverage_verdict"]
+    verdict = read_drawing(str(DRAWING))["model"]["coverage_verdict"]
     geometry, ink = verdict["geometry_coverage"], verdict["annotation_share"]
     assert geometry["primitives"] + ink["primitives"] == verdict["primitives"], verdict
     # A share, not a threshold: the number that matters is that the two parts are the whole and

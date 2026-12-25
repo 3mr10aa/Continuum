@@ -8,9 +8,11 @@ import pytest
 
 from continuum_mcp.reader import build_model
 
-DRAWING = Path("/downloads/26-3-fb5024a9.dxf")
-MUSEUM = Path("/downloads/museum-1-ascii-81b8247a.dxf")
-BINARY_MUSEUM = Path("/downloads/museum-1-binary-457d2bd8.dxf")
+from .corpus import require
+
+DRAWING = require("26-3")
+MUSEUM = Path(os.environ.get("CONTINUUM_MUSEUM_ASCII", "")) or None
+BINARY_MUSEUM = Path(os.environ.get("CONTINUUM_MUSEUM_BINARY", "")) or None
 
 
 @pytest.mark.needs_drawing("26-3")

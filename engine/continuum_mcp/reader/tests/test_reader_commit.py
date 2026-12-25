@@ -55,7 +55,7 @@ def test_the_payload_says_which_reader_made_it():
     from `read_drawing` and got None while the function said 01ac685."""
     from continuum_mcp.core_geometry import read_drawing
 
-    payload = read_drawing("/downloads/26-3-fb5024a9.dxf")
+    payload = read_drawing(str(DRAWING))
     expected = _reader_commit(Path(__file__).resolve().parents[1])
     assert expected, "the reader's own commit could not be read in this tree"
     assert payload.get("reader_commit") == expected, payload.get("reader_commit")
@@ -112,7 +112,7 @@ def test_the_payload_names_the_reader_by_its_files():
     from continuum_mcp.core_geometry import read_drawing
     from continuum_mcp.reader.model import _reader_fingerprint
 
-    payload = read_drawing("/downloads/26-3-fb5024a9.dxf")
+    payload = read_drawing(str(DRAWING))
     expected = _reader_fingerprint(Path(__file__).resolve().parents[1])
     assert payload.get("reader_stamp") == expected, payload.get("reader_stamp")
     assert payload["model"]["reader"]["reader_stamp"] == expected
