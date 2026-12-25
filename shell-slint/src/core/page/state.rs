@@ -462,15 +462,20 @@ impl PageState {
         // the solid's box, and it is empty whenever the drawing has no bodies - which is the
         // honest state of a plan with no height, and was the state on 26-3: the fallback to the
         // paper frame was taken and the building stayed at 45% of the width.
+        // The box of what is actually drawn, in the space it is drawn in. The ink is mapped into
+        // the drawing's own space before it reaches here (`plan-ink: mapped_box=(1097.7,-57.4)..
+        // (1565.1,479.7)` on 26-3), so this box and the paper frame are the same space. The plan's
+        // model box is NOT: it is 93 m across against a 467 mm drawing, and fitting it zoomed the
+        // page inside the building - a fit in the wrong space is worse than no fit at all.
         let building = {
-            let b = sheet.plan_box;
+            let b = sheet.draw_box;
             if (b.1[0] - b.0[0]).abs() > 1.0 && (b.1[1] - b.0[1]).abs() > 1.0 { b } else { sheet.model_box }
         };
         let has_building = (building.1[0] - building.0[0]).abs() > 1.0
             && (building.1[1] - building.0[1]).abs() > 1.0;
         let mut took_fallback = false;
         let (min, max, source) = if has_building {
-            (building.0, building.1, "the plan's own box")
+            (building.0, building.1, "the box of what is drawn")
         } else {
             match (frame, paper) {
                 (Some(b), _) => (b.0, b.1, "the drawn frame (no building box)"),
