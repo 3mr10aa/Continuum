@@ -1,0 +1,750 @@
+//! What the page is showing right now.
+//!
+//! One value holds the whole page: the drawing, the layers, the two cameras, which of the
+//! twelve sections is open, whether the column is on screen, which inner tab is showing, and
+//! the one status line. Everything the page shows is answered from here, so a question like
+//! "why is the canvas empty" has one place to look.
+//!
+//! The three states of the page are the three states a drafting program has had since
+//! AutoCAD's clean screen: everything on, the drawing alone, and the element you picked.
+//! One button walks between them, and it never leaves a person on a page with no way back.
+
+use serde_json::Value;
+
+use super::aids::{self, Aids};
+use super::annotate::DimKind;
+use super::layers::LayerTable;
+use super::measure::Measure;
+use super::snap::Modes;
+use super::sheet::Sheet;
+use super::view2d::View2D;
+use super::view3d::View3D;
+use super::PageError;
+use crate::core::geom::{PlanShape, Scene, SheetShape};
+use crate::core::raster::{PlanArgs, SolidArgs};
+
+/// The twelve sections of the column, in the order they are stacked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Section {
+    Draw,
+    Edit,
+    Snap,
+    Layers,
+    View,
+    Measure,
+    Text,
+    Back,
+    Scale,
+    Aids,
+    Building,
+    Rebar,
+}
+
+impl Section {
+    /// The column's order, top to bottom. The twelve are the twelve the design drew and the
+    /// review accepted: the five that draw and edit, the three that place, the two that look,
+    /// the scale, and the two libraries of building elements and reinforcement.
+    pub const ALL: [Section; 12] = [
+        Section::Draw,
+        Section::Edit,
+        Section::Snap,
+        Section::Layers,
+        Section::View,
+        Section::Measure,
+        Section::Text,
+        Section::Back,
+        Section::Scale,
+        Section::Aids,
+        Section::Building,
+        Section::Rebar,
+    ];
+
+    pub fn index(self) -> usize {
+        Section::ALL.iter().position(|s| *s == self).unwrap_or(0)
+    }
+
+    pub fn ar(self) -> &'static str {
+        match self {
+            Section::View => "عرض",
+            Section::Layers => "طبقات",
+            Section::Snap => "التقاط",
+            Section::Measure => "قياس",
+            Section::Text => "نص وأبعاد",
+            Section::Aids => "أدوات",
+            Section::Back => "رجوع الرؤية",
+            Section::Draw => "رسم",
+            Section::Edit => "تعديل",
+            Section::Scale => "سكيل",
+            Section::Building => "عناصر",
+            Section::Rebar => "حديد",
+        }
+    }
+
+    pub fn en(self) -> &'static str {
+        match self {
+            Section::View => "view",
+            Section::Layers => "layers",
+            Section::Snap => "snap",
+            Section::Measure => "measure",
+            Section::Text => "text",
+            Section::Aids => "aids",
+            Section::Back => "back",
+            Section::Draw => "draw",
+            Section::Edit => "edit",
+            Section::Scale => "scale",
+            Section::Building => "building",
+            Section::Rebar => "rebar",
+        }
+    }
+
+    pub fn from_index(i: usize) -> Option<Section> {
+        Section::ALL.get(i).copied()
+    }
+}
+
+/// The inner tabs: the plan, the solid, the log, the profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tab {
+    Plan,
+    Solid,
+    Log,
+    Profile,
+}
+
+impl Tab {
+    pub const ALL: [Tab; 4] = [Tab::Plan, Tab::Solid, Tab::Log, Tab::Profile];
+
+    pub fn ar(self) -> &'static str {
+        match self {
+            Tab::Plan => "البلان",
+            Tab::Solid => "المجسم",
+            Tab::Log => "السجل",
+            Tab::Profile => "البروفايل",
+        }
+    }
+}
+
+/// The three states of the page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Panel {
+    /// Column, status band, everything.
+    Full,
+    /// The drawing alone. What Ctrl+0 gives a drafter in AutoCAD, and the state the toolbar
+    /// button walks to first.
+    Clean,
+    /// The element card, and the drawing around it.
+    Selection,
+}
+
+impl Panel {
+    pub fn ar(self) -> &'static str {
+        match self {
+            Panel::Full => "كامل",
+            Panel::Clean => "الشيت لوحده",
+            Panel::Selection => "العنصر",
+        }
+    }
+}
+
+/// What the person picked. One element at a time: a page that answers "what is this" for two
+/// things at once answers neither.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Selection {
+    pub id: String,
+    pub kind_ar: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct PageState {
+    pub sheet: Option<Sheet>,
+    pub layers: LayerTable,
+    pub view2d: View2D,
+    pub view3d: View3D,
+    pub tab: Tab,
+    pub panel: Panel,
+    /// The open section. One at a time: a column with two sections open is a list, not a
+    /// column.
+    pub section: Option<Section>,
+    pub selection: Option<Selection>,
+    /// The last refusal, kept beside the drawing it did not replace.
+    pub refusal: Option<PageError>,
+    /// The one line at the bottom of the page.
+    pub status: String,
+    /// What the person is typing in the command line.
+    pub command: String,
+    /// The window the page is drawn in, in logical pixels. The cameras fit against it.
+    pub view: (f32, f32),
+    /// How long the last read took, when the page measured it.
+    pub read_ms: Option<u128>,
+    /// The demo, shown when the page is entered with nothing open. Never presented as a file.
+    pub demo: bool,
+    /// Write every word at the size the file gives it, even when that is two pixels on the
+    /// screen. Off by default: a sheet on a screen is read, and a word smaller than nine
+    /// pixels is not read. The numbers keep their own values either way - that is what
+    /// annotative scaling means, and it is the one thing this switch changes.
+    pub text_real: bool,
+    /// The declared switch, not yet a row: whether the width a file states is the width it is
+    /// drawn at. Off, the way a drawing program opens.
+    pub honour_weights: bool,
+    /// The drawing's hidden detail - stairs, beams, the raft - shown or hidden. Off by
+    /// default, as the 12 December spec says: the page opens on the building, not on its
+    /// construction details.
+    pub details: bool,
+    /// Which of the seven snaps are on.
+    pub snaps: Modes,
+    /// The measure being taken, when one is open. One at a time: a second measure replaces
+    /// the first rather than running beside it, because two open measures share one pointer.
+    pub measure: Option<Measure>,
+    /// The drawing aids, as the person has them switched.
+    pub aids: Aids,
+    /// The ink the aids draw. Rebuilt whenever an aid is switched, never appended to.
+    pub aid_shapes: Vec<SheetShape>,
+    /// The dimensions the page has placed. These stay until the person takes them away: a
+    /// dimension that vanishes on the next click is not a dimension.
+    pub dim_shapes: Vec<SheetShape>,
+    /// The dimension being placed: which kind, and the points so far.
+    pub dim_kind: Option<DimKind>,
+    pub dim_points: Vec<[f32; 2]>,
+}
+
+impl Default for PageState {
+    fn default() -> Self {
+        PageState {
+            sheet: None,
+            layers: LayerTable::default(),
+            view2d: View2D::default(),
+            view3d: View3D::new(&crate::core::geom::Scene::default(), 0),
+            tab: Tab::Plan,
+            panel: Panel::Full,
+            section: Some(Section::View),
+            selection: None,
+            refusal: None,
+            status: String::new(),
+            command: String::new(),
+            view: (900.0, 520.0),
+            read_ms: None,
+            demo: false,
+            text_real: false,
+            honour_weights: false,
+            details: false,
+            snaps: Modes::all(),
+            measure: None,
+            aids: Aids::default(),
+            aid_shapes: Vec::new(),
+            dim_shapes: Vec::new(),
+            dim_kind: None,
+            dim_points: Vec::new(),
+        }
+    }
+}
+
+impl PageState {
+    pub fn new() -> Self {
+        PageState::default()
+    }
+
+    pub fn has_drawing(&self) -> bool {
+        self.sheet.is_some()
+    }
+
+    /// One read -> one page. The layers, both cameras and the plan's level all come from the
+    /// sheet that was just read, so nothing on the page can describe a drawing that is not
+    /// the one on it.
+    pub fn open(&mut self, answer: &Value) -> Result<(), PageError> {
+        let sheet = Sheet::from_answer(answer)?;
+        let layers = LayerTable::from_ink(&sheet.ink, &sheet.roles);
+        let solid = View3D::new(&sheet.scene, sheet.levels.len());
+        let margin = if sheet.ink.is_empty() { 0.86 } else { 0.99 };
+        self.view2d = View2D::default();
+        self.view2d.margin = margin;
+        self.view3d = solid;
+        self.layers = layers;
+        self.demo = answer.get("name").and_then(|x| x.as_str()) == Some("تجريبي");
+        self.sheet = Some(sheet);
+        self.refusal = None;
+        self.selection = None;
+        self.tab = Tab::Plan;
+        self.panel = Panel::Full;
+        self.section = Some(Section::View);
+        self.command.clear();
+        self.measure = None;
+        self.dim_kind = None;
+        self.dim_points.clear();
+        self.fit_plan();
+        self.fit_solid();
+        self.status = self.counts_line();
+        Ok(())
+    }
+
+    /// A refusal is shown beside the drawing it did not replace: the engine remembers only a
+    /// read that worked, and so does the page.
+    pub fn fail(&mut self, err: PageError) {
+        self.status = err.line();
+        self.refusal = Some(err);
+    }
+
+    pub fn clear_refusal(&mut self) {
+        self.refusal = None;
+    }
+
+    /// Close the drawing. The page keeps its shape - the column, the section, the panel - so
+    /// opening the next drawing does not move everything the person just arranged.
+    pub fn close(&mut self) {
+        self.sheet = None;
+        self.layers = LayerTable::default();
+        self.view2d = View2D::default();
+        self.view3d = View3D::new(&crate::core::geom::Scene::default(), 0);
+        self.selection = None;
+        self.demo = false;
+        self.read_ms = None;
+        self.status = "مفيش رسمة".to_string();
+    }
+
+    pub fn say(&mut self, line: impl Into<String>) {
+        self.status = line.into();
+    }
+
+    pub fn set_view(&mut self, w: f32, h: f32) {
+        self.view = (w.max(1.0), h.max(1.0));
+    }
+
+    // ---------------------------------------------------------------- the panel
+
+    /// The toolbar button: everything -> the drawing alone -> everything.
+    pub fn toggle_panel(&mut self) -> Panel {
+        self.panel = match self.panel {
+            Panel::Full => Panel::Clean,
+            _ => Panel::Full,
+        };
+        if self.panel != Panel::Selection {
+            self.selection = None;
+        }
+        self.panel
+    }
+
+    pub fn set_panel(&mut self, panel: Panel) {
+        self.panel = panel;
+    }
+
+    pub fn panel_shows_column(&self) -> bool {
+        self.panel != Panel::Clean
+    }
+
+    /// Open a section, or close it when it is the one already open.
+    pub fn open_section(&mut self, section: Section) -> bool {
+        if self.section == Some(section) {
+            self.section = None;
+            false
+        } else {
+            self.section = Some(section);
+            true
+        }
+    }
+
+    pub fn set_tab(&mut self, tab: Tab) {
+        self.tab = tab;
+    }
+
+    // ---------------------------------------------------------------- the drawing
+
+    pub fn select(&mut self, id: impl Into<String>, kind_ar: impl Into<String>, label: impl Into<String>) {
+        self.selection = Some(Selection {
+            id: id.into(),
+            kind_ar: kind_ar.into(),
+            label: label.into(),
+        });
+        self.panel = Panel::Selection;
+    }
+
+    pub fn clear_selection(&mut self) -> bool {
+        let had = self.selection.is_some();
+        self.selection = None;
+        if self.panel == Panel::Selection {
+            self.panel = Panel::Full;
+        }
+        had
+    }
+
+    pub fn plan_level(&self) -> &str {
+        self.sheet.as_ref().map(|s| s.level.as_str()).unwrap_or("")
+    }
+
+    pub fn levels(&self) -> &[(String, String, f32)] {
+        self.sheet.as_ref().map(|s| s.levels.as_slice()).unwrap_or(&[])
+    }
+
+    /// Draw another floor's plan.
+    pub fn set_plan_level(&mut self, id: &str) -> bool {
+        let Some(sheet) = self.sheet.as_mut() else { return false };
+        if !sheet.set_level(id) {
+            return false;
+        }
+        let name = sheet.level_name(id);
+        self.fit_plan();
+        self.status = format!("البلان على {name} · {} شكل", self.sheet.as_ref().map(|s| s.plan.len()).unwrap_or(0));
+        true
+    }
+
+    pub fn toggle_level(&mut self, i: usize) -> Option<bool> {
+        let now = self.view3d.toggle_level(i)?;
+        let name = self
+            .levels()
+            .get(i)
+            .map(|l| if l.1.trim().is_empty() { l.0.clone() } else { l.1.clone() })
+            .unwrap_or_else(|| i.to_string());
+        self.status = format!("{name} · {}", if now { "مخفي" } else { "ظاهر" });
+        Some(now)
+    }
+
+    /// The ink the renderer draws: the drawing's primitives, minus the layers switched off.
+    pub fn visible_ink(&self) -> Vec<SheetShape> {
+        match self.sheet.as_ref() {
+            Some(s) => self.layers.drawable(&s.ink),
+            None => Vec::new(),
+        }
+    }
+
+    /// After a layer changes: the box everything drawable occupies is the box a fit fits.
+    pub fn after_layers(&mut self) {
+        let visible = match self.sheet.as_ref() {
+            Some(s) => self.layers.drawable(&s.ink),
+            None => return,
+        };
+        if let Some(sheet) = self.sheet.as_mut() {
+            sheet.refresh_box(&visible);
+        }
+    }
+
+    pub fn fit_plan(&mut self) {
+        let Some((min, max)) = self.sheet.as_ref().map(|s| s.draw_box) else { return };
+        self.view2d.fit_box(min, max);
+    }
+
+    pub fn fit_solid(&mut self) {
+        let Some(sheet) = self.sheet.as_ref() else { return };
+        let (w, h) = self.view;
+        self.view3d.fit(&sheet.scene, w, h);
+    }
+
+    pub fn has_solid(&self) -> bool {
+        self.sheet.as_ref().map(|s| s.has_solid()).unwrap_or(false)
+    }
+
+    pub fn drawing_name(&self) -> String {
+        self.sheet
+            .as_ref()
+            .map(|s| {
+                if s.name.trim().is_empty() {
+                    "نموذج".to_string()
+                } else {
+                    s.name.clone()
+                }
+            })
+            .unwrap_or_else(|| "مفيش رسمة".to_string())
+    }
+
+    // ---------------------------------------------------------------- the page's own ink
+
+    /// The polygon the person has selected, when the plan draws one. What a hatch fills.
+    pub fn selected_polygon(&self) -> Option<Vec<[f32; 2]>> {
+        let sel = self.selection.as_ref()?;
+        let sheet = self.sheet.as_ref()?;
+        sheet
+            .plan
+            .iter()
+            .filter(|s| s.id == sel.id && s.points.len() >= 3)
+            .map(|s| s.points.clone())
+            .next()
+    }
+
+    /// Rebuild the aids' ink from the switches. A grid that is switched off leaves nothing
+    /// behind: the aids are rebuilt, never appended to.
+    pub fn rebuild_aids(&mut self) {
+        self.aid_shapes.clear();
+        let Some(sheet) = self.sheet.as_ref() else { return };
+        let (min, max) = sheet.draw_box;
+        let mut out: Vec<SheetShape> = Vec::new();
+        if self.aids.grid {
+            out.extend(aids::grid(min, max, 1000.0));
+        }
+        if self.aids.axes {
+            out.extend(aids::axes(min, max));
+        }
+        if self.aids.levels {
+            let rows: Vec<(String, f32)> = self.levels().iter().map(|l| (l.1.clone(), l.2)).collect();
+            out.extend(aids::levels(min, max, &rows));
+        }
+        if self.aids.hatch {
+            if let Some(poly) = self.selected_polygon() {
+                out.extend(aids::hatch(&poly, 200.0));
+                // The boundary is drawn with the fill. A hatch whose edge is not on the page
+                // is a grey patch: the person cannot see what was filled or whether it closed.
+                out.push(SheetShape {
+                    pts: poly.clone(),
+                    color: [0.55, 0.62, 0.72],
+                    weight: 0.35,
+                    closed: true,
+                    rank: 7,
+                    label: String::new(),
+                    height: 0.0,
+                    layer: String::new(),
+                });
+            }
+        }
+        self.aid_shapes = out;
+    }
+
+    /// Everything the plan draws on top of the drawing: the aids, then the dimensions placed.
+    pub fn page_ink(&self) -> Vec<SheetShape> {
+        let mut ink = self.visible_ink();
+        ink.extend(self.aid_shapes.iter().cloned());
+        ink.extend(self.dim_shapes.iter().cloned());
+        ink
+    }
+
+    /// The ink as the pen hands it to the renderer: every stroke at the width the file states,
+    /// a stroke under a pixel drawn one pixel wide at its own coverage. This is the only way a
+    /// frame should get ink - `page_ink` is the raw list, and handing that to the renderer is
+    /// what drew a 2.8 pixel wall over a file that states a quarter of a millimetre.
+    pub fn pen_ink(&self) -> super::pen::Pen {
+        let s = super::pen::px_per_mm(
+            self.view.0,
+            self.view.1,
+            self.view2d.extents,
+            self.view2d.span,
+            self.view2d.zoom,
+        );
+        super::pen::pen(&self.page_ink(), s, super::pen::PAPER, self.honour_weights)
+    }
+
+    // ---------------------------------------------------------------- the renderer's view
+
+    /// What the plan renderer is handed, from the page and nothing else. The page never keeps
+    /// a second copy of the camera or the switches: this is the one place they become the
+    /// numbers a frame is drawn with, so a frame and a click cannot disagree about them.
+    pub fn plan_args<'a>(&'a self, shapes: &'a [PlanShape], ink: &'a [SheetShape]) -> PlanArgs<'a> {
+        PlanArgs {
+            ss: crate::core::raster::QUALITY,
+            shapes,
+            sheet: ink,
+            center: self.view2d.center,
+            span: self.view2d.span,
+            extents: self.view2d.extents,
+            zoom: self.view2d.zoom,
+            pan: self.view2d.pan,
+            hover: None,
+            details: if self.details { 1.0 } else { 0.0 },
+            text_real: self.text_real,
+            honour_stated_weights: self.honour_weights,
+        }
+    }
+
+    /// The same for the solid. The levels are the sheet's own, in the order the page lists
+    /// them, and the hidden ones are the indices the person switched off.
+    pub fn solid_args<'a>(
+        &'a self,
+        scene: &'a Scene,
+        elevs: &'a [f32],
+        hidden: &'a [usize],
+    ) -> SolidArgs<'a> {
+        SolidArgs {
+            fit_ratio: None,
+            ss: crate::core::raster::QUALITY,
+            zoom: self.view3d.zoom,
+            target: self.view3d.cam.target,
+            scene,
+            cam: &self.view3d.cam,
+            elevs,
+            hidden,
+            solid: self.view3d.solid,
+            dragging: false,
+        }
+    }
+
+    /// The level elevations in the order the page lists them, for the solid's own level test.
+    pub fn elevations(&self) -> Vec<f32> {
+        self.levels().iter().map(|l| l.2).collect()
+    }
+
+    /// The shapes the plan draws, and the rule that decides which ones.
+    ///
+    /// A file that carries its own drawing draws its own drawing. The model's plan is a
+    /// reconstruction of that file - walls as boxes, rooms as regions - and drawing it under
+    /// the real thing buries the real thing: a DXF of 13,000 lines disappears under a few
+    /// filled rectangles. A file that states geometry and no drawing at all - an IFC, the
+    /// demo asset - draws the reconstruction, because there is nothing else to draw.
+    ///
+    /// One or the other, never both. That is a decision, not an accident of what happens to
+    /// be in two lists.
+    pub fn draws_model_plan(&self) -> bool {
+        match self.sheet.as_ref() {
+            Some(s) => s.ink.is_empty(),
+            None => false,
+        }
+    }
+
+    pub fn plan_shapes(&self) -> Vec<PlanShape> {
+        match self.sheet.as_ref() {
+            Some(s) if s.ink.is_empty() => s.plan.clone(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The element a primitive belongs to, for a click on the drawing's own ink. The two
+    /// lists are built together and are always the same length.
+    pub fn element_at(&self, prim: usize) -> Option<&str> {
+        let sheet = self.sheet.as_ref()?;
+        sheet.eid.get(prim).map(|s| s.as_str()).filter(|s| !s.is_empty())
+    }
+
+    /// The box the selected element occupies in the plan, when the plan draws it. What
+    /// "zoom to selection" fits, and nothing else: a selection that is not on this floor has
+    /// no box here, and the tool says so instead of fitting the whole drawing.
+    pub fn selected_box(&self) -> Option<([f32; 2], [f32; 2])> {
+        let sel = self.selection.as_ref()?;
+        let sheet = self.sheet.as_ref()?;
+        let mut lo = [f32::INFINITY, f32::INFINITY];
+        let mut hi = [f32::NEG_INFINITY, f32::NEG_INFINITY];
+        let mut any = false;
+        for s in sheet.plan.iter().filter(|s| s.id == sel.id) {
+            for p in &s.points {
+                if !p[0].is_finite() || !p[1].is_finite() {
+                    continue;
+                }
+                any = true;
+                lo[0] = lo[0].min(p[0]);
+                lo[1] = lo[1].min(p[1]);
+                hi[0] = hi[0].max(p[0]);
+                hi[1] = hi[1].max(p[1]);
+            }
+        }
+        if any { Some((lo, hi)) } else { None }
+    }
+
+    // ---------------------------------------------------------------- the lines
+
+    /// The numbers the page states about what it is showing. Every one is counted from what
+    /// is drawn, never repeated from the answer as a claim.
+    pub fn counts_line(&self) -> String {
+        let Some(s) = self.sheet.as_ref() else { return "مفيش رسمة".to_string() };
+        let c = s.counts;
+        let mut line = format!("{} بدائي · {} شكل بلان · {} بعد", c.ink, c.plan, c.dims);
+        if c.mismatch > 0 {
+            line.push_str(&format!(" · {} مش مطابق", c.mismatch));
+        }
+        line.push_str(&format!(" · {} طبقة", c.layers));
+        if let Some(ms) = self.read_ms {
+            line.push_str(&format!(" · قرأ في {} مللي", ms));
+        }
+        line
+    }
+
+    /// What the layers are doing, when they are doing something.
+    pub fn layers_line(&self) -> String {
+        let (visible, hidden, on, frozen) = self.layers.counts();
+        let mut line = format!("{visible} ظاهر · {hidden} مخفي · {on} طبقة شغالة");
+        if frozen > 0 {
+            line.push_str(&format!(" · {frozen} مجمّد"));
+        }
+        let names = self.layers.hidden_names();
+        if !names.is_empty() {
+            line.push_str(&format!(" ({})", names.join(" · ")));
+        }
+        line
+    }
+
+    /// The line the command line shows before anything is typed into it.
+    pub fn hint_line(&self) -> String {
+        if self.command.is_empty() {
+            "اكتب الأمر".to_string()
+        } else {
+            self.command.clone()
+        }
+    }
+
+    pub fn take_command(&mut self) -> String {
+        std::mem::take(&mut self.command)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn demo() -> Value {
+        serde_json::from_str(crate::core::DEMO_JSON).unwrap_or(Value::Null)
+    }
+
+    #[test]
+    fn opening_a_drawing_fits_both_cameras_and_states_its_numbers() {
+        let mut p = PageState::default();
+        assert!(!p.has_drawing());
+        p.open(&demo()).expect("the demo opens");
+        assert!(p.has_drawing());
+        assert_eq!(p.tab, Tab::Plan);
+        assert_eq!(p.panel, Panel::Full);
+        assert_eq!(p.section, Some(Section::View));
+        assert!(p.view2d.extents[0] > 1.0);
+        assert_eq!(p.view3d.hidden.len(), p.levels().len());
+        assert!(p.status.contains("بدائي"), "the status line counts what is drawn: {}", p.status);
+    }
+
+    #[test]
+    fn a_refused_read_leaves_the_drawing_that_was_already_open() {
+        let mut p = PageState::default();
+        p.open(&demo()).expect("the demo opens");
+        let before = p.status.clone();
+        p.fail(PageError::from_reader("not_found", "there is no file at C:/x.dwg"));
+        assert!(p.has_drawing());
+        assert!(p.refusal.is_some());
+        assert!(p.status.starts_with("not_found"));
+        assert_ne!(p.status, before);
+    }
+
+    #[test]
+    fn the_panel_button_walks_between_the_drawing_alone_and_everything() {
+        let mut p = PageState::default();
+        assert_eq!(p.toggle_panel(), Panel::Clean);
+        assert!(!p.panel_shows_column());
+        assert_eq!(p.toggle_panel(), Panel::Full);
+        p.select("w1", "حائط", "W-1");
+        assert_eq!(p.panel, Panel::Selection);
+        assert!(p.clear_selection());
+        assert_eq!(p.panel, Panel::Full);
+    }
+
+    #[test]
+    fn one_section_is_open_at_a_time_and_pressing_it_again_closes_it() {
+        let mut p = PageState::default();
+        assert!(p.open_section(Section::Layers));
+        assert_eq!(p.section, Some(Section::Layers));
+        assert!(!p.open_section(Section::Layers));
+        assert_eq!(p.section, None);
+        assert!(p.open_section(Section::Measure));
+        assert_eq!(p.section, Some(Section::Measure));
+    }
+
+    #[test]
+    fn closing_the_page_keeps_its_shape_for_the_next_drawing() {
+        let mut p = PageState::default();
+        p.open(&demo()).expect("opens");
+        p.open_section(Section::Layers);
+        p.set_tab(Tab::Solid);
+        p.close();
+        assert!(!p.has_drawing());
+        assert_eq!(p.section, Some(Section::Layers));
+        assert_eq!(p.tab, Tab::Solid);
+        assert_eq!(p.status, "مفيش رسمة");
+    }
+
+    #[test]
+    fn every_section_has_a_name_in_both_languages_and_an_index_that_comes_back() {
+        for (i, s) in Section::ALL.iter().enumerate() {
+            assert_eq!(s.index(), i);
+            assert_eq!(Section::from_index(i), Some(*s));
+            assert!(!s.ar().is_empty() && !s.en().is_empty());
+        }
+        assert_eq!(Section::from_index(12), None);
+    }
+}

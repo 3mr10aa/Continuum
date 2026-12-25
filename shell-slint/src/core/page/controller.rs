@@ -1,0 +1,498 @@
+//! Runtime bridge between the 82-row palette, the page state, the rasteriser and the log.
+//!
+//! This module deliberately owns no Slint types. The shell calls one controller for a row,
+//! a typed command, a pointer gesture or a render; the same row and executor are used by every
+//! entry path. Declared rows stay visible and return their authored reason without attempting
+//! to mutate a drawing. A running executor remains active only while it explicitly asks for
+//! more input.
+
+use serde_json::Value;
+
+use super::history::{Kind as LogKind, Log};
+use super::overlay::Overlay;
+use super::palette::exec::{self, Input, Outcome};
+use super::palette::keys::{Did, Keys};
+use super::palette::{self, Ready, Resolved, Tool};
+use super::state::{PageState, Section, Tab};
+use super::PageError;
+use crate::core::raster::{self, Frame, Label};
+
+/// The visible answer returned to the shell after a command or an input gesture.
+#[derive(Debug, Clone, PartialEq)]
+pub enum CommandResult {
+    Done { number: u8, name: &'static str, line: String },
+    Needs { number: u8, name: &'static str, line: String },
+    Blocked { number: u8, name: &'static str, reason: &'static str },
+    Ambiguous { input: String, keys: Vec<&'static str> },
+    Unknown { input: String },
+    Refused { number: u8, name: &'static str, line: String },
+}
+
+impl CommandResult {
+    pub fn line(&self) -> String {
+        match self {
+            Self::Done { line, .. } | Self::Needs { line, .. } | Self::Refused { line, .. } => line.clone(),
+            Self::Blocked { reason, .. } => (*reason).to_string(),
+            Self::Ambiguous { keys, .. } => format!("أكتر من أمر: {}", keys.join(" · ")),
+            Self::Unknown { input } => format!("مش أمر: {input}"),
+        }
+    }
+
+    pub fn is_done(&self) -> bool {
+        matches!(self, Self::Done { .. })
+    }
+}
+
+/// The controller is the one mutable owner of the new Core page's runtime state.
+#[derive(Debug, Clone, Default)]
+pub struct Controller {
+    pub page: PageState,
+    pub overlay: Overlay,
+    pub log: Log,
+    pub keys: Keys,
+    /// Executor that is waiting for a point, drag or row selection.
+    active_exec: Option<&'static str>,
+    active_tool: Option<u8>,
+    gesture_start: Option<[f32; 2]>,
+}
+
+impl Controller {
+    pub fn new() -> Self { Self::default() }
+
+    /// Open exactly the reader answer supplied by the engine or the bundled demo.
+    pub fn open(&mut self, answer: &Value) -> Result<(), PageError> {
+        self.page.open(answer)?;
+        self.active_exec = None;
+        self.active_tool = None;
+        self.gesture_start = None;
+        self.overlay.clear();
+        self.keys.clear();
+        self.log.push(String::new(), LogKind::Read, self.page.counts_line());
+        self.log.take_engine(answer);
+        Ok(())
+    }
+
+    pub fn fail(&mut self, error: PageError) {
+        self.page.fail(error.clone());
+        self.log.push(String::new(), LogKind::Refusal, error.line());
+        self.active_exec = None;
+        self.active_tool = None;
+        self.overlay.clear();
+    }
+
+    pub fn active_tool(&self) -> Option<u8> { self.active_tool }
+    pub fn active_exec(&self) -> Option<&'static str> { self.active_exec }
+    pub fn tool_rows(&self, section: Section) -> Vec<&'static Tool> { palette::in_section(section) }
+    pub fn tools() -> &'static [Tool; 82] { &palette::TOOLS }
+
+    pub fn set_view(&mut self, width: f32, height: f32) {
+        self.page.set_view(width, height);
+    }
+
+    pub fn set_tab(&mut self, tab: Tab) {
+        self.page.set_tab(tab);
+        self.page.say(tab.ar());
+    }
+
+    pub fn toggle_section(&mut self, section: Section) -> bool {
+        self.page.open_section(section)
+    }
+
+    pub fn toggle_panel(&mut self) -> super::state::Panel { self.page.toggle_panel() }
+
+    /// Execute the selected row by its stable table number. The number, not a display label,
+    /// is the identity passed from a UI row; the executor comes only from that table row.
+    pub fn run_tool(&mut self, number: u8) -> CommandResult {
+        let Some(tool) = palette::by_number(number) else {
+            let input = number.to_string();
+            self.log.push(String::new(), LogKind::Refusal, format!("أداة غير موجودة: {input}"));
+            return CommandResult::Unknown { input };
+        };
+        // A command press selects its owning section; it must not close that section when
+        // the same tool is pressed twice in a row.
+        self.page.section = Some(tool.section);
+        match tool.ready {
+            Ready::Declared { why } => {
+                self.active_exec = None;
+                self.active_tool = None;
+                self.overlay.clear_hint();
+                self.page.say(why);
+                self.log.push(String::new(), LogKind::Refusal, format!("{} · {why}", tool.ar));
+                CommandResult::Blocked { number: tool.n, name: tool.en, reason: why }
+            }
+            Ready::Run { exec: executor } => {
+                self.active_exec = Some(executor);
+                self.active_tool = Some(tool.n);
+                self.execute(Input::default(), tool)
+            }
+        }
+    }
+
+    /// Submit a command from the command line. Resolution uses the table's exact/unique-prefix
+    /// rules; ambiguous prefixes are always shown to the user and never guessed.
+    pub fn submit(&mut self, line: &str) -> CommandResult {
+        let entered = line.trim().to_string();
+        if entered.is_empty() {
+            return CommandResult::Unknown { input: entered };
+        }
+        let resolved = palette::resolve(&entered);
+        for c in entered.chars() { self.keys.type_char(c); }
+        let _did = self.keys.enter();
+        self.page.command.clear();
+        match resolved {
+            Resolved::Found(tool) => self.run_tool(tool.n),
+            Resolved::Ambiguous(keys) => {
+                self.active_exec = None;
+                self.active_tool = None;
+                let msg = format!("أكتر من أمر: {}", keys.join(" · "));
+                self.page.say(msg);
+                self.log.push(String::new(), LogKind::Refusal, format!("بادئة ملتبسة: {entered}"));
+                CommandResult::Ambiguous { input: entered, keys }
+            }
+            Resolved::None => {
+                self.active_exec = None;
+                self.active_tool = None;
+                self.page.say(format!("مش أمر: {entered}"));
+                self.log.push(String::new(), LogKind::Refusal, format!("أمر غير معروف: {entered}"));
+                CommandResult::Unknown { input: entered }
+            }
+        }
+    }
+
+    /// Handle a shortcut exactly as authored in the 82-row table.
+    pub fn shortcut(&mut self, chord: &str) -> CommandResult {
+        match palette::resolve(chord) {
+            Resolved::Found(tool) => self.run_tool(tool.n),
+            Resolved::Ambiguous(keys) => CommandResult::Ambiguous { input: chord.to_string(), keys },
+            Resolved::None => CommandResult::Unknown { input: chord.to_string() },
+        }
+    }
+
+    /// Continue a tool that explicitly asked for input. Coordinates are in logical pixels;
+    /// this function converts them to model millimetres using the active 2D camera.
+    pub fn pointer_pixels(
+        &mut self,
+        at_px: Option<[f32; 2]>,
+        drag_px: Option<([f32; 2], [f32; 2])>,
+        delta_px: [f32; 2],
+        index: Option<usize>,
+    ) -> Option<CommandResult> {
+        let executor = self.active_exec?;
+        let number = self.active_tool?;
+        let tool = palette::by_number(number)?;
+        let (w, h) = self.page.view;
+        let at = at_px.map(|p| self.page.view2d.model_point(p[0], p[1], w, h));
+        let drag = drag_px.map(|(a, b)| (
+            self.page.view2d.model_point(a[0], a[1], w, h),
+            self.page.view2d.model_point(b[0], b[1], w, h),
+        ));
+        let input = Input { at, drag, delta: delta_px, index };
+        debug_assert_eq!(tool.ready.exec(), executor);
+        Some(self.execute(input, tool))
+    }
+
+    /// A wheel gesture is routed through the same executor that owns the active row. For a
+    /// regular page zoom, the shell should invoke ZI/ZO or use the camera wheel API itself.
+    pub fn cancel_active(&mut self) -> String {
+        self.active_exec = None;
+        self.active_tool = None;
+        self.keys.escape();
+        self.page.measure = None;
+        self.page.dim_kind = None;
+        self.page.dim_points.clear();
+        let removed = self.overlay.clear();
+        let line = if removed > 0 { format!("اتلغى الأمر واتشالت {removed} علامة/شكل مؤقت") } else { "اتلغى الأمر".to_string() };
+        self.page.say(line.clone());
+        line
+    }
+
+    fn execute(&mut self, input: Input, tool: &'static Tool) -> CommandResult {
+        let Ready::Run { exec: executor } = tool.ready else {
+            unreachable!("declared rows never reach execute")
+        };
+        let outcome = exec::run(executor, &mut self.page, &mut self.overlay, input);
+        let line = outcome.line();
+        self.page.say(line.clone());
+        match outcome {
+            Outcome::Done(line) => {
+                self.active_exec = None;
+                self.active_tool = None;
+                self.overlay.clear_hint();
+                self.log.push(String::new(), LogKind::Tool, format!("{} [{}] · {line}", tool.ar, tool.key));
+                CommandResult::Done { number: tool.n, name: tool.en, line }
+            }
+            Outcome::Needs(waiting) => {
+                self.overlay.set_hint(waiting);
+                self.log.push(String::new(), LogKind::Tool, format!("{} [{}] · مستني · {waiting}", tool.ar, tool.key));
+                CommandResult::Needs { number: tool.n, name: tool.en, line }
+            }
+            Outcome::Refused(reason) => {
+                self.active_exec = None;
+                self.active_tool = None;
+                self.overlay.clear_hint();
+                self.log.push(String::new(), LogKind::Refusal, format!("{} [{}] · {reason}", tool.ar, tool.key));
+                CommandResult::Refused { number: tool.n, name: tool.en, line }
+            }
+            Outcome::Missing(name) => {
+                self.active_exec = None;
+                self.active_tool = None;
+                self.log.push(String::new(), LogKind::Refusal, format!("{} · executor missing: {name}", tool.en));
+                CommandResult::Refused { number: tool.n, name: tool.en, line }
+            }
+        }
+    }
+
+    /// Render the page's own model plan and its actual drawing ink.
+    pub fn render_plan(&mut self, width: u32, height: u32) -> Option<(Frame, Vec<Label>)> {
+        if !self.page.has_drawing() || width == 0 || height == 0 { return None; }
+        self.page.set_view(width as f32, height as f32);
+        self.page.rebuild_aids();
+        let shapes = self.page.plan_shapes();
+        let mut ink = self.page.page_ink();
+        ink.extend(self.overlay.shapes(self.page.view2d.span));
+        let args = self.page.plan_args(&shapes, &ink);
+        let (frame, labels, _outside, _kept, _hidden) = raster::plan_frame(width, height, &args);
+        Some((frame, labels))
+    }
+
+    /// Render the 3D scene from the same Sheet the plan reads; hidden levels are passed as
+    /// indices rather than copied geometry.
+    pub fn render_solid(&mut self, width: u32, height: u32) -> Option<Frame> {
+        if !self.page.has_drawing() || width == 0 || height == 0 { return None; }
+        self.page.set_view(width as f32, height as f32);
+        let sheet = self.page.sheet.as_ref()?;
+        let scene = &sheet.scene;
+        let elevs = self.page.elevations();
+        let hidden = self.page.view3d.hidden.iter().enumerate()
+            .filter_map(|(i, hidden)| if *hidden { Some(i) } else { None })
+            .collect::<Vec<_>>();
+        let args = self.page.solid_args(scene, &elevs, &hidden);
+        Some(raster::solid_frame(width, height, &args))
+    }
+
+    /// Pick a model element on the active view. The 2D picker is the renderer's own plan
+    /// geometry picker; source-only drawing ink is not assigned an invented hit-test here.
+    pub fn pick_pixels(&mut self, x: f32, y: f32) -> bool {
+        let (w, h) = self.page.view;
+        if w <= 0.0 || h <= 0.0 { return false; }
+        match self.page.tab {
+            Tab::Solid => {
+                let Some(sheet) = self.page.sheet.as_ref() else { return false };
+                let elevs = self.page.elevations();
+                let hidden = self.page.view3d.hidden.iter().enumerate()
+                    .filter_map(|(i, hidden)| if *hidden { Some(i) } else { None })
+                    .collect::<Vec<_>>();
+                let args = self.page.solid_args(&sheet.scene, &elevs, &hidden);
+                let Some(id) = raster::pick_solid(&args, x, y, w as u32, h as u32) else { return false };
+                self.page.select(id.clone(), "عنصر", id);
+                true
+            }
+            _ => {
+                let shapes = self.page.plan_shapes();
+                let ink = self.page.page_ink();
+                let args = self.page.plan_args(&shapes, &ink);
+                let Some(index) = raster::pick_plan(&args, x, y, w as u32, h as u32) else { return false };
+                let Some(shape) = shapes.get(index) else { return false };
+                if shape.id.is_empty() { return false; }
+                let id = shape.id.clone();
+                self.page.select(id.clone(), "عنصر", id);
+                true
+            }
+        }
+    }
+
+    /// Execute the exact tool that a key resolves to. Kept public for tests and shell adapters.
+    pub fn run_executor(&mut self, executor: &'static str) -> Option<Outcome> {
+        let tool = palette::TOOLS.iter().find(|t| t.ready.exec() == executor)?;
+        self.active_exec = Some(executor);
+        self.active_tool = Some(tool.n);
+        let outcome = exec::run(executor, &mut self.page, &mut self.overlay, Input::default());
+        match &outcome {
+            Outcome::Done(line) => {
+                self.active_exec = None;
+                self.active_tool = None;
+                self.page.say(line.clone());
+                self.log.push(String::new(), LogKind::Tool, format!("{} [{}] · {line}", tool.ar, tool.key));
+            }
+            Outcome::Needs(line) => {
+                self.overlay.set_hint(*line);
+                self.page.say(*line);
+            }
+            Outcome::Refused(line) => {
+                self.active_exec = None;
+                self.active_tool = None;
+                self.page.say(*line);
+                self.log.push(String::new(), LogKind::Refusal, format!("{} · {line}", tool.ar));
+            }
+            Outcome::Missing(name) => {
+                self.active_exec = None;
+                self.active_tool = None;
+                self.log.push(String::new(), LogKind::Refusal, format!("executor missing: {name}"));
+            }
+        }
+        Some(outcome)
+    }
+
+    /// Feed a key from Slint's keyboard callback. Enter resolves the current buffer; Ctrl
+    /// chords go through the same table as mouse-palette presses; Escape cancels a pending tool.
+    pub fn key_press(&mut self, text: &str, ctrl: bool) -> Option<CommandResult> {
+        if ctrl {
+            let key = text.trim().to_ascii_uppercase();
+            let chord = format!("Ctrl+{key}");
+            return Some(self.shortcut(&chord));
+        }
+        match text {
+            "\r" | "\n" | "Enter" => {
+                let line = self.keys.line().to_string();
+                if line.is_empty() { return None; }
+                self.keys.clear();
+                Some(self.submit(&line))
+            }
+            "\u{8}" | "Backspace" => { self.keys.backspace(); None }
+            "\u{1b}" | "Escape" => { self.cancel_active(); None }
+            _ => {
+                for c in text.chars() { self.keys.type_char(c); }
+                None
+            }
+        }
+    }
+
+    /// Translate the canvas's down/move/up events into a click or drag for the active tool.
+    /// A tool requiring points receives one point per release; a window/pan/orbit receives the
+    /// full drag gesture. No active executor means the legacy canvas remains in control.
+    pub fn pointer_event(&mut self, x: f32, y: f32, kind: i32) -> Option<CommandResult> {
+        let executor = self.active_exec?;
+        match kind {
+            1 => { self.gesture_start = Some([x, y]); None }
+            2 => None,
+            _ => {
+                let start = self.gesture_start.take().unwrap_or([x, y]);
+                match executor {
+                    "ex_zoom_window" => self.pointer_pixels(None, Some((start, [x, y])), [0.0, 0.0], None),
+                    "ex_pan" | "ex_orbit" => self.pointer_pixels(None, None, [x - start[0], y - start[1]], None),
+                    _ => self.pointer_pixels(Some([x, y]), None, [0.0, 0.0], None),
+                }
+            }
+        }
+    }
+
+    pub fn command_buffer(&self) -> &str { self.keys.line() }
+
+    /// Expose the most recent keyboard decision for a shell that wants to paint exact state.
+    pub fn last_key_result(&self) -> &Did { &self.keys.did }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn demo() -> Value {
+        serde_json::from_str(crate::core::DEMO_JSON).expect("bundled demo JSON must parse")
+    }
+
+    #[test]
+    fn controller_uses_the_82_row_table_and_never_exposes_a_fake_executor() {
+        assert_eq!(Controller::tools().len(), 82);
+        let running = Controller::tools().iter().filter(|t| t.ready.runs()).count();
+        let blocked = Controller::tools().len() - running;
+        assert_eq!((running, blocked), (39, 43));
+        for tool in Controller::tools().iter().filter(|t| t.ready.runs()) {
+            assert!(tool.ready.exec().starts_with("ex_"));
+            assert!(tool.ready.why().is_empty());
+        }
+        for tool in Controller::tools().iter().filter(|t| !t.ready.runs()) {
+            assert!(!tool.ready.why().trim().is_empty());
+        }
+    }
+
+    #[test]
+    fn opening_the_bundled_demo_creates_a_real_page_and_a_read_log_entry() {
+        let mut c = Controller::new();
+        c.open(&demo()).expect("the bundled canonical model is readable");
+        assert!(c.page.has_drawing());
+        assert_eq!(c.log.counts().0, 1);
+        assert!(!c.page.counts_line().is_empty());
+    }
+
+    #[test]
+    fn shortcut_and_palette_number_resolve_to_the_same_executor() {
+        let mut by_shortcut = Controller::new();
+        by_shortcut.open(&demo()).unwrap();
+        let tool = Controller::tools().iter().find(|t| t.ready.exec() == "ex_zoom_in").unwrap();
+        let a = by_shortcut.shortcut(tool.key);
+        let mut by_number = Controller::new();
+        by_number.open(&demo()).unwrap();
+        let b = by_number.run_tool(tool.n);
+        assert_eq!(a, b);
+        assert!(matches!(a, CommandResult::Done { .. }));
+    }
+
+    #[test]
+    fn pressing_the_same_palette_tool_twice_does_not_close_its_section() {
+        let mut c = Controller::new();
+        c.open(&demo()).unwrap();
+        let tool = Controller::tools().iter().find(|t| t.ready.exec() == "ex_zoom_in").unwrap();
+        c.run_tool(tool.n);
+        assert_eq!(c.page.section, Some(tool.section));
+        c.run_tool(tool.n);
+        assert_eq!(c.page.section, Some(tool.section));
+    }
+
+    #[test]
+    fn a_zoom_command_changes_the_camera_and_writes_a_log_line() {
+        let mut c = Controller::new();
+        c.open(&demo()).unwrap();
+        let before = c.page.view2d.zoom;
+        let tool = Controller::tools().iter().find(|t| t.ready.exec() == "ex_zoom_in").unwrap();
+        let result = c.run_tool(tool.n);
+        assert!(result.is_done());
+        assert!(c.page.view2d.zoom > before);
+        assert_eq!(c.log.counts().1, 1);
+    }
+
+    #[test]
+    fn blocked_rows_return_their_exact_reason_and_do_not_activate_an_executor() {
+        let mut c = Controller::new();
+        c.open(&demo()).unwrap();
+        let line = Controller::tools().iter().find(|t| t.en == "Line").unwrap();
+        let expected = line.ready.why();
+        let result = c.run_tool(line.n);
+        assert_eq!(result, CommandResult::Blocked { number: line.n, name: line.en, reason: expected });
+        assert_eq!(c.active_exec(), None);
+        assert_eq!(c.log.counts().2, 1);
+    }
+
+    #[test]
+    fn ambiguous_command_prefix_is_reported_without_running_a_nearby_tool() {
+        let mut c = Controller::new();
+        c.open(&demo()).unwrap();
+        let result = c.submit("zo");
+        match result {
+            CommandResult::Ambiguous { keys, .. } => assert!(keys.len() > 1),
+            other => panic!("expected explicit ambiguous choices, got {other:?}"),
+        }
+        assert_eq!(c.log.counts().1, 0);
+    }
+
+    #[test]
+    fn every_declared_executor_has_a_real_dispatch_arm_and_never_falls_through_to_missing() {
+        let mut c = Controller::new();
+        c.open(&demo()).unwrap();
+        for tool in Controller::tools().iter().filter(|t| t.ready.runs()) {
+            let result = c.run_executor(tool.ready.exec()).expect("executor must be in the table");
+            assert!(!matches!(result, Outcome::Missing(_)), "{} / {} has no dispatch", tool.n, tool.en);
+        }
+    }
+
+    #[test]
+    fn rasterizer_returns_nonempty_rgba_from_the_opened_model_in_both_views() {
+        let mut c = Controller::new();
+        c.open(&demo()).unwrap();
+        let (plan, _labels) = c.render_plan(640, 420).expect("plan frame");
+        assert_eq!(plan.rgba.len(), 640 * 420 * 4);
+        assert!(plan.rgba.iter().any(|byte| *byte != 0));
+        let solid = c.render_solid(640, 420).expect("solid frame");
+        assert_eq!(solid.rgba.len(), 640 * 420 * 4);
+        assert!(solid.rgba.iter().any(|byte| *byte != 0));
+    }
+}

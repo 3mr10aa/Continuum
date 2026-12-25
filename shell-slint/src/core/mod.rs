@@ -8,6 +8,7 @@
 
 pub mod geom;
 pub mod model_json;
+pub mod page;
 pub mod raster;
 pub mod tools;
 
@@ -147,6 +148,8 @@ pub struct Core {
     pub def_key: String,
     pub def_term: String,
     pub def_kind: String,
+    /// Runtime of the integrated Core page: one command/row resolver, executor state and log.
+    pub page_runtime: page::Controller,
 }
 
 impl Default for Core {
@@ -221,6 +224,7 @@ impl Default for Core {
             def_key: String::new(),
             def_term: String::new(),
             def_kind: "other".to_string(),
+            page_runtime: page::Controller::new(),
         }
     }
 }
@@ -231,6 +235,9 @@ impl Core {
     pub fn load_demo(&mut self) -> Result<(), String> {
         let value: serde_json::Value =
             serde_json::from_str(DEMO_JSON).map_err(|e| format!("demo: {e}"))?;
+        self.page_runtime.open(&value).map_err(|e| format!("core page: {e}"))?;
+        self.page_runtime.set_tab(if self.mode_3d { page::Tab::Solid } else { page::Tab::Plan });
+        self.page_runtime.page.view3d.solid = self.solid;
         self.load_value(&value, "تجريبي", "", true)?;
         self.history = demo_history(&value);
         Ok(())
@@ -254,6 +261,11 @@ impl Core {
             .unwrap_or("")
             .to_string();
         let verify = value.get("verify").cloned().unwrap_or(serde_json::Value::Null);
+        // The page and the legacy record are two views of this same reader answer. Open the
+        // page first: a refused canonical model must not leave a stale drawing on its canvas.
+        self.page_runtime.open(value).map_err(|e| format!("core page: {e}"))?;
+        self.page_runtime.set_tab(if self.mode_3d { page::Tab::Solid } else { page::Tab::Plan });
+        self.page_runtime.page.view3d.solid = self.solid;
         self.load_value(&model, &name, &path, false)?;
         // The dimensions sit beside the model in the engine's answer, not inside it.
         self.load_annotations(value);
@@ -846,6 +858,10 @@ impl Core {
             hover: self.hover,
             details: if self.details { 1.0 } else { 0.0 },
             text_real: self.text_real_size,
+            // A line's own weight is honoured only when the drawing asked for it. This page
+            // plans at the weights the sheet carries, so the flag is off here exactly as it
+            // is in the other planner that builds these arguments.
+            honour_stated_weights: false,
         }
     }
 

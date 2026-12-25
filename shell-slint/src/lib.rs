@@ -495,6 +495,8 @@ slint::slint! {
         preferred-width: 1600px;
         preferred-height: 1000px;
         in property <image> bg;
+        // One feature flag controls both the Core rail row and the Core page surface.
+        in property <bool> core-page-enabled: true;
         // The nine screens the old interface carries, in its order. About is the ninth
         // and wears the Info mark, the one the old rail defined and never showed.
         in-out property <[Tab]> shown-tabs: [
@@ -1397,6 +1399,10 @@ slint::slint! {
                 spacing: 2px;
                 alignment: start;
                 for tab in root.shown-tabs : Rectangle {
+                    // The tab is always reachable. The switch chooses which page draws inside
+                    // it, never whether the person can get to it: with the switch off the old
+                    // page draws, with it on the new one does. Hiding the row made the old
+                    // page unreachable, and going back has to be a word, not a disappearance.
                     height: 38px;
                     border-radius: 10px;
                     // every entry here opens a screen; there are no labels left
@@ -3414,7 +3420,7 @@ slint::slint! {
 
         // ---- النواة: the model page. One model, two views, one toolbar, and the
         // record, the history and the details in the same place.
-        if root.screen == 2 : FocusScope {
+        if root.screen == 2 && root.core-page-enabled : FocusScope {
             x: 0; y: 0; width: parent.width; height: parent.height;
             init => { self.focus(); root.core_enter(); }
 
@@ -8210,6 +8216,13 @@ fn core_perf_log(c: &core::Core, frames: u64, nanos: u64) {
 
 /// Everything the page shows, set from the one state it has.
 fn core_apply(ui: &AppWindow, c: &mut core::Core) {
+    // Once the canonical page has a drawing, its active view is authoritative. Executors
+    // such as Orbit can switch Plan -> Solid themselves; the header and legacy controls must
+    // follow that same state before the page paints its frame.
+    if c.page_runtime.page.has_drawing() {
+        c.mode_3d = c.page_runtime.page.tab == core::page::Tab::Solid;
+        c.solid = c.page_runtime.page.view3d.solid;
+    }
     ui.set_core_has_model(c.loaded);
     ui.set_core_demo(c.demo);
     ui.set_core_name(c.name.clone().into());
@@ -8247,7 +8260,17 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
 
     let rows = core_rows(&c.profile_rows());
     ui.set_core_rows(slint::ModelRc::new(slint::VecModel::from(rows)));
-    let hist = core_rows(&c.history);
+    // The Clock view includes both the model/engine record and the Core page's own
+    // read/tool/refusal log. The controller remains the source of truth for tool events.
+    let mut history_rows = c.history.clone();
+    history_rows.extend(c.page_runtime.log.entries.iter().rev().map(|entry| core::Row {
+        kind: 1,
+        a: entry.line.clone(),
+        b: entry.kind.ar().to_string(),
+        c: entry.at.clone(),
+        tint: if entry.kind == core::page::LogKind::Refusal { 7 } else { 8 },
+    }));
+    let hist = core_rows(&history_rows);
     ui.set_core_history(slint::ModelRc::new(slint::VecModel::from(hist)));
     let dims = if c.details {
         let rows = c.dimension_rows();
@@ -8366,6 +8389,26 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
         if std::env::var("PROTO_CORE_COUNT").is_ok() {
             eprintln!("img set: buffer {}x{} -> property {:?}", f.width, f.height, ui.get_core_img().size());
         }
+    }
+
+    // The integrated page is rendered from PageState, never from a second model assembled by
+    // the legacy viewer. The old record panels remain intact, but the visible plan/solid and
+    // labels now come from the same canonical answer used by the 82-tool executors.
+    c.page_runtime.set_view(c.view.0 as f32, c.view.1 as f32);
+    let page_render = match c.page_runtime.page.tab {
+        core::page::Tab::Solid => c.page_runtime.render_solid(c.view.0, c.view.1)
+            .map(|f| (f, Vec::new())),
+        _ => c.page_runtime.render_plan(c.view.0, c.view.1),
+    };
+    if let Some((f, page_labels)) = page_render {
+        let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&f.rgba, f.width, f.height);
+        ui.set_core_img(slint::Image::from_rgba8(buf));
+        let labels: Vec<CoreLabel> = page_labels.into_iter().map(|l| CoreLabel {
+            x: l.x, y: l.y, text: l.text.into(), w: l.w, size: l.size,
+        }).collect();
+        ui.set_core_labels(slint::ModelRc::new(slint::VecModel::from(labels)));
+        ui.set_core_status(c.page_runtime.page.status.clone().into());
+        ui.window().request_redraw();
     }
 }
 
@@ -10203,107 +10246,58 @@ fn core_show_answer(
 /// it answers to. A row that has no real execution today is marked, and the page dims it
 /// rather than letting it look like work.
 fn pal_rows(tab: i32, scale_open: bool, scale_now: &str) -> slint::ModelRc<PalRow> {
-    use core::tools::{Sec, TOOLS};
+    use core::page::{Section, TOOLS};
     let mut rows: Vec<PalRow> = Vec::new();
-    // The two tabs Amr asked for. The rebar tab is its own content - the rows a person
-    // detailing reinforcement reaches for - and the palette tab is everything else. A
-    // section belongs to exactly one of them, so nothing is listed twice.
-    let rebar = tab == 1;
-    let order: Vec<Sec> = if rebar {
-        vec![Sec::Rebar]
+    // The page's twelve sections are sourced from the Core page table itself. The existing
+    // two-way palette switch is retained: the first surface shows the eleven non-rebar
+    // sections, and the second exposes Rebar without duplicating its rows.
+    let sections: Vec<Section> = if tab == 1 {
+        vec![Section::Rebar]
     } else {
-        vec![
-            Sec::Draw, Sec::Edit, Sec::Building, Sec::Snap, Sec::Layers, Sec::View,
-            Sec::Measure, Sec::Text, Sec::Back, Sec::Scale, Sec::Aids,
-        ]
+        Section::ALL.iter().copied().filter(|s| *s != Section::Rebar).collect()
     };
-    for sec in order {
-        let tools: Vec<&'static core::tools::Tool> =
-            TOOLS.iter().filter(|t| t.sec == sec).collect();
-        if tools.is_empty() && sec != Sec::Scale {
-            continue;
-        }
+    for section in sections {
         rows.push(PalRow {
-            head: true,
-            kind: 1,
-            icon: 0,
-            icon2: 0,
-            tag: sec.source().into(),
-            ar: sec.ar().into(),
-            key: "".into(),
-            act: "".into(),
-            ready: false,
-            ar2: "".into(),
-            key2: "".into(),
-            act2: "".into(),
-            ready2: false,
+            head: true, kind: 1, icon: 0, icon2: 0, tag: "".into(),
+            ar: section.ar().into(), key: "".into(), act: "".into(), ready: false,
+            ar2: "".into(), key2: "".into(), act2: "".into(), ready2: false,
             badge: "".into(),
         });
-        if sec == Sec::Scale {
-            // One control that says the sheet's scale, and its list under it when the
-            // sheet can be changed. The sheet is read only today, so the control is drawn
-            // disabled and says why beside it; the list is real for the day it is not.
+        if section == Section::Scale {
             rows.push(PalRow {
-                head: false,
-                kind: 2,
-                icon: 0,
-                icon2: 0,
-                tag: "".into(),
+                head: false, kind: 2, icon: 0, icon2: 0, tag: "".into(),
                 ar: scale_now.to_string().into(),
                 key: if scale_open { "▲" } else { "▼" }.into(),
-                act: "".into(),
-                ready: false,
-                ar2: "".into(),
-                key2: "".into(),
-                act2: "".into(),
-                ready2: false,
-                badge: "".into(),
+                act: "".into(), ready: false, ar2: "".into(), key2: "".into(),
+                act2: "".into(), ready2: false, badge: "".into(),
             });
             if scale_open {
-                for (i, sc) in core::tools::SCALES.iter().enumerate() {
+                for (i, scale) in core::page::palette::SCALES.iter().enumerate() {
                     rows.push(PalRow {
-                        head: false,
-                        kind: 3,
-                        icon: 0,
-                        icon2: 0,
-                        tag: "".into(),
-                        ar: (*sc).into(),
-                        key: "".into(),
-                        act: format!("SCALE#{i}").into(),
-                        ready: *sc == scale_now,
-                        ar2: "".into(),
-                        key2: "".into(),
-                        act2: "".into(),
-                        ready2: false,
-                        badge: "".into(),
+                        head: false, kind: 3, icon: 0, icon2: 0, tag: "".into(),
+                        ar: (*scale).into(), key: "".into(), act: format!("SCALE#{i}").into(),
+                        ready: *scale == scale_now, ar2: "".into(), key2: "".into(),
+                        act2: "".into(), ready2: false, badge: "".into(),
                     });
                 }
             }
             continue;
         }
+        let tools: Vec<&'static core::page::Tool> = TOOLS.iter()
+            .filter(|tool| tool.section == section).collect();
         for pair in tools.chunks(2) {
-            let a = pair[0];
-            let b = pair.get(1).copied();
-            // The act a press carries is the row's own name and key, not the enum alone:
-            // the building rows share one act until the editor exists, and a press on
-            // "أوضة" must not answer with "حيطة".
-            let act_a = format!("{:?}#{}", a.act, a.key);
-            let act_b = b.map(|t| format!("{:?}#{}", t.act, t.key)).unwrap_or_default();
+            let first = pair[0];
+            let second = pair.get(1).copied();
             rows.push(PalRow {
-                head: false,
-                kind: 0,
-                icon: core::tools::icon(a.act, a.key),
-                icon2: b.map(|t| core::tools::icon(t.act, t.key)).unwrap_or(0),
-                tag: "".into(),
-                ar: a.ar.into(),
-                key: a.key.into(),
-                act: act_a.into(),
-                ready: core::tools::Keys::is_ready(a),
-                ar2: b.map(|t| t.ar).unwrap_or("").into(),
-                key2: b.map(|t| t.key).unwrap_or("").into(),
-                act2: act_b.into(),
-                ready2: b.map(|t| core::tools::Keys::is_ready(t)).unwrap_or(false),
-                badge: core::tools::badge(a.act).into(),
+                head: false, kind: 0, icon: 0, icon2: 0, tag: "".into(),
+                ar: if first.ready.runs() { first.ar.to_string().into() } else { format!("{} · محجوبة", first.ar).into() },
+                key: first.key.into(), act: first.n.to_string().into(),
+                ready: first.ready.runs(),
+                ar2: second.map(|t| if t.ready.runs() { t.ar.to_string() } else { format!("{} · محجوبة", t.ar) }).unwrap_or_default().into(),
+                key2: second.map(|t| t.key).unwrap_or("").into(),
+                act2: second.map(|t| t.n.to_string()).unwrap_or_default().into(),
+                ready2: second.map(|t| t.ready.runs()).unwrap_or(false),
+                badge: "".into(),
             });
         }
     }
@@ -10463,6 +10457,7 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
             let Some(ui) = ui_weak.upgrade() else { return };
             let mut c = lock_core(&st);
             c.mode_3d = three;
+            c.page_runtime.set_tab(if three { core::page::Tab::Solid } else { core::page::Tab::Plan });
             c.profile = false;
             c.clock = false;
             c.pan = [0.0, 0.0];
@@ -10476,7 +10471,10 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
             let Some(ui) = ui_weak.upgrade() else { return };
             let mut c = lock_core(&st);
             match flag.as_str() {
-                "solid" => c.solid = !c.solid,
+                "solid" => {
+                    c.solid = !c.solid;
+                    c.page_runtime.page.view3d.solid = c.solid;
+                },
                 "details" => c.details = !c.details,
                 "profile" => {
                     c.profile = !c.profile;
@@ -10506,7 +10504,11 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
             let Some(ui) = ui_weak.upgrade() else { return };
             let mut c = lock_core(&st);
             if i >= 0 {
-                c.set_level(i as usize);
+                let index = i as usize;
+                c.set_level(index);
+                if let Some((id, _, _)) = c.page_runtime.page.levels().get(index).cloned() {
+                    c.page_runtime.page.set_plan_level(&id);
+                }
             }
             core_apply(&ui, &mut c);
         });
@@ -10518,7 +10520,9 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
             let Some(ui) = ui_weak.upgrade() else { return };
             let mut c = lock_core(&st);
             if i >= 0 {
-                c.toggle_eye(i as usize);
+                let index = i as usize;
+                c.toggle_eye(index);
+                c.page_runtime.page.toggle_level(index);
             }
             core_apply(&ui, &mut c);
         });
@@ -10535,42 +10539,28 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
         ui.set_pal_rows(pal_rows(ui.get_pal_tab(), ui.get_pal_scale_open(), &ui.get_scale_now()));
     }
     {
+        // Keyboard and mouse palette resolve against the same 82-row Core page table.
+        // The legacy tool-key path is intentionally not consulted here.
         let ui_weak = ui.as_weak();
         let st = state.clone();
-        let ks = keys.clone();
-        ui.on_core_key(move |text: slint::SharedString, shift: bool, ctrl: bool| -> bool {
+        ui.on_core_key(move |text: slint::SharedString, _shift: bool, ctrl: bool| -> bool {
             let Some(ui) = ui_weak.upgrade() else { return false };
-            let mut k = ks.lock().unwrap();
-            let did = k.press(text.as_str(), shift, ctrl);
-            match did {
-                core::tools::Did::Ignored => false,
-                core::tools::Did::Typing => {
-                    ui.set_cmd_buf(k.buf.clone().into());
-                    true
-                }
-                core::tools::Did::Cancelled => {
-                    ui.set_cmd_buf("".into());
-                    ui.set_cmd_note("".into());
-                    true
-                }
-                core::tools::Did::Ran(said) | core::tools::Did::Waiting(said) => {
-                    ui.set_cmd_buf(k.buf.clone().into());
-                    ui.set_cmd_note(said.into());
-                    if let Some(act) = k.last.take() {
-                        let mut c = lock_core(&st);
-                        let said = core::tools::Keys::apply(&mut c, &mut k, act);
-                        ui.set_cmd_note(said.into());
-                        core_apply(&ui, &mut c);
-                    }
-                    true
-                }
+            let mut c = lock_core(&st);
+            let result = c.page_runtime.key_press(text.as_str(), ctrl);
+            ui.set_cmd_buf(c.page_runtime.command_buffer().into());
+            if let Some(result) = result {
+                ui.set_cmd_note(result.line().into());
+                core_apply(&ui, &mut c);
+            } else if text.as_str() == "\u{1b}" || text.as_str() == "Escape" {
+                ui.set_cmd_note(c.page_runtime.page.status.clone().into());
+                core_apply(&ui, &mut c);
             }
+            true
         });
     }
     {
         let ui_weak = ui.as_weak();
         let st = state.clone();
-        let ks = keys.clone();
         {
             // The switch over the palette rebuilds the list from the same function that
             // built it at start-up: one list, two filters, no second copy of the rows.
@@ -10604,7 +10594,7 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
                 if ui.get_scale_locked() {
                     return;
                 }
-                let Some(sc) = core::tools::SCALES.get(i.max(0) as usize) else { return };
+                let Some(sc) = core::page::palette::SCALES.get(i.max(0) as usize) else { return };
                 ui.set_scale_now((*sc).into());
                 ui.set_stat_scale((*sc).into());
                 ui.set_pal_scale_open(false);
@@ -10614,27 +10604,12 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
         }
         ui.on_core_tool(move |act: slint::SharedString| {
             let Some(ui) = ui_weak.upgrade() else { return };
-            let name = act.to_string();
-            let Some(t) = core::tools::TOOLS
-                .iter()
-                .find(|t| format!("{:?}#{}", t.act, t.key) == name)
-            else {
-                return;
-            };
-            let mut k = ks.lock().unwrap();
-            let said = match k.press_tool(t) {
-                core::tools::Did::Ran(s) | core::tools::Did::Waiting(s) => s,
-                _ => return,
-            };
-            ui.set_cmd_note(said.into());
-            if let Some(a) = k.last.take() {
-                if core::tools::Keys::is_ready(t) {
-                    let mut c = lock_core(&st);
-                    let said = core::tools::Keys::apply(&mut c, &mut k, a);
-                    ui.set_cmd_note(said.into());
-                    core_apply(&ui, &mut c);
-                }
-            }
+            let Ok(number) = act.as_str().parse::<u8>() else { return };
+            let mut c = lock_core(&st);
+            let result = c.page_runtime.run_tool(number);
+            ui.set_cmd_note(result.line().into());
+            ui.set_cmd_buf(c.page_runtime.command_buffer().into());
+            core_apply(&ui, &mut c);
         });
     }
     {
@@ -10719,6 +10694,7 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
                 return;
             }
             c.view = (w, h);
+            c.page_runtime.set_view(w as f32, h as f32);
             core_apply(&ui, &mut c);
         });
     }
@@ -10768,6 +10744,14 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
         ui.on_core_pointer(move |x: f32, y: f32, kind: i32, button: i32| {
             let Some(ui) = ui_weak.upgrade() else { return };
             let mut c = lock_core(&st);
+            if c.page_runtime.active_exec().is_some() {
+                let result = c.page_runtime.pointer_event(x, y, kind);
+                if let Some(result) = result {
+                    ui.set_cmd_note(result.line().into());
+                    core_apply(&ui, &mut c);
+                }
+                return;
+            }
             match kind {
                 1 => {
                     c.press = Some([x, y]);
@@ -10783,10 +10767,22 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
                         }
                         if c.panning {
                             c.pan_by(dx, dy);
+                            match c.page_runtime.page.tab {
+                                core::page::Tab::Solid => {
+                                    // The camera's own reading is taken before the call: the
+                                    // page is borrowed mutably by `pan_by`, so reading `c.view`
+                                    // inside the argument is a second borrow of the same value.
+                                    let view_1 = c.view.1 as f32;
+                                    c.page_runtime.page.view3d.pan_by(dx, dy, view_1)
+                                }
+                                _ => c.page_runtime.page.view2d.pan_by(dx, dy),
+                            }
                         } else if c.mode_3d {
                             c.orbit(dx, dy);
+                            c.page_runtime.page.view3d.orbit(dx, dy);
                         } else {
                             c.pan_by(dx, dy);
+                            c.page_runtime.page.view2d.pan_by(dx, dy);
                         }
                         c.press = Some([x, y]);
                         core_apply(&ui, &mut c);
@@ -10799,6 +10795,7 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
                     c.panning = false;
                     if was_click {
                         c.pick(x, y);
+                        c.page_runtime.pick_pixels(x, y);
                     }
                     core_apply(&ui, &mut c);
                 }
@@ -10818,6 +10815,8 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
                 // platforms that send it that way, so all three take this one road.
                 // Scrolling down moves the eye back, scrolling up moves it in.
                 c.zoom_3d(-dy / 40.0, Some([x, y]));
+                let (w, h) = (c.view.0 as f32, c.view.1 as f32);
+                c.page_runtime.page.view3d.zoom_at(0.88f32.powf(dy / 40.0), x, y, w, h);
             } else {
                 // In the plan the rule is his: zoom is ctrl with the wheel, and the bare
                 // wheel is left alone.
@@ -10825,6 +10824,8 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
                     return;
                 }
                 c.zoom_by(dy / 40.0);
+                let (w, h) = (c.view.0 as f32, c.view.1 as f32);
+                c.page_runtime.page.view2d.zoom_at(0.88f32.powf(-dy / 40.0), x, y, w, h);
             }
             core_apply(&ui, &mut c);
         });
@@ -10836,6 +10837,7 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
             let Some(ui) = ui_weak.upgrade() else { return };
             let mut c = lock_core(&st);
             c.pick(x, y);
+            c.page_runtime.pick_pixels(x, y);
             if c.picked.is_some() {
                 c.profile = true;
                 c.clock = false;
@@ -10859,9 +10861,13 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
                 let prev = last.replace(v);
                 let mut c = lock_core(&st);
                 if c.mode_3d {
-                    c.zoom_3d((prev - v) * 20.0, None);
+                    let steps = (prev - v) * 20.0;
+                    c.zoom_3d(steps, None);
+                    let (view_0, view_1) = (c.view.0 as f32, c.view.1 as f32);
+                    c.page_runtime.page.view3d.zoom_by(0.88f32.powf(-steps), view_0, view_1);
                 } else {
                     c.plan_zoom = (0.2f32 * 200.0f32.powf(v)).clamp(0.2, 40.0);
+                    c.page_runtime.page.view2d.zoom = c.plan_zoom.clamp(0.004, 4000.0);
                 }
                 core_apply(&ui, &mut c);
             });
@@ -11412,6 +11418,18 @@ pub fn run() -> Result<(), slint::PlatformError> {
         return Ok(());
     }
     let ui = AppWindow::new()?;
+    // One runtime gate chooses which page draws inside the Core tab: the new page runtime
+    // when it is on, the old Core screen when it is off. The tab itself is always reachable -
+    // the gate decides what is drawn, never whether the person can get there. Going back is
+    // one word: CONTINUUM_CORE_PAGE=0 starts the build on the old page.
+    let core_page_on = match std::env::var("CONTINUUM_CORE_PAGE") {
+        Ok(value) => {
+            let value = value.trim().to_ascii_lowercase();
+            !(value == "0" || value == "off" || value == "false" || value == "no")
+        }
+        Err(_) => true,
+    };
+    ui.set_core_page_enabled(core_page_on);
     apply_prefs(&ui);
     // The picture he chose last time, if there is one. Nothing is drawn when there is not.
     if let Some(avatar) = saved_avatar() {
@@ -13595,7 +13613,9 @@ pub fn run() -> Result<(), slint::PlatformError> {
                 if let Some(t) = all.row_data(i) {
                     let ar = t.ar.to_lowercase();
                     let en = t.en.to_lowercase();
-                    if q.is_empty() || ar.contains(&q) || en.contains(&q) {
+                    if (t.screen != 2 || ui.get_core_page_enabled())
+                        && (q.is_empty() || ar.contains(&q) || en.contains(&q))
+                    {
                         out.push(t);
                     }
                 }

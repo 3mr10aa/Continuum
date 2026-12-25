@@ -236,6 +236,10 @@ pub struct PlanArgs<'a> {
     /// than nine pixels is not read. The words keep their own values either way; what
     /// changes is how big they are drawn, which is what annotative scaling means.
     pub text_real: bool,
+    /// Whether the width a file states is the width it is drawn at. Off by default, the way a
+    /// drawing program opens: a screen at a sheet's scale cannot show a quarter-millimetre pen,
+    /// and drawing it anyway is a blank page. The page's "show lineweights" switch turns it on.
+    pub honour_stated_weights: bool,
 }
 
 const C_WALL: [f32; 3] = [0.914, 0.925, 0.953];
@@ -397,8 +401,16 @@ fn draw_sheet(
             7 => 0.70, // dimension
             _ => 1.00, // other
         };
-        let stated = if s.weight > 0.0 { (s.weight * 0.5).clamp(0.5, 3.0) } else { 0.0 };
-        let w = if stated > 0.0 { stated.max(by_role * 0.8) } else { by_role } * lw;
+        // The weight the file states is the width it is drawn at, and the role's floor is for
+        // a stroke that states none: a floor that overrules the file draws a drawing the file
+        // does not have. A stroke under a pixel is the page's business, not the renderer's -
+        // the page sends it one pixel wide and mixes its colour down to its coverage.
+        let stated = if s.weight > 0.0 && args.honour_stated_weights {
+            s.weight * 0.5
+        } else {
+            0.0
+        };
+        let w = if stated > 0.0 { stated } else { by_role } * lw;
         let alpha = if to_rank < 5 { 0.95 } else { 1.0 };
         if s.closed && pts.len() > 2 {
             for i in 0..pts.len() {
@@ -678,6 +690,16 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
 
 /// The shape a press landed on, in the model's own millimetres. Columns and walls
 /// first: they are drawn on top, so they are what a press means.
+/// The model point under a pixel of the frame, through the same transform the frame was drawn
+/// with. The page's cursor maths reads the picture's own numbers instead of keeping a second
+/// copy of the formula that can drift from it: a snap that catches the wrong point is a wall
+/// drawn in the wrong place.
+pub fn model_point(args: &PlanArgs, x: f32, y: f32, width: u32, height: u32) -> [f32; 2] {
+    let ss = args.ss.max(1) as f32;
+    let v = View2::new(args, (width as f32) * ss, (height as f32) * ss);
+    v.from(x * ss, y * ss)
+}
+
 pub fn pick_plan(args: &PlanArgs, x: f32, y: f32, width: u32, height: u32) -> Option<usize> {
     let v = View2::new(args, (width as f32) * args.ss as f32, (height as f32) * args.ss as f32);
     let p = v.from(x * args.ss as f32, y * args.ss as f32);
@@ -990,6 +1012,11 @@ mod fit_tests {
             pan: [0.0, 0.0],
             hover: None,
             details: 0.0,
+            // The text size does not enter this test: it asks where the box lands, and the
+            // only thing the flag changes is the smallest size a label may be drawn at. False
+            // is the page's own default for a drawing whose text is not in real units.
+            text_real: false,
+            honour_stated_weights: false,
         };
         let (w, h) = (687.0f32, 876.0f32);
         let v = View2::new(&args, w, h);

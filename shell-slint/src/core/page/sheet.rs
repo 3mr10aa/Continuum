@@ -1,0 +1,595 @@
+//! The reader's answer, made drawable.
+//!
+//! One read of one drawing arrives as a single JSON object: the canonical model, the solid
+//! the geometry kernel builds from it, the drawing's own primitives with their layers and
+//! colours, the dimensions the file states, and the reader's own verdict. This file turns
+//! that answer into the five things the page draws from - model, scene, plan, ink, counts -
+//! and refuses, in Arabic, when the answer holds nothing to draw.
+//!
+//! The rule about a blank page, decided on 22 December and kept here: a file that states no
+//! geometry and no sheet is a refusal, and a file that states a sheet with nothing on it is
+//! a real page. An empty sheet is what the person opened; a blank screen is not.
+
+use serde_json::Value;
+
+use super::PageError;
+use crate::core::geom::{self, Model, PlanShape, Scene, SheetShape};
+use crate::core::model_json;
+
+/// The numbers the page states about the drawing it is showing. Every one of them is counted
+/// from what is actually drawn, never carried in from the answer as a claim.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SheetCounts {
+    /// Primitives of the drawing itself, all layers, hidden or not.
+    pub ink: usize,
+    /// Shapes the plan draws from the model on this level.
+    pub plan: usize,
+    /// Dimensions the drawing states.
+    pub dims: usize,
+    /// Dimensions whose number disagrees with the line it sits on.
+    pub mismatch: usize,
+    /// Words the drawing writes.
+    pub words: usize,
+    /// Distinct layers the drawing puts ink on.
+    pub layers: usize,
+    /// Single points: block references and dimension dots, drawn as marks.
+    pub marks: usize,
+}
+
+/// One drawing, read once.
+#[derive(Debug, Clone)]
+pub struct Sheet {
+    pub name: String,
+    pub path: String,
+    pub read_at: String,
+    /// What the reader decided the file is: dxf, dwg, ifc, rvt.
+    pub kind: String,
+    /// The unit the reader applied, as it names it.
+    pub units: String,
+    pub model: Model,
+    pub scene: Scene,
+    /// The level the plan is drawn at, by id.
+    pub level: String,
+    /// Every level the file states, lowest first: id, name, elevation.
+    pub levels: Vec<(String, String, f32)>,
+    /// The plan of `level`.
+    pub plan: Vec<PlanShape>,
+    /// The drawing itself, primitive by primitive.
+    pub ink: Vec<SheetShape>,
+    /// The element each primitive belongs to, when the reader could say. Exactly as long as
+    /// `ink`, one entry per primitive, because the two are pushed together in one loop: a
+    /// parallel list that can drift is worse than none, so this one cannot drift.
+    pub eid: Vec<String>,
+    /// The layer of every name in the file and the role the reader gave it.
+    pub roles: Vec<(String, String)>,
+    pub counts: SheetCounts,
+    /// What the reader said about the file, in its own words.
+    pub notes: Vec<String>,
+    /// Elements refused, by code: what the page does not claim to have built.
+    pub refusals: Vec<(String, String)>,
+    pub verify_errors: usize,
+    pub verify_warnings: usize,
+    /// The box of everything drawable, updated when layers hide part of the ink.
+    pub draw_box: ([f32; 2], [f32; 2]),
+    /// The box of the model's own geometry, kept so a fit can tell the two apart.
+    pub model_box: ([f32; 2], [f32; 2]),
+    /// Elements the reader could not name, kept whole for the profile's unknown list.
+    pub unknown: Vec<Value>,
+}
+
+impl Sheet {
+    /// One answer -> one drawable drawing, or the reason there is none.
+    ///
+    /// Two envelopes reach this function and both are real: the geometry route's answer
+    /// (`{model, draw, annotation, ...}`) and the smaller object the page keeps in its cache
+    /// (`{name, path, model, ...}`). A value that is itself a canonical model is accepted
+    /// too, because that is what the demo asset holds.
+    pub fn from_answer(v: &Value) -> Result<Sheet, PageError> {
+        let model_value = match v.get("model") {
+            Some(m) if m.is_object() => m,
+            _ => v,
+        };
+        let model = model_json::parse(model_value).map_err(|e| {
+            PageError::new(
+                "bad_model",
+                "الملف وصل بصيغة البناء ده مش فاهمها.",
+                format!("canonical-bim/1 was not readable: {e}"),
+            )
+        })?;
+        if model.elements.is_empty() && !states_a_sheet(v) && !states_a_sheet(model_value) {
+            return Err(PageError::new(
+                "no_geometry",
+                "الملف اتقرأ ومفيش فيه أي حاجة تترسم.",
+                "the answer states no geometry and no sheet",
+            ));
+        }
+
+        let scene = geom::build_scene(&model);
+
+        // The levels the page offers: what the model layer recognised, and where it recognised
+        // nothing, the elevations the drawing itself writes. Lowest first, because the plan
+        // opens on the floor a person stands on and that is the bottom of the file.
+        let mut levels: Vec<(String, String, f32)> = model
+            .levels
+            .iter()
+            .map(|l| (l.id.clone(), l.name.clone(), l.elevation))
+            .collect();
+        if levels.is_empty() {
+            levels = geom::derived_levels(&model)
+                .into_iter()
+                .map(|(id, elev, name)| (id, name, elev))
+                .collect();
+        }
+        levels.sort_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal));
+        let level = levels.first().map(|l| l.0.clone()).unwrap_or_default();
+
+        let plan = if level.is_empty() {
+            Vec::new()
+        } else {
+            geom::build_plan(&model, &level)
+        };
+
+        let mut ink: Vec<SheetShape> = Vec::new();
+        let mut eid: Vec<String> = Vec::new();
+        let mut dims = 0usize;
+        let mut mismatch = 0usize;
+        if let Some(list) = v.get("draw").and_then(|x| x.as_array()) {
+            for item in list {
+                if let Some(shape) = shape_of(item) {
+                    ink.push(shape);
+                    eid.push(
+                        item.get("eid")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                    );
+                }
+            }
+        }
+        // The dimensions the file states arrive beside the drawing, not inside it: one entry
+        // per dimension with the two points of its line and the number written on it. They are
+        // drawn as a line and a word, and a number that disagrees with its own line is drawn in
+        // the warning colour, because that is the one thing on a sheet that must not look
+        // ordinary.
+        if let Some(list) = v.get("annotation").and_then(|x| x.as_array()) {
+            for a in list {
+                let pts = points_of(a.get("p").unwrap_or(&Value::Null));
+                if pts.len() < 2 {
+                    continue;
+                }
+                dims += 1;
+                let stated = a.get("stated_mm").and_then(|x| x.as_f64());
+                let measured = a.get("measured_mm").and_then(|x| x.as_f64());
+                let bad = a.get("stated_mismatch").and_then(|x| x.as_bool()).unwrap_or(false);
+                if bad {
+                    mismatch += 1;
+                }
+                let number = stated.or(measured).unwrap_or(0.0);
+                let text = if number.fract().abs() < 0.05 {
+                    format!("{number:.0}")
+                } else {
+                    format!("{number:.1}")
+                };
+                let colour = if bad { [0.98, 0.72, 0.30] } else { [0.60, 0.84, 0.97] };
+                let mid = [(pts[0][0] + pts[1][0]) * 0.5, (pts[0][1] + pts[1][1]) * 0.5];
+                eid.push(String::new());
+                ink.push(SheetShape {
+                    pts: pts.clone(),
+                    color: colour,
+                    weight: 2.4,
+                    closed: false,
+                    rank: 7,
+                    label: String::new(),
+                    height: 0.0,
+                    layer: String::new(),
+                });
+                eid.push(String::new());
+                ink.push(SheetShape {
+                    pts: vec![mid],
+                    color: colour,
+                    weight: 0.0,
+                    closed: false,
+                    rank: 8,
+                    label: text,
+                    height: 420.0,
+                    layer: String::new(),
+                });
+            }
+        }
+
+        let words = ink.iter().filter(|s| s.rank == 8 && !s.label.is_empty()).count();
+        let marks = ink.iter().filter(|s| s.pts.len() == 1 && s.label.is_empty()).count();
+        let mut names: Vec<&str> = ink.iter().map(|s| s.layer.as_str()).collect();
+        names.sort_unstable();
+        names.dedup();
+        let counts = SheetCounts {
+            ink: ink.len(),
+            plan: plan.len(),
+            dims,
+            mismatch,
+            words,
+            layers: names.len(),
+            marks,
+        };
+
+        let roles = v
+            .get("layer_roles")
+            .and_then(|x| x.as_object())
+            .map(|m| {
+                m.iter()
+                    .map(|(k, role)| (k.clone(), role.as_str().unwrap_or("").to_string()))
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        let mut notes: Vec<String> = Vec::new();
+        if let Some(list) = v.get("notes").and_then(|x| x.as_array()) {
+            for n in list {
+                if let Some(t) = n.as_str() {
+                    if !t.trim().is_empty() {
+                        notes.push(t.to_string());
+                    }
+                }
+            }
+        }
+        if let Some(t) = v.get("draw_note").and_then(|x| x.as_str()) {
+            if !t.trim().is_empty() {
+                notes.push(t.to_string());
+            }
+        }
+        let refusals: Vec<(String, String)> = scene
+            .refusals
+            .iter()
+            .map(|r| (r.code.clone(), format!("{} · {}", r.element, r.detail)))
+            .collect();
+        let verify = v.get("verify").cloned().unwrap_or(Value::Null);
+        let verify_errors = verify.get("errors").and_then(|x| x.as_u64()).unwrap_or(0) as usize;
+        let verify_warnings = verify.get("warnings").and_then(|x| x.as_u64()).unwrap_or(0) as usize;
+        let unknown = v
+            .get("unknown")
+            .and_then(|x| x.as_array())
+            .cloned()
+            .unwrap_or_default();
+
+        let model_box = box_of_scene(&scene);
+        let ink_box = box_of(&ink);
+        let draw_box = union(model_box, ink_box);
+
+        Ok(Sheet {
+            name: text_of(v, "name", "نموذج"),
+            path: text_of(v, "path", ""),
+            read_at: text_of(v, "read_at", ""),
+            kind: text_of(v, "kind", ""),
+            units: text_of(v, "units", ""),
+            model,
+            scene,
+            level,
+            levels,
+            plan,
+            ink,
+            eid,
+            roles,
+            counts,
+            notes,
+            refusals,
+            verify_errors,
+            verify_warnings,
+            draw_box,
+            model_box,
+            unknown,
+        })
+    }
+
+    /// Draw another level's plan. The ink and the model do not change: only the floor does.
+    pub fn set_level(&mut self, id: &str) -> bool {
+        if id.is_empty() || !self.levels.iter().any(|l| l.0 == id) {
+            return false;
+        }
+        self.plan = geom::build_plan(&self.model, id);
+        self.level = id.to_string();
+        self.counts.plan = self.plan.len();
+        true
+    }
+
+    /// The name a person reads for a level, falling back to the file's own id.
+    pub fn level_name(&self, id: &str) -> String {
+        self.levels
+            .iter()
+            .find(|l| l.0 == id)
+            .map(|l| if l.1.trim().is_empty() { l.0.clone() } else { l.1.clone() })
+            .unwrap_or_else(|| id.to_string())
+    }
+
+    /// Recompute the box everything drawable occupies, for a set of primitives the layers
+    /// still let through. Called when a layer is switched off: the drawing that is left is
+    /// the drawing a fit must fit.
+    pub fn refresh_box(&mut self, visible: &[SheetShape]) {
+        self.draw_box = union(self.model_box, box_of(visible));
+    }
+
+    /// Whether the drawing has a solid at all. A drawing of axes and notes has none, and the
+    /// page says so in the note instead of showing an empty grey frame.
+    pub fn has_solid(&self) -> bool {
+        !self.scene.indices.is_empty()
+    }
+}
+
+/// A file states a sheet when it names one. A sheet with nothing on it is still a page.
+fn states_a_sheet(v: &Value) -> bool {
+    ["sheets", "layouts", "sheet_index"]
+        .iter()
+        .any(|k| v.get(*k).and_then(|x| x.as_array()).map(|a| !a.is_empty()).unwrap_or(false))
+        || v.get("sheet").map(|x| !x.is_null()).unwrap_or(false)
+}
+
+fn text_of(v: &Value, key: &str, default: &str) -> String {
+    v.get(key)
+        .and_then(|x| x.as_str())
+        .map(|x| x.to_string())
+        .filter(|x| !x.trim().is_empty())
+        .unwrap_or_else(|| default.to_string())
+}
+
+/// The points of one primitive, as the reader writes them: a list of pairs, or of triples and
+/// quadruples on a word (x, y, height, rotation).
+fn points_of(v: &Value) -> Vec<[f32; 2]> {
+    let mut out = Vec::new();
+    if let Some(list) = v.as_array() {
+        for p in list {
+            if let Some(pair) = p.as_array() {
+                let g = |i: usize| pair.get(i).and_then(|x| x.as_f64()).unwrap_or(0.0) as f32;
+                out.push([g(0), g(1)]);
+            }
+        }
+    }
+    out
+}
+
+/// The colour the drawing gave a primitive: a hex string from the AutoCAD colour index, or a
+/// plain triple. Anything else is the sheet's own ink, never a guess at a colour.
+fn colour_of(v: &Value) -> [f32; 3] {
+    const INK: [f32; 3] = [0.86, 0.90, 0.95];
+    if let Some(t) = v.as_str() {
+        let t = t.trim();
+        if let Some(hex) = t.strip_prefix('#') {
+            if hex.len() >= 6 {
+                let c = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).unwrap_or(0) as f32 / 255.0;
+                if hex.is_char_boundary(6) {
+                    return [c(0), c(2), c(4)];
+                }
+            }
+        }
+        return INK;
+    }
+    if let Some(a) = v.as_array() {
+        if a.len() >= 3 {
+            let g = |i: usize| a.get(i).and_then(|x| x.as_f64()).unwrap_or(0.0) as f32;
+            let (r, gg, b) = (g(0), g(1), g(2));
+            let scale = if r > 1.0 || gg > 1.0 || b > 1.0 { 1.0 / 255.0 } else { 1.0 };
+            return [r * scale, gg * scale, b * scale];
+        }
+    }
+    INK
+}
+
+/// Where a primitive sits in the stack. The drawing is read for this: a dimension is never
+/// under a wall, and a word is never under anything.
+fn rank_of(kind: &str, geom_type: &str) -> u8 {
+    match kind {
+        "floor_covering" => 0,
+        "hatch" | "hatch_line" => 1,
+        "facade" | "facade_detail" => 2,
+        "axis" => 4,
+        "wall_face" | "wall" => 5,
+        "opening_symbol" | "door" | "window" => 6,
+        "dimension" => 7,
+        "text" => 8,
+        _ => match geom_type {
+            "text" => 8,
+            "dimension" => 7,
+            _ => 3,
+        },
+    }
+}
+
+/// One primitive of the drawing as a shape the renderer draws.
+fn shape_of(item: &Value) -> Option<SheetShape> {
+    let geom_type = item.get("t").and_then(|x| x.as_str()).unwrap_or("");
+    let kind = item.get("k").and_then(|x| x.as_str()).unwrap_or("");
+    let pts = points_of(item.get("p").unwrap_or(&Value::Null));
+    let label = item.get("s").and_then(|x| x.as_str()).unwrap_or("").to_string();
+    if pts.is_empty() && label.is_empty() {
+        return None;
+    }
+    let layer = item
+        .get("lay")
+        .or_else(|| item.get("l"))
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string();
+    let height = item
+        .get("p")
+        .and_then(|x| x.as_array())
+        .and_then(|a| a.first())
+        .and_then(|p| p.as_array())
+        .and_then(|p| p.get(2))
+        .and_then(|x| x.as_f64())
+        .unwrap_or(0.0) as f32;
+    let closed = item
+        .get("closed")
+        .and_then(|x| x.as_bool())
+        .unwrap_or_else(|| {
+            geom_type == "poly"
+                && pts.len() > 2
+                && (pts[0][0] - pts[pts.len() - 1][0]).abs() < 0.5
+                && (pts[0][1] - pts[pts.len() - 1][1]).abs() < 0.5
+        });
+    // A line the file states no width for arrives as 0.0, and a line drawn zero millimetres
+    // wide is a line that is not there: on a real DXF the 141 wall primitives vanished this
+    // way. A stroke gets the thinnest width a drafter would accept; a word keeps its own,
+    // because a word is not a stroke.
+    let stated = item.get("w").and_then(|x| x.as_f64()).unwrap_or(0.25) as f32;
+    let weight = if pts.len() >= 2 { stated.max(0.25) } else { stated };
+    Some(SheetShape {
+        pts,
+        color: colour_of(item.get("c").unwrap_or(&Value::Null)),
+        weight,
+        closed,
+        rank: rank_of(kind, geom_type),
+        label,
+        height: if geom_type == "text" { height.max(0.0) } else { 0.0 },
+        layer,
+    })
+}
+
+/// The box of a set of primitives. Empty gives a degenerate box at the origin, which a fit
+/// reads as "nothing to fit" rather than as a division by zero.
+fn box_of(ink: &[SheetShape]) -> ([f32; 2], [f32; 2]) {
+    let mut lo = [f32::INFINITY, f32::INFINITY];
+    let mut hi = [f32::NEG_INFINITY, f32::NEG_INFINITY];
+    for s in ink {
+        for p in &s.pts {
+            if !p[0].is_finite() || !p[1].is_finite() {
+                continue;
+            }
+            lo[0] = lo[0].min(p[0]);
+            lo[1] = lo[1].min(p[1]);
+            hi[0] = hi[0].max(p[0]);
+            hi[1] = hi[1].max(p[1]);
+        }
+    }
+    if lo[0] > hi[0] {
+        return ([0.0, 0.0], [0.0, 0.0]);
+    }
+    (lo, hi)
+}
+
+fn box_of_scene(scene: &Scene) -> ([f32; 2], [f32; 2]) {
+    let lo = [scene.bbox_min[0], scene.bbox_min[1]];
+    let hi = [scene.bbox_max[0], scene.bbox_max[1]];
+    if !lo[0].is_finite() || !lo[1].is_finite() || !hi[0].is_finite() || !hi[1].is_finite() {
+        return ([0.0, 0.0], [0.0, 0.0]);
+    }
+    (lo, hi)
+}
+
+fn union(a: ([f32; 2], [f32; 2]), b: ([f32; 2], [f32; 2])) -> ([f32; 2], [f32; 2]) {
+    let empty = |x: ([f32; 2], [f32; 2])| x.0[0] == 0.0 && x.0[1] == 0.0 && x.1[0] == 0.0 && x.1[1] == 0.0;
+    match (empty(a), empty(b)) {
+        (true, true) => ([0.0, 0.0], [0.0, 0.0]),
+        (true, false) => b,
+        (false, true) => a,
+        _ => (
+            [a.0[0].min(b.0[0]), a.0[1].min(b.0[1])],
+            [a.1[0].max(b.1[0]), a.1[1].max(b.1[1])],
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn demo() -> Value {
+        serde_json::from_str(crate::core::DEMO_JSON).unwrap_or(Value::Null)
+    }
+
+    #[test]
+    fn the_demo_is_a_drawing_with_a_plan_and_a_solid() {
+        let sheet = Sheet::from_answer(&demo()).expect("the demo reads");
+        assert!(!sheet.model.elements.is_empty());
+        assert!(sheet.has_solid());
+        assert!(!sheet.levels.is_empty());
+        assert_eq!(sheet.level, sheet.levels[0].0);
+        assert!(!sheet.plan.is_empty());
+    }
+
+    #[test]
+    fn a_file_with_no_geometry_and_no_sheet_is_refused_rather_than_drawn() {
+        let empty = serde_json::json!({ "schema": "canonical-bim/1", "elements": [] });
+        let e = Sheet::from_answer(&empty).expect_err("refused");
+        assert_eq!(e.code, "no_geometry");
+    }
+
+    #[test]
+    fn a_sheet_with_nothing_on_it_is_a_page() {
+        let only_sheet = serde_json::json!({
+            "schema": "canonical-bim/1", "elements": [],
+            "sheets": ["AA4-F04-A01_100"]
+        });
+        let sheet = Sheet::from_answer(&only_sheet).expect("a sheet is a page");
+        assert_eq!(sheet.counts.ink, 0);
+        assert!(sheet.levels.is_empty());
+    }
+
+    #[test]
+    fn a_dimension_that_disagrees_with_its_own_line_is_counted_and_drawn_in_warning() {
+        let answer = serde_json::json!({
+            "model": {
+                "schema": "canonical-bim/1",
+                "levels": [{ "id": "L1", "name": "الأرضي", "elevation": 0 }],
+                "walls": [{ "id": "w1", "level": "L1", "start": [0, 0], "end": [3000, 0],
+                            "thickness": 200, "height": 3000 }]
+            },
+            "annotation": [
+                { "p": [[0, 0], [3000, 0]], "stated_mm": 3000, "measured_mm": 3000 },
+                { "p": [[0, 0], [3000, 0]], "stated_mm": 3200, "measured_mm": 3000, "stated_mismatch": true }
+            ]
+        });
+        let sheet = Sheet::from_answer(&answer).expect("reads");
+        assert_eq!(sheet.counts.dims, 2);
+        assert_eq!(sheet.counts.mismatch, 1);
+        let warnings = sheet.ink.iter().filter(|s| s.color == [0.98, 0.72, 0.30]).count();
+        assert_eq!(warnings, 2, "the line and its number are both drawn in the warning colour");
+    }
+
+    #[test]
+    fn the_element_of_every_primitive_is_kept_beside_it() {
+        let answer = serde_json::json!({
+            "model": {
+                "schema": "canonical-bim/1",
+                "levels": [{ "id": "L1", "name": "الأرضي", "elevation": 0 }],
+                "walls": [{ "id": "w1", "level": "L1", "start": [0, 0], "end": [3000, 0],
+                            "thickness": 200, "height": 3000 }]
+            },
+            "draw": [
+                { "k": "wall_face", "t": "line", "lay": "A-WALL", "eid": "w1", "p": [[0, 0], [3000, 0]] },
+                { "k": "axis", "t": "line", "lay": "A-AXIS", "p": [[0, -500], [3000, -500]] }
+            ],
+            "annotation": [{ "p": [[0, 0], [3000, 0]], "stated_mm": 3000 }]
+        });
+        let sheet = Sheet::from_answer(&answer).expect("reads");
+        assert_eq!(sheet.ink.len(), sheet.eid.len(), "one id per primitive, always");
+        assert_eq!(sheet.eid[0], "w1", "the wall primitive names its wall");
+        assert_eq!(sheet.eid[1], "", "a primitive with no element says so with nothing");
+    }
+
+    #[test]
+    fn a_hex_colour_from_the_drawing_becomes_the_colour_the_page_draws() {
+        assert_eq!(colour_of(&serde_json::json!("#ff8000")), [1.0, 128.0 / 255.0, 0.0]);
+        assert_eq!(colour_of(&serde_json::json!("nonsense")), [0.86, 0.90, 0.95]);
+    }
+
+    #[test]
+    fn a_line_the_file_gives_no_width_is_drawn_at_the_thinnest_width_not_at_zero() {
+        let line = serde_json::json!({"k": "wall_face", "t": "line", "w": 0.0, "p": [[0, 0], [10, 0]]});
+        assert_eq!(shape_of(&line).unwrap().weight, 0.25);
+        let word = serde_json::json!({"k": "text", "t": "text", "w": 0.0, "p": [[0, 0, 300, 0]], "s": "x"});
+        assert_eq!(shape_of(&word).unwrap().weight, 0.0, "a word is not a stroke");
+        let thick = serde_json::json!({"k": "wall_face", "t": "line", "w": 0.7, "p": [[0, 0], [10, 0]]});
+        assert_eq!(shape_of(&thick).unwrap().weight, 0.7, "a stated width is kept");
+    }
+
+    #[test]
+    fn a_word_keeps_its_own_height_and_a_line_has_none() {
+        let word = serde_json::json!({"k": "text", "t": "text", "p": [[10, 20, 350, 0]], "s": "غرفة"});
+        let s = shape_of(&word).expect("a word is a shape");
+        assert_eq!(s.rank, 8);
+        assert_eq!(s.height, 350.0);
+        assert_eq!(s.pts.len(), 1);
+        let line = serde_json::json!({"k": "wall_face", "t": "line", "p": [[0, 0], [1, 1]]});
+        let l = shape_of(&line).expect("a line is a shape");
+        assert_eq!(l.rank, 5);
+        assert_eq!(l.height, 0.0);
+    }
+}
