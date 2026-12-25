@@ -103,7 +103,7 @@ def _counts(model: dict) -> dict:
 
 def read_drawing(path: str, wall_height: float = 3000.0, svg_path: str | None = None,
                  pdf_scale: float | None = None, include_svg: bool = False) -> dict:
-    """A drawing's path -> {model, verify, counts, layers, kind, plan}. Raises GeometryRefused.
+    """A drawing's path -> {model, verify, counts, layers, kind, refusals}. Raises GeometryRefused.
 
     One reader for every format: the same call the MCP tools make (`reader.build_model`), so
     the Core page and a tool cannot report two different numbers for one file. A format this
@@ -237,6 +237,12 @@ def read_drawing(path: str, wall_height: float = 3000.0, svg_path: str | None = 
         # elements, and the count is the difference between the drawing and the model.
         "unclassified": _unclassified(drawing, built),
         "ledger": built.get("ledger"),
+        # The two lists the planner keeps about what it refused and what it found twice. They are
+        # built in the plan, and the plan itself is not part of this answer, so without these two
+        # lines a caller reading the payload could not check either number against the file: the
+        # refusals would be a count nobody can see and the repeats would be walls that vanished.
+        "refused_face_pairs": plan.get("refused_face_pairs") or {},
+        "duplicate_walls": plan.get("duplicate_walls") or [],
         "notes": notes,
         # The Core page draws from the model, so the sheet SVG is opt-in: it is ~1 MB for a
         # 13k-primitive drawing and paying that on every read is latency the page feels.

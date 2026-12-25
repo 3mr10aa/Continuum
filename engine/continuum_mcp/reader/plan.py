@@ -204,6 +204,53 @@ def _bands_for(segs):
     return bands
 
 
+def _face_pair_name(first, second):
+    """The two faces of a refused pair, by the drawing's own handle.
+
+    The handle is the name two readers of the same file can compare by; the reader's own id is
+    this build's name for a primitive and means nothing in the file. A file that carries no
+    handles gets a synthetic one per primitive, which is still a name the payload can print.
+    """
+    names = []
+    for seg in (first, second):
+        prim = seg["prim"]
+        names.append(str(prim.get("handle") or prim.get("id") or "?"))
+    return tuple(sorted(names))
+
+
+def _refuse(refused, first, second, group):
+    """Record a refused pair once, however many times its faces meet.
+
+    A face drawn as a polyline arrives as many segments, so two faces meet in hundreds of segment
+    pairs: 26-3 compared 790 of them and the drawing holds a handful of pairs. The comparisons
+    say how much work the reader did; the pairs say what the drawing has. Both are kept, under
+    names that say which is which, because reporting one as the other is how 790 came to be read
+    as 790 walls the drawing does not have.
+    """
+    refused["no_separation_comparisons"] = refused.get("no_separation_comparisons", 0) + 1
+    pair = _face_pair_name(first, second)
+    seen = refused.setdefault("_seen", set())
+    if pair in seen:
+        return
+    seen.add(pair)
+    refused["no_separation"] = refused.get("no_separation", 0) + 1
+    refused.setdefault("pairs", []).append({
+        "faces": list(pair),
+        "layer": group[0],
+        "axis": group[1],
+        "offset": round(first["off"], 1),
+    })
+
+
+def _refusals(refused):
+    """The refusals as the payload carries them; the dedupe set stays inside."""
+    out = {key: value for key, value in refused.items() if not key.startswith("_")}
+    if "pairs" in out:
+        out["pairs"] = sorted(out["pairs"],
+                              key=lambda p: (p["layer"], p["axis"], p["offset"], p["faces"]))
+    return out
+
+
 def _bodies(segs, bands=None, allow_fallback=True, refused=None):
     """Wall bodies from parallel faces, and the pairs that were read and refused.
 
@@ -212,7 +259,14 @@ def _bodies(segs, bands=None, allow_fallback=True, refused=None):
     drawing carries a pair that was read and refused, and a count that does not name the refusal
     cannot be told apart from a pair the reader never saw. `refused` is a counter the caller keeps,
     because the refusal happens here and nowhere else.
+
+    The counter records how many analyses fed it. One analysis of a file compares every pair of
+    segments on a layer and an axis, and the same drawing can be analysed more than once - 26-3
+    is analysed eleven times while only one of those analyses is the one that reports - so a pair
+    count without the number of analyses cannot be read as a count of the drawing.
     """
+    if refused is not None:
+        refused["analyses"] = refused.get("analyses", 0) + 1
     groups = defaultdict(list)
     for index, seg in enumerate(segs):
         groups[(seg["layer"], seg["o"])].append(index)
@@ -243,8 +297,9 @@ def _bodies(segs, bands=None, allow_fallback=True, refused=None):
                 if thickness <= 0.0:
                     # Two faces at the same offset are a pair with no separation between them.
                     # Named, not skipped: the drawing stated a pair and the reader refused it.
+                    # Once per pair of faces, not once per meeting: see `_refuse`.
                     if refused is not None:
-                        refused["no_separation"] = refused.get("no_separation", 0) + 1
+                        _refuse(refused, first, second, key)
                     continue
                 if band.get("values"):
                     if not any(abs(thickness - value) <= value * BAND_TOL
@@ -311,6 +366,10 @@ def _merge(bodies):
             unique.append(body)
         elif body["b"] - body["a"] > twin["b"] - twin["a"]:
             unique[unique.index(twin)] = body
+            body.setdefault("twins", []).extend(twin.get("twins") or ())
+            body.setdefault("twins", []).append(twin)
+        else:
+            twin.setdefault("twins", []).append(body)
     return unique
 
 
@@ -439,7 +498,7 @@ def _has_a_buildings_evidence(drawing) -> bool:
                if (drawing.layers.get(prim.get("layer")) or {}).get("role") == "dimension") >= 20
 
 
-def _walls(segs, bands=None, allow_fallback=True, refused=None):
+def _walls(segs, bands=None, allow_fallback=True, refused=None, duplicates=None):
     if bands is None:
         bands = _bands_for(segs)
     bodies = _merge(_bodies(segs, bands, allow_fallback=allow_fallback, refused=refused))
@@ -495,6 +554,24 @@ def _walls(segs, bands=None, allow_fallback=True, refused=None):
             entry["form"] = "wall"
             entry["id"] = f"W{len(walls) + 1:03d}"
             walls.append(entry)
+        if duplicates is not None and body.get("twins"):
+            # The same wall read twice is one wall, and the second reading is a fact about the
+            # file, not noise to be deleted: 26-3 draws each wall twice, and dropping the second
+            # copy in silence made the drawing look as if it had been drawn once. It is named
+            # here, pointing at the wall it repeats, and it is not counted in `walls`.
+            for twin in body["twins"]:
+                duplicates.append({
+                    "duplicate_of": entry["id"],
+                    "layer": twin["layer"],
+                    "axis": twin["o"],
+                    "offset": round(twin["off"], 1),
+                    "start": round(twin["a"], 1),
+                    "end": round(twin["b"], 1),
+                    "thickness": round(twin["t"], 1),
+                    "length": round(twin["b"] - twin["a"], 1),
+                    "handles": [face.get("handle") for face in twin.get("faces") or []
+                                if face.get("handle")],
+                })
     return walls, plates, bodies
 
 
@@ -2928,7 +3005,9 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
     # hundred invented walls.
     has_dimensions = _has_a_buildings_evidence(drawing)
     refused_face_pairs = {}
-    walls, plates, bodies = _walls(segs, thickness_bands, refused=refused_face_pairs)
+    duplicate_walls = []
+    walls, plates, bodies = _walls(segs, thickness_bands, refused=refused_face_pairs,
+                                   duplicates=duplicate_walls)
     # Every wall that exists at this point came from a face pair in the drawing; anything that
     # appears later appears because an opening pointed at it, and it is counted under its own
     # name rather than folded into the number of drawn walls.
@@ -3552,8 +3631,15 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         "concrete_areas": concrete_areas,
         # The face pairs that were read and refused, by reason. A pair with no separation is a
         # wall the drawing drew and the reader could not stand up; it is counted here so the
-        # refusal has a name instead of being a wall that never existed.
-        "refused_face_pairs": refused_face_pairs,
+        # refusal has a name instead of being a wall that never existed. Counted per pair of
+        # faces, with the number of analyses that produced the count beside it and the pairs
+        # themselves named by handle, because a total alone cannot be checked against the file.
+        "refused_face_pairs": _refusals(refused_face_pairs),
+        # The walls the file draws more than once, each pointing at the wall it repeats. Marked
+        # rather than deleted, and not counted in `walls`: a drawing that repeats a wall has one
+        # wall, and a reader that deletes the repeat silently cannot be told apart from one that
+        # never saw it.
+        "duplicate_walls": duplicate_walls,
         "hatch_records": hatch_records,
         "slabs": slabs,
         "ledger": _ledger(drawing, used),

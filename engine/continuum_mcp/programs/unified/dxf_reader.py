@@ -642,7 +642,12 @@ class _Expander:
                 e["handle"] = f"{parent}/{e['handle'] or len(self.out)}"
                 e["parent"] = parent
             elif not e["handle"]:
-                e["handle"] = "g" + hashlib.sha1(repr((e["type"], e["pts"])).encode()).hexdigest()[:10]
+                # A file with no handles still needs a name per primitive, and the name has to
+                # name one thing: deriving it from the geometry alone gave two entities drawn
+                # on top of each other the same name, so a refused pair of them read as one
+                # face meeting itself. The position in the file is what tells them apart.
+                e["handle"] = ("g" + hashlib.sha1(repr((e["type"], e["pts"])).encode()).hexdigest()[:10]
+                               + f".{len(self.out)}")
             self.emit(e)
 
     def _inline_loop(self, record):

@@ -6,9 +6,9 @@ with the log. `RunLog.answered_providers()` computes it once and keeps it until 
 """
 from __future__ import annotations
 
+import os
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
 
@@ -34,16 +34,33 @@ class AnsweredProvidersTests(unittest.TestCase):
         self.assertEqual(self.log.answered_providers(), {"alpha"})
 
     def test_the_second_read_does_not_parse_the_log_again(self):
+        """Proved by changing the file behind the cache, not by a stopwatch.
+
+        This used to time the two reads and require the second to be four times faster. A
+        stopwatch on a shared machine measures the machine: it went red here with the first read
+        at 4.97 ms against a 5 ms floor, on a read that had parsed all 10,000 rows. The question
+        is whether the file is parsed again, and the way to see that is to make a second parse
+        give a different answer: the same byte length and the same mtime, with the provider
+        renamed, so a re-parse cannot return what the first read returned.
+        """
         self.fill()
-        started = time.perf_counter()
         first = self.log.answered_providers()
-        first_s = time.perf_counter() - started
-        started = time.perf_counter()
-        second = self.log.answered_providers()
-        second_s = time.perf_counter() - started
-        self.assertEqual(first, second)
-        self.assertGreater(first_s, 0.005, "the first read did not touch 10,000 rows")
-        self.assertLess(second_s, first_s / 4, f"the second read parsed again ({second_s:.4f}s)")
+        self.assertEqual(first, {"openai"})
+        path = next((Path(self.tmp.name) / "runlog").glob("run-*.jsonl"))
+        before = path.stat()
+        text = path.read_text(encoding="utf-8")
+        swapped = text.replace('"openai"', '"zzzzzz"')
+        self.assertNotEqual(swapped, text)
+        self.assertEqual(len(swapped), len(text), "the swap changed the file's size")
+        path.write_text(swapped, encoding="utf-8")
+        os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+        after = path.stat()
+        self.assertEqual((after.st_size, after.st_mtime_ns), (before.st_size, before.st_mtime_ns),
+                         "the file's stamp moved, so the test invalidated the cache itself")
+        # The rows on disk now say `renamed`; this answer came from the cache, as it should.
+        self.assertEqual(self.log.answered_providers(), first)
+        # A row appended is seen on the next read; `test_a_new_row_is_seen` proves that on a log
+        # this test has not rewritten behind the cache's back.
 
     def test_a_new_row_is_seen(self):
         self.fill(500)
