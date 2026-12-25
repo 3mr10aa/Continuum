@@ -34,9 +34,17 @@ def _station(opening, wall):
 def test_every_hosted_opening_reports_a_station(model):
     walls = {wall["id"]: wall for wall in model["walls"]}
     hosted = [opening for opening in model["openings"] if opening.get("host") in walls]
-    # 73 before `ed79538`, 72 after: one hosted opening lost its wall when seven drywall walls
-    # stopped being walls (a layer now pairs only the thicknesses it repeats).
-    assert len(hosted) == 72
+    # 73 before `ed79538`, 72 after (one hosted opening lost its wall when seven drywall walls
+    # stopped being walls), and 98 once a wall face could pair with a face on a layer that is not
+    # a wall: the 40 facade walls host 32 openings, of which 26 were unhosted before and 6 moved
+    # off a wall they were previously read on. The number alone would hide that split, so the
+    # relation is asserted beside it.
+    assert len(hosted) == 98
+    total = len(model["openings"])
+    unhosted = [o for o in model["openings"] if o.get("host") not in walls]
+    assert len(hosted) + len(unhosted) == total, (len(hosted), len(unhosted), total)
+    on_facade = [o for o in hosted if walls[o["host"]].get("form") == "facade"]
+    assert len(on_facade) == 32, len(on_facade)
     for opening in hosted:
         assert isinstance(opening["station_mm"], float), opening["id"]
         # A station is measured on the wall, so it is a number in millimetres and not a
@@ -57,5 +65,8 @@ def test_the_number_that_sit_outside_their_wall_is_stated(model):
         span = math.hypot(wall["end"][0] - wall["start"][0], wall["end"][1] - wall["start"][1])
         if not -0.5 <= opening["station_mm"] <= span + 0.5:
             outside.append(opening["id"])
-    assert len(hosted) - len(outside) == 72
+    # The openings inside their wall are the hosted ones minus those whose station falls outside
+    # it: 98 - 84 = 14, and 72 + 26 is the same number by the facade's arithmetic.
+    assert len(hosted) - len(outside) == 14
+    assert len(hosted) - len(outside) == 98 - 84
     assert outside == []
