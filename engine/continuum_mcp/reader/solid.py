@@ -146,6 +146,16 @@ def stated_storey(model: dict) -> float | None:
     return None
 
 
+class NoWallHeight(Exception):
+    """A body was asked for and no height was stated anywhere.
+
+    The reader's own rule, ported from the reader's `252ccd9`: a wall, a column or a mesh is
+    never built on a number nobody read. Before this the call returned a partial solid and a
+    count, and a caller that did not read the count drew a building with no walls in it and
+    called it a body.
+    """
+
+
 def solids(model: dict, wall_height: float | None = None):
     """Every element of the model as (faces, colour) - the 3D of the 2D, nothing else.
 
@@ -153,7 +163,10 @@ def solids(model: dict, wall_height: float | None = None):
     neither is left out and counted in `model["solid_zero"]`, because a body built from a number
     nobody read is the defect this whole rule exists to remove.
     """
-    wall_height = wall_height if wall_height else stated_storey(model)
+    # Only a height a person or the element itself states may build: the gap between two
+    # elevation marks is not a storey (Main's decision of 25 December, after 26-3 gave 16.50 m
+    # and 1,430 mm from the same two marks), so it is not used here at all.
+    wall_height = wall_height if wall_height else None
     out = []
     openings = model.get("openings") or []
     unheighted = model.setdefault("solid_zero", [])
@@ -163,6 +176,14 @@ def solids(model: dict, wall_height: float | None = None):
             unheighted.append({"element": wall.get("id"), "reason": "no stated height and no stated storey"})
             continue
         out.append((_wall_faces(wall, float(height), openings), "#e3d3cf", "wall"))
+    walls = model.get("walls") or []
+    if walls and not any(w.get("height") or wall_height for w in walls):
+        # Nothing stated a height for any wall: this is not a partial body, it is no body, and
+        # the caller is told so by name instead of receiving a building with no walls in it.
+        raise NoWallHeight(
+            f"no wall height: {len(walls)} walls, none with a stated height and no storey height "
+            f"declared for the project"
+        )
     for plate in model.get("plates") or []:
         (x1, y1), (x2, y2) = plate["start"], plate["end"]
         half = plate["thickness"] / 2.0
@@ -175,7 +196,13 @@ def solids(model: dict, wall_height: float | None = None):
     for column in model.get("columns") or []:
         cx, cy = column["center"]
         half = max(column.get("width") or 250.0, column.get("depth") or 250.0) / 2.0
-        out.append((_box(cx - half, cy - half, 0.0, cx + half, cy + half, wall_height), "#8e7bb0", "column"))
+        column_height = wall_height or column.get("height")
+        if not column_height:
+            # A column with no height is not a box of unknown depth: it is left out and named,
+            # exactly as a wall is.
+            unheighted.append({"element": column.get("id"), "reason": "no stated height and no stated storey"})
+            continue
+        out.append((_box(cx - half, cy - half, 0.0, cx + half, cy + half, float(column_height)), "#8e7bb0", "column"))
     for ring in model.get("curved_walls") or []:
         cx, cy = ring["center"]
         radius = ring["radius"]

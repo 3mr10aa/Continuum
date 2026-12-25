@@ -1066,7 +1066,8 @@ def build_model(path, wall_height: float | None = None, svg_path: str | None = N
                     f"{_why}")
                 plan["walls"] = [
                     {"id": w["id"], "start": tuple(w["start"]), "end": tuple(w["end"]),
-                     "thickness": w["thickness"], "height": wall_height, "layer": w["layer"],
+                     "thickness": w["thickness"], "height": wall_height,
+                     "height_source": "declared" if wall_height else "none", "layer": w["layer"],
                      "form": "straight", "path": [tuple(w["start"]), tuple(w["end"])],
                      "length": math.hypot(w["end"][0] - w["start"][0], w["end"][1] - w["start"][1]),
                      "source": {"layer": w["layer"], "form": "straight"}}
@@ -1094,7 +1095,8 @@ def build_model(path, wall_height: float | None = None, svg_path: str | None = N
     walls = [{"id": w["id"], "start": w["start"], "end": w["end"],
               "axis": w.get("axis"), "face_left": w.get("face_left"),
               "face_right": w.get("face_right"),
-              "thickness": w["thickness"], "height": wall_height, "layer": w["layer"],
+              "thickness": w["thickness"], "height": wall_height,
+              "height_source": "declared" if wall_height else "none", "layer": w["layer"],
               "form": w["form"], "path": w.get("path") or [w["start"], w["end"]],
               "length": w.get("length") or math.hypot(w["end"][0] - w["start"][0],
                                                       w["end"][1] - w["start"][1]),
@@ -1112,7 +1114,8 @@ def build_model(path, wall_height: float | None = None, svg_path: str | None = N
     piers = [{"id": w["id"], "start": w["start"], "end": w["end"],
               "axis": w.get("axis"), "face_left": w.get("face_left"),
               "face_right": w.get("face_right"),
-              "thickness": w["thickness"], "height": wall_height, "layer": w["layer"],
+              "thickness": w["thickness"], "height": wall_height,
+              "height_source": "declared" if wall_height else "none", "layer": w["layer"],
               "form": w.get("form"), "path": w.get("path") or [w["start"], w["end"]],
               "length": w.get("length") or math.hypot(w["end"][0] - w["start"][0],
                                                       w["end"][1] - w["start"][1]),
@@ -1174,6 +1177,7 @@ def build_model(path, wall_height: float | None = None, svg_path: str | None = N
     columns = [{"id": f"C{index:03d}", "center": c["center"],
                 "hatch_prims": c.get("hatch_prims") or [],
                 "width": c["width"], "depth": c["depth"], "height": wall_height,
+                "height_source": "declared" if wall_height else "none",
                 "block": c["block"], "layer": c["layer"], "prims": c.get("prims") or [],
                "certainty": "observed"}
                for index, c in enumerate(plan["columns"], start=1)]
