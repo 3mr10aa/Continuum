@@ -11754,10 +11754,17 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
             let Some(ui) = ui_weak.upgrade() else { return };
             let mut c = lock_core(&st);
             if !c.loaded {
-                // The demo opens by itself: something to look at before a real file.
-                if c.load_demo().is_ok() {
+                // The demo never opens by itself. Main's rule of 25 December: a demo that appears
+                // when a real file failed is a picture of invented data standing where a
+                // measurement should be, and the only thing that caught it was the strip saying
+                // "مشروع تجريبي" - luck, not design. It opens only when it is asked for, and a
+                // page with nothing loaded says so instead of drawing a sample building.
+                if std::env::var("PROTO_CORE_DEMO").is_ok() && c.load_demo().is_ok() {
                     c.synced = "—".to_string();
                     fit_plan_to_plan(&mut c);
+                } else {
+                    c.status = "مفيش رسمة مفتوحة".to_string();
+                    c.note = "افتح رسمة، أو افتح المشروع التجريبي بقرار منك — الديمو مش بديل عن ملف مش بيتعرض".to_string();
                 }
             }
             core_apply(&ui, &mut c);

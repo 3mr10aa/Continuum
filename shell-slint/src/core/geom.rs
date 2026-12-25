@@ -1271,11 +1271,19 @@ pub fn storey_above(derived: &[(String, f32, String, LevelSource)], base: f32) -
 /// used to build. On 26-3 they are +16.43, +16.50, +17.93 and +18.00, and none of them is a
 /// storey the plan declares.
 pub fn candidate_levels(model: &Model) -> Vec<f32> {
-    derived_levels(model)
-        .into_iter()
-        .filter(|(_, _, _, src)| *src == LevelSource::DetailMarks)
-        .map(|(_, e, _, _)| e)
-        .collect()
+    // The values as the sheet writes them, not the pairs collapsed into one floor: the question
+    // the panel asks is "how many storeys, and how tall is each one", and a list that has already
+    // merged +16.43 into +16.50 answers a question nobody asked.
+    let plan: Vec<f32> = model.levels.iter().map(|l| l.elevation).collect();
+    let mut out: Vec<f32> = model
+        .storeys
+        .iter()
+        .copied()
+        .filter(|h| !plan.iter().any(|e| (*h - *e).abs() <= 250.0))
+        .collect();
+    out.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    out.dedup_by(|a, b| (*a - *b).abs() < 0.5);
+    out
 }
 
 /// Walls joined where they meet: one continuous run per corner, not a box per wall.
@@ -1409,7 +1417,9 @@ pub fn build_scene(model: &Model) -> Scene {
             };
             if stated <= 1.0 {
                 s.refusals.push(Refusal {
-                    code: "wall_height_unknown".into(),
+                    // Its own code: a level box counted under a wall's name made one number out of
+                    // two things, and the panel then said "230 walls" about 227 walls and 3 boxes.
+                    code: "level_box_height_unknown".into(),
                     element: id.clone(),
                     detail: format!(
                         "level {} states no wall height and no storey above it is stated, so no level box is built: an unknown height is not a number to invent",
