@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-25T05:59Z",
+ "generated_at": "2026-12-25T06:00Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -107,8 +107,8 @@
   },
   {
    "path": ".github/scripts/frame_gate.py",
-   "bytes": 22669,
-   "sha256": "81273caa935ce40285c647da5f882c58e40ea8c1b61cb514e3d8360afb34512d",
+   "bytes": 25059,
+   "sha256": "3c2454ba9a1e3b3a248bbe38fc91cf06cb05f2907a1cdad6d9a4e49ce77f28f3",
    "state": "unclassified"
   },
   {

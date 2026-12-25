@@ -190,6 +190,12 @@ def units_established(line):
     """
     if not line:
         return False, "the app printed no units line for this frame"
+    if units_unknown_stated(line) is None:
+        # No fallback to the scale: a line that stopped carrying the field is a line that
+        # stopped answering the question, and a gate that reads the next field along would be
+        # certifying a smaller claim than it prints. A version that drops the field is a
+        # version that is missing something, and the failure here is the signal, not a fault.
+        return False, "units not established (the app printed no unit_unknown field)"
     found = re.search(r"scale_to_mm=(\(not stated\)|[^\s]+)", line)
     scale = found.group(1) if found else ""
     if not scale or scale.startswith("(not"):
@@ -213,6 +219,27 @@ def units_unknown_stated(line):
     """
     found = re.search(r"unit_unknown=(\(not stated\)|true|false)", line or "")
     return found.group(1) if found else None
+
+
+def units_note(line):
+    """The three fields the app states about the unit, printed in every verdict.
+
+    `unit_unknown` is required and its absence fails the frame. `source` and `confidence` are
+    printed whether or not they are there, and a missing one says `not stated` in the verdict
+    rather than going quiet: a reader of the log must be able to tell "the app said nothing"
+    from "the gate did not look".
+    """
+    bits = []
+    for name in ("unit_unknown", "source", "confidence"):
+        found = re.search(rf'{name}="([^"]*)"', line or "") or re.search(rf"{name}=(\S+)", line or "")
+        value = found.group(1).strip() if found else ""
+        if not value or value.startswith("(not"):
+            bits.append(f"{name}: not stated")
+        elif name == "unit_unknown":
+            bits.append(f"{name}={value}")
+        else:
+            bits.append(f'{name}="{value}"')
+    return ", ".join(bits)
 
 
 def parse_counters(line):
@@ -252,7 +279,8 @@ def selftest():
         with open(os.path.join(work, name + ".counters"), "w", encoding="utf-8") as handle:
             handle.write(counters + "\n")
         if units is None:
-            units = ('gate units: declared=false scale_to_mm=1000 extent=58.5 as_mm_m=0.0585 '
+            units = ('gate units: declared=false unit_unknown=false source="derived" '
+                     "confidence=\"high\" scale_to_mm=1000 extent=58.5 as_mm_m=0.0585 "
                      "as_m_m=58.5 rule=\"one unit is 1000 mm - m from the file own numbers\"")
         with open(os.path.join(work, name + ".units"), "w", encoding="utf-8") as handle:
             handle.write(units + "\n")
@@ -282,9 +310,15 @@ def selftest():
         # This is the before-frame of 25 December - 4,131 primitives drawn, 39.61% coverage, and
         # a 58.5 metre sheet printed as 58.5 millimetres under it.
         (frame("nounit", thin, "gate counters: walls=5 columns=4 beams=0 openings=4 points=72",
-               units='gate units: declared=(not stated) scale_to_mm=(not stated) extent=(not stated) '
-                     'as_mm_m=(not stated) as_m_m=(not stated) rule=""'),
+               units='gate units: declared=(not stated) unit_unknown=false scale_to_mm=(not stated) '
+                     'extent=(not stated) as_mm_m=(not stated) as_m_m=(not stated) rule=""'),
          False, "a frame drawn in a unit nobody established"),
+        # A line that stopped carrying the field, with a scale and a rule that look complete.
+        # The gate must not read the next field along and certify a smaller claim than it prints.
+        (frame("nofield", thin, "gate counters: walls=5 columns=4 beams=0 openings=4 points=72",
+               units='gate units: declared=false scale_to_mm=1000 extent=58.5 as_mm_m=0.0585 '
+                     'as_m_m=58.5 rule="one unit is 1000 mm - m from the file own numbers"'),
+         False, "a frame whose units line stopped stating unit_unknown"),
     ]
     for path, should_pass, what in cases:
         argv = sys.argv
@@ -338,6 +372,7 @@ def selftest():
         return 1
     print("SELFTEST PASSED: a thin correct plan passes, a thumbnail fails, a blank page fails, "
           "a frame drawn in a unit nobody established fails however much ink it has, "
+          "a frame whose units line stopped stating unit_unknown fails even with a scale and a rule, "
           "a file that states no unit passes only when its case names why and the verdict says so, "
           "and the same frame with no named reason fails")
     return 0
@@ -388,6 +423,9 @@ def main():
         values = parse_counters(line) if line else None
         units_line = units_for(path)
         units_ok, units_problem = units_established(units_line)
+        # Printed for every frame, pass or fail, so the verdict always carries what the app said
+        # about the unit - including the fields it did not state.
+        print(f"    units: {units_note(units_line)}")
         total = sum(values.values()) if values else None
         rule_name, rule, rule_note = expectation_for(path, manifest_path)
         no_walls = str(rule.get("walls")) == "zero"
