@@ -1578,6 +1578,28 @@ pub fn build_scene(model: &Model) -> Scene {
         for r in &s.refusals {
             eprintln!("refusal: {} {} {}", r.code, r.element, r.detail);
         }
+        // The walls' own extremes and the model's box, so a camera and a frame can be argued
+        // with numbers before anyone looks at a picture.
+        let mut longest = (0.0f32, String::new());
+        let mut thickest = (0.0f32, String::new());
+        let mut tallest = (0.0f32, String::new());
+        let (mut bx0, mut by0, mut bx1, mut by1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+        for w in &joined {
+            let l = ((w.end[0] - w.start[0]).powi(2) + (w.end[1] - w.start[1]).powi(2)).sqrt();
+            if l > longest.0 { longest = (l, w.id.clone()); }
+            if w.thickness > thickest.0 { thickest = (w.thickness, w.id.clone()); }
+            if w.height > tallest.0 { tallest = (w.height, w.id.clone()); }
+            for p in [w.start, w.end] {
+                bx0 = bx0.min(p[0]); by0 = by0.min(p[1]);
+                bx1 = bx1.max(p[0]); by1 = by1.max(p[1]);
+            }
+        }
+        eprintln!("wall_extremes: longest={:.0}mm ({}) thickest={:.0}mm ({}) tallest={:.0}mm ({}) box={:.0}x{:.0}mm",
+                  longest.0, longest.1, thickest.0, thickest.1, tallest.0, tallest.1,
+                  bx1 - bx0, by1 - by0);
+        for w in &joined {
+            eprintln!("wall_id: {}", w.id);
+        }
     }
 
 
@@ -1597,12 +1619,16 @@ pub struct Camera {
 
 impl Camera {
     pub fn for_scene(scene: &Scene) -> Self {
+        // A quarter view, not from above and not from the side: the two horizontal axes are
+        // both foreshortened the same way, which is how a building is read in a picture. The
+        // distance is the model's own longest side times 2.5, so a 93 m plan is looked at from
+        // 233 m and the whole of it is in the frame.
         Self {
             target: scene.center(),
-            distance: (scene.span() * 1.5).max(1000.0),
-            yaw: -1.05,
-            pitch: 0.55,
-            fov_deg: 42.0,
+            distance: (scene.span() * 2.5).max(1000.0),
+            yaw: std::f32::consts::FRAC_PI_4,
+            pitch: 35.264_f32.to_radians(),
+            fov_deg: 45.0,
         }
     }
 
@@ -1640,37 +1666,13 @@ impl Camera {
     /// one gives a lower bound on the distance for both axes; the answer is
     /// the largest bound, so a flat model viewed obliquely still fills the
     /// frame instead of fitting an oversized bounding sphere.
-    pub fn fit(&mut self, scene: &Scene, width: f32, height: f32) {
+    /// The camera for the whole model: the target is the box's centre and the distance is the
+    /// box's longest side times 2.5. It used to be fitted by sampling scene vertices, and a
+    /// sample that misses the extremes puts the eye inside the building - the frame that was
+    /// rejected as "not a building". The box is exact and costs nothing.
+    pub fn fit(&mut self, scene: &Scene, _width: f32, _height: f32) {
         self.target = scene.center();
-        let aspect = if height > 0.0 { width / height } else { 1.0 };
-        let tan_v = (self.fov_deg.to_radians() * 0.5).tan();
-        let tan_h = tan_v * aspect;
-
-        let dir = [
-            self.pitch.cos() * self.yaw.cos(),
-            self.pitch.cos() * self.yaw.sin(),
-            self.pitch.sin(),
-        ];
-        let f = [-dir[0], -dir[1], -dir[2]];
-        let right = normalize(cross(f, [0.0, 0.0, 1.0]));
-        let up = cross(right, f);
-
-        // Real vertices, not the bounding box: a rotated box has empty corners
-        // and fitting them leaves the model small in the frame.
-        let mut d: f32 = 1.0;
-        let stride = (scene.vertices.len() / 20_000).max(1);
-        for v in scene.vertices.iter().step_by(stride) {
-            let r = sub(v.pos, self.target);
-            let s = dot(r, f);
-            let need = (dot(r, right).abs() / tan_h).max(dot(r, up).abs() / tan_v) - s;
-            if need > d {
-                d = need;
-            }
-        }
-        // The frame's own margin: 1.06 fitted the model 10% wider than
-        // f_corelayers_all (824 vs 748 px at 1600), so the fit is opened up to
-        // the frame's size rather than left at the old constant.
-        self.distance = (d * 1.270).max(200.0);
+        self.distance = (scene.span() * 2.5).max(1000.0);
     }
 
     pub fn orbit(&mut self, dx: f32, dy: f32) {
