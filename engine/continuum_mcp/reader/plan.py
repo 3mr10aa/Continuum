@@ -2563,7 +2563,9 @@ def _plot_scale(drawing) -> dict:
                  "units_derived_from_walls": bool(units_detail.get("derived_from_walls")),
                  "units_unresolved": bool(units_detail.get("unresolved")),
                  "units_applied_mm": units_detail.get("applied_mm"),
-                 "units_declared_mm": units_detail.get("declared_mm")}
+                 "units_declared_mm": units_detail.get("declared_mm"),
+                 "units_basis": units_detail.get("basis"),
+                 "units_confidence": units_detail.get("confidence")}
     roles = {name: state.get("role") for name, state in drawing.layers.items()}
     wall_layers = {name for name, role in roles.items() if role == "wall"}
     door_layers = {name for name, role in roles.items() if role == "door"}

@@ -1505,8 +1505,13 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
         # rather than left as an assumption with no source.
         scale = 1.0
         units_basis, units_confidence = "$MEASUREMENT says metric, so millimetres", "medium"
+    units_inferred = False
     if scale is None:
         scale, units_basis, units_confidence = _infer_units(expander.out, extents, unitless_mm)
+        # Whether the number came from the file's own measurements or from the caller's default:
+        # the page prints the difference, and a rule that reads as a measurement is the one thing
+        # a size on the screen must never be.
+        units_inferred = units_confidence != "low"
     elif not assumed:
         units_basis, units_confidence = f"$INSUNITS={insunits} states it", "high"
     scale = scale or unitless_mm
@@ -1549,6 +1554,7 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
     return {"file": path.name, "sha256": digest, "insunits": insunits, "binary": binary,
             "measurement": measurement, "units_assumed": assumed, "scale_mm": scale,
             "units_basis": units_basis, "units_confidence": units_confidence,
+            "units_inferred": units_inferred,
             "extmin": extents.get("extmin"), "extmax": extents.get("extmax"),
             "paper_scale_mm": paper_scale,
             "plot_paper_units": plot_paper_units,

@@ -1165,10 +1165,20 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
             "slabs": plan.get("slabs") or []},
             unit=("unit_unknown" if (drawing.meta.get("units_detail") or {}).get("unit_unknown") else "mm")),
         "units_detail": {"length": "mm",
+                         # A source this map does not name is NOT a declaration. The default
+                         # was "declared", so `unit_unknown` and `geometry_extents` both reached
+                         # the page as "the file declared its unit" - the one reading a size on
+                         # the screen must never get. Unnamed sources are unknown until named.
                          "source": {"file_header": "declared", "geometry": "derived",
-                                    "conflict": "unresolved", "ambiguous": "unknown"}.get(
+                                    "geometry_extents": "derived",
+                                    "inferred_from_the_file": "derived",
+                                    "conflict": "unresolved", "geometry_vs_header": "conflict",
+                                    "ambiguous": "unknown", "ambiguous_units": "unknown",
+                                    "unit_unknown": "unknown"}.get(
                                         (plan.get("plot_scale") or {}).get("units_source"),
-                                        "declared"),
+                                        "unknown"),
+                         "basis": (plan.get("plot_scale") or {}).get("units_basis"),
+                         "confidence": (plan.get("plot_scale") or {}).get("units_confidence"),
                          # A unit read off the walls is an inference from the walls, not a
                          # measurement of the drawing: every length here leans on it, and the
                          # frame says so rather than presenting the numbers as measured.

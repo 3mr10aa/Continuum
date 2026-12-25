@@ -345,6 +345,11 @@ def read_drawing(path: str, wall_height: float = 3000.0, svg_path: str | None = 
     # same fields; this one is what a log or a report has when only the rule is kept.
     if detail["declared"]:
         detail["rule"] = f"declared as {unit_name}"
+    elif detail.get("basis"):
+        # The rule that decided it, in the file's own numbers: a scale a person cannot check is
+        # a scale they have to take on trust, and this one is checkable in a sentence.
+        detail["rule"] = (f"one unit is {float(detail.get('scale_to_mm') or 1.0):g} mm - "
+                          f"{detail['basis']}")
     else:
         detail["rule"] = (
             f"read as {unit_name} from the walls: {detail.get('extent_units')} units across, "
@@ -352,6 +357,13 @@ def read_drawing(path: str, wall_height: float = 3000.0, svg_path: str | None = 
             f"{detail.get('size_as_metres_m')} m read as metres")
     model["units_detail"] = detail
     answer["units_detail"] = detail
+    # The page reads `unit_rule` (shell-slint/src/lib.rs, the block that prints "declared" and
+    # the scale). The tool route has always published that name; this route published
+    # `units_detail` only, so the page asked for a key nothing set and fell back to millimetres
+    # on a drawing that had been read as metres - 58.5 units printed as 58.5 mm. One object,
+    # both names, so the page and the tool cannot disagree about what a unit is.
+    model["unit_rule"] = detail
+    answer["unit_rule"] = detail
     _cache_put(named, wall_height, include_svg, answer)
     return answer
 

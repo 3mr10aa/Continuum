@@ -622,6 +622,12 @@ def _from_dxf(path: Path) -> Drawing:
     # converted cannot be told from one that has not by looking at it, which is why the
     # conversion happens here and nowhere else.
     declared = float(read.get("scale_mm") or 1.0)
+    # The reader decides the unit before this function sees the file, and it says how: the file
+    # stated it, or it was read from the file's own measurements (its extent, the height of its
+    # own text, the size of its smallest repeated rectangle). A number that came from a rule is
+    # named as a rule here, not as a declaration - on 25 December a file that states nothing was
+    # reported to the page as "declared as mm" while its own scale read 1000.
+    inferred = bool(read.get("units_inferred"))
     unit_read = _implied_unit_mm(prims, layers, declared)
     implied = unit_read.get("chosen")
     units = {"declared_mm": declared, "applied_mm": declared, "source": "file_header",
@@ -644,7 +650,10 @@ def _from_dxf(path: Path) -> Drawing:
         implied = None
     if implied is None and unit_read.get("reason") == "two_units_read_the_same_walls":
         units.update(source="ambiguous_units", unresolved=True)
-    if implied is None and read.get("units_assumed") and not units["unresolved"]:
+    if inferred:
+        units.update(source="inferred_from_the_file", basis=read.get("units_basis"),
+                     confidence=read.get("units_confidence"), derived_from_extents=True)
+    if implied is None and read.get("units_assumed") and not units["unresolved"] and not inferred:
         # The header declares nothing and no unit makes walls - which is the case where the old
         # path read the file at 1 mm per unit without saying so. The drawing's own size is asked
         # next, and if it does not answer, the model says the unit is unknown instead of
