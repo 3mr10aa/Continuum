@@ -1655,10 +1655,12 @@ slint::slint! {
         // The table's column, when the record is open: the drawing keeps the rest of the page.
         // Amr's order of 25 December - the drawing and the table on one screen, because a table
         // without a drawing is numbers and a drawing without a table is a picture.
-        // A fixed column, not a share of the page: Main's rule of 25 December - the table takes
-        // 350-400 px and the drawing takes the rest and re-fits to it. A share made the table eat
-        // half the screen and the drawing shrink into what was left.
-        property <length> table-w: 380px;
+        // The table sits UNDER the drawing at the page's full width, and the divider between them
+        // is dragged. Main's rule of 25 December: the drawing is never made smaller for the table -
+        // the page is 520 px of a 1356 px window, so a column for the table leaves the drawing
+        // 340 px, which is smaller than it was. Full width for both, one above the other.
+        in-out property <length> table-h: 240px;
+        property <length> table-split: root.core-profile ? root.table-h : 0px;
         // The wall the chat's own controls live on: inside the chat's area, at its left
         // edge, so nothing sits above the chat and nothing is tucked into a bottom corner.
         property <length> wall-w: 136px;
@@ -3832,10 +3834,12 @@ slint::slint! {
             }
             // The drawing: the buffer the rasteriser filled, at the size it was given.
             if root.core-has-model && !root.core-clock : core-canvas := Rectangle {
-                x: !root.is-rtl ? root.col-x + 176px : root.col-x + (root.core-profile ? root.table-w : 0px);
+                x: !root.is-rtl ? root.col-x + 176px : root.col-x;
                 y: 100px;
-                width: root.col-w - 176px - (root.core-profile ? root.table-w : 0px);
-                height: parent.height - 124px;
+                width: root.col-w - 176px;
+                // The drawing keeps the page's whole width; the table takes its height from the
+                // bottom, so the drawing is never squeezed sideways to make room for numbers.
+                height: parent.height - 124px - root.table-split - (root.core-profile ? 10px : 0px);
                 background: transparent;
                 changed width => { root.core_size(self.width / 1px, self.height / 1px); }
                 changed height => { root.core_size(self.width / 1px, self.height / 1px); }
@@ -3952,15 +3956,38 @@ slint::slint! {
                 }
             }
 
+            // The divider: the line between the drawing and the table, and the only thing that
+            // decides how much of the page each one gets. Dragging it changes the drawing's height,
+            // which is what asks the page to fit again - a fit kept from before the drag would be
+            // a fit of a window that is not on the screen any more.
+            if root.core-has-model && root.core-profile : Rectangle {
+                x: root.col-x; y: parent.height - 124px - root.table-h - 9px;
+                width: root.col-w; height: 9px; border-radius: 4px; background: #ffffff26;
+                TouchArea {
+                    property <length> y0;
+                    property <length> h0;
+                    pointer-event(e) => {
+                        if (e.kind == PointerEventKind.down) {
+                            self.y0 = self.mouse-y;
+                            self.h0 = root.table-h;
+                        }
+                        if (e.kind == PointerEventKind.move && self.pressed) {
+                            root.table-h = Math.max(90px, Math.min(root.height - 320px, self.h0 - (self.mouse-y - self.y0)));
+                        }
+                    }
+                }
+            }
+
             // The record: every element by level, its number, its kind and its type.
             if root.core-has-model && root.core-profile : Rectangle {
                 // The card is the size of what it holds: a panel with a thousand pixels of
                 // nothing under it reads as a page that is missing its other half.
-                // Beside the drawing, not over it: right of the page in Arabic, left in English,
-                // and the drawing takes the rest of the width.
-                x: !root.is-rtl ? root.col-x : root.col-x + root.col-w - root.table-w;
-                y: 100px + root.core-reason-h; width: root.table-w;
-                height: Math.min(parent.height - 124px - root.core-reason-h, root.core-card-h);
+                // Under the drawing, at the page's full width: an id column that was cut at 380 px
+                // has room here, and the drawing above is not narrowed for it.
+                x: root.col-x;
+                y: parent.height - 124px - root.table-h;
+                width: root.col-w;
+                height: root.table-h;
                 border-radius: 14px; background: rail; border-width: 1px; border-color: #ffffff1f;
                 ScrollView {
                     x: 8px; y: 8px; width: parent.width - 16px; height: parent.height - 16px;
