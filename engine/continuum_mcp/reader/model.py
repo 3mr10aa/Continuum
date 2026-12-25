@@ -285,9 +285,10 @@ def _reader_identity() -> dict:
             "reader_stamp": _reader_fingerprint(folder),
             # The files the stamp is taken over, named beside it. A stamp that does not say what it
             # covered cannot be checked by the person comparing two of them - the hole is not
-            # visible in the number, and "the reader" is a bigger claim than this list makes. What
-            # is NOT in this list does not move the stamp: `programs/unified/dxf_reader.py`
-            # produces the primitives every count divides and is outside it.
+            # visible in the number, and "the reader" is a bigger claim than this list makes. Until
+            # `9b4612d` this list was the reader folder alone and `programs/unified/dxf_reader.py`,
+            # which produces every primitive the counts divide, was outside it; the list is the
+            # import closure now, so it is in it, and what is outside is nothing the reader loads.
             "reader_stamp_files": files,
             "reader_stamp_source": "sha256 of reader_stamp_files: each name, then its bytes",
             "reader_commit": commit, "reader_commit_source": source}
