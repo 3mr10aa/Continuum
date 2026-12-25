@@ -3677,12 +3677,14 @@ def _level_annotations(drawing) -> list:
     # 84.4 m and a telephone number became a storey. A line that names a telephone, a fax or a
     # mail address states no level, whatever numbers are in it.
     contact = _re.compile(r"(\b(tel|fax|phone|email|e-mail|mobile|www)\b|@)", _re.I)
+    _level_named = _re.compile(r"\bLevel\s*([0-9]+)\b", _re.I)
     for prim in drawing.prims:
         if prim.get("type") != "text":
             continue
         text = (prim.get("text") or "").strip()
         if not text or contact.search(text):
             continue
+        _named = _level_named.search(text)
         found = list(pattern.finditer(text))
         if not found or len(found) > 3:
             continue
@@ -3699,7 +3701,12 @@ def _level_annotations(drawing) -> list:
             marks.append({"text": text[:80], "elevation_mm": round(value * 1000.0, 1),
                           "at": [round(pts[0][0], 1), round(pts[0][1], 1)],
                           "layer": prim.get("layer"), "space": prim.get("space") or "model",
-                          "id": prim.get("id"), "of": len(found), "index": index + 1})
+                          "id": prim.get("id"), "of": len(found), "index": index + 1,
+                          # A level states its own name when the text names one; when it does
+                          # not, it is called what it is - an unnamed level with this elevation -
+                          # and never given a name the reader made up.
+                          "name": (f"Level {_named.group(1)}" if _named else "unnamed_level"),
+                          "name_source": "stated" if _named else "none"})
     return marks
 
 

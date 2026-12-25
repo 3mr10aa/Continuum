@@ -36,6 +36,47 @@ _HEIGHT_PATTERNS = (
 )
 
 
+def _declared_levels(annotations):
+    """The distinct elevations a drawing states, each with its own name or none."""
+    seen = {}
+    for entry in annotations or ():
+        elevation = entry.get("elevation_mm")
+        if elevation is None:
+            continue
+        name = entry.get("name") or "unnamed_level"
+        source = entry.get("name_source") or "none"
+        if elevation in seen:
+            if seen[elevation]["name"] == "unnamed_level" and name != "unnamed_level":
+                seen[elevation] = {"elevation_mm": elevation, "name": name, "name_source": source}
+            continue
+        seen[elevation] = {"elevation_mm": elevation, "name": name, "name_source": source}
+    return [seen[key] for key in sorted(seen)]
+
+
+def _level_from_the_drawing(drawing, texts):
+    """The level this drawing is of, in the drawing's own words.
+
+    The model carried one hard-coded level called "Level 1", and 26-3 is the fourth floor: every
+    sheet says "Level 4_ D _ Floor Covering Plan" and every sheet code says F04. A name the
+    reader made up is worse than no name - an engineer reading "Level 1" on a fourth-floor plan
+    has to doubt everything else on the screen.
+    """
+    import re as _re
+    named = _re.compile(r"\bLevel\s*([0-9]+)\b", _re.I)
+    for entry in texts or ():
+        text = entry.get("text") if isinstance(entry, dict) else entry
+        match = named.search(str(text or ""))
+        if match:
+            return f"Level {match.group(1)}", "sheet_title"
+    coded = _re.compile(r"[\-_ ]([A-Z][0-9]{2})[\-_ ]")
+    for layout in (getattr(drawing, "meta", {}) or {}).get("layouts") or ():
+        name = layout.get("name") or ""
+        match = coded.search(name)
+        if match:
+            return match.group(1), "sheet_code"
+    return None, "none"
+
+
 def _heights(texts):
     """Every height the drawing states, with the words it was read from and where it sits."""
     found = []
@@ -1509,6 +1550,7 @@ def build_model(path, wall_height: float | None = None, svg_path: str | None = N
     counts["layers_seen"] = sorted({prim.get("layer") for prim in drawing.prims
                                     if prim.get("layer")})
     heights = _heights(texts)
+    _level_name, _level_source = _level_from_the_drawing(drawing, texts)
     model = {
         "schema": SCHEMA,
         "units": "mm",
@@ -1517,10 +1559,15 @@ def build_model(path, wall_height: float | None = None, svg_path: str | None = N
         "kind": verdict["kind"],
         "confidence": verdict["confidence"],
         "evidence": verdict["evidence"],
-        "levels": [{"id": "L1", "name": "Level 1", "elevation": 0.0}],
+        "levels": [{"id": "L1", "name": _level_name, "name_source": _level_source,
+                    "elevation": 0.0}],
         # The elevations the drawing itself states, and the storeys they add up to. The single
         # hard-coded level above is what a page can switch to; these are what the file says.
         "level_annotations": plan.get("level_annotations") or [],
+        # The distinct elevations the drawing states, each with the name it gave itself or the
+        # name that says it has none. 48 texts state an elevation on 26-3 and six elevations
+        # are distinct: a count of texts is not a count of levels.
+        "declared_levels": _declared_levels(plan.get("level_annotations") or []),
         "storeys": plan.get("storeys") or [],
         "storeys_on_paper": plan.get("storeys_on_paper") or [],
         "walls": walls,
