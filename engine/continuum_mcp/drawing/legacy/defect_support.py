@@ -68,6 +68,14 @@ def make_base(mode):
     return base, stub, dwg
 
 
+def write_inspection_dxf(base):
+    """One valid line through the real local DXF reader, no Revit or converter required."""
+    path = os.path.join(base, "inspection.dxf")
+    with open(path, "w", encoding="ascii") as handle:
+        handle.write("0\nSECTION\n2\nENTITIES\n0\nLINE\n8\nS-WALL\n10\n0\n20\n0\n11\n100\n21\n0\n0\nENDSEC\n0\nEOF\n")
+    return path
+
+
 def load_server(base, stub, timeout=20):
     """Import the server with the arguments a real run would pass it."""
     spec = importlib.util.spec_from_file_location("seed_server_" + str(abs(hash(base))), SERVER_PATH)

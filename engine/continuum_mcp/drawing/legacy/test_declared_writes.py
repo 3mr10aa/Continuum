@@ -24,11 +24,9 @@ Four kinds of check:
 Four defects were listed here as KNOWN and are now fixed, each one guarded by the check that used
 to excuse it:
 
-    dwg.inspect        said "Creates nothing and saves nothing". It queues <base>/job.txt and
-                       creates runs/<run_id>/ with a log and a manifest. The behaviour is right -
-                       a tool that must queue a job to run cannot also write nothing - so the
-                       description now declares the write, and the guard fails if the write stops
-                       happening or stops being declared.
+    dwg.inspect        reads DWG/DXF directly without a job, run record or dump. Only its
+                       RVT bridge path queues a job. Check the read both succeeds and writes
+                       nothing, and that the tool's description distinguishes the two routes.
     drawing.export     said it exported data plus AutoLISP. It creates nothing now and refuses with
                        EXPORT_NEEDS_AUTOCAD, because the exporter is an AutoCAD add-in that is not
                        in this server. A refusal writes nothing: the output directory it used to
@@ -61,7 +59,7 @@ import defect_support as support  # noqa: E402
 # trailing slash is a directory prefix. Empty means the tool's description claims it writes
 # nothing. Group D checks that the description names each of these.
 DECLARED = {
-    "dwg.inspect": ["job.txt", "runs/"],
+    "dwg.inspect": [],
     "model.build": ["job.txt", "runs/"],
     "rebar.generate": [],
     "drawing.export": [],
@@ -89,7 +87,7 @@ DECLARED = {
 #   declares_write it names the files it writes, and writes them
 #   leaves_alone   it names a file it does not touch
 CLAIMS = {
-    "dwg.inspect": ("queues <base>/job.txt, creates runs/<run_id>/", "declares_write"),
+    "dwg.inspect": ("The direct drawing read writes no job.txt, run records, or dump.", "direct_read"),
     "drawing.export": ("Writes nothing - it creates no directory and produces no file", "no_write"),
     "knowledge.propose": ("knowledge.json", "leaves_alone"),
 }
@@ -212,7 +210,8 @@ def build_case():
     # whose drawing is not the plan's target.
     _, copy = support.plan_source(base, dwg)
     cases = [
-        ("dwg.inspect", {"dwg_path": copy}),
+        ("dwg.inspect", {"dwg_path": support.write_inspection_dxf(base),
+                         "dump_path": os.path.join(base, "not-written.dump.json")}),
         ("model.build", {"dwg_path": copy, "template": os.path.join(base, "t.rvt"),
                          "output": os.path.join(base, "out", "r.rvt")}),
         ("rebar.generate", {"dwg_path": dwg}),
@@ -262,8 +261,6 @@ def main():
     # exactly as before, and the write set each one leaves behind is the thing being compared.
     _, copy = support.plan_source(base)
     plan_grants = {
-        "dwg.inspect": support.grant(server, base, "dwg.inspect",
-                                     {"dwg_path": copy}),
         "model.build": support.grant(server, base, "model.build",
                                      {"dwg_path": copy,
                                       "template": os.path.join(base, "t.rvt"),
@@ -306,7 +303,13 @@ def main():
         claim = CLAIMS.get(name)
         if claim:
             text, kind = claim
-            if kind == "no_write":
+            if kind == "direct_read":
+                description = descriptions[name]
+                ok = (payload.get("status") == "ok" and payload.get("route") == "dxf"
+                      and payload.get("elements") == 1 and not touched and text in description
+                      and "For .rvt only, the Revit bridge queues job.txt and creates runs/" in description)
+                detail = "direct read result %s; state paths touched %s; description %s" % (payload, touched, description)
+            elif kind == "no_write":
                 ok = not touched
                 detail = "description claims '%s'; it wrote %s" % (text, touched)
             elif kind == "leaves_alone":
@@ -336,6 +339,20 @@ def main():
                 checks.append((name + ": description claim fails as known", True, detail))
             else:
                 checks.append((name + ": the description's claim holds", False, detail))
+
+    # The write declaration is conditional. The actual RVT bridge has its own measured case.
+    rvt = os.path.join(base, "bridge.rvt")
+    with open(rvt, "w", encoding="utf-8") as handle:
+        handle.write("fixture for the stub bridge")
+    before = snapshot(base)
+    bridge = server.tool_dwg_inspect({"dwg_path": rvt})
+    created, modified = changes(before, snapshot(base))
+    touched = created + modified
+    checks.append(("dwg.inspect: only the Revit bridge queues a job and creates a run",
+                   bridge.get("status") == "paused" and "job.txt" in touched
+                   and any(p.startswith("runs/") for p in touched)
+                   and all(covered(p, ["job.txt", "runs/"]) for p in touched),
+                   (bridge.get("status"), touched)))
 
     # C  nothing outside the state directory
     server_dir_after = snapshot(HERE)

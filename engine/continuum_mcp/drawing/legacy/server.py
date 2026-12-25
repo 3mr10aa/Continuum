@@ -16,6 +16,14 @@ import subprocess
 import sys
 import time
 import uuid
+from pathlib import Path
+
+# The legacy server also runs by filename, not only from an installed package. Resolve
+# the checkout from this file, never from the caller's working directory.
+_source = Path(__file__).resolve()
+_engine = _source.parent.parent.parent.parent
+if _engine / "continuum_mcp/drawing/legacy/server.py" == _source and str(_engine) not in sys.path:
+    sys.path.insert(0, str(_engine))
 
 import manifest as mf
 import plan as gate
@@ -960,15 +968,15 @@ def tool_run_log(arguments):
 TOOLS = [
     {
         "name": "dwg.inspect",
-        "description": "Open a drawing and read it: opens the .dwg/.dxf file and reports its layers, curve counts and the "
-                       "element type each layer maps to. Reads .dwg and .dxf with our own "
-                       "reader - no Revit, no AutoCAD, nothing running. Changes nothing. Run it "
-                       "before model.build so a refusal comes before any element exists.",
+        "description": "Read a .dwg or .dxf with the local reader, without Revit or AutoCAD. "
+                       "The direct drawing read writes no job.txt, run records, or dump. "
+                       "For .rvt only, the Revit bridge queues job.txt and creates runs/<run_id>/; "
+                       "the bridge can write a dump JSON. Run inspection before model.build.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "dwg_path": {"type": "string", "description": "Absolute path: .dwg, .dxf, or .rvt for the Revit bridge"},
-                "dump_path": {"type": "string", "description": "Where to write the dump JSON"},
+                "dump_path": {"type": "string", "description": "Revit bridge (.rvt) only: path for the dump JSON"},
             },
             "required": ["dwg_path"],
         },

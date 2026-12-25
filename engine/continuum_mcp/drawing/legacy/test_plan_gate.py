@@ -193,40 +193,43 @@ def main():
                    in answer.get("message", ""), answer.get("message")))
 
     server12, base12, dwg12 = case()
-    inspect = call(server12, "dwg.inspect", {"dwg_path": os.path.join(base12, "plan-copy.dwg")})
+    inspect = call(server12, "dwg.inspect", {"dwg_path": support.write_inspection_dxf(base12)})
     # 12 used to read the other way round: the reader was refused without a plan, and the
     # check asserted that refusal. A reader reads - the drawing server's own job gate lets
     # dwg.inspect through on every call - so a plan for it was a question nobody asked, and
     # the answer a person got was "no plan came with it" instead of what is in his drawing.
     checks.append(("12 dwg.inspect with no plan is answered, not refused: a reader reads",
-                   inspect.get("code") != "NO_PLAN", inspect))
+                   inspect.get("status") == "ok" and inspect.get("route") == "dxf"
+                   and not os.path.exists(os.path.join(base12, "job.txt")), inspect))
 
     server13, base13, dwg13 = case()
     status = call(server13, "run.status", {})
     checks.append(("13 a read tool with no plan still succeeds",
                    status.get("code") in ("NO_RUNS", "NO_LOG", "COMPLETE"), status))
 
-    # 14: the marker says complete and the step's own output is not there
+    # 14: judge promised output on a current write route, not on direct DWG/DXF reads.
     server14, base14, dwg14 = case("complete")
-    copy14 = os.path.join(base14, "plan-copy.dwg")
-    dump14 = os.path.join(base14, "plan-copy.dump.json")
-    plan14 = document(base14, dwg14, "dwg.inspect", {"dwg_path": copy14, "dump_path": dump14})
-    answer = call(server14, "dwg.inspect", {"dwg_path": copy14, "dump_path": dump14, "plan": plan14})
+    args14 = {"dwg_path": os.path.join(base14, "plan-copy.dwg"),
+              "output": os.path.join(base14, "result.rvt")}
+    plan14 = document(base14, dwg14, "model.build", args14)
+    answer = call(server14, "model.build", dict(args14, plan=plan14))
     checks.append(("14 a complete marker with the step's output missing is a defect",
                    answer.get("status") == "defect" and answer.get("code") == "STEP_OUTPUT_MISSING",
                    answer))
     checks.append(("14 and the verdict is read from the artefacts, not the service",
                    (answer.get("verdict") or {}).get("decided_by") == "artefacts", answer.get("verdict")))
-    # the same run with its output present is a pass, so the defect is about the file and nothing else
     server15, base15, dwg15 = case("complete")
-    copy15 = os.path.join(base15, "plan-copy.dwg")
-    dump15 = os.path.join(base15, "plan-copy.dump.json")
-    with open(dump15, "w", encoding="utf-8") as handle:
-        handle.write("{}\n")
-    plan15 = document(base15, dwg15, "dwg.inspect", {"dwg_path": copy15, "dump_path": dump15})
-    answer = call(server15, "dwg.inspect", {"dwg_path": copy15, "dump_path": dump15, "plan": plan15})
+    args15 = {"dwg_path": os.path.join(base15, "plan-copy.dwg"),
+              "output": os.path.join(base15, "result.rvt")}
+    # The stub host reports completion without making the model, so provide its artifact
+    # for the positive case. The negative case above has the same marker but no file.
+    with open(args15["output"], "w", encoding="utf-8") as handle:
+        handle.write("fixture output from the stub host\n")
+    plan15 = document(base15, dwg15, "model.build", args15)
+    answer = call(server15, "model.build", dict(args15, plan=plan15))
     checks.append(("14 the same run with its output present is not a defect",
-                   answer.get("status") != "defect", answer))
+                   answer.get("status") == "ok" and (answer.get("verdict") or {}).get("agreement") is True,
+                   answer))
 
     # ---- the refusals in the design's own words ----------------------------------------------
     expected = (
