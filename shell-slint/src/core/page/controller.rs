@@ -1234,7 +1234,7 @@ fn engineer_text(key: &str, value: &str) -> (String, String) {
             "jambs" => "بين العضادتين: المسافة بين الضلعين اللي بيقطعوا الحيطة".to_string(),
             "symbol_extent" => "امتداد الرمز نفسه (مفيش حيطة تتقاس جوّاها)".to_string(),
             "jamb_pair_not_found" => "فشل قياس: العضادتين مش مرسومتين".to_string(),
-            "unstated" => "مش مقروء من الرسمة".to_string(),
+            "unstated" => "unstated (مش مقروء من الرسمة)".to_string(),
             "arc_radius" => "نصف قطر قوس المصراع".to_string(),
             "no_arc" => "مفيش قوس مرسوم للمصراع".to_string(),
             "" => "—".to_string(),
