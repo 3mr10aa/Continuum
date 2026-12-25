@@ -27,10 +27,18 @@ MAX_BYTES = 200 * 1024 * 1024
 #: memory. A cap in the code refused a real city map, and a refusal is not a reading.
 MAX_ENTITIES = int(os.environ.get("READER_MAX_ENTITIES") or 600_000)
 MAX_DEPTH = 8
-#: How many hatch lines one drawing may carry. Past it a hatch keeps its boundary and the
-#: truncation is counted: a pattern scaled to a hairline must not turn a sheet into millions of
-#: lines, and a reader that quietly stops is worse than one that says where it stopped.
-HATCH_LINE_BUDGET = 5000
+#: How many hatch lines one drawing may carry, or None for every line the patterns ask for.
+#:
+#: There is no cap by default. There was one - 5,000 - and it was silent: on 26-3 it stopped
+#: after 5,001 lines and 23 fills kept no lines at all, while `hatches_capped` read 0 because
+#: that counter only watched the per-hatch limit. The drawing has 13,078 lines and the reader
+#: reported 5,001 as if it were the whole of them.
+#:
+#: A cap is still allowed for a pathological file, and it is set by name, never guessed: set
+#: READER_HATCH_LINE_BUDGET to a number and any truncation it causes is raised as a finding with
+#: the number of lines and fills it took away.
+_hatch_budget = os.environ.get("READER_HATCH_LINE_BUDGET")
+HATCH_LINE_BUDGET = int(_hatch_budget) if _hatch_budget else None
 #: And how many one hatch may carry: a boundary a few millimetres across with a pattern scaled
 #: to it would otherwise ask for tens of thousands on its own.
 HATCH_LINES_PER_HATCH = 1500
@@ -735,11 +743,13 @@ class _Expander:
         self.hatch_regions.append(region)
         if not loops:
             self.hatch_counts["records_without_boundary"] += 1
-        if not info["solid"] and loops and self.hatch_counts["lines_generated"] < HATCH_LINE_BUDGET:
+        budget = HATCH_LINE_BUDGET
+        spent = self.hatch_counts["lines_generated"]
+        if not info["solid"] and loops and (budget is None or spent < budget):
+            room = HATCH_LINES_PER_HATCH if budget is None else min(HATCH_LINES_PER_HATCH, budget - spent)
             lines = hatch_module.generate(loops, info["pattern_lines"], info["scale"],
                                           info["angle_deg"], info["double"],
-                                          limit=min(HATCH_LINES_PER_HATCH,
-                                                    HATCH_LINE_BUDGET - self.hatch_counts["lines_generated"]))
+                                          limit=room)
             for index, segment in enumerate(lines):
                 self.emit({**base, "type": "hatch_line", "closed": False,
                            "pts": [tuple(segment[0]), tuple(segment[1])],
@@ -748,7 +758,12 @@ class _Expander:
                                       for index in range(len(lines))]
             self.hatch_counts["lines_generated"] += len(lines)
             if len(lines) >= HATCH_LINES_PER_HATCH:
+                # A cap that fires says so: which fill, and how many of its lines were not drawn.
                 self.hatch_counts["capped"] += 1
+                self.hatch_counts.setdefault("capped_fills", []).append(
+                    {"handle": base["handle"], "layer": base["layer"],
+                     "lines_drawn": len(lines), "limit": HATCH_LINES_PER_HATCH})
+                region["lines_capped_at"] = HATCH_LINES_PER_HATCH
             if lines:
                 return
         elif not info["solid"] and loops:
