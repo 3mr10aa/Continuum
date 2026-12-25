@@ -1057,6 +1057,11 @@ impl Core {
     /// times the fitted distance. The pivot never leaves the model's box, so zooming at a corner of the
     /// screen cannot walk the view off the building.
     pub fn zoom_3d(&mut self, steps: f32, at: Option<[f32; 2]>) {
+        #[cfg(feature = "frames")]
+        if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+            eprintln!("zoom_3d: steps={:.3} at={:?} mode_3d={} zoom_before={:.4} cam_distance_before={:.0}mm",
+                      steps, at, self.mode_3d, self.zoom, self.cam.distance);
+        }
         if !self.mode_3d {
             self.plan_zoom = (self.plan_zoom * 0.88f32.powf(steps)).clamp(0.2, 40.0);
             return;
