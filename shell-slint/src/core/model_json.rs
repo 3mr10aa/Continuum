@@ -86,13 +86,36 @@ pub fn parse(v: &Value) -> Result<Model, String> {
     }
     if let Some(walls) = v.get("walls").and_then(|x| x.as_array()) {
         for w in walls {
+            // What a wall has to have to be a wall: a thickness, a height, and two faces. A
+            // record without them is a line the reader met on a wall layer, and drawing it as a
+            // wall puts a rectangle over the plan. It is set aside by name, never silently.
+            let id = s(w, "id");
+            let thickness = w.get("thickness").and_then(|x| x.as_f64()).map(|v| v as f32);
+            let height = w.get("height").and_then(|x| x.as_f64()).map(|v| v as f32);
+            let faces = w.get("face_left").map(|v| !v.is_null()).unwrap_or(false)
+                && w.get("face_right").map(|v| !v.is_null()).unwrap_or(false);
+            let mut missing: Vec<&str> = Vec::new();
+            if !(thickness.unwrap_or(0.0) > 0.0) {
+                missing.push("no thickness");
+            }
+            if !(height.unwrap_or(0.0) > 0.0) {
+                missing.push("no height");
+            }
+            if !faces {
+                missing.push("no faces");
+            }
+            if !missing.is_empty() {
+                m.walls_unqualified
+                    .push((id.clone(), missing.join(", ")));
+                continue;
+            }
             m.walls.push(Wall {
-                id: s(w, "id"),
+                id,
                 level: s(w, "level"),
                 start: pair(w, "start"),
                 end: pair(w, "end"),
-                thickness: f(w, "thickness", 200.0),
-                height: f(w, "height", 3000.0),
+                thickness: thickness.unwrap_or(0.0),
+                height: height.unwrap_or(0.0),
             });
         }
     }

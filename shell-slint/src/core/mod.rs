@@ -466,13 +466,27 @@ impl Core {
         // pane now, so the header says how many of those there are instead of leaving them out
         // of every number on the screen.
         let facade_openings = model.openings.iter().filter(|o| o.host_type == "facade").count();
+        // A record the reader called a wall that has no thickness, no height or no faces is not
+        // drawn as a wall. It is counted here with its reason, so setting it aside never reads as
+        // the element not being in the file.
+        let unqualified = model.walls_unqualified.len();
+        let unqualified_note = if unqualified > 0 {
+            let first = model
+                .walls_unqualified
+                .first()
+                .map(|(id, why)| format!("، أولها {id} ({why})"))
+                .unwrap_or_default();
+            format!(" · {unqualified} سجل اتسمّى حيطة ومش حيطة{first}")
+        } else {
+            String::new()
+        };
         let facade_note = if facade_openings > 0 {
             format!(" · {facade_openings} فتحة واجهة (مش في حيطة)")
         } else {
             String::new()
         };
         self.status += &format!(
-            "{}{} · {drawn_openings} من {} فتحة{facade_note} · {} عمود · {} كمرة · {} سلم · {} أساس · {} غرفة{}",
+            "{}{} · {drawn_openings} من {} فتحة{facade_note}{unqualified_note} · {} عمود · {} كمرة · {} سلم · {} أساس · {} غرفة{}",
             if solid_walls > 0 {
                 format!("{} حائط{}", solid_walls,
                         if curved_n > 0 { format!(" (منهم {curved_n} قوس)") } else { String::new() })

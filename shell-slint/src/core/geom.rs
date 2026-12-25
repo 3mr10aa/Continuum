@@ -229,6 +229,12 @@ pub struct Model {
     /// the structural level and once as the finished level - so the list is not a storey count.
     /// `levels` is what the model layer recognised; this is what the drawing states.
     pub storeys: Vec<f32>,
+    /// Records the file calls walls that do not meet the minimum a wall has to meet - a
+    /// thickness, a height and two faces. They are not drawn as walls and they are not hidden:
+    /// each one is named here with its reason, so the screen can say how many were set aside and
+    /// why. On SLAB.DXF the four "walls" are open polylines on layer S with no thickness and no
+    /// height; drawing them put four large rectangles over the plan.
+    pub walls_unqualified: Vec<(String, String)>,
 }
 
 impl Model {
@@ -1557,8 +1563,8 @@ pub fn build_scene(model: &Model) -> Scene {
         let traced = s.regions.iter().filter(|r| r.source == "face_trace").count();
         let envelope = s.regions.iter().filter(|r| r.source != "face_trace").count();
         eprintln!(
-            "scene3d: facade_openings_drawn={} facade_openings_unplaced={} walls_in_model={} wall_records={} walls_boxed={} wall_boxes={} void_boxes={} closed_regions={} floor_regions_traced={} envelope_regions={} slab_quads={} openings_in_model={} openings_hosted_on_these_walls={} openings_cut={} wall_height_assumed={}x{}mm",
-            facade_openings_drawn, facade_openings_unplaced, model.walls.len(), joined.len(), walls_with_boxes, wall_boxes, void_boxes, s.regions.len(), traced, envelope, slab_quads,
+            "scene3d: walls_unqualified={} facade_openings_drawn={} facade_openings_unplaced={} walls_in_model={} wall_records={} walls_boxed={} wall_boxes={} void_boxes={} closed_regions={} floor_regions_traced={} envelope_regions={} slab_quads={} openings_in_model={} openings_hosted_on_these_walls={} openings_cut={} wall_height_assumed={}x{}mm",
+            model.walls_unqualified.len(), facade_openings_drawn, facade_openings_unplaced, model.walls.len(), joined.len(), walls_with_boxes, wall_boxes, void_boxes, s.regions.len(), traced, envelope, slab_quads,
             model.openings.len(), hosted_seen, void_boxes, assumed_heights, WALL_HEIGHT_ASSUMED_MM);
         for r in &s.refusals {
             eprintln!("refusal: {} {} {}", r.code, r.element, r.detail);
