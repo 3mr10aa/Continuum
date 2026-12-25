@@ -159,6 +159,46 @@ impl Sheet {
         levels.sort_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal));
         let level = levels.first().map(|l| l.0.clone()).unwrap_or_default();
 
+        // The sheet's window: the model's box goes into the viewport it was cut for. Copied
+        // from the old screen (`src/lib.rs:9433-9770`) - the same fields, the same 0.98 and
+        // the same `paper = window_centre + (model - model_centre) * scale`.
+        let window = v
+            .get("layouts")
+            .and_then(|x| x.as_array())
+            .and_then(|list| {
+                list.iter().find_map(|l| {
+                    let w = l.get("paper_width_mm")?.as_f64()? as f32;
+                    let h = l.get("paper_height_mm")?.as_f64()? as f32;
+                    if w <= 1.0 || h <= 1.0 {
+                        return None;
+                    }
+                    let to_mm = l.get("coordinate_scale_to_mm").and_then(|x| x.as_f64()).unwrap_or(1.0) as f32;
+                    let vps = l.get("viewports")?.as_array()?;
+                    vps.iter().find_map(|vp| {
+                        let c = vp.get("paper_center_mm")?.as_array()?;
+                        let m = vp.get("model_view_center_mm")?.as_array()?;
+                        let pw = vp.get("paper_width_mm")?.as_f64()? as f32;
+                        let ph = vp.get("paper_height_mm")?.as_f64()? as f32;
+                        let mh = vp.get("model_view_height_mm")?.as_f64()? as f32;
+                        if mh <= 0.0 || ph <= 0.0 || pw <= 0.0 {
+                            return None;
+                        }
+                        if ph > h * 1.5 || pw > w * 1.5 {
+                            return None;
+                        }
+                        Some((
+                            c[0].as_f64()? as f32,
+                            c[1].as_f64()? as f32,
+                            pw,
+                            ph,
+                            m[0].as_f64()? as f32,
+                            m[1].as_f64()? as f32,
+                            ph / (mh * to_mm),
+                            if to_mm > 0.0 { to_mm } else { 1.0 },
+                        ))
+                    })
+                })
+            });
         let plan = if level.is_empty() {
             Vec::new()
         } else {
@@ -184,9 +224,21 @@ impl Sheet {
                         continue;
                     }
                 }
-                if let Some(shape) = shape_of(item) {
-                    if item.get("sp").and_then(|x| x.as_str()) == Some("paper") {
+                if let Some(mut shape) = shape_of(item) {
+                    let is_paper = item.get("sp").and_then(|x| x.as_str()) == Some("paper");
+                    if is_paper {
                         paper_ink.push(shape.clone());
+                    } else if let Some((cx, cy, pw, ph, mx, my, scale, _div)) = window {
+                        // The model goes into the window it was cut for; the paper is not
+                        // touched. Same mapping as the old screen (`src/lib.rs:9747`):
+                        // `paper = window_centre + (model - model_centre) * scale`, and
+                        // anything outside the window is a cut, so it is clamped to its edge.
+                        let (x0, x1) = (cx - pw / 2.0, cx + pw / 2.0);
+                        let (y0, y1) = (cy - ph / 2.0, cy + ph / 2.0);
+                        for q in shape.pts.iter_mut() {
+                            q[0] = (cx + (q[0] - mx) * scale).clamp(x0, x1);
+                            q[1] = (cy + (q[1] - my) * scale).clamp(y0, y1);
+                        }
                     }
                     ink.push(shape);
                     eid.push(
