@@ -140,6 +140,56 @@ def _range_check(openings, walls, columns, beams) -> dict:
     return out
 
 
+def _distributions(walls, columns, openings) -> dict:
+    """What a count cannot say: the spread inside the type.
+
+    "99 columns inside their range" is not a fact about the building. Which sections, how many
+    square and how many rectangular, how many walls stand at each thickness - and every number
+    here is counted from the elements the reader wrote, never from a range or a default.
+    """
+    out: dict = {}
+    thick: dict = {}
+    for w in walls:
+        t = w.get("thickness")
+        if isinstance(t, (int, float)) and t > 0:
+            k = str(int(round(float(t))))
+            thick[k] = thick.get(k, 0) + 1
+    if thick:
+        out["wall_thickness_mm"] = dict(sorted(thick.items(),
+                                               key=lambda kv: (-kv[1], -float(kv[0]))))
+    sections = []
+    square = rectangular = 0
+    for c in columns:
+        w, d = c.get("width"), c.get("depth")
+        if isinstance(w, (int, float)) and isinstance(d, (int, float)) and w > 0 and d > 0:
+            sections.append((float(w), float(d)))
+            if abs(float(w) - float(d)) <= 1.0:
+                square += 1
+            else:
+                rectangular += 1
+    if sections:
+        by_area = sorted(sections, key=lambda sec: sec[0] * sec[1])
+        out["column_section_mm"] = {
+            "count": len(sections), "square": square, "rectangular": rectangular,
+            "distinct": len({(round(a, 1), round(b, 1)) for a, b in sections}),
+            "min": [round(by_area[0][0], 1), round(by_area[0][1], 1)],
+            "max": [round(by_area[-1][0], 1), round(by_area[-1][1], 1)],
+        }
+    for kind in ("door", "window"):
+        widths: dict = {}
+        for o in openings:
+            if str(o.get("kind")) != kind:
+                continue
+            wv = o.get("width")
+            if isinstance(wv, (int, float)) and wv > 0:
+                k = str(int(round(float(wv))))
+                widths[k] = widths.get(k, 0) + 1
+        if widths:
+            out[f"{kind}_width_mm"] = dict(sorted(widths.items(),
+                                                  key=lambda kv: (-kv[1], -float(kv[0]))))
+    return out
+
+
 def _drawing_kind(drawing, plan, walls, openings, plates, slabs, foundations):
     """What kind of drawing this is, and the evidence for it - never a default.
 
@@ -1519,6 +1569,10 @@ def build_model(path, wall_height: float | None = None, svg_path: str | None = N
         "drawing_kind": _drawing_kind(drawing, plan, walls, openings, plates,
                                        (plan.get("hatch_fills") or {}),
                                        (plan.get("foundations") or [])),
+        # The spread inside each type, because a range check says whether a number is possible,
+        # not what the building is: 99 columns inside their range says nothing about their
+        # sections, and a wall thickness histogram is the first thing an engineer reads.
+        "distributions": _distributions(walls, columns, openings),
         "wall_height": wall_height,
         # Two units, two fields: the model's and the sheet's. A number that does not say which
         # one it is in cannot be checked, and the sheet is not drawn in the model's unit.
