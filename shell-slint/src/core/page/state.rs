@@ -426,6 +426,10 @@ impl PageState {
         let Some(sheet) = self.sheet.as_ref() else { return };
         let mut xs: Vec<f32> = Vec::new();
         let mut ys: Vec<f32> = Vec::new();
+        // `paper_ink` is a diagnostic, not the fit: it measured 869 x 678 against the sheet's
+        // 841 x 594 on 26-3, so some `sp == "paper"` primitives sit outside the paper. The
+        // fit is the sheet's own `paper_box_mm` x 1.02 - the same number the old screen shows
+        // (841 x 1.02 = 857.82).
         for shape in &sheet.paper_ink {
             if shape.rank == 7 {
                 continue;
@@ -435,7 +439,9 @@ impl PageState {
                 ys.push(p[1]);
             }
         }
-        let (min, max) = if xs.len() > 64 {
+        let (min, max) = if sheet.paper_box.is_some() {
+            sheet.paper_box.unwrap_or(sheet.draw_box)
+        } else if xs.len() > 64 {
             let pick = |v: &mut Vec<f32>, q: f32| -> f32 {
                 v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
                 v[((v.len() - 1) as f32 * q) as usize]
