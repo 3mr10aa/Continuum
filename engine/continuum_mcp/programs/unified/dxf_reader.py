@@ -460,6 +460,7 @@ class _Expander:
         self.ignored = {}
         self.read_by_kind = {}
         self.hatch_counts = {"boundaries": 0, "lines_generated": 0, "capped": 0,
+                             "fills_left_without_lines": 0, "line_budget": HATCH_LINE_BUDGET,
                              # A HATCH that states no boundary is a fill with nothing to be the
                              # fill of. Counted, because one of them is a fact and a hundred of
                              # them are a number; silence is the only unacceptable answer.
@@ -750,6 +751,13 @@ class _Expander:
                 self.hatch_counts["capped"] += 1
             if lines:
                 return
+        elif not info["solid"] and loops:
+            # The budget ran out: this fill's lines were never generated, and before this line
+            # the drawing said nothing about them - 5,001 lines in and 8,077 missing, with
+            # `hatches_capped: 0` reported as if nothing had been held back. A cap that is not
+            # counted is an absent value written as a measured one.
+            self.hatch_counts["fills_left_without_lines"] += 1
+            region["lines_not_generated"] = "the line budget was already spent when this fill was read"
         for index, loop in enumerate(loops):
             self.emit({**base, "type": "poly", "pts": loop, "fill": bool(info["solid"]),
                        "handle": f"{base['handle']}/b{index}"})
@@ -1480,6 +1488,9 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
             "hatch": {"boundaries": expander.hatch_counts["boundaries"],
                       "lines_generated": expander.hatch_counts["lines_generated"],
                       "hatches_capped": expander.hatch_counts["capped"],
+                      "line_budget": expander.hatch_counts.get("line_budget"),
+                      "fills_left_without_lines":
+                          expander.hatch_counts.get("fills_left_without_lines", 0),
                       "records_without_boundary":
                           expander.hatch_counts["records_without_boundary"],
                       "regions": expander.hatch_regions},

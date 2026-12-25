@@ -47,3 +47,23 @@ def test_the_payload_says_in_words_that_a_fill_is_not_lines():
     assert "5001" in note, note
     assert "not primitives" in note, note
     assert "never a line" in note, note
+
+
+def test_the_line_budget_is_named_instead_of_silently_spent():
+    """The reader stops generating a fill's lines at a budget, and says so by name.
+
+    It stopped at 5,001 lines on this drawing and 23 patterned fills after that had none - the
+    same 23 the shell's tree fills with 8,077 lines. Before this, `hatches_capped` read 0 and
+    nothing in the payload said a cap had been hit: a partial count that looked complete.
+    """
+    _built, drawing, _plan = build_model(str(CANONICAL), keep=True)
+    hatch = drawing.meta["hatch"]
+    assert hatch["line_budget"] == 5000, hatch["line_budget"]
+    assert hatch["lines_generated"] == 5001, hatch["lines_generated"]
+    assert hatch["fills_left_without_lines"] == 23, hatch["fills_left_without_lines"]
+    without = [r for r in hatch["regions"]
+               if r.get("pattern") and not r.get("solid") and r.get("loops")
+               and not r.get("line_handles")]
+    assert len(without) == hatch["fills_left_without_lines"], len(without)
+    for region in without:
+        assert region.get("lines_not_generated"), region.get("handle")
