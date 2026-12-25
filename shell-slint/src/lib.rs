@@ -9819,6 +9819,17 @@ fn core_show_answer(
                                 (cx - pw / 2.0, cy - ph / 2.0, cx + pw / 2.0, cy + ph / 2.0)
                             };
                             #[cfg(feature = "frames")]
+                            {
+                                // The rank histogram of the set this box came from, so the page
+                                // can be compared class by class instead of by eye.
+                                let mut hist: std::collections::BTreeMap<u8, usize> =
+                                    std::collections::BTreeMap::new();
+                                for shape in &c.sheet[..paper_end] {
+                                    *hist.entry(shape.rank).or_insert(0) += 1;
+                                }
+                                println!("gate ranks: {:?}", hist);
+                            }
+                            #[cfg(feature = "frames")]
                             println!("gate frame: paper={} dims_skipped={} pts={} box=({:.1},{:.1})..({:.1},{:.1})", paper_end, skipped_dims, xs.len(), fx0, fy0, fx1, fy1);
                             c.plan_center = [(fx0 + fx1) / 2.0, (fy0 + fy1) / 2.0];
                             // Two per cent past the paper's edge: the paper is the page.
