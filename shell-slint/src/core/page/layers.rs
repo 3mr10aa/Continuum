@@ -62,9 +62,15 @@ impl Layer {
 /// one button; a frame that draws them all at once is not a drawing of a building, it is the
 /// file. The roles are the reader's own names for what a layer carries, not a guess at the
 /// layer's spelling.
-pub const SHOWN_BY_DEFAULT: [&str; 7] = [
-    "wall", "door", "window", "glass", "steel", "stone", "aluminium",
-];
+/// The roles a drawing names as not-structure: they sit behind the one button. Every other
+/// layer shows - including a layer whose role nobody read.
+///
+/// Main's rule of 25 December, and it is a rule about evidence: **the absence of a role is not
+/// evidence. Unknown is not helper.** Hiding the unknown is the same family as the hidden
+/// default: showing a layer cannot hide the drawing, hiding it can. Written as a list of what is
+/// hidden rather than a list of what is shown, because a list of what is shown turns every role
+/// this build has not met yet into a hidden layer.
+pub const HIDDEN_ROLES: [&str; 6] = ["dimension", "text", "frame", "detail", "reference", "axis"];
 
 #[derive(Debug, Clone, Default)]
 pub struct LayerTable {
@@ -91,6 +97,9 @@ impl LayerTable {
                     .find(|(n, _)| *n == name)
                     .map(|(_, r)| r.clone())
                     .unwrap_or_default();
+                // Decided before `name` moves into the row: layer 0 always shows, and so does
+                // every role this list does not name as a helper.
+                let shown = name == DEFAULT_LAYER || !HIDDEN_ROLES.contains(&role.as_str());
                 Layer {
                 role: role.clone(),
                 name,
@@ -100,7 +109,7 @@ impl LayerTable {
                 // layers, the dimensions, the legend and the detail block were all drawn on top of
                 // the building. His standing rule is that stairs, beams, the raft, the details and
                 // the dimensions table sit behind one button; this is that rule at the layer.
-                on: SHOWN_BY_DEFAULT.contains(&role.as_str()),
+                on: shown,
                 frozen: false,
                 locked: false,
                 ink: count,
@@ -319,24 +328,53 @@ mod tests {
 
     #[test]
     fn switching_a_layer_off_removes_its_ink_and_nothing_else() {
-        let t0 = table();
+        // This test measures the toggle, not the default: it turns every layer on first, because
+        // the default is a separate decision with its own test. Written against the old
+        // "everything starts on" assumption it read a hidden-by-default layer as a broken toggle.
         let mut t = table();
+        t.show_all();
         let i = t.find("A-WALL").expect("the wall layer exists");
         assert_eq!(t.toggle_on(i), Some(false));
         let ink = vec![shape(""), shape("A-WALL"), shape("A-DIMS")];
         assert_eq!(t.drawable(&ink).len(), 2);
         let (visible, hidden, on, frozen) = t.counts();
-        assert_eq!((visible, hidden, on, frozen), (t0.rows[0].ink + 1, 1, 2, 0));
+        // The table's own ink: two shapes on layer 0 and one on A-DIMS stay, A-WALL's one goes.
+        assert_eq!((visible, hidden, on, frozen), (3, 1, 2, 0));
     }
 
     #[test]
     fn a_locked_layer_is_drawn_and_is_not_a_target() {
+        // A-WALL, not A-DIMS: a dimension layer waits behind the button by default, and locking a
+        // layer that is not drawn would prove nothing about drawing. The lock is measured on a
+        // layer the default shows.
         let mut t = table();
-        let i = t.find("A-DIMS").unwrap();
+        let i = t.find("A-WALL").unwrap();
         t.lock(i);
-        let s = shape("A-DIMS");
+        let s = shape("A-WALL");
         assert!(t.keep(&s));
         assert!(!t.touchable(&s));
+    }
+
+    /// Main's rule of 25 December: unknown is not helper. A layer whose role nobody read is
+    /// shown; only a layer whose role is named as a helper waits behind the button; layer 0 always
+    /// shows. The three assertions are the three halves of that rule, and the failure they refuse
+    /// is the one that happened on 26-3: 55 layers, no roles read, the whole drawing hidden.
+    #[test]
+    fn an_unknown_role_is_shown_and_only_a_named_helper_is_hidden() {
+        let ink = vec![shape(""), shape("A-WALL"), shape("A-DIMS"), shape("X-NOBODY-KNOWS")];
+        let roles = vec![
+            ("A-WALL".to_string(), "wall".to_string()),
+            ("A-DIMS".to_string(), "dimension".to_string()),
+        ];
+        let t = LayerTable::from_ink(&ink, &roles);
+        assert_eq!(t.rows[0].name, DEFAULT_LAYER);
+        assert!(t.rows[0].on, "layer 0 always shows");
+        let unknown = t.find("X-NOBODY-KNOWS").expect("the unread layer is a row");
+        assert!(t.rows[unknown].on, "a layer with no role is not a helper: it is unknown");
+        let dims = t.find("A-DIMS").expect("the dimension layer is a row");
+        assert!(!t.rows[dims].on, "a dimension layer is a helper: it waits behind the button");
+        let wall = t.find("A-WALL").expect("the wall layer is a row");
+        assert!(t.rows[wall].on, "a structural layer shows");
     }
 
     #[test]

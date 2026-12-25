@@ -458,15 +458,32 @@ impl Sheet {
             marks,
         };
 
-        let roles = v
-            .get("layer_roles")
-            .and_then(|x| x.as_object())
-            .map(|m| {
-                m.iter()
-                    .map(|(k, role)| (k.clone(), role.as_str().unwrap_or("").to_string()))
-                    .collect()
-            })
-            .unwrap_or_default();
+        // The role of each layer, from the reader. The engine writes it inside its `layers` map
+        // (`{name: {role, off, frozen}}`); `layer_roles` was a second name for the same fact and
+        // was never written, so the page read nothing and gave every layer an empty role - which
+        // then read as "helper" and hid the whole drawing. One source: `layers`. A model that
+        // still carries `layer_roles` is read too, so an old file keeps its roles.
+        let roles: Vec<(String, String)> = {
+            let mut out: Vec<(String, String)> = Vec::new();
+            if let Some(m) = v.get("layers").and_then(|x| x.as_object()) {
+                for (k, state) in m {
+                    let role = state
+                        .get("role")
+                        .and_then(|r| r.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    out.push((k.clone(), role));
+                }
+            }
+            if out.is_empty() {
+                if let Some(m) = v.get("layer_roles").and_then(|x| x.as_object()) {
+                    for (k, role) in m {
+                        out.push((k.clone(), role.as_str().unwrap_or("").to_string()));
+                    }
+                }
+            }
+            out
+        };
 
         let mut notes: Vec<String> = Vec::new();
         if let Some(list) = v.get("notes").and_then(|x| x.as_array()) {
