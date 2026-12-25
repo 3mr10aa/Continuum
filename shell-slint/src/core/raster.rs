@@ -1122,8 +1122,15 @@ pub fn pick_ink(
     // A pixel and a half, in the model's own millimetres at this view's scale.
     let tol = 1.5 / v.s.abs().max(1e-9);
     let mut best: Option<(u8, u8, f32, usize)> = None;
+    // What a press was allowed to consider, and what it was not: a press that finds nothing
+    // says why in one line, because "None" over a drawing full of lines is the answer that
+    // cannot be argued with. A sheet's own lines are paper, and this picker reads the model.
+    let mut considered = 0usize;
+    let mut paper_skipped = 0usize;
+    let mut nearest = f32::MAX;
     for (i, sh) in args.sheet.iter().enumerate() {
-        if sh.space == "paper" || sh.pts.len() < 2 { continue; }
+        if sh.space == "paper" || sh.pts.len() < 2 { paper_skipped += 1; continue; }
+        considered += 1;
         let mut d = f32::MAX;
         let n = if sh.closed { sh.pts.len() } else { sh.pts.len() - 1 };
         for k in 0..n {
@@ -1131,6 +1138,7 @@ pub fn pick_ink(
             let b = sh.pts[(k + 1) % sh.pts.len()];
             d = d.min(seg_distance(p, a, b));
         }
+        nearest = nearest.min(d);
         if d > tol { continue; }
         let c = class.get(i).copied().unwrap_or(2);
         let better = match best {
@@ -1138,6 +1146,12 @@ pub fn pick_ink(
             Some((bc, br, bd, _)) => c < bc || (c == bc && (sh.rank > br || (sh.rank == br && d < bd))),
         };
         if better { best = Some((c, sh.rank, d, i)); }
+    }
+    if best.is_none() && std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+        eprintln!(
+            "pick-ink miss: point ({}, {}) nearest {:.2} mm tol {:.2} mm lines {} paper_skipped {}",
+            x, y, nearest, tol, considered, paper_skipped
+        );
     }
     best.map(|(_, _, d, i)| (i, d, tol))
 }
