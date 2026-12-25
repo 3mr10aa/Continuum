@@ -807,13 +807,38 @@ impl Controller {
         if w <= 0.0 || h <= 0.0 { return None; }
         let shapes = self.page.plan_shapes();
         let ink = self.page.page_ink();
+        // The class of every line, decided from the element it belongs to: geometry first, then
+        // any element, then a line nobody claimed, then the dimensions and the words.
+        let class: Vec<u8> = ink
+            .iter()
+            .enumerate()
+            .map(|(i, sh)| {
+                let id = self.page.element_at(i).unwrap_or("");
+                if !id.is_empty() {
+                    // `DM0282` is a dimension, not a door: a structural id is a wall, a
+                    // column or a slab, and an opening's id is D or WD followed by digits.
+                    let structural = id.starts_with('W') && !id.starts_with("WD")
+                        || id.starts_with('C')
+                        || id.starts_with("SL")
+                        || (id.starts_with('D') && id[1..].chars().next().map_or(false, |c| c.is_ascii_digit()));
+                    if structural { 0 } else { 1 }
+                } else if sh.rank >= 7 {
+                    3
+                } else {
+                    2
+                }
+            })
+            .collect();
         let args = self.page.plan_args(&shapes, &ink);
-        let index = raster::pick_ink(&args, x, y, w as u32, h as u32)?;
+        let (index, distance, tol) = raster::pick_ink(&args, &class, x, y, w as u32, h as u32)?;
+        let named = self.page.element_at(index).map(|s| s.to_string()).filter(|s| !s.is_empty());
         if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
-            let named = self.page.element_at(index).map(|s| s.to_string());
-            eprintln!("pick-ink: point ({}, {}) -> ink index {} element {:?}", x, y, index, named);
+            eprintln!(
+                "pick-ink: point ({}, {}) distance {:.2} mm tol {:.2} mm index {} id {:?} class {}",
+                x, y, distance, tol, index, named, class.get(index).copied().unwrap_or(9)
+            );
         }
-        self.page.element_at(index).map(|s| s.to_string()).filter(|s| !s.is_empty())
+        named
     }
 
     /// Execute the exact tool that a key resolves to. Kept public for tests and shell adapters.

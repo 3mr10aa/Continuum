@@ -1101,14 +1101,27 @@ pub fn pick_plan(args: &PlanArgs, x: f32, y: f32, width: u32, height: u32) -> Op
 /// The same `View2` and the same `ss` as the frame that was drawn: a pick is a question about
 /// the picture on screen, so it is answered with the picture's own transform and nothing else.
 /// A second copy of the transform is what puts a click on the wrong line, and there is one.
-/// The nearest line within a pixel and a half wins; a word is a point, not a line, and is not
-/// picked here.
-pub fn pick_ink(args: &PlanArgs, x: f32, y: f32, width: u32, height: u32) -> Option<usize> {
+///
+/// Geometry beats paint order. `rank` is where a line sits in the stack, and a dimension sits
+/// above a wall, so ranking by it alone answers a press on a wall with the dimension beside it -
+/// and a person presses the plan to choose something structural. The classes, first to last:
+/// 0 a line whose element is structural (wall, column, slab, opening), 1 a line with any other
+/// element, 2 a line with no element, 3 a dimension or a word. Inside a class the higher rank
+/// wins, then the nearer line. Returns the index in `args.sheet`, the distance in model
+/// millimetres and the tolerance that distance was measured against.
+pub fn pick_ink(
+    args: &PlanArgs,
+    class: &[u8],
+    x: f32,
+    y: f32,
+    width: u32,
+    height: u32,
+) -> Option<(usize, f32, f32)> {
     let v = View2::new(args, (width as f32) * args.ss as f32, (height as f32) * args.ss as f32);
     let p = v.from(x * args.ss as f32, y * args.ss as f32);
     // A pixel and a half, in the model's own millimetres at this view's scale.
     let tol = 1.5 / v.s.abs().max(1e-9);
-    let mut best: Option<(u8, f32, usize)> = None;
+    let mut best: Option<(u8, u8, f32, usize)> = None;
     for (i, sh) in args.sheet.iter().enumerate() {
         if sh.space == "paper" || sh.pts.len() < 2 { continue; }
         let mut d = f32::MAX;
@@ -1118,17 +1131,15 @@ pub fn pick_ink(args: &PlanArgs, x: f32, y: f32, width: u32, height: u32) -> Opt
             let b = sh.pts[(k + 1) % sh.pts.len()];
             d = d.min(seg_distance(p, a, b));
         }
-        if d <= tol {
-            // The higher rank is drawn on top, so it is what a press means; among equals the
-            // nearer line wins.
-            let better = match best {
-                None => true,
-                Some((br, bd, _)) => sh.rank > br || (sh.rank == br && d < bd),
-            };
-            if better { best = Some((sh.rank, d, i)); }
-        }
+        if d > tol { continue; }
+        let c = class.get(i).copied().unwrap_or(2);
+        let better = match best {
+            None => true,
+            Some((bc, br, bd, _)) => c < bc || (c == bc && (sh.rank > br || (sh.rank == br && d < bd))),
+        };
+        if better { best = Some((c, sh.rank, d, i)); }
     }
-    best.map(|(_, _, i)| i)
+    best.map(|(_, _, d, i)| (i, d, tol))
 }
 
 /// Distance from a point to a segment, in the units of the points.

@@ -8590,60 +8590,86 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
         // ("البلان") where the counters belong. One strip, one source: the counters.
         ui.set_core_status(c.page_runtime.page.counts_line().into());
         ui.window().request_redraw();
-        // The pick runs here, after the page has drawn and its shapes exist - not on a timer,
-        // which asked a page with no shapes and got "nothing was hit" as an answer about the
-        // picker when it was an answer about the clock. Once per process, so a frame's own log
-        // carries one line: the point and the element it landed on.
+        // The pick runs here, after the page has drawn and its lines exist - not on a timer,
+        // which asked a page with no drawing and got "nothing was hit" as an answer about the
+        // picker when it was an answer about the clock. One point per click, as a person does
+        // it: `PROTO_CORE_PICK=x,y` is one point, `PROTO_CORE_PICK_POINTS=x,y;x,y;...` is a
+        // handful of named ones for a check. Never a grid: 24,000 points against 27,022 lines
+        // is 650 million distance tests, which is not a measurement, it is a stall.
         #[cfg(feature = "frames")]
         {
             static PICKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-            // Only once the page has actually drawn: the first paints happen before the model
-            // is on the page, and a scan marked "done" there would never look at the drawing.
-            if std::env::var("PROTO_CORE_PICK_SCAN").is_ok()
-                && c.page_runtime.page.sheet.as_ref().map_or(false, |sh| !sh.plan.is_empty())
-                && !PICKED.swap(true, std::sync::atomic::Ordering::Relaxed)
-            {
-                let (w, h) = c.page_runtime.page.view;
-                let (sp, si) = c.page_runtime.page.sheet.as_ref()
-                    .map(|sh| (sh.plan.len(), sh.ink.len())).unwrap_or((0, 0));
-                let shapes_now = c.page_runtime.page.plan_for_pick();
-                let ink_now = c.page_runtime.page.page_ink();
-                let args_now = c.page_runtime.page.plan_args(&shapes_now, &ink_now);
-                eprintln!("pick scan: view {}x{} drawn_shapes={} sheet_plan={} sheet_ink={} core_plan={}",
-                          w, h, c.page_runtime.last_shapes.len(), sp, si, c.plan.len());
-                eprintln!("pick scan: pick_shapes={} extents={:?} zoom={} pan={:?} ss={}",
-                          shapes_now.len(), args_now.extents, args_now.zoom, args_now.pan, args_now.ss);
-                let mut found: Option<(f32, f32, String)> = None;
-                let mut y = 40.0f32;
-                'scan: while y < h - 40.0 {
-                    let mut x = 40.0f32;
-                    while x < w - 40.0 {
-                        // Both halves of a click, exactly as the mouse does it: the shell's own
-                        // pick on the sheet's ink, then the page's pick on its plan shapes.
-                        // Whichever sets a selection is the one that answers for the point.
-                        c.pick(x, y);
-                        c.page_runtime.pick_pixels(x, y);
-                        // Whichever of the two picked, the id has to be one the page's record
-                        // holds - that is what the Profile panel can open.
-                        let shell_id = c.picked.clone();
-                        let page_id = c.page_runtime.page.selection.as_ref().map(|s| s.id.clone());
-                        if let Some(id) = shell_id.or(page_id) {
-                            if c.page_runtime.page.has_element(&id) {
-                                c.page_runtime.page.select(id.clone(), "عنصر", id.clone());
-                                found = Some((x, y, id));
-                                break 'scan;
+            let points: Option<Vec<(f32, f32)>> = std::env::var("PROTO_CORE_PICK_POINTS")
+                .ok()
+                .map(|v| {
+                    v.split(';')
+                        .filter_map(|p| {
+                            let mut it = p.split(',');
+                            let x = it.next()?.trim().parse::<f32>().ok()?;
+                            let y = it.next()?.trim().parse::<f32>().ok()?;
+                            Some((x, y))
+                        })
+                        .collect()
+                })
+                .or_else(|| {
+                    // A coarse grid for a check: a dozen by ten is 120 picks at about 12 ms
+                    // each, which is a second and a half - not the 24,000-point sweep that
+                    // never finished.
+                    std::env::var("PROTO_CORE_PICK_GRID").ok().and_then(|v| {
+                        let mut it = v.split(',');
+                        let nx: f32 = it.next()?.trim().parse().ok()?;
+                        let ny: f32 = it.next()?.trim().parse().ok()?;
+                        let (w, h) = c.page_runtime.page.view;
+                        let mut out = Vec::new();
+                        for j in 1..(ny as i32) {
+                            for i in 1..(nx as i32) {
+                                out.push((w * i as f32 / nx, h * j as f32 / ny));
                             }
                         }
-                        x += 40.0;
+                        Some(out)
+                    })
+                })
+                .or_else(|| {
+                    std::env::var("PROTO_CORE_PICK").ok().and_then(|v| {
+                        let mut it = v.split(',');
+                        let x = it.next()?.trim().parse::<f32>().ok()?;
+                        let y = it.next()?.trim().parse::<f32>().ok()?;
+                        Some(vec![(x, y)])
+                    })
+                });
+            if let Some(points) = points {
+                if c.page_runtime.page.sheet.as_ref().map_or(false, |sh| !sh.ink.is_empty())
+                    && !PICKED.swap(true, std::sync::atomic::Ordering::Relaxed)
+                {
+                    // How many of the drawing's own lines can name an element at all: a picker
+                    // that answers with an index nobody named is a picker with nothing to say.
+                    if let Some(sh) = c.page_runtime.page.sheet.as_ref() {
+                        let named = sh.eid.iter().filter(|e| !e.is_empty()).count();
+                        eprintln!("pick: ink {} lines, {} of them named by an element", sh.ink.len(), named);
                     }
-                    y += 40.0;
-                }
-                match found {
-                    Some((x, y, id)) => {
-                        eprintln!("pick: point ({}, {}) -> {}", x, y, id);
-                        c.page_runtime.set_tab(crate::core::page::Tab::Profile);
+                    let mut chosen: Option<(f32, f32, String)> = None;
+                    for (x, y) in points {
+                        let t0 = std::time::Instant::now();
+                        let got = c.page_runtime.pick_ink_pixels(x, y);
+                        let ms = t0.elapsed().as_secs_f32() * 1000.0;
+                        eprintln!("pick: point ({x}, {y}) -> {:?} in {:.1} ms", got, ms);
+                        if let Some(id) = got {
+                            if c.page_runtime.page.has_element(&id) {
+                                c.page_runtime.page.select(id.clone(), "عنصر", id.clone());
+                                chosen = Some((x, y, id));
+                                break;
+                            } else {
+                                eprintln!("pick: {id} has no record row on the page");
+                            }
+                        }
                     }
-                    None => eprintln!("pick scan: no point on this view hits a shape"),
+                    match chosen {
+                        Some((x, y, id)) => {
+                            eprintln!("pick: ({x}, {y}) chose {id}; the Profile tab is opened on it");
+                            c.page_runtime.set_tab(crate::core::page::Tab::Profile);
+                        }
+                        None => eprintln!("pick: no named point landed on an element"),
+                    }
                 }
             }
         }
@@ -15867,6 +15893,69 @@ pub fn run() -> Result<(), slint::PlatformError> {
         let view_after = std::env::var("PROTO_CORE_VIEW").ok();
         slint::Timer::single_shot(std::time::Duration::from_millis(400), move || {
             core_open(ui_weak.clone(), st.clone(), first.clone());
+            // The pick, straight after the drawing is on the page and before any frame is
+            // taken: the sheet is built by the load, so the picker has lines to answer about.
+            // The same picker a click drives, at the points the frame names.
+            #[cfg(feature = "frames")]
+            if std::env::var("PROTO_CORE_PICK_GRID").is_ok()
+                || std::env::var("PROTO_CORE_PICK").is_ok()
+                || std::env::var("PROTO_CORE_PICK_POINTS").is_ok()
+            {
+                if let Some(ui) = ui_weak.upgrade() {
+                    let mut c = lock_core(&st);
+                    let (w, h) = c.page_runtime.page.view;
+                    let points: Vec<(f32, f32)> = if let Ok(g) = std::env::var("PROTO_CORE_PICK_GRID") {
+                        let mut it = g.split(',');
+                        let nx: f32 = it.next().and_then(|t| t.trim().parse().ok()).unwrap_or(14.0);
+                        let ny: f32 = it.next().and_then(|t| t.trim().parse().ok()).unwrap_or(12.0);
+                        let (w, h) = (w.max(320.0), h.max(320.0));
+                        let mut out = Vec::new();
+                        for j in 1..(ny as i32) { for i in 1..(nx as i32) {
+                            out.push((w * i as f32 / nx, h * j as f32 / ny));
+                        } }
+                        out
+                    } else {
+                        let raw = std::env::var("PROTO_CORE_PICK_POINTS")
+                            .or_else(|_| std::env::var("PROTO_CORE_PICK")).unwrap_or_default();
+                        raw.split(';').filter_map(|p| {
+                            let mut it = p.split(',');
+                            let x = it.next()?.trim().parse::<f32>().ok()?;
+                            let y = it.next()?.trim().parse::<f32>().ok()?;
+                            Some((x, y))
+                        }).collect()
+                    };
+                    if let Some(sh) = c.page_runtime.page.sheet.as_ref() {
+                        let named = sh.eid.iter().filter(|e| !e.is_empty()).count();
+                        eprintln!("pick: ink {} lines, {} of them named by an element, view {}x{}",
+                                  sh.ink.len(), named, w, h);
+                    }
+                    let mut chosen: Option<(f32, f32, String)> = None;
+                    for (x, y) in points {
+                        let t0 = std::time::Instant::now();
+                        let got = c.page_runtime.pick_ink_pixels(x, y);
+                        let ms = t0.elapsed().as_secs_f32() * 1000.0;
+                        eprintln!("pick: point ({x}, {y}) -> {:?} in {:.1} ms", got, ms);
+                        if let Some(id) = got {
+                            if c.page_runtime.page.has_element(&id) {
+                                c.page_runtime.page.select(id.clone(), "عنصر", id.clone());
+                                chosen = Some((x, y, id));
+                                break;
+                            } else {
+                                eprintln!("pick: {id} has no record row on the page");
+                            }
+                        }
+                    }
+                    match chosen {
+                        Some((x, y, id)) => {
+                            eprintln!("pick: ({x}, {y}) chose {id}");
+                            c.page_runtime.set_tab(crate::core::page::Tab::Profile);
+                        }
+                        None => eprintln!("pick: no named point landed on an element"),
+                    }
+                    drop(c);
+                    core_apply(&ui, &mut lock_core(&st));
+                }
+            }
             // A frame that has to show a picked element drives the same picker a click drives -
             // the plan's own hit test, not a name typed into the state. Behind the frames
             // feature like every other test entry point, so the shipped app carries none of it.
