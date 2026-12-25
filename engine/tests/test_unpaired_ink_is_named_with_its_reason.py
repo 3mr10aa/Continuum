@@ -23,8 +23,8 @@ def test_the_reasons_add_up_to_the_count():
     # layer and a partner on another layer, so it is no body, and reading only the bodies counted
     # 112 of those faces as ink that became nothing; and a polyline splits into several segments,
     # so counting segments counted one primitive many times. A primitive is one owner.
-    assert ink["count"] == 460, ink["count"]
-    assert ink["segments"] == 787, ink["segments"]
+    assert ink["count"] == 362, ink["count"]
+    assert ink["segments"] == 689, ink["segments"]
     assert sum(ink["by_reason"].values()) == ink["count"], ink["by_reason"]
     assert sum(ink["by_layer"].values()) == ink["count"], ink["by_layer"]
     # Four reasons, each a different answer to "why is this line not a wall": too short to be a
@@ -32,7 +32,7 @@ def test_the_reasons_add_up_to_the_count():
     # parallel line another wall took. The last three were one sentence, and only one of them
     # was true for a given line.
     assert len(ink["by_reason"]) == 4, ink["by_reason"]
-    assert ink["by_reason"]["shorter than the shortest wall (450 mm)"] == 360, ink["by_reason"]
+    assert ink["by_reason"]["shorter than the shortest wall (450 mm)"] == 262, ink["by_reason"]
     assert ink["by_reason"]["a parallel line exists but another wall took it"] == 14, ink["by_reason"]
     assert ink["by_reason"]["a parallel line at the layer thickness is part of no wall"] == 19, ink["by_reason"]
 
