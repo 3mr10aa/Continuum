@@ -417,16 +417,40 @@ impl PageState {
     }
 
     pub fn fit_plan(&mut self) {
-        // The sheet's paper when the reader measured one, otherwise everything drawable.
-        // Fitting on `draw_box` with a stray primitive in it shrinks the building to a corner.
-        let Some((min, max)) = self
-            .sheet
-            .as_ref()
-            .map(|s| s.paper_box.unwrap_or(s.draw_box))
-        else {
-            return;
+        // The same rule the old Core screen uses, copied rather than re-invented
+        // (`src/lib.rs:9790-9827`): the box is the sheet ink's own points, a dimension never
+        // decides the page (its points are model millimetres sitting on paper), the outermost
+        // 0.2% of points on each side are strays from another sheet, and the fit is two per
+        // cent past that box. Fitting the paper box instead put a model-space drawing in the
+        // corner of a paper-space frame: the two are not the same coordinates.
+        let Some(sheet) = self.sheet.as_ref() else { return };
+        let mut xs: Vec<f32> = Vec::new();
+        let mut ys: Vec<f32> = Vec::new();
+        for shape in &sheet.ink {
+            if shape.rank == 7 {
+                continue;
+            }
+            for p in &shape.pts {
+                xs.push(p[0]);
+                ys.push(p[1]);
+            }
+        }
+        let (min, max) = if xs.len() > 64 {
+            let pick = |v: &mut Vec<f32>, q: f32| -> f32 {
+                v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+                v[((v.len() - 1) as f32 * q) as usize]
+            };
+            let (x0, y0) = (pick(&mut xs, 0.002), pick(&mut ys, 0.002));
+            let (x1, y1) = (pick(&mut xs, 0.998), pick(&mut ys, 0.998));
+            ([x0, y0], [x1, y1])
+        } else {
+            let (b0, b1) = sheet.paper_box.unwrap_or(sheet.draw_box);
+            (b0, b1)
         };
         self.view2d.fit_box(min, max);
+        // Two per cent past the box: the old screen's own number, not a new one.
+        self.view2d.extents = [self.view2d.extents[0] * 1.02, self.view2d.extents[1] * 1.02];
+        self.view2d.span *= 1.02;
     }
 
     pub fn fit_solid(&mut self) {
