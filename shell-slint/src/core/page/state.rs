@@ -429,7 +429,9 @@ impl PageState {
         //   * `frame_box_mm` (796 x 558) is the inner frame the drawing draws inside the paper
         //     and never feeds the fit; `paper_ink` holds both outlines and is a diagnostic.
         let Some(sheet) = self.sheet.as_ref() else { return };
-        let paper = sheet.paper_box;
+        // The frame the drawing draws inside the paper, not the paper: the old screen fits
+        // `frame_box_mm` (796 x 558 on 26-3) and the paper runs a little past the window.
+        let paper = sheet.frame_box.or(sheet.paper_box);
         let target = paper.map(|(a, b)| ((b[0] - a[0]).abs(), (b[1] - a[1]).abs()));
         let mut frame: Option<([f32; 2], [f32; 2])> = None;
         if let Some((tw, th)) = target {

@@ -83,6 +83,9 @@ pub struct Sheet {
     /// hundred metres away has a draw box that puts the building in a corner of the window
     /// (25 December: 151,426 mm against the old screen's 857.82 mm for the same sheet).
     pub paper_box: Option<([f32; 2], [f32; 2])>,
+    /// The frame the drawing draws inside the paper (`frame_box_mm`). The old screen fits
+    /// this box, not the paper: `gate plan: plan_span=796 plan_center=(1378,295)` on 26-3.
+    pub frame_box: Option<([f32; 2], [f32; 2])>,
     /// Elements the reader could not name, kept whole for the profile's unknown list.
     pub unknown: Vec<Value>,
 }
@@ -515,6 +518,25 @@ impl Sheet {
                 }
             }
         }
+        let frame_box = v
+            .get("sheets")
+            .and_then(|s| s.get("sheets"))
+            .and_then(|list| list.as_array())
+            .and_then(|list| {
+                let pick = if sheet_name.is_empty() {
+                    list.first()
+                } else {
+                    list.iter()
+                        .find(|s| s.get("layout").and_then(|x| x.as_str()) == Some(sheet_name))
+                        .or_else(|| list.first())
+                }?;
+                let b = pick.get("frame_box_mm")?.as_array()?;
+                if b.len() != 4 {
+                    return None;
+                }
+                let n = |i: usize| b.get(i).and_then(|x| x.as_f64()).map(|x| x as f32);
+                Some(([n(0)?, n(1)?], [n(2)?, n(3)?]))
+            });
         Ok(Sheet {
             name: text_of(v, "name", "نموذج"),
             path: text_of(v, "path", ""),
@@ -537,6 +559,7 @@ impl Sheet {
             verify_warnings,
             draw_box,
             paper_box,
+            frame_box,
             model_box,
             unknown,
         })
