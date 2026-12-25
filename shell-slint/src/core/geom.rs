@@ -1341,11 +1341,11 @@ pub fn derived_levels(model: &Model) -> Vec<(String, f32, String, LevelSource)> 
     // from here is a number a section states, not a level this plan declares. It is kept,
     // because a wall's height has to come from somewhere, and it is marked provisional so the
     // page says where the number came from instead of presenting it as a reading.
+    // Only the layer that states levels may build: a number in a detail block is a candidate,
+    // and a model that states storeys without saying which layer they came from is not read as
+    // a level of the building. A file that writes no level layer therefore builds no storey
+    // bodies, and says so, rather than promoting a detail to a floor.
     let mut heights: Vec<f32> = drawing_floors(model).into_iter().map(|(mm, _, _, _)| mm).collect();
-    if heights.is_empty() {
-        // A file that writes no level layer keeps the old reading: the storeys the model states.
-        heights = model.storeys.clone();
-    }
     heights.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     // A floor's two written levels are the structural one and the finished one: 70 mm apart on
     // the upper floors of 26-3 (+16.43/+16.50, +17.93/+18.00) and 200 mm at the ground
