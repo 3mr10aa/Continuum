@@ -466,6 +466,24 @@ impl PageState {
             sheet.draw_box
         };
         if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+            // Which class of primitive puts the box where it is: one line per rank, with its
+            // own box. A class that reaches past the frame is named here instead of guessed.
+            let mut per_rank: std::collections::BTreeMap<u8, (usize, f32, f32, f32, f32)> =
+                std::collections::BTreeMap::new();
+            for shape in &sheet.paper_ink {
+                if shape.pts.is_empty() {
+                    continue;
+                }
+                let e = per_rank.entry(shape.rank).or_insert((0, f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY));
+                e.0 += 1;
+                for q in &shape.pts {
+                    e.1 = e.1.min(q[0]); e.2 = e.2.min(q[1]);
+                    e.3 = e.3.max(q[0]); e.4 = e.4.max(q[1]);
+                }
+            }
+            for (rank, (n, x0, y0, x1, y1)) in &per_rank {
+                eprintln!("plan-rank page=new rank={} shapes={} box=({:.1},{:.1})..({:.1},{:.1})", rank, n, x0, y0, x1, y1);
+            }
             eprintln!(
                 "plan-frame page=new pts={} dims_skipped={} box=({:.1},{:.1})..({:.1},{:.1}) size=({:.1},{:.1})",
                 xs.len(), skipped_dims, min[0], min[1], max[0], max[1],
