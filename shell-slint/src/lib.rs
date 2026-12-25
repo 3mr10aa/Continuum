@@ -9930,6 +9930,18 @@ fn core_show_answer(
                             .get(c.sheet_i)
                             .cloned()
                             .unwrap_or(sheet_default);
+                        // The page takes the same answer the old screen just took, and the
+                        // same sheet. Without this call the page holds nothing, has_drawing()
+                        // is false, and the canvas silently keeps the previous frame - the
+                        // merge of 25 December dropped the call and the frame looked fine
+                        // while the page had never drawn a pixel. A page that does not take
+                        // the drawing says so out loud instead of leaving the old frame up.
+                        match c.page_runtime.open(&v, &sheet_name) {
+                            Ok(()) => println!("page: sheet {sheet_name:?} taken by the page"),
+                            Err(e) => eprintln!(
+                                "GATE FAIL: the page did not take the drawing ({e:?}) - the canvas must not keep an older frame"
+                            ),
+                        }
                         let mut model_shapes: Vec<core::geom::SheetShape> = Vec::new();
                         // The frame is the sheet's own border where the file draws one: the
                         // paper edge, not the plan inside it. A file that states its border
