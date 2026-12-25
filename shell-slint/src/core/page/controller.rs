@@ -1237,6 +1237,11 @@ fn engineer_text(key: &str, value: &str) -> (String, String) {
             "unstated" => "unstated (مش مقروء من الرسمة)".to_string(),
             "arc_radius" => "نصف قطر قوس المصراع".to_string(),
             "no_arc" => "مفيش قوس مرسوم للمصراع".to_string(),
+            // `opening_source` ends in `_source` too, so it lands in this branch: the reader's
+            // token is not a word a person reads, and the opening's own origin is said here.
+            "symbol_without_a_wall" => "رمز من غير حيطة مضيفة".to_string(),
+            "symbol_in_wall" => "رمز جوّه حيطة".to_string(),
+            "gap_between_walls" => "فتحة بين حياطين".to_string(),
             "" => "—".to_string(),
             other => other.to_string(),
         }
