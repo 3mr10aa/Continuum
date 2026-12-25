@@ -19,19 +19,36 @@ CANONICAL = Path(os.environ.get("CONTINUUM_CANONICAL_DWG", "/downloads/26-3.dwg"
 def test_every_unhosted_opening_names_the_wall_it_missed_and_why():
     model = read_drawing(str(CANONICAL))["model"]
     unhosted = [o for o in model["openings"] if not o.get("host")]
-    assert len(unhosted) == 8, [(o["id"], o.get("host")) for o in unhosted]
+    # 11, not 8: the eight that never had a wall, plus three (D006, D011, D100) that named a
+    # wall the final wall list does not have. A host pointing at nothing read as hosted to every
+    # counter that trusted it, and the three were never checked for a reason because they were
+    # not counted as unhosted at all.
+    assert len(unhosted) == 11, [(o["id"], o.get("host")) for o in unhosted]
     for opening in unhosted:
         assert opening["host_absent_reason"], opening["id"]
+    # The eight that never had a wall also carry the wall they missed and how far it is. The
+    # three that named a wall that is not there cannot: the wall they named is not in the list,
+    # and a nearest wall would be a different wall than the one they meant.
+    for opening in unhosted:
+        if opening["wall_linework_nearby"] is None:
+            continue
         assert opening["nearest_wall"], opening["id"]
         assert opening["nearest_wall_distance_mm"] > 0, opening["id"]
-        assert opening["wall_linework_nearby"] is not None, opening["id"]
     # Two causes, and the payload separates them: the four furthest have no wall line within
     # reach, the four nearest stand beside a wall that does not hold them.
-    without_linework = [o for o in unhosted if o["wall_linework_nearby"] == 0]
-    assert [o["id"] for o in without_linework] == ["D074", "D075", "D076", "D077"], without_linework
-    beside = [o for o in unhosted if o["wall_linework_nearby"] > 0]
-    assert [o["id"] for o in beside] == ["D078", "D079", "D080", "D081"], beside
+    # The eight that never had a wall, by the id the payload gives them now: the ids moved when
+    # the wall list moved, so the ids are the payload's, not the ones an older run printed.
+    never_had_a_wall = [o for o in unhosted if o["wall_linework_nearby"] is not None]
+    assert [o["id"] for o in never_had_a_wall] == ["D102", "D103", "D104", "D105",
+                                                   "D106", "D107", "D108", "D109"], never_had_a_wall
+    without_linework = [o for o in never_had_a_wall if o["wall_linework_nearby"] == 0]
+    assert [o["id"] for o in without_linework] == ["D102", "D103", "D104", "D105"], without_linework
+    beside = [o for o in never_had_a_wall if o["wall_linework_nearby"] > 0]
+    assert [o["id"] for o in beside] == ["D106", "D107", "D108", "D109"], beside
     assert [o["nearest_wall_distance_mm"] for o in beside] == [1540.0, 1540.0, 602.1, 602.1], beside
+    # And the three that named a wall that is not there, named here so they cannot go quiet.
+    named_a_missing_wall = [o for o in unhosted if o["wall_linework_nearby"] is None]
+    assert [o["id"] for o in named_a_missing_wall] == ["D006", "D011", "D100"], named_a_missing_wall
 
 
 @pytest.mark.skipif(not CANONICAL.exists(),

@@ -112,12 +112,12 @@ def test_the_number_that_sit_outside_their_wall_is_stated(model):
     # them. They say so by name rather than counting as hosted - 98 hosted, 3 named, 8 with no
     # host at all, and 98 + 3 + 8 = 109.
     no_host = [opening["id"] for opening in model["openings"]
-               if opening.get("host_unresolved_reason")]
+               if (opening.get("host_absent_reason") or "").startswith("named ")]
     assert no_host == ["D006", "D011", "D100"], no_host
     assert len(hosted) == 98, len(hosted)
     never_had_one = sum(1 for opening in model["openings"]
                         if opening.get("host") is None
-                        and not opening.get("host_unresolved_reason"))
+                        and not (opening.get("host_absent_reason") or "").startswith("named "))
     assert len(hosted) + len(no_host) + never_had_one == 109
 
 

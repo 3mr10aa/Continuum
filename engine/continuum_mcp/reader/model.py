@@ -1153,7 +1153,9 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
             _opening["host"] = None
             _opening["host_type"] = None
             _opening["host_resolved_by"] = None
-            _opening["host_unresolved_reason"] = (
+            # The reason goes in the field the payload already has for it. Two fields saying the
+            # same thing is how a reader ends up trusting the one that was not filled in.
+            _opening["host_absent_reason"] = (
                 f"named {_host}, which is not in the final wall list, and no wall on this "
                 "opening's own line contains it")
 
@@ -1171,7 +1173,6 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                  # pair rather than on one of them: the gap is the part neither wall covers, so
                  # a station measured on one wall alone falls past its end.
                  "host_resolved_by": o.get("host_resolved_by"),
-                 "host_unresolved_reason": o.get("host_unresolved_reason"),
                  "host_pair": o.get("host_pair"),
                  "host_pair_resolved_by": o.get("host_pair_resolved_by"),
                  "host_pair_unresolved_reason": o.get("host_pair_unresolved_reason"),
