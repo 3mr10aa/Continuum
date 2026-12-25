@@ -9931,6 +9931,7 @@ fn core_show_answer(
                             sheet_frames.get(c.sheet_i).copied();
                         let mut paper_off = 0usize;
                         let mut paper_other_sheet = 0usize;
+                        let mut paper_clipped = 0usize;
                         // What the reader says about which sheet each paper element lives on.
                         // The frames overlap in coordinates, so containment cannot separate
                         // them; if the reader states a layout per element, that is the only
@@ -10123,6 +10124,27 @@ fn core_show_answer(
                                 // titles are drawn where the file puts them, at its height.
                                 if pts.is_empty() {
                                     continue;
+                                }
+                                // Paper content outside the sheet is not printed on the
+                                // sheet: every CAD program cuts it at the border, and a border
+                                // drawn past the paper is a line the page shows and the plot
+                                // would not. It is cut at the frame's own box and counted -
+                                // `paper_clipped` says how many of the sheet's elements the
+                                // frame cut, so the number is on the record and not implied.
+                                if item.get("sp").and_then(|x| x.as_str()) == Some("paper") {
+                                    if let Some(fb) = self_frame_box {
+                                        let mut cut = false;
+                                        for q in pts.iter_mut() {
+                                            if q[0] < fb.0 || q[0] > fb.2 || q[1] < fb.1 || q[1] > fb.3 {
+                                                cut = true;
+                                            }
+                                            q[0] = q[0].clamp(fb.0, fb.2);
+                                            q[1] = q[1].clamp(fb.1, fb.3);
+                                        }
+                                        if cut {
+                                            paper_clipped += 1;
+                                        }
+                                    }
                                 }
                                 c.sheet.push(core::geom::SheetShape {
                                     pts,
@@ -10349,6 +10371,10 @@ fn core_show_answer(
                             c.pan = [0.0, 0.0];
                         }
                         #[cfg(feature = "frames")]
+                        if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+                            println!("paper_clipped: {} of {} paper elements cut at the frame",
+                                     paper_clipped, paper_drawn);
+                        }
                         println!(
                             "gate sheet: drawn={} of {} primitives, {} in the plan",
                             c.sheet.len(),
