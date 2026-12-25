@@ -287,6 +287,23 @@ impl Controller {
             for l in labels.iter().take(10) {
                 eprintln!("page-label: {:?} drawn_px={:.3}", l.text.chars().take(18).collect::<String>(), l.size);
             }
+            // A word is drawn only when its shape is one point: `draw_sheet` treats a shape
+            // with two or more points as a line. If the words carry a label and two points,
+            // they are drawn as lines and never as words - the page holds 769 words and writes
+            // four. This line says which it is.
+            let mut with_label = 0usize;
+            let mut label_one_pt = 0usize;
+            let mut label_many_pt = 0usize;
+            let mut label_no_h = 0usize;
+            for sh in ink.iter().filter(|s| !s.label.is_empty()) {
+                with_label += 1;
+                if sh.pts.len() == 1 { label_one_pt += 1; } else { label_many_pt += 1; }
+                if sh.height <= 0.0 { label_no_h += 1; }
+            }
+            eprintln!(
+                "page-text: labelled={with_label} one_point={label_one_pt} many_points={label_many_pt} no_height={label_no_h} ink={}",
+                ink.len(),
+            );
             eprintln!(
                 "page-words: written={} of={} too_small={} labels={} shapes_in={} shapes_out={}",
                 labels.len(),
