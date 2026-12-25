@@ -29,18 +29,24 @@ OTHER = "shell/src/geom.rs"
 # geom.rs from the live one, or build it in CI. Until he does, this list holds the debt visible
 # and forbids it growing; when he does, the list shrinks to nothing and the check keeps it there.
 KNOWN = {
-    ("Model", "curved_walls"), ("Model", "facades"), ("Model", "pairing"),
+    ("Model", "curved_walls"), ("Model", "facades"),
     ("Model", "recogniser_rejected"), ("Model", "storeys"),
-    ("Opening", "by"), ("Opening", "distance"), ("Opening", "host_type"),
-    ("Opening", "station_mm"),
+    ("Opening", "host_type"), ("Opening", "station_mm"),
     ("PlanShape", "closed"),
-    ("Scene", "pushed"), ("Scene", "quad_face"), ("Scene", "quad_ids"),
+    ("Scene", "quad_face"), ("Scene", "quad_ids"),
     ("Scene", "refusals"), ("Scene", "regions"), ("Scene", "warnings"),
 }
 
 
 def structs(path):
     text = open(path, encoding="utf-8", errors="replace").read()
+    # A doc comment is not a declaration. The scan below reads `name:` anywhere inside the
+    # braces, so "and they are not hidden:" in the walls_unqualified doc became a field called
+    # `hidden`, and "from its end: both produce" in the centre doc became `end`. On 25 December
+    # that failed a tree for two fields that do not exist, and the shell was asked to invent
+    # them. Comments go before anything is parsed.
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    text = re.sub(r"//[^\n]*", "", text)
     found = {}
     for match in re.finditer(r"pub struct (\w+)\s*\{([^}]*)\}", text, re.S):
         found[match.group(1)] = set(f.group(1) for f in re.finditer(r"(?:pub\s+)?(\w+)\s*:", match.group(2)))
