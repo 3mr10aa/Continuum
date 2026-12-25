@@ -459,7 +459,18 @@ class _Expander:
         self.unsupported_records = []
         self.ignored = {}
         self.read_by_kind = {}
-        self.hatch_counts = {"boundaries": 0, "lines_generated": 0, "capped": 0}
+        self.hatch_counts = {"boundaries": 0, "lines_generated": 0, "capped": 0,
+                             # A HATCH that states no boundary is a fill with nothing to be the
+                             # fill of. Counted, because one of them is a fact and a hundred of
+                             # them are a number; silence is the only unacceptable answer.
+                             "records_without_boundary": 0}
+        # One entry per HATCH record: its handle, the boundary it states, and the handles of the
+        # lines it generated. The lines carry `{handle}/h0..n` and the boundaries `{handle}/b0..n`,
+        # so the identity is in the primitives already. The boundary is recorded here even when it
+        # is not emitted as a primitive - a record that generated lines returns before emitting
+        # its boundary, and 26 regions on 26-3 were invisible for it - and recording it here is
+        # not the same as drawing it: the drawn primitives are what the coverage count divides.
+        self.hatch_regions = []
         self._extents = {}
         self.max_depth = 0          # how deep block references were expanded
         self.expanded = 0           # block references expanded
@@ -712,6 +723,12 @@ class _Expander:
                 "pattern_scale": info["scale"], "pattern_angle": info["angle_deg"]}
         self.read_by_kind["HATCH"] = self.read_by_kind.get("HATCH", 0) + 1
         self.hatch_counts["boundaries"] += len(loops)
+        region = {"handle": base["handle"], "layer": base["layer"], "pattern": info["name"],
+                  "solid": info["solid"], "loops": loops,
+                  "line_handles": [], "boundary_handles": []}
+        self.hatch_regions.append(region)
+        if not loops:
+            self.hatch_counts["records_without_boundary"] += 1
         if not info["solid"] and loops and self.hatch_counts["lines_generated"] < HATCH_LINE_BUDGET:
             lines = hatch_module.generate(loops, info["pattern_lines"], info["scale"],
                                           info["angle_deg"], info["double"],
@@ -721,6 +738,8 @@ class _Expander:
                 self.emit({**base, "type": "hatch_line", "closed": False,
                            "pts": [tuple(segment[0]), tuple(segment[1])],
                            "handle": f"{base['handle']}/h{index}"})
+            region["line_handles"] = [f"{base['handle']}/h{index}"
+                                      for index in range(len(lines))]
             self.hatch_counts["lines_generated"] += len(lines)
             if len(lines) >= HATCH_LINES_PER_HATCH:
                 self.hatch_counts["capped"] += 1
@@ -729,6 +748,7 @@ class _Expander:
         for index, loop in enumerate(loops):
             self.emit({**base, "type": "poly", "pts": loop, "fill": bool(info["solid"]),
                        "handle": f"{base['handle']}/b{index}"})
+            region["boundary_handles"].append(f"{base['handle']}/b{index}")
 
     def insert(self, r, transform, parent, layer, depth):
         # A block stands for something - a room, a door, a window type - and what it stands for
@@ -1429,7 +1449,10 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
             "layouts": read_layouts,
             "hatch": {"boundaries": expander.hatch_counts["boundaries"],
                       "lines_generated": expander.hatch_counts["lines_generated"],
-                      "hatches_capped": expander.hatch_counts["capped"]},
+                      "hatches_capped": expander.hatch_counts["capped"],
+                      "records_without_boundary":
+                          expander.hatch_counts["records_without_boundary"],
+                      "regions": expander.hatch_regions},
             "unused_block_records": dict(sorted(unused_blocks.items(), key=lambda kv: -kv[1])),
             # A DWG is decoded by dwg2dxf first, so these are the converter's records, not the
             # DWG container's: the container declares no per-type count of its own.

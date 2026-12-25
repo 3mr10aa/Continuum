@@ -2267,6 +2267,60 @@ def _axis_labels(drawing, axis_layers, grid, max_gap=None):
     return labels
 
 
+def _concrete_areas(drawing):
+    """A filled region the file closes: one HATCH record, its boundary, and the lines it drew.
+
+    The identity is the record's own, not a geometric guess. The decoder names every line a hatch
+    generated `{handle}/h0..n`, every boundary it emitted `{handle}/b0..n`, and records the record
+    itself in `hatch.regions` - including the boundary of a hatch that returned before emitting it.
+    Grouping by the handle cannot join a boundary to lines from another record: the handle is the
+    record.
+
+    What kind of body the region is, the file does not say without a thickness or an opening - a
+    raft, a slab and a section through a wall are the same picture - so `kind` is null with the
+    reason beside it, rather than a name that would read as a measurement.
+    """
+    hatch = getattr(drawing, "hatch", None)
+    if not hatch:
+        hatch = (getattr(drawing, "meta", None) or {}).get("hatch") or {}
+    regions = hatch.get("regions") or []
+    if not regions:
+        return []
+    id_of = {}
+    for prim in drawing.prims:
+        handle = prim.get("handle")
+        if handle:
+            id_of[handle] = prim.get("id")
+    areas = []
+    for index, region in enumerate(regions, start=1):
+        lines = [id_of[h] for h in region.get("line_handles") or () if h in id_of]
+        boundaries = [id_of[h] for h in region.get("boundary_handles") or () if h in id_of]
+        if not lines and not boundaries:
+            continue
+        loops = region.get("loops") or []
+        twice_area = 0.0
+        for loop in loops:
+            for (ax, ay), (bx, by) in zip(loop, loop[1:] + loop[:1]):
+                twice_area += abs(ax * by - bx * ay)
+        areas.append({"id": f"CA{index:03d}",
+                      "hatch": region.get("handle"),
+                      "kind": None,
+                      "kind_reason": ("the record states a filled region and no thickness and no "
+                                      "opening: a raft, a slab and a section through a wall are "
+                                      "the same picture here"),
+                      "layer": region.get("layer"),
+                      "pattern": region.get("pattern"),
+                      "area": round(twice_area / 2.0, 1),
+                      "area_unit": "drawing units squared",
+                      "boundary": loops,
+                      # A record that states no boundary is a fill with nothing to be the fill
+                      # of. It is still a region, and it says so here rather than going quiet.
+                      "boundary_stated": bool(loops),
+                      "prims": [pid for pid in boundaries if pid],
+                      "hatch_prims": [pid for pid in lines if pid]})
+    return areas
+
+
 def _wall_hatches(drawing, walls):
     """The fill inside each wall, tied to the wall it fills.
 
@@ -3215,6 +3269,19 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
     for wall in walls:
         wall["hatch_prims"] = hatches.get(wall["id"], [])
         wall["hatched"] = bool(wall["hatch_prims"])
+    # The filled regions the drawing closes. The fill inside them belongs to something, and that
+    # something was not in the model: 5,001 lines on 26-3 sat on no body for it.
+    concrete_areas = _concrete_areas(drawing)
+    # The records themselves, counted: a HATCH that states no boundary is a fill with nothing to
+    # be the fill of, and a fill with no lines is a boundary and no fill. One of either is a fact
+    # and a hundred are a number; neither may go quiet.
+    _regions = ((getattr(drawing, "hatch", None)
+                 or (getattr(drawing, "meta", None) or {}).get("hatch") or {}).get("regions") or [])
+    hatch_records = {"records": len(_regions),
+                     "with_lines": sum(1 for r in _regions if r.get("line_handles")),
+                     "with_a_boundary": sum(1 for r in _regions if r.get("loops")),
+                     "without_a_boundary": sum(1 for r in _regions if not r.get("loops")),
+                     "areas_read": len(concrete_areas)}
     axis_labels = _axis_labels(drawing, axis_layers, grid)
 
     # Coverage: how much of the file has a shape in the model. `unread` counts record types
@@ -3442,6 +3509,8 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         "counts": counts,
         "room_note": getattr(_rooms, "error", None),
         "suspects": suspects,
+        "concrete_areas": concrete_areas,
+        "hatch_records": hatch_records,
         "slabs": slabs,
         "ledger": _ledger(drawing, used),
         "wall_height": wall_height,

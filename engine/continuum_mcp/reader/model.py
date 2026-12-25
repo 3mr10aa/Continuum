@@ -227,7 +227,8 @@ _GEOMETRY_ROLES = frozenset({"wall", "steel", "door", "glass", "aluminium", "fac
                              "insulation", "stair", "window"})
 
 
-def _coverage_verdict(drawing, walls, openings, columns, stairs, rooms, slabs) -> dict:
+def _coverage_verdict(drawing, walls, openings, columns, stairs, rooms, slabs,
+                     concrete_areas=None) -> dict:
     """How much of the geometry reached a body, and how much of the file is ink.
 
     Two questions, two answers, and neither is the other's reason: `geometry_coverage` is about the
@@ -236,7 +237,7 @@ def _coverage_verdict(drawing, walls, openings, columns, stairs, rooms, slabs) -
     not a failure.
     """
     carried = set()
-    for collection in (walls, openings, columns, stairs, rooms, slabs):
+    for collection in (walls, openings, columns, stairs, rooms, slabs, concrete_areas):
         for item in collection or ():
             carried.update(item.get("prims") or [])
             # A door's drawing is its symbol: the leaves are primitives the file carries, and a
@@ -1359,7 +1360,12 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         # walls are read and whose furniture, casework, floor and fill are not is not a complete
         # reading, and it says so by name instead of presenting eleven bodies as the building.
         "coverage_verdict": _coverage_verdict(drawing, walls, openings, columns, stairs,
-                                              plan["rooms"], plan.get("slabs") or []),
+                                              plan["rooms"], plan.get("slabs") or [],
+                                              plan.get("concrete_areas") or []),
+        # A filled region the file closes is an element: the fill inside it has an owner.
+        "concrete_areas": plan.get("concrete_areas") or [],
+        # How many HATCH records the file carries, and how many of them state no boundary.
+        "hatch_records": plan.get("hatch_records") or {},
         "reader": _reader_identity(),
         # Which layers the walls were read from, and whether the names or the geometry found
         # them: a layer named for walls that carries none is a fact the sheet has to show.
