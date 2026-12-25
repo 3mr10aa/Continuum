@@ -2004,7 +2004,7 @@ pub fn build_scene(model: &Model) -> Scene {
     }
 
     #[cfg(feature = "frames")]
-    if model.storey_height.is_none() && !model.walls.is_empty() {
+    if model.storey_height.is_none() && !model.walls.is_empty() && s.wall_heights.is_empty() {
         // One line for the project, not the same refusal once per wall: what is missing is one
         // field, so the state is named once with the number of walls it covers.
         s.refusals.push(Refusal {
