@@ -10082,46 +10082,6 @@ fn core_show_answer(
                                 // whose box is entirely outside this sheet's frame belongs to
                                 // another page. Drawn here it is a border and a title block
                                 // sitting on the wrong sheet - it is counted and left out.
-                                if item.get("sp").and_then(|x| x.as_str()) == Some("paper")
-                                    && sheet_frames.len() > 1
-                                {
-                                    let (mut qx0, mut qy0, mut qx1, mut qy1) =
-                                        (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
-                                    let mut any = false;
-                                    if let Some(points) = item.get("p").and_then(|x| x.as_array()) {
-                                        for q in points {
-                                            let Some(pair) = q.as_array() else { continue };
-                                            let f = |i: usize| pair.get(i).and_then(|x| x.as_f64()).unwrap_or(0.0) as f32;
-                                            any = true;
-                                            qx0 = qx0.min(f(0)); qy0 = qy0.min(f(1));
-                                            qx1 = qx1.max(f(0)); qy1 = qy1.max(f(1));
-                                        }
-                                    }
-                                    if any {
-                                        let (mx, my) = ((qx0 + qx1) / 2.0, (qy0 + qy1) / 2.0);
-                                        // The sheet whose frame holds this element's middle; a
-                                        // point outside every frame goes to the nearest one, so a
-                                        // registration cross just past the border stays with its
-                                        // own page instead of being called stray.
-                                        let mut owner = c.sheet_i.min(sheet_frames.len() - 1);
-                                        let mut best = f32::MAX;
-                                        for (i, f) in sheet_frames.iter().enumerate() {
-                                            let inside = mx >= f.0 && mx <= f.2 && my >= f.1 && my <= f.3;
-                                            let dx = (f.0 - mx).max(0.0).max(mx - f.2);
-                                            let dy = (f.1 - my).max(0.0).max(my - f.3);
-                                            let d = if inside { -1.0 } else { dx * dx + dy * dy };
-                                            if d < best {
-                                                best = d;
-                                                owner = i;
-                                            }
-                                        }
-                                        if owner != c.sheet_i {
-                                            paper_other_sheet += 1;
-                                            continue;
-                                        }
-                                        let _ = &mut paper_off;
-                                    }
-                                }
                                 if sheet_layout.is_some()
                                     && item.get("sp").and_then(|x| x.as_str()) == Some("paper")
                                 {

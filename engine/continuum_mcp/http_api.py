@@ -978,6 +978,16 @@ class ApiApp:
         read that worked is remembered - a refused path leaves the previous drawing standing.
         """
         got = read_drawing(path)
+        # The path that arrived and what came back with it, printed where the answer is handed
+        # over: the shell read four sheets while the same function read five in process, and the
+        # only place that difference can be seen is here.
+        if True:
+            import os as _os, sys as _sys
+            _sh = got.get("sheets") or {}
+            print(f"geometry: path={path!r} sheets={_sh.get('count')} "
+                  f"names={[x.get('layout') for x in (_sh.get('sheets') or [])]} "
+                  f"reader={got.get('reader_commit')} cached={got.get('cached')}",
+                  file=_sys.stderr, flush=True)
         self.last_core_drawing = str(path or "")
         return got
 
