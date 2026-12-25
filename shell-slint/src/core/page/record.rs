@@ -50,6 +50,9 @@ fn label(key: &str) -> Option<&'static str> {
         "thickness" => "السماكة",
         "height" => "الارتفاع",
         "width" => "العرض",
+        // A wall states its length, and an unmapped key is printed as its English field name in
+        // the middle of an Arabic table.
+        "length" => "الطول",
         "depth" => "العمق",
         "name" => "الاسم",
         "number" => "الرقم",

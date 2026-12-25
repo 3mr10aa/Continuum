@@ -610,14 +610,30 @@ impl Controller {
                 tint: 8,
             });
             for e in group {
-                // The numbers, each with its label: a column of bare numbers is not a table.
-                let b = e
-                    .fields
-                    .iter()
-                    .take(3)
-                    .map(|(k, v)| format!("{k} {v}"))
-                    .collect::<Vec<_>>()
-                    .join(" · ");
+                // The numbers an engineer reads, each with its label. Not the element's whole
+                // field set: the first version printed the first three fields whatever they were,
+                // so a wall's row read "axis -29700 -21000 -21000 · certainty observed" - the
+                // program's bookkeeping where the measurement belongs. A field is a number here
+                // only when its label is one a person reads a size from, and a field the element
+                // does not state is left out instead of being printed as a dash.
+                const SIZES: [&str; 6] = ["السماكة", "العرض", "العمق", "الارتفاع", "الطول", "المساحة"];
+                let b = {
+                    let mut parts: Vec<String> = Vec::new();
+                    for want in SIZES {
+                        if let Some((_, v)) = e.fields.iter().find(|(k, _)| k == want) {
+                            parts.push(format!("{want} {v}"));
+                        }
+                        if parts.len() == 3 {
+                            break;
+                        }
+                    }
+                    if parts.is_empty() {
+                        // Nothing measured on it: the row says so rather than looking blank.
+                        "مفيش مقاس مكتوب".to_string()
+                    } else {
+                        parts.join(" · ")
+                    }
+                };
                 let c = match outside.get(e.id.as_str()) {
                     Some(sug) => format!("بره المدى ← {sug}"),
                     None => e.level.clone(),
