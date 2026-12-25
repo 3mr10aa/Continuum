@@ -46,7 +46,11 @@ DRAWING = Path("/downloads/26-3-fb5024a9.dxf")
 # 24 Dec: `walls` 185 -> 187 and `walls_total` 186 -> 188 when the wall bodies were extended to
 # cover their own openings. The two that appeared are W015 and W040: both are drawn walls with a
 # face pair, and before the extension the openings hosted on them pointed at ids no wall carried.
-INTERNAL_BASELINE = {"walls": 187, "curved_walls": 1, "walls_total": 188,
+# 25 Dec: `walls` 187 -> 227 and `walls_total` 188 -> 228. The 40 that appeared are the curtain
+# wall's own faces: `_facade_walls` (plan.py, commit 3d7b10df) makes a face whose partner sits on a
+# layer that is not a wall a wall of its own. Amr's reading of 187 stays as he read it - this line
+# is what this reader reads today, and the two numbers are two facts, not a disagreement to hide.
+INTERNAL_BASELINE = {"walls": 227, "curved_walls": 1, "walls_total": 228,
                      "doors": 77, "windows": 32, "openings": 109, "symbols_placed": 119,
                      "columns": 99, "stairs": 4, "plates": 20}
 # Amr's own reading of 26-3, from /downloads/openings-877f75fc.csv and his reference render.

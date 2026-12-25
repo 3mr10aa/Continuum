@@ -84,8 +84,12 @@ def test_a_file_with_no_linework_at_all_is_named_as_that(tmp_path):
 
 @pytest.mark.needs_drawing("26-3")
 def test_a_drawing_that_reads_its_walls_carries_no_zero_reason(drawing_path):
-    """The naming must not fire on a drawing that answered: 187 walls, no zero reason."""
+    """The naming must not fire on a drawing that answered: 227 walls, no zero reason."""
     model = build_model(str(drawing_path))
-    assert model["counts"]["walls"] == 187
+    # The count moved on 25 December 2026: the facade patch (commit 3d7b10df, _facade_walls in
+    # plan.py) made the curtain wall's second face a wall, which adds 40 facade walls to 26-3
+    # (187 -> 227) and hosts 28 more openings (73 -> 101). The number is a fact about this
+    # drawing and it changed; it is written here with its reason so the next change is news too.
+    assert model["counts"]["walls"] == 227
     assert model["walls_zero_reason"] is None
     assert model["counts"]["walls_zero_reason"] is None

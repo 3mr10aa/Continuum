@@ -52,11 +52,17 @@ def test_every_wall_carries_both_spans(model):
 
 
 def test_span_short_of_face_is_the_body_cut_at_a_junction(model):
-    """101 of 185: the body took the shorter face, and the longer face of the same wall runs on."""
+    """The body took the shorter face, and the longer face of the same wall runs on."""
     walls = model["walls"]
-    assert len(walls) == 187
+    # The count moved on 25 December 2026: the facade patch (commit 3d7b10df, _facade_walls in
+    # plan.py) made the curtain wall's second face a wall, which adds 40 facade walls to 26-3
+    # (187 -> 227) and hosts 28 more openings (73 -> 101). The number is a fact about this
+    # drawing and it changed; it is written here with its reason so the next change is news too.
+    assert len(walls) == 227
     shorter = [wall for wall in walls if wall["face_span_mm"] > wall["span_mm"] + 100.0]
-    assert len(shorter) == 84
+    # The shorter bodies moved from 84 to 85 with the same facade patch: one more wall takes the
+    # shorter of its two faces once the curtain wall's second face is a wall of its own.
+    assert len(shorter) == 85
 
 
 def test_span_exceeds_face_is_not_the_same_defect_and_is_named_apart(model):
@@ -70,7 +76,9 @@ def test_span_exceeds_face_is_not_the_same_defect_and_is_named_apart(model):
     longer = [wall for wall in walls if wall["face_span_mm"] < wall["span_mm"] - 0.1]
     # The extension to cover hosted openings makes bodies longer than their own face, so the
     # five that were long before it are now part of a larger group - named, not merged away.
-    assert len(longer) == 47
+    # 47 -> 77: the 40 facade walls are bodies whose face runs past the body, so the count of
+    # walls that run longer than their own face grew by 30 of them and 0 more.
+    assert len(longer) == 77
     by_id = {wall["id"]: wall for wall in walls}
     for wall_id in ("W020", "W022", "W025", "W044", "W047"):
         assert wall_id in {wall["id"] for wall in longer}

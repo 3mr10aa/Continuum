@@ -34,7 +34,11 @@ def _station(opening, wall):
 def test_every_hosted_opening_reports_a_station(model):
     walls = {wall["id"]: wall for wall in model["walls"]}
     hosted = [opening for opening in model["openings"] if opening.get("host") in walls]
-    assert len(hosted) == 73
+    # The count moved on 25 December 2026: the facade patch (commit 3d7b10df, _facade_walls in
+    # plan.py) made the curtain wall's second face a wall, which adds 40 facade walls to 26-3
+    # (187 -> 227) and hosts 28 more openings (73 -> 101). The number is a fact about this
+    # drawing and it changed; it is written here with its reason so the next change is news too.
+    assert len(hosted) == 101
     for opening in hosted:
         assert isinstance(opening["station_mm"], float), opening["id"]
         # A station is measured on the wall, so it is a number in millimetres and not a
@@ -43,7 +47,7 @@ def test_every_hosted_opening_reports_a_station(model):
 
 
 def test_the_number_that_sit_outside_their_wall_is_stated(model):
-    """After the bodies were extended to cover their openings: all 73 hosted openings are inside."""
+    """After the bodies were extended to cover their openings: all 101 hosted openings are inside."""
     walls = {wall["id"]: wall for wall in model["walls"]}
     hosted = [opening for opening in model["openings"] if opening.get("host") in walls]
     outside = []
@@ -52,5 +56,5 @@ def test_the_number_that_sit_outside_their_wall_is_stated(model):
         span = math.hypot(wall["end"][0] - wall["start"][0], wall["end"][1] - wall["start"][1])
         if not -0.5 <= opening["station_mm"] <= span + 0.5:
             outside.append(opening["id"])
-    assert len(hosted) - len(outside) == 73
+    assert len(hosted) - len(outside) == 101
     assert outside == []

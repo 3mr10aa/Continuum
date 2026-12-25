@@ -39,21 +39,25 @@ def test_a_table_of_slats_is_refused_by_name(lattice_path):
 
 @pytest.mark.needs_drawing("26-3")
 def test_a_real_plan_is_not_refused(drawing_path):
-    """The rule must not cost the drawing it was written for: 26-3 has 187 walls and 109 openings."""
+    """The rule must not cost the drawing it was written for: 26-3 has 227 walls and 109 openings."""
     model = build_model(str(drawing_path))
     assert model["recogniser_rejected"] is None
-    assert model["counts"]["walls"] == 187
+    # The count moved on 25 December 2026: the facade patch (commit 3d7b10df, _facade_walls in
+    # plan.py) made the curtain wall's second face a wall, which adds 40 facade walls to 26-3
+    # (187 -> 227) and hosts 28 more openings (73 -> 101). The number is a fact about this
+    # drawing and it changed; it is written here with its reason so the next change is news too.
+    assert model["counts"]["walls"] == 227
     assert model["counts"]["openings"] == 109
 
 
 @pytest.mark.needs_drawing("26-3")
 def test_where_the_walls_came_from_is_on_the_page(drawing_path):
-    """16 walls from the one layer that derives a band, 171 from two that fall back to the fixed
-    one. A rule that refused the fallback outright would leave 16 walls of 187."""
+    """16 walls from the one layer that derives a band, 211 from two that fall back to the fixed
+    one. A rule that refused the fallback outright would leave 16 walls of 227."""
     counts = build_model(str(drawing_path))["counts"]
     assert counts["walls_from_a_derived_band"] == 16
-    assert counts["walls_from_the_fallback_band"] == 171
-    assert counts["walls"] == 187
+    assert counts["walls_from_the_fallback_band"] == 211
+    assert counts["walls"] == 227
 
 
 def test_a_refused_drawing_still_says_which_layers_it_saw(lattice_path):
