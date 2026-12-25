@@ -243,6 +243,13 @@ def read_drawing(path: str, wall_height: float = 3000.0, svg_path: str | None = 
         # refusals would be a count nobody can see and the repeats would be walls that vanished.
         "refused_face_pairs": plan.get("refused_face_pairs") or {},
         "duplicate_walls": plan.get("duplicate_walls") or [],
+        # The walls a layer's own thicknesses took away, named by geometry, with the question the
+        # drawing has to answer for each and whether it was a wall in this reading or only another
+        # pairing of faces that still pair into one.
+        "thickness_excluded": plan.get("thickness_excluded") or [],
+        "thickness_excluded_count": plan.get("thickness_excluded_count"),
+        "thickness_needs_drawing_decision": plan.get("thickness_needs_drawing_decision") or [],
+        "thickness_not_a_wall_count": plan.get("thickness_not_a_wall_count"),
         "notes": notes,
         # The Core page draws from the model, so the sheet SVG is opt-in: it is ~1 MB for a
         # 13k-primitive drawing and paying that on every read is latency the page feels.

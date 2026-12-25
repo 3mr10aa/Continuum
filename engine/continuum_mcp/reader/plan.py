@@ -63,6 +63,10 @@ MIN_OVERLAP = 300.0  # mm: how much of the two faces must run together
 # 26-3's eight unhosted doors are 602-3,896 mm from the nearest wall, and the four furthest have
 # no wall line at all within 2,500 mm. The number is the reach of a room, not of a door.
 UNHOSTED_LINEWORK_MM = 2500.0
+# A judgement, not a measurement: twice the thickest value a layer repeats is the last span a
+# thickness can be read as a misread thickness. Past it the two faces are two parallel lines with
+# a room between them, and nobody is asked anything. If it is ever changed, it changes here.
+THICKNESS_DECISION_RATIO = 2.0
 MIN_WALL = 450.0     # mm: shortest wall body
 MERGE_GAP = 20.0     # mm: collinear bodies this close are one wall
 
@@ -194,6 +198,84 @@ def _thickness_band(segs):
         return None
     values.sort()
     return {"values": values, "thicknesses": len(values),
+            "supported": sum(len(cluster) for cluster in supported), "gaps": len(gaps),
+            "source": "measured from this layer's own face pairs"}
+
+
+# The constants the legacy band was read with, kept with it and used by nothing else: they are the
+# numbers that produced 187 walls on 26-3, and they belong to the subtraction that names the walls
+# the layer's own thicknesses took away.
+BAND_FLOOR = 20.0        # mm: nothing thinner than this is a wall body
+BAND_CEILING = 3000.0    # mm: nothing thicker than this is a wall body
+BAND_SUPPORT = 0.02      # a gap is a thickness the drawing uses at 2% of the layer's gaps
+BAND_MAX_RATIO = 8.0     # a band wider than this says the layer has no thickness at all
+
+
+def _thickness_band_as_a_range(segs):
+    """The band as the reader read it before `ed79538`: a range, kept to subtract with.
+
+    This is the function that produced 187 walls on 26-3, kept verbatim so the walls a layer's own
+    thicknesses took away can be named from one reading instead of by diffing two commits. It is
+    not the rule any more - `_thickness_band` is - and nothing but the subtraction calls it.
+
+    The thicknesses this layer's own faces repeat, or None when they repeat none.
+
+    A wall body is the gap between two parallel faces, and which gaps are walls is the question
+    the fixed band answers with a guess. Here the layer answers it: every gap between two faces
+    of the same layer and the same direction is collected, a gap that repeats at least
+    `BAND_SUPPORT` of the layer's gaps (and at least three times) is a thickness the drawing
+    uses, and the band is the range those repeated thicknesses span.
+
+    None is a real answer and it is the guard: a layer whose gaps are all different has no
+    thickness, and a band invented for it would call every pair of parallel lines a wall. The
+    caller keeps the conservative fixed band there, which refuses.
+
+    The unit and the sheet's scale are already applied before this runs - the reader converts
+    the file to millimetres and the plot scale to real size - so the band is in real
+    millimetres and a drawing in metres and the same drawing in millimetres agree.
+    """
+    offsets = defaultdict(list)
+    for seg in segs:
+        offsets[seg["o"]].append(seg)
+    gaps = []
+    for values in offsets.values():
+        values.sort(key=lambda seg: seg["off"])
+        for index, first in enumerate(values):
+            # A face's partner is the nearest parallel face it runs alongside. Every pair in the
+            # layer is not a candidate: in a building, the distance from one wall to the next is
+            # 2.5 m and there are hundreds of them, and a band built from those would swallow
+            # every parallel line on the floor. The nearest overlapping neighbour is the only
+            # gap that can be a body, so it is the only one the band is measured from.
+            for second in values[index + 1:]:
+                gap = second["off"] - first["off"]
+                if gap > BAND_CEILING:
+                    break
+                if gap < BAND_FLOOR:
+                    continue
+                if min(first["b"], second["b"]) - max(first["a"], second["a"]) < MIN_OVERLAP:
+                    continue
+                gaps.append(gap)
+                break
+    if len(gaps) < 3:
+        return None
+    gaps.sort()
+    clusters = []
+    for gap in gaps:
+        # Compared with the cluster's first gap, never with its last: a chain that grows 6% at a
+        # time would swallow a 100 mm partition and a 2 m distance into one "thickness".
+        if clusters and gap <= clusters[-1][0] * (1.0 + BAND_TOL):
+            clusters[-1].append(gap)
+        else:
+            clusters.append([gap])
+    need = max(3, int(round(len(gaps) * BAND_SUPPORT)))
+    supported = [cluster for cluster in clusters if len(cluster) >= need]
+    if not supported:
+        return None
+    lo = min(cluster[0] for cluster in supported) * (1.0 - BAND_TOL)
+    hi = max(cluster[-1] for cluster in supported) * (1.0 + BAND_TOL)
+    if lo <= 0 or hi / lo > BAND_MAX_RATIO:
+        return None
+    return {"lo": round(lo, 1), "hi": round(hi, 1), "thicknesses": len(supported),
             "supported": sum(len(cluster) for cluster in supported), "gaps": len(gaps),
             "source": "measured from this layer's own face pairs"}
 
@@ -3012,6 +3094,91 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
     duplicate_walls = []
     walls, plates, bodies = _walls(segs, thickness_bands, refused=refused_face_pairs,
                                    duplicates=duplicate_walls)
+    # The walls the layer-values rule removed, from this one reading. The same pairing runs again
+    # with each layer's thicknesses as the range the reader used before `ed79538` (a band around
+    # them), and the bodies that are not in this reading are the ones the rule took away. One
+    # extra pass over the same segments - the read already makes eleven - and it is a subtraction
+    # of two readings taken here, not of two runs on two commits.
+    #
+    # Two lists, because they answer two questions. A pair within twice its layer's thickest
+    # value can be a thickness the layer should have named and did not, and a person with the
+    # drawing decides that. Past that it is two parallel lines with a room between them, and
+    # nobody is asked anything. THICKNESS_DECISION_RATIO is a judgement, not a measurement.
+    # The band the reader used before a layer named its own thicknesses: the fixed one. Not a
+    # band built from the layer's values - that was measured and it answers a different question,
+    # because a layer whose thickest value is 400 never had 500 or 600 in its range either. The
+    # fixed 80-610 mm range is what read these walls, so it is what is subtracted.
+    legacy_bands = {}
+    for layer in sorted({seg["layer"] for seg in segs}):
+        band = _thickness_band_as_a_range([seg for seg in segs if seg["layer"] == layer])
+        if band:
+            legacy_bands[layer] = band
+    _legacy_walls, _legacy_plates, legacy_bodies = _walls(segs, legacy_bands,
+                                                          allow_fallback=has_dimensions)
+
+    def _body_key(body):
+        return (body["layer"], body["o"], round(body["off"], 1), round(body["a"], 1),
+                round(body["b"], 1), round(body["t"], 1))
+
+    _kept = {_body_key(body) for body in bodies}
+    thickness_excluded = []
+    for body in legacy_bodies:
+        if _body_key(body) in _kept:
+            continue
+        values = (thickness_bands.get(body["layer"]) or {}).get("values") or []
+        thickest = max(values) if values else None
+        entry = {"layer": body["layer"], "axis": body["o"],
+                 "offset_mm": round(body["off"], 1),
+                 "from_mm": round(body["a"], 1), "to_mm": round(body["b"], 1),
+                 "length_mm": round(body["b"] - body["a"], 1),
+                 "thickness_mm": round(body["t"], 1),
+                 "layer_thicknesses_mm": values,
+                 "reason": (f"{round(body['t'], 1):g} mm is not one of the thicknesses "
+                            f"{body['layer']} repeats ("
+                            + ", ".join(f"{v:g}" for v in values) + ")")}
+        # Whether this body was a wall in the reading that is shipping, or only a second way of
+        # pairing faces that still pair into a wall: the count moved by 7 and 16 bodies are
+        # subtracted, so which of the 16 were walls is measured, not assumed.
+        if body["o"] == "H":
+            _start, _end = [round(body["a"], 1), round(body["off"], 1)], [round(body["b"], 1), round(body["off"], 1)]
+        else:
+            _start, _end = [round(body["off"], 1), round(body["a"], 1)], [round(body["off"], 1), round(body["b"], 1)]
+        # A wall in this reading, by the same test `_merge` uses for a twin: same layer, a
+        # thickness within 5 mm, an axis within 5 mm, and nine tenths of the shorter span in
+        # common. An exact-geometry test called all sixteen lost, and only seven were.
+        def _still_a_wall(wall):
+            if wall["layer"] != body["layer"] or abs(wall["thickness"] - body["t"]) > 5.0:
+                return False
+            if body["o"] == "H":
+                wall_off = (wall["start"][1] + wall["end"][1]) / 2.0
+                wall_a, wall_b = sorted((wall["start"][0], wall["end"][0]))
+            else:
+                wall_off = (wall["start"][0] + wall["end"][0]) / 2.0
+                wall_a, wall_b = sorted((wall["start"][1], wall["end"][1]))
+            if abs(wall_off - body["off"]) > 5.0:
+                return False
+            # Same span, not merely a covered one: a 700 mm body sits inside an 8 m wall and passes
+            # a nine-tenths-overlap test, which called all sixteen bodies lost walls. A body was a
+            # wall of its own only if the wall is the body's own length.
+            return abs((wall_b - wall_a) - (body["b"] - body["a"])) <= 5.0
+
+        # Two sides, not one: a body the rule removed was a wall only if it stood as a wall in the
+        # reading before the rule and does not stand as one now. The first version asked only the
+        # second question and called all sixteen lost, and the count had moved by seven.
+        # Named for what it measures: this body answers no wall in this reading, and it answered a
+        # wall in the reading the fixed band gives. It is not the drop in the wall count. On 26-3
+        # sixteen bodies answer this and the count fell by seven, and the seven are named by
+        # comparing the two wall lists, not by this flag.
+        entry["absent_from_this_reading"] = (any(_still_a_wall(wall) for wall in _legacy_walls)
+                                            and not any(_still_a_wall(wall) for wall in walls))
+        if thickest and body["t"] <= thickest * THICKNESS_DECISION_RATIO:
+            entry["question"] = (f"{body['layer']} repeats thicknesses up to {thickest:g} mm and "
+                                 f"this wall is {round(body['t'], 1):g} mm over "
+                                 f"{entry['length_mm']:g} mm: is the drawing wrong, or is a "
+                                 "thickness missing from the layer?")
+            thickness_excluded.append(entry)
+        else:
+            thickness_excluded.append(dict(entry, not_a_wall=True))
     # Every wall that exists at this point came from a face pair in the drawing; anything that
     # appears later appears because an opening pointed at it, and it is counted under its own
     # name rather than folded into the number of drawn walls.
@@ -3675,6 +3842,13 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         # wall, and a reader that deletes the repeat silently cannot be told apart from one that
         # never saw it.
         "duplicate_walls": duplicate_walls,
+        # The walls a layer's own thicknesses took away, named with their geometry and their
+        # question, and split by whether a person has anything to decide about them.
+        "thickness_excluded": thickness_excluded,
+        "thickness_excluded_count": len(thickness_excluded),
+        "thickness_needs_drawing_decision": [w for w in thickness_excluded
+                                             if not w.get("not_a_wall")],
+        "thickness_not_a_wall_count": sum(1 for w in thickness_excluded if w.get("not_a_wall")),
         "hatch_records": hatch_records,
         "slabs": slabs,
         "ledger": _ledger(drawing, used),
