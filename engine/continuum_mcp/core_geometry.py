@@ -190,6 +190,9 @@ def read_drawing(path: str, wall_height: float = 3000.0, svg_path: str | None = 
         # exists only inside a helper is a field the caller never sees. 25 December: the reader
         # reported the tree's commit under this name, then the app path returned None.
         "reader_version": (model.get("reader") or {}).get("reader_version"),
+        # The fingerprint first: the files are the identity, the commit is the history behind it.
+        "reader_stamp": (model.get("reader") or {}).get("reader_stamp"),
+        "reader_stamp_source": (model.get("reader") or {}).get("reader_stamp_source"),
         "reader_commit": (model.get("reader") or {}).get("reader_commit"),
         "reader_commit_source": (model.get("reader") or {}).get("reader_commit_source"),
         # The two shapes that live under `meta`, promoted to the root together: `layouts` and
@@ -303,11 +306,17 @@ def _reader_stamp() -> str:
 
     here = Path(__file__).resolve()
     folder = here.parent / "reader"
+    # The reader's own files are hashed by one function, shared with the identity the payload
+    # reports: two hashes of the same files, built differently, is two answers to one question.
+    from .reader.model import _reader_fingerprint
+
     # The DXF/DWG decode lives beside the reader, not in it: a cache keyed on the reader alone
-    # served answers decoded by the older decoder.
+    # served answers decoded by the older decoder. This file transforms the model after the read,
+    # so its own content belongs in the key too.
     decoder = folder.parent / "programs" / "unified" / "dxf_reader.py"
     digest = hashlib.sha256()
-    for file in [here, decoder] + sorted(folder.glob("*.py")):
+    digest.update((_reader_fingerprint(folder) or "").encode("utf-8"))
+    for file in [here, decoder]:
         try:
             digest.update(file.name.encode("utf-8"))
             digest.update(file.read_bytes())

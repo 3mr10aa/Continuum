@@ -169,12 +169,39 @@ def _reader_commit(folder) -> str | None:
     return answer.stdout.strip() or None
 
 
-def _reader_identity() -> dict:
-    """Which reader produced this model: the version, and the commit that last changed it.
+def _reader_fingerprint(folder=None) -> str | None:
+    """A hash of the reader's own source: the files, not the commit.
 
-    A number without the code that made it is not comparable with another number: the same file
-    read by two commits gives two counts, and nothing in the model said which one it was. The
-    commit is the reader's own, and the answer says where it came from.
+    A commit id is a fact about a repository's history, not about the code: a merge in someone
+    else's tree names the merge, a rebase renames the same reader, and two identical readers in two
+    trees have two commits. On 25 December the shell's tree reported its merge commit as the
+    reader's. The content is what read the file, so the content is the identity: the same files in
+    another repository hash the same, a different commit hashes the same, and one changed line
+    hashes differently.
+    """
+    import hashlib
+    from pathlib import Path
+
+    folder = Path(folder) if folder else Path(__file__).resolve().parent
+    files = sorted(folder.glob("*.py"))
+    if not files:
+        return None
+    digest = hashlib.sha256()
+    for file in files:
+        try:
+            digest.update(file.name.encode("utf-8"))
+            digest.update(file.read_bytes())
+        except OSError:
+            continue
+    return digest.hexdigest()
+
+
+def _reader_identity() -> dict:
+    """Which reader produced this model: the fingerprint of its files, then the commit.
+
+    A number without the code that made it is not comparable with another number. The fingerprint
+    is the primary identity - it is the same in every tree that holds the same files - and the
+    commit is the secondary one, for a person who wants to find the history behind it.
     """
     import os
     from pathlib import Path
@@ -186,8 +213,10 @@ def _reader_identity() -> dict:
     if not commit:
         commit = _reader_commit(folder)
         source = "the last commit that changed the reader's own files" if commit else None
-    return {"reader_version": version, "reader_commit": commit,
-            "reader_commit_source": source}
+    return {"reader_version": version,
+            "reader_stamp": _reader_fingerprint(folder),
+            "reader_stamp_source": "sha256 of the reader's own .py files, by name and content",
+            "reader_commit": commit, "reader_commit_source": source}
 
 
 #: The layer roles whose primitives are supposed to end up on a body. Everything else is the

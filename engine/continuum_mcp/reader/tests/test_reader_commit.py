@@ -61,3 +61,61 @@ def test_the_payload_says_which_reader_made_it():
     assert payload.get("reader_commit") == expected, payload.get("reader_commit")
     assert payload["model"]["reader"]["reader_commit"] == expected
     assert payload.get("reader_commit_source"), payload.get("reader_commit_source")
+
+
+def _copy_reader(tmp_path: Path, name: str) -> Path:
+    """The reader's own files in another directory: the same files, no git, no history."""
+    source = Path(__file__).resolve().parents[1]
+    target = tmp_path / name
+    target.mkdir(parents=True)
+    for file in source.glob("*.py"):
+        (target / file.name).write_bytes(file.read_bytes())
+    return target
+
+
+def test_the_same_files_in_another_directory_have_the_same_fingerprint(tmp_path):
+    """A commit id is a fact about a repository; the files are the reader."""
+    from continuum_mcp.reader.model import _reader_fingerprint
+
+    here = Path(__file__).resolve().parents[1]
+    first = _copy_reader(tmp_path, "tree-one")
+    second = _copy_reader(tmp_path, "tree-two")
+    assert _reader_fingerprint(first) == _reader_fingerprint(second) == _reader_fingerprint(here)
+
+
+def test_a_different_commit_does_not_change_the_fingerprint(tmp_path):
+    from continuum_mcp.reader.model import _reader_fingerprint
+
+    tree = _copy_reader(tmp_path, "committed")
+    _git(tmp_path, "init", "-q")
+    _git(tmp_path, "add", "-A")
+    _git(tmp_path, "commit", "-q", "-m", "the reader")
+    before = _reader_fingerprint(tree)
+    (tmp_path / "unrelated.md").write_text("not the reader\n")
+    _git(tmp_path, "add", "-A")
+    _git(tmp_path, "commit", "-q", "-m", "not the reader")
+    assert _reader_fingerprint(tree) == before
+
+
+def test_one_changed_line_changes_the_fingerprint(tmp_path):
+    from continuum_mcp.reader.model import _reader_fingerprint
+
+    tree = _copy_reader(tmp_path, "edited")
+    before = _reader_fingerprint(tree)
+    model = tree / "model.py"
+    model.write_bytes(model.read_bytes() + b"\n# one more line\n")
+    assert _reader_fingerprint(tree) != before
+
+
+@pytest.mark.needs_drawing("26-3")
+def test_the_payload_names_the_reader_by_its_files():
+    from continuum_mcp.core_geometry import read_drawing
+    from continuum_mcp.reader.model import _reader_fingerprint
+
+    payload = read_drawing("/downloads/26-3-fb5024a9.dxf")
+    expected = _reader_fingerprint(Path(__file__).resolve().parents[1])
+    assert payload.get("reader_stamp") == expected, payload.get("reader_stamp")
+    assert payload["model"]["reader"]["reader_stamp"] == expected
+    assert payload.get("reader_stamp_source"), payload.get("reader_stamp_source")
+    # The commit stays, as the second question, not the first.
+    assert payload.get("reader_commit"), payload.get("reader_commit")
