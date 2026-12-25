@@ -120,12 +120,49 @@ def footprint(model: dict):
         return [(min(xs), min(ys)), (max(xs), min(ys)), (max(xs), max(ys)), (min(xs), max(ys))]
 
 
-def solids(model: dict, wall_height: float = 3000.0):
-    """Every element of the model as (faces, colour) - the 3D of the 2D, nothing else."""
+def stated_storey(model: dict) -> float | None:
+    """The storey the drawing itself states, or None.
+
+    A storey is the gap between two levels the drawing writes - the plan's own levels first, and
+    the elevation marks in a detail block when the plan states only one. None means the drawing
+    states no two levels, and None is not 3,000 mm: a wall extruded to a number nobody read is a
+    picture of a decision nobody made.
+    """
+    def gaps(values):
+        vals = sorted({round(float(v), 1) for v in values if v is not None})
+        merged = []
+        for v in vals:
+            if merged and abs(v - merged[-1]) <= 250.0:
+                merged[-1] = max(merged[-1], v)
+            else:
+                merged.append(v)
+        out = [b - a for a, b in zip(merged, merged[1:]) if b - a > 1000.0]
+        return out
+
+    plan = [lvl.get("elevation") for lvl in (model.get("levels") or [])]
+    for band in (gaps(plan), gaps(model.get("storeys") or [])):
+        if band:
+            return round(min(band), 1)
+    return None
+
+
+def solids(model: dict, wall_height: float | None = None):
+    """Every element of the model as (faces, colour) - the 3D of the 2D, nothing else.
+
+    The height is the storey the drawing states, or a wall's own stated height. A wall with
+    neither is left out and counted in `model["solid_zero"]`, because a body built from a number
+    nobody read is the defect this whole rule exists to remove.
+    """
+    wall_height = wall_height if wall_height else stated_storey(model)
     out = []
     openings = model.get("openings") or []
+    unheighted = model.setdefault("solid_zero", [])
     for wall in model.get("walls") or []:
-        out.append((_wall_faces(wall, wall_height, openings), "#e3d3cf", "wall"))
+        height = wall_height or wall.get("height")
+        if not height:
+            unheighted.append({"element": wall.get("id"), "reason": "no stated height and no stated storey"})
+            continue
+        out.append((_wall_faces(wall, float(height), openings), "#e3d3cf", "wall"))
     for plate in model.get("plates") or []:
         (x1, y1), (x2, y2) = plate["start"], plate["end"]
         half = plate["thickness"] / 2.0
@@ -198,7 +235,7 @@ def _project(x, y, z, azimuth_deg, elevation_deg):
 def view3d_svg(model: dict, drawing, width_px: int = 1600, azimuth: float = -35.0,
                elevation: float = 38.0, frame: bool = True, title: str = "") -> str:
     """The model standing up, as SVG, with the counts on the frame."""
-    wall_height = float(model.get("wall_height") or 3000.0)
+    wall_height = model.get("wall_height") or stated_storey(model)
     pieces = solids(model, wall_height)
     a = math.radians(azimuth)
     light = (math.cos(a - math.radians(35)) * 0.6, 0.75, 0.55)
@@ -297,7 +334,10 @@ def mesh(model: dict, wall_height: float | None = None, roof: str = "band") -> d
     which is the one thing a person opening the 3D wants to see; `roof="solid"` is there for
     anyone who wants the slab, and `roof="none"` for a view of the walls alone.
     """
-    height = float(wall_height or model.get("wall_height") or 3000.0)
+    height = wall_height or model.get("wall_height") or stated_storey(model)
+    if not height:
+        # No stated storey and no stated height: the mesh says so instead of inventing one.
+        raise ValueError("no stated storey and no stated wall height: a mesh needs a height the drawing states")
     vertices: list[list[float]] = []
     faces: list[list[int]] = []
     parts: dict[str, int] = {}

@@ -516,7 +516,11 @@ fn wall_pieces(wall: &Wall, height: f32, base: f32, openings: &[Opening]) -> Vec
         let t1 = centre + width * 0.5;
         let (sill, top, kind) = match (o.sill, o.height) {
             (Some(sill), Some(height)) => (sill, sill + height, 1.0f32),
-            _ => (0.0, height, 2.0f32),
+            // No stated height: the opening is not cut. A hole cut to the wall's body is a hole
+            // the drawing never stated, and when the body itself came from a candidate level it
+            // is a number invented twice over. The plan still draws the opening by the width it
+            // read, and the 3D counts it by name - opening_height_unstated.
+            _ => continue,
         };
         // The cut, said out loud with the wall it is in and where each height came from: a void
         // at a height the model did not carry is the defect this line exists to make impossible
@@ -1202,12 +1206,9 @@ pub fn derived_levels(model: &Model) -> Vec<(String, f32, String, LevelSource)> 
     // The levels the drawing itself names, and the walls that stand on them, come first: a
     // level a wall stands on is the level the file states, and a storey between two of them is
     // the file's own reading.
-    let standing: std::collections::BTreeSet<&str> =
-        model.walls.iter().map(|w| w.level.as_str()).collect();
     let mut out: Vec<(String, f32, String, LevelSource)> = model
         .levels
         .iter()
-        .filter(|l| standing.contains(l.id.as_str()))
         .map(|l| (l.id.clone(), l.elevation, l.name.clone(), LevelSource::Plan))
         .collect();
     // Then the elevation marks the drawing writes. On 26-3 every one of them is on a detail
@@ -1252,11 +1253,29 @@ pub fn derived_levels(model: &Model) -> Vec<(String, f32, String, LevelSource)> 
 pub fn storey_above(derived: &[(String, f32, String, LevelSource)], base: f32) -> Option<(f32, LevelSource)> {
     let mut above: Option<(f32, LevelSource)> = None;
     for (_, elev, _, src) in derived {
+        // A provisional level is a candidate, and a candidate may be shown and may not be used
+        // to build or cut anything: Main's rule of 25 December. A mark in a detail block says a
+        // number the section writes, not that a wall of this plan runs to it, so no body is
+        // measured against it - a storey taken from one would make every opening cut to it.
+        if *src == LevelSource::DetailMarks {
+            continue;
+        }
         if *elev > base + 1.0 && above.map(|(a, _)| *elev < a).unwrap_or(true) {
             above = Some((*elev, *src));
         }
     }
     above
+}
+
+/// The levels the drawing writes that are not levels of this plan: candidates, shown and never
+/// used to build. On 26-3 they are +16.43, +16.50, +17.93 and +18.00, and none of them is a
+/// storey the plan declares.
+pub fn candidate_levels(model: &Model) -> Vec<f32> {
+    derived_levels(model)
+        .into_iter()
+        .filter(|(_, _, _, src)| *src == LevelSource::DetailMarks)
+        .map(|(_, e, _, _)| e)
+        .collect()
 }
 
 /// Walls joined where they meet: one continuous run per corner, not a box per wall.
@@ -1804,13 +1823,19 @@ pub fn build_scene(model: &Model) -> Scene {
         let traced = s.regions.iter().filter(|r| r.source == "face_trace").count();
         let envelope = s.regions.iter().filter(|r| r.source != "face_trace").count();
         eprintln!(
-            "scene3d: curved_walls_in_model={} curved_walls_unbounded={} walls_unqualified={} facade_openings_drawn={} facade_openings_unplaced={} walls_in_model={} wall_records={} walls_boxed={} wall_boxes={} void_boxes={} closed_regions={} floor_regions_traced={} envelope_regions={} slab_quads={} openings_in_model={} openings_hosted_on_these_walls={} openings_cut={} openings_cut_to_wall_body={} wall_height_source=storey_from_plan_levels:{} storey_from_detail_marks:{} stated_in_the_wall_record:{} unstated:{} wall_height_unknown={} facade_height=storey_from_plan_levels:{} storey_from_detail_marks:{} unknown:{} no_window_band:{} curved_height_unknown={} column_height_unknown={}",
+            "scene3d: curved_walls_in_model={} curved_walls_unbounded={} walls_unqualified={} facade_openings_drawn={} facade_openings_unplaced={} walls_in_model={} wall_records={} walls_boxed={} wall_boxes={} void_boxes={} closed_regions={} floor_regions_traced={} envelope_regions={} slab_quads={} openings_in_model={} openings_hosted_on_these_walls={} openings_cut={} opening_height_unstated={} wall_height_source=storey_from_plan_levels:{} storey_from_detail_marks:{} stated_in_the_wall_record:{} unstated:{} wall_height_unknown={} facade_height=storey_from_plan_levels:{} storey_from_detail_marks:{} unknown:{} no_window_band:{} curved_height_unknown={} column_height_unknown={} scene_max_z={:.0} scene_min_z={:.0}",
             model.curved_walls.len(), curved_unbounded, model.walls_unqualified.len(), facade_openings_drawn, facade_openings_unplaced, model.walls.len(), joined.len(), walls_with_boxes, wall_boxes, void_boxes, s.regions.len(), traced, envelope, slab_quads,
-            model.openings.len(), hosted_seen, void_boxes, voids_full_height,
+            model.openings.len(), hosted_seen, void_boxes,
+            model.openings.iter().filter(|o| o.height.is_none() && o.width.is_some()).count(),
             walls_height_stated, walls_height_provisional, walls_height_own, walls_height_unstated,
             heights_unknown,
             facade_storey_stated, facade_storey_provisional, facade_height_unknown, facade_band_missing,
-            curved_height_unknown, columns_height_unknown);
+            curved_height_unknown, columns_height_unknown,
+            // The height the mesh actually reaches, printed beside the heights the model states:
+            // a panel that says 16,500 mm over a picture 3 m tall is two numbers with one subject,
+            // and this is the line that makes the difference impossible to hide.
+            s.vertices.iter().map(|v| v.pos[2]).fold(f32::MIN, f32::max),
+            s.vertices.iter().map(|v| v.pos[2]).fold(f32::MAX, f32::min));
         for r in &s.refusals {
             eprintln!("refusal: {} {} {}", r.code, r.element, r.detail);
         }
@@ -2512,11 +2537,11 @@ mod tests {
         assert_eq!(refused, vec!["W1"], "the wall is not named: {refused:?}");
     }
 
-    /// The other half of the same rule: when the drawing does state a level above, the wall runs
-    /// to it - and a level that came from a detail block is marked provisional, because the file
-    /// states the number and not that a wall of this plan runs to it.
+    /// Main's rule of 25 December, the other half: a provisional value may be shown and may not
+    /// be used to build or cut another element. A mark in a detail block is a candidate - the
+    /// wall it would height builds no body, and the candidate is named for the panel.
     #[test]
-    fn a_wall_takes_the_storey_the_drawing_states_and_a_detail_mark_is_provisional() {
+    fn a_detail_mark_is_a_candidate_and_builds_nothing() {
         let mut m = Model::default();
         m.walls.push(Wall {
             id: "W1".into(), level: "L1".into(), start: [0.0, 0.0], end: [6000.0, 0.0],
@@ -2524,13 +2549,11 @@ mod tests {
         });
         m.storeys = vec![0.0, 16500.0];
         let derived = super::derived_levels(&m);
-        let top = super::storey_above(&derived, 0.0);
-        let (elev, src) = top.expect("the drawing states a level above 0");
-        assert!((elev - 16500.0).abs() < 1.0, "the storey above 0 is {elev}");
-        assert!(src.provisional(), "a detail mark is provisional: {src:?}");
-        assert_eq!(src.as_str(), "storey_from_detail_marks");
+        assert!(super::storey_above(&derived, 0.0).is_none(),
+                "a detail mark is not a storey a body may be built to");
+        assert!(super::candidate_levels(&m).contains(&16500.0), "the candidate is named: {:?}", super::candidate_levels(&m));
         let s = super::build_scene(&m);
-        assert!(!s.indices.is_empty(), "a wall with a stated storey builds a body");
+        assert_eq!(s.indices.len(), 0, "a wall measured against a candidate builds no body");
     }
     use super::*;
 
@@ -2606,11 +2629,12 @@ mod tests {
         // blocks inside a floor the size of the plan. The facade is its own surface and it is
         // drawn in glass; a wall the drawing states as an arc is drawn as the ring it is.
         let mut m = sample();
-        // The drawing states the storey above the ground: a facade runs to the next level the
-        // drawing states, and when it states none the surface is refused by name. The 3,000 mm
-        // that used to stand in for a missing storey is gone from the code, so the fixture
-        // states the level instead - which is what a real sheet does.
-        m.storeys = vec![0.0, 3000.0];
+        // The drawing states the level above the ground as a level of the plan: a facade runs to
+        // the next level the drawing states, and when it states none the surface is refused by
+        // name. The 3,000 mm that used to stand in for a missing storey is gone from the code, so
+        // the fixture states the level instead - which is what a real sheet does. A mark in a
+        // detail block is a candidate and carries no body, so it is not what is stated here.
+        m.levels.push(Level { id: "L2".into(), name: "1".into(), elevation: 3000.0 });
         m.facades.push(Facade {
             id: "FA001".into(),
             level: "L1".into(),
@@ -2651,9 +2675,11 @@ mod tests {
     fn a_wall_runs_to_the_next_level_the_drawing_states() {
         // A drawing that states two levels says how tall the storey is. A 3 m wall under a
         // 16.5 m storey is a stub inside a glass box, and the number 3000 is the model's guess
-        // for a file that says nothing, not a reading of this one.
+        // for a file that says nothing, not a reading of this one. The two levels are levels of
+        // the plan: an elevation mark in a detail block is a candidate, and since Main's rule of
+        // 25 December nothing is built to a candidate.
         let mut m = sample();
-        m.storeys = vec![0.0, 16500.0];
+        m.levels.push(Level { id: "L2".into(), name: "1".into(), elevation: 16500.0 });
         let s = build_scene(&m);
         // A wall's own quads, by the element they name: the level's wire box is drawn in the
         // same colour and would otherwise be the tallest thing in the scene.
@@ -2691,7 +2717,7 @@ mod tests {
         m.levels.push(Level { id: "L1".into(), name: "G".into(), elevation: 0.0 });
         // The three sides need a storey to stand in: a facade with no level above it is refused
         // by name now, where it used to be extruded to 3,000 mm nobody read.
-        m.storeys = vec![0.0, 3000.0];
+        m.levels.push(Level { id: "L2".into(), name: "1".into(), elevation: 3000.0 });
         m.facades.push(side("FA1", [0.0, 0.0], [12000.0, 0.0]));
         m.facades.push(side("FA2", [12000.0, 0.0], [0.0, 8000.0]));
         m.facades.push(side("FA3", [0.0, 8000.0], [0.0, 0.0]));

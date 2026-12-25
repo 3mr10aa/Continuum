@@ -65,7 +65,7 @@ def _segments(entities, layer_re, use_all=None):
     return segs
 
 
-def model_from_path(path, height=3000.0) -> dict:
+def model_from_path(path, height=None) -> dict:
     """A drawing file -> the model, read by the same reader the Core page reads it with.
 
     There is one reader. A tool that built its own model from the same file would report a
@@ -81,7 +81,7 @@ def model_from_path(path, height=3000.0) -> dict:
     return read_drawing(str(path), wall_height=height)["model"]
 
 
-def recognize(entities: list[dict], height=3000.0, t_min=50.0, t_max=600.0,
+def recognize(entities: list[dict], height=None, t_min=50.0, t_max=600.0,
               level_name="Level 1", blocks: dict | None = None) -> dict:
     """Raw CAD entities -> canonical model. Walls from parallel line pairs."""
     lvl = {"id": "L1", "name": level_name, "elevation": 0.0}
@@ -183,7 +183,7 @@ def _pair_candidates(segs, t_max, t_min=50.0):
         yield i, found
 
 
-def _paired_walls(segs, height=3000.0, t_min=50.0, t_max=600.0):
+def _paired_walls(segs, height=None, t_min=50.0, t_max=600.0):
     """The walls the parallel-pair rule finds in `segs` - one segment paired with its nearest
     parallel partner that overlaps it. Split out so the two passes over the layers share it.
 
@@ -319,7 +319,10 @@ def _recognize_openings(entities, model):
         model["openings"].append({"id": f"O{len(model['openings'])+1}", "kind": kind, "layer": layer,
                                   "host": host,
                                   "offset": round(off, 3), "width": width,
-                                  "height": 2100.0 if kind == "door" else 1200.0,
+                                  # The file states no door or window height, so none is written:
+                                  # 2,100 for a door and 1,200 for a window were this line's own
+                                  # numbers, and a body built on them is a picture of a decision.
+                                  "height": None,
                                   "sill": 0.0 if kind == "door" else 900.0,
                                   "source": {"block": name, "insert": pt}})
 
@@ -375,6 +378,9 @@ def _recognize_stairs(entities, model):
             "id": f"S{len(model['stairs'])+1}", "level": "L1", "to_level": "L1",
             "boundary": [round(c[0], 3), round(c[1], 3), round(c[2], 3), round(c[3], 3)],
             "kind": "straight", "width": round(min(w, h), 3),
+            # STILL AN INVENTED NUMBER, and named as one: 3,000 mm is not in any file this
+            # program reads. It is left here until the stair's rise is read from the
+            # drawing's own elevations, and it is on the remaining list.
             "riser": round(3000.0 / steps, 1), "tread": round(max(w, h) / steps, 1),
             "steps": steps, "rise": 3000.0, "direction": "up",
             "layer": c[4][0], "source": {"elements": c[5]},

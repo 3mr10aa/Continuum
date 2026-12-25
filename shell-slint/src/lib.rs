@@ -8660,20 +8660,24 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
         // cut at. A storey a detail block marks is provisional and the page says the word: the
         // file states the number and does not state that a wall of this plan runs to it. A wall
         // with no height at all is counted and named, and no body stands in its place.
-        let derived = core::geom::derived_levels(m);
-        let provisional = derived.iter().filter(|(_, _, _, s)| s.provisional()).count();
+        let candidates = core::geom::candidate_levels(m);
         let count = |code: &str| c.scene.as_ref()
             .map(|sc| sc.refusals.iter().filter(|r| r.code == code).count())
             .unwrap_or(0);
         let unknown = count("wall_height_unknown");
         let columns = count("column_height_unknown");
         let facades = count("facade_height_unknown");
-        if provisional > 0 {
+        if !candidates.is_empty() {
+            // A candidate may be shown and may not be built on. The line names the values so a
+            // person can answer the one question that unlocks the whole 3D: how many storeys,
+            // and how tall is each one.
+            let list: Vec<String> = candidates.iter().map(|mm| format!("{mm:.0}")).collect();
+            let n = candidates.len();
             reason = joined(
                 reason,
                 trf(
-                    format!("{provisional} مستوى مصدره علامة تفصيلة — مبدئي، مش مستوى بلان، والحيط ماشية عليه"),
-                    format!("{provisional} levels come from detail marks - provisional, not plan levels, and the walls run to them")
+                    format!("الرسمة مفيهاش مستوى بلان فوق المستوى ده — المرشّحين {n}: {} — وولا واحد منهم مستوى", list.join(" · ")),
+                    format!("the drawing states no plan level above this one - candidates ({n}): {} - and not one of them is a level", list.join(" · "))
                 )
             );
         }
