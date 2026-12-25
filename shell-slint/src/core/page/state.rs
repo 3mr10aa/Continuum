@@ -417,77 +417,53 @@ impl PageState {
     }
 
     pub fn fit_plan(&mut self) {
-        // The rule, copied from the old Core screen rather than re-invented, and written here
-        // so the next reader knows which box is which:
+        // The rule, decided on 25 December and written here so the next reader knows which box
+        // is which:
         //   * the fit is the DRAWN sheet frame x 1.02, and the centre is that same box;
-        //   * `paper_box_mm` (841 x 594) and `frame_box_mm` (796 x 558) are the reader's two
-        //     measures and neither of them feeds the fit - the drawn frame is 841 x 594 at
-        //     (978.4, -85.8) on 26-3, which is the paper's own edge 28 mm right and 84 mm
-        //     down from `paper_box_mm`;
-        //   * `paper_ink` holds both outlines, so it measures their union (869 x 678) and is
-        //     a diagnostic, never the fit.
+        //   * the drawn frame is the primitive in the paper set whose own size equals
+        //     `paper_box_mm`'s size within a millimetre - on 26-3 that is a closed rectangle
+        //     841 x 594 at (978.4, -85.8), which is the number the old Core screen shows
+        //     (841 x 1.02 = 857.82);
+        //   * `paper_box_mm` is the fallback when no such primitive is drawn, and the log says
+        //     so when it is taken;
+        //   * `frame_box_mm` (796 x 558) is the inner frame the drawing draws inside the paper
+        //     and never feeds the fit; `paper_ink` holds both outlines and is a diagnostic.
         let Some(sheet) = self.sheet.as_ref() else { return };
-        let mut xs: Vec<f32> = Vec::new();
-        let mut ys: Vec<f32> = Vec::new();
-        let mut skipped_dims = 0usize;
-        for shape in &sheet.paper_ink {
-            if shape.rank == 7 {
-                skipped_dims += 1;
-                continue;
-            }
-            // The reader's paper outline is not the drawn frame: it sits a little off it and
-            // would widen the box to the union of the two. It is one primitive per sheet whose
-            // points all lie on `paper_box_mm`'s edges.
-            if let Some((p0, p1)) = sheet.paper_box {
-                let on_edge = |q: &[f32; 2]| {
-                    let near = |a: f32, b: f32| (a - b).abs() < 1.0;
-                    (near(q[0], p0[0]) || near(q[0], p1[0]) || near(q[1], p0[1]) || near(q[1], p1[1]))
-                };
-                if !shape.pts.is_empty() && shape.pts.iter().all(on_edge) {
+        let paper = sheet.paper_box;
+        let target = paper.map(|(a, b)| ((b[0] - a[0]).abs(), (b[1] - a[1]).abs()));
+        let mut frame: Option<([f32; 2], [f32; 2])> = None;
+        if let Some((tw, th)) = target {
+            for shape in &sheet.paper_ink {
+                if shape.pts.len() < 3 {
                     continue;
                 }
-            }
-            for q in &shape.pts {
-                xs.push(q[0]);
-                ys.push(q[1]);
+                let mut lo = [f32::INFINITY, f32::INFINITY];
+                let mut hi = [f32::NEG_INFINITY, f32::NEG_INFINITY];
+                for q in &shape.pts {
+                    lo[0] = lo[0].min(q[0]); lo[1] = lo[1].min(q[1]);
+                    hi[0] = hi[0].max(q[0]); hi[1] = hi[1].max(q[1]);
+                }
+                let (w, h) = (hi[0] - lo[0], hi[1] - lo[1]);
+                if (w - tw).abs() <= 1.0 && (h - th).abs() <= 1.0 {
+                    frame = Some((lo, hi));
+                    break;
+                }
             }
         }
-        let (min, max) = if xs.len() > 64 {
-            let pick = |v: &mut Vec<f32>, q: f32| -> f32 {
-                v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-                v[((v.len() - 1) as f32 * q) as usize]
-            };
-            let (x0, y0) = (pick(&mut xs, 0.002), pick(&mut ys, 0.002));
-            let (x1, y1) = (pick(&mut xs, 0.998), pick(&mut ys, 0.998));
-            ([x0, y0], [x1, y1])
-        } else if let Some(b) = sheet.paper_box {
-            b
-        } else {
-            sheet.draw_box
+        let mut took_fallback = false;
+        let (min, max) = match (frame, paper) {
+            (Some(b), _) => b,
+            (None, Some(b)) => {
+                took_fallback = true;
+                b
+            }
+            (None, None) => sheet.draw_box,
         };
         if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
-            // Which class of primitive puts the box where it is: one line per rank, with its
-            // own box. A class that reaches past the frame is named here instead of guessed.
-            let mut per_rank: std::collections::BTreeMap<u8, (usize, f32, f32, f32, f32)> =
-                std::collections::BTreeMap::new();
-            for shape in &sheet.paper_ink {
-                if shape.pts.is_empty() {
-                    continue;
-                }
-                let e = per_rank.entry(shape.rank).or_insert((0, f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY));
-                e.0 += 1;
-                for q in &shape.pts {
-                    e.1 = e.1.min(q[0]); e.2 = e.2.min(q[1]);
-                    e.3 = e.3.max(q[0]); e.4 = e.4.max(q[1]);
-                }
-            }
-            for (rank, (n, x0, y0, x1, y1)) in &per_rank {
-                eprintln!("plan-rank page=new rank={} shapes={} box=({:.1},{:.1})..({:.1},{:.1})", rank, n, x0, y0, x1, y1);
-            }
             eprintln!(
-                "plan-frame page=new pts={} dims_skipped={} box=({:.1},{:.1})..({:.1},{:.1}) size=({:.1},{:.1})",
-                xs.len(), skipped_dims, min[0], min[1], max[0], max[1],
-                max[0] - min[0], max[1] - min[1]);
+                "plan-frame page=new source={} box=({:.1},{:.1})..({:.1},{:.1}) size=({:.1},{:.1})",
+                if took_fallback { "paper_box_mm (no drawn frame)" } else { "the drawn frame" },
+                min[0], min[1], max[0], max[1], max[0] - min[0], max[1] - min[1]);
         }
         self.view2d.fit_box(min, max);
         // Two per cent past the frame: the old screen's own number, not a new one.
