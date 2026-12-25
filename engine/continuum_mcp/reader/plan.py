@@ -3295,9 +3295,13 @@ def _concrete_areas(drawing):
     for index, region in enumerate(regions, start=1):
         lines = [id_of[h] for h in region.get("line_handles") or () if h in id_of]
         boundaries = [id_of[h] for h in region.get("boundary_handles") or () if h in id_of]
-        if not lines and not boundaries:
-            continue
         loops = region.get("loops") or []
+        # A fill that drew its pattern lines returned before it emitted its boundary, so 37 of
+        # 26-3's fills have lines and no boundary handle. The loops are the boundary, and they
+        # are in the record either way: skipping the region because no primitive was emitted for
+        # it threw away an area the file states.
+        if not lines and not boundaries and not loops:
+            continue
         twice_area = 0.0
         for loop in loops:
             for (ax, ay), (bx, by) in zip(loop, loop[1:] + loop[:1]):
