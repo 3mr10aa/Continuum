@@ -287,6 +287,12 @@ def read_drawing(path: str, wall_height: float = 3000.0, svg_path: str | None = 
         "reader_stamp_source": (model.get("reader") or {}).get("reader_stamp_source"),
         "reader_commit": (model.get("reader") or {}).get("reader_commit"),
         "reader_commit_source": (model.get("reader") or {}).get("reader_commit_source"),
+        # What the read covered, and how much of the ink is annotation rather than building. The
+        # reader states both; left under `meta` they were fields the shell never saw, and a number
+        # the page cannot read is a number the page does not have. 25 December: `complete` and
+        # `not_in_a_body` were removed from the root by the reader and nothing said so.
+        "geometry_coverage": (model.get("coverage_verdict") or {}).get("geometry_coverage"),
+        "annotation_share": (model.get("coverage_verdict") or {}).get("annotation_share"),
         # The two shapes that live under `meta`, promoted to the root together: `layouts` and
         # `sheets` are siblings in `meta`, and promoting one of them alone is how the shell read
         # the root, found no `sheets`, and drew a page with no paper while the reader was holding

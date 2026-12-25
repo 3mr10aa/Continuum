@@ -10487,6 +10487,63 @@ fn core_show_answer(
                                 ));
                             }
                         }
+                        // The payload's own counts, under the names it actually carries. The
+                        // line above reads `read_counts`, which the reader no longer sends:
+                        // a field that is gone leaves the status line blank, and a blank line
+                        // is worse than a wrong number because nothing says a number is missing.
+                        // So this reads `ledger` and `counts`, and when a field it needs is not
+                        // there it says so out loud instead of drawing nothing.
+                        if v.get("read_counts").is_none() {
+                            let prims = v.get("draw_count").and_then(|x| x.as_i64()).unwrap_or(0);
+                            let drawn = c.sheet.len() as i64;
+                            match v.get("ledger") {
+                                Some(lg) => {
+                                    let unread = lg.get("unread").and_then(|x| x.as_i64());
+                                    let mut by_type: Vec<(String, i64)> = lg
+                                        .get("types")
+                                        .and_then(|t| t.as_object())
+                                        .map(|o| {
+                                            o.iter()
+                                                .filter_map(|(k, x)| {
+                                                    let u = x.get("unread").and_then(|y| y.as_i64()).unwrap_or(0);
+                                                    if u > 0 { Some((k.clone(), u)) } else { None }
+                                                })
+                                                .collect()
+                                        })
+                                        .unwrap_or_default();
+                                    by_type.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+                                    let said = by_type
+                                        .iter()
+                                        .map(|(k, n)| format!("{k} x{n}"))
+                                        .collect::<Vec<_>>()
+                                        .join(" ");
+                                    let dims = lg.get("types")
+                                        .and_then(|t| t.get("dimension"));
+                                    let dim_read = dims.and_then(|d| d.get("read")).and_then(|x| x.as_i64());
+                                    let dim_unread = dims.and_then(|d| d.get("unread")).and_then(|x| x.as_i64());
+                                    c.status = trf(
+                                        format!("الملف بدائيات {prims} · مرسوم {drawn}"),
+                                        format!("file primitives {prims} · drawn {drawn}"),
+                                    ).to_string();
+                                    match (unread, dim_read, dim_unread) {
+                                        (Some(u), Some(dr), Some(du)) => c.add_reason(trf(
+                                            format!("{u} مش مرسوم{} · الأبعاد {dr} مقروءة · {du} مش مرسومة",
+                                                    if said.is_empty() { String::new() } else { format!(" ({said})") }),
+                                            format!("{u} not drawn{} · dimensions {dr} read · {du} not drawn",
+                                                    if said.is_empty() { String::new() } else { format!(" ({said})") }),
+                                        )),
+                                        _ => c.add_reason(trf(
+                                            "الحقل مش موجود: ledger.unread أو ledger.types.dimension".to_string(),
+                                            "field missing: ledger.unread or ledger.types.dimension".to_string(),
+                                        )),
+                                    }
+                                }
+                                None => c.add_reason(trf(
+                                    "الحقل مش موجود: read_counts وledger — العدد مش متاح".to_string(),
+                                    "field missing: read_counts and ledger - the count is not available".to_string(),
+                                )),
+                            }
+                        }
                         // The frame wraps the whole sheet - its border, its title block, its
                         // north arrow - not only the plan drawn on it. A page that fits the
                         // plan crops the paper, and the paper is half of what a sheet is.
