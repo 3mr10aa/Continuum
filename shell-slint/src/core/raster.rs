@@ -1096,6 +1096,53 @@ pub fn pick_plan(args: &PlanArgs, x: f32, y: f32, width: u32, height: u32) -> Op
     None
 }
 
+/// The sheet's own line a press landed on, in the model's millimetres.
+///
+/// The same `View2` and the same `ss` as the frame that was drawn: a pick is a question about
+/// the picture on screen, so it is answered with the picture's own transform and nothing else.
+/// A second copy of the transform is what puts a click on the wrong line, and there is one.
+/// The nearest line within a pixel and a half wins; a word is a point, not a line, and is not
+/// picked here.
+pub fn pick_ink(args: &PlanArgs, x: f32, y: f32, width: u32, height: u32) -> Option<usize> {
+    let v = View2::new(args, (width as f32) * args.ss as f32, (height as f32) * args.ss as f32);
+    let p = v.from(x * args.ss as f32, y * args.ss as f32);
+    // A pixel and a half, in the model's own millimetres at this view's scale.
+    let tol = 1.5 / v.s.abs().max(1e-9);
+    let mut best: Option<(u8, f32, usize)> = None;
+    for (i, sh) in args.sheet.iter().enumerate() {
+        if sh.space == "paper" || sh.pts.len() < 2 { continue; }
+        let mut d = f32::MAX;
+        let n = if sh.closed { sh.pts.len() } else { sh.pts.len() - 1 };
+        for k in 0..n {
+            let a = sh.pts[k];
+            let b = sh.pts[(k + 1) % sh.pts.len()];
+            d = d.min(seg_distance(p, a, b));
+        }
+        if d <= tol {
+            // The higher rank is drawn on top, so it is what a press means; among equals the
+            // nearer line wins.
+            let better = match best {
+                None => true,
+                Some((br, bd, _)) => sh.rank > br || (sh.rank == br && d < bd),
+            };
+            if better { best = Some((sh.rank, d, i)); }
+        }
+    }
+    best.map(|(_, _, i)| i)
+}
+
+/// Distance from a point to a segment, in the units of the points.
+fn seg_distance(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let len2 = dx * dx + dy * dy;
+    if len2 <= 1e-12 {
+        return ((p[0] - a[0]).powi(2) + (p[1] - a[1]).powi(2)).sqrt();
+    }
+    let t = (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2).clamp(0.0, 1.0);
+    let (qx, qy) = (a[0] + t * dx, a[1] + t * dy);
+    ((p[0] - qx).powi(2) + (p[1] - qy).powi(2)).sqrt()
+}
+
 // ---------------------------------------------------------------- the solid
 
 pub struct SolidArgs<'a> {

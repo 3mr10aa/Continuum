@@ -772,6 +772,13 @@ impl Controller {
                 true
             }
             _ => {
+                // The drawing's own lines first: they are what the page draws, and each one
+                // names its element through `eid`. A press on a line that belongs to no element
+                // falls through to the plan, and a press on nothing returns false.
+                if let Some(id) = self.pick_ink_pixels(x, y) {
+                    self.page.select(id.clone(), "عنصر", id);
+                    return true;
+                }
                 // The shapes the last frame actually drew, not the page's conditional answer.
                 let shapes = if self.last_shapes.is_empty() {
                     self.page.plan_for_pick()
@@ -788,6 +795,25 @@ impl Controller {
                 true
             }
         }
+    }
+
+    /// The element under a press on the drawing's own ink, by the line's own index.
+    ///
+    /// The args are built exactly as the frame built them, so the transform is the frame's:
+    /// `sheet.eid[index]` is the element that line was read for, and an empty entry is a line
+    /// the reader could not name - which the caller reports rather than inventing an element.
+    pub fn pick_ink_pixels(&mut self, x: f32, y: f32) -> Option<String> {
+        let (w, h) = self.page.view;
+        if w <= 0.0 || h <= 0.0 { return None; }
+        let shapes = self.page.plan_shapes();
+        let ink = self.page.page_ink();
+        let args = self.page.plan_args(&shapes, &ink);
+        let index = raster::pick_ink(&args, x, y, w as u32, h as u32)?;
+        if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+            let named = self.page.element_at(index).map(|s| s.to_string());
+            eprintln!("pick-ink: point ({}, {}) -> ink index {} element {:?}", x, y, index, named);
+        }
+        self.page.element_at(index).map(|s| s.to_string()).filter(|s| !s.is_empty())
     }
 
     /// Execute the exact tool that a key resolves to. Kept public for tests and shell adapters.

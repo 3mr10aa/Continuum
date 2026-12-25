@@ -8614,10 +8614,10 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
                 eprintln!("pick scan: pick_shapes={} extents={:?} zoom={} pan={:?} ss={}",
                           shapes_now.len(), args_now.extents, args_now.zoom, args_now.pan, args_now.ss);
                 let mut found: Option<(f32, f32, String)> = None;
-                let mut y = 4.0f32;
-                'scan: while y < h - 4.0 {
-                    let mut x = 4.0f32;
-                    while x < w - 4.0 {
+                let mut y = 40.0f32;
+                'scan: while y < h - 40.0 {
+                    let mut x = 40.0f32;
+                    while x < w - 40.0 {
                         // Both halves of a click, exactly as the mouse does it: the shell's own
                         // pick on the sheet's ink, then the page's pick on its plan shapes.
                         // Whichever sets a selection is the one that answers for the point.
@@ -8634,9 +8634,9 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
                                 break 'scan;
                             }
                         }
-                        x += 4.0;
+                        x += 40.0;
                     }
-                    y += 4.0;
+                    y += 40.0;
                 }
                 match found {
                     Some((x, y, id)) => {
