@@ -610,8 +610,10 @@ impl Controller {
             // is. A door read as "layer: a_bu_door_s" and nothing else is a row, not a profile -
             // and a door the reader could not put in a wall says so here instead of leaving the
             // host blank, because a blank host reads as "no host needed".
-            ("الفتحة", &["width", "clear_width_mm", "height", "sill", "host", "host_type",
-                        "cut_by", "opening_source", "station_mm", "lateral_mm"]),
+            ("الفتحة", &["width", "العرض", "clear_width_mm", "height", "الارتفاع", "sill",
+                        "host", "host_type", "cut_by", "opening_source", "station_mm",
+                        "lateral_mm", "inside_wall", "gap_between", "symbol", "leaves",
+                        "النوع"]),
             // `length` and `span_mm` are not in this group. On 26-3-b the reader's `length`
             // is 10650 and the one primitive that is W001 is a 600 x 8400 rectangle: 10650 is
             // the merged body, and the wall that is drawn is 8.40. The drawn length comes from
@@ -626,13 +628,14 @@ impl Controller {
             // only the English name leaves the fact out while counting it as ungrouped. Both
             // names are listed, and the label a person sees is one.
             ("الهندسة", &["thickness", "السماكة", "width", "height", "الارتفاع", "axis", "bbox",
-                         "area_mm2", "البداية", "النهاية", "المنسوب", "الكود"]),
+                         "area_mm2", "البداية", "النهاية", "المنسوب", "الكود", "المركز",
+                         "axis_point", "axis_coordinate_mm"]),
             ("الطبقة", &["layer", "الطبقة"]),
             ("التظليل والأوجه", &["hatched", "face_left", "face_right", "face_span_mm", "الأرقام"]),
         ];
         // The program's own bookkeeping, not the engineer's reading: a list of primitive ids
         // and a reader expression belong in the log, not on the element.
-        let hidden = ["source", "prims", "certainty", "hatch_prims"];
+        let hidden = ["source", "prims", "certainty", "hatch_prims", "level_source"];
         let mut shown = 0usize;
         // A row this panel worked out from the record is not a field of the record, and the two
         // are counted apart: a counter that adds them together says the reader sent a field it
@@ -1147,6 +1150,8 @@ fn engineer_text(key: &str, value: &str) -> (String, String) {
         "lateral_mm" => "الإزاحة الجانبية",
         "inside_wall" => "داخل الحيطة",
         "leaves" => "المصراع",
+        "symbol" => "الرمز",
+        "gap_between" => "الفتحة بين الحياط",
         other => other,
     };
     let nums: Vec<f32> = value
