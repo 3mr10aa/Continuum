@@ -64,6 +64,12 @@ pub struct Sheet {
     /// different space (a 1:100 plot of the same building is 100 times smaller), so a fit that
     /// mixes the two leaves the drawing at a fraction of the window.
     pub plan_box: ([f32; 2], [f32; 2]),
+    /// The box of the ink the page draws, in the space it draws it in: after the model -> drawing
+    /// mapping, so it is in the same millimetres as the paper frame. This is the box the 2D fit
+    /// takes. It is stored with the sheet because the box belongs to the drawing, not to whatever
+    /// window happens to be looking at it: the plan's model box is 93.3 m and the paper frame is
+    /// 796 mm, and a fit in either of those spaces is a fit of something that is not on the page.
+    pub ink_box: ([f32; 2], [f32; 2]),
     /// The drawing itself, primitive by primitive.
     pub ink: Vec<SheetShape>,
     /// The primitives the drawing puts on the paper itself (`sp == "paper"`), which is what
@@ -616,6 +622,22 @@ impl Sheet {
             }
             if lo[0] > hi[0] { ([0.0, 0.0], [0.0, 0.0]) } else { (lo, hi) }
         };
+        // The box of the mapped ink, taken from the points after the mapping - the same points
+        // the page will draw. A file whose ink is all on the paper already carries its own space,
+        // so the paper box is the fallback and not a second measurement.
+        let ink_box = if mapped_lo[0] <= mapped_hi[0] {
+            (mapped_lo, mapped_hi)
+        } else {
+            let mut lo = [f32::INFINITY, f32::INFINITY];
+            let mut hi = [f32::NEG_INFINITY, f32::NEG_INFINITY];
+            for shape in &paper_ink {
+                for q in &shape.pts {
+                    lo[0] = lo[0].min(q[0]); lo[1] = lo[1].min(q[1]);
+                    hi[0] = hi[0].max(q[0]); hi[1] = hi[1].max(q[1]);
+                }
+            }
+            if lo[0] > hi[0] { ([0.0, 0.0], [0.0, 0.0]) } else { (lo, hi) }
+        };
         Ok(Sheet {
             name: text_of(v, "name", "نموذج"),
             path: text_of(v, "path", ""),
@@ -637,6 +659,7 @@ impl Sheet {
             verify_errors,
             verify_warnings,
             plan_box,
+            ink_box,
             draw_box,
             paper_box,
             frame_box,

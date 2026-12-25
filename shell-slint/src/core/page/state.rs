@@ -305,8 +305,17 @@ impl PageState {
         self.status = line.into();
     }
 
+    /// The window the page is drawn in. The fit is a fit of this window, so a view that is still
+    /// the fitted one is re-fitted when the window changes size: 900x520 was the page's default
+    /// and the element is 1000x876, and a fit computed against the old size is wrong from the
+    /// first number. A view the person has zoomed or panned is left exactly where they put it.
     pub fn set_view(&mut self, w: f32, h: f32) {
-        self.view = (w.max(1.0), h.max(1.0));
+        let (w, h) = (w.max(1.0), h.max(1.0));
+        let changed = (self.view.0 - w).abs() > 0.5 || (self.view.1 - h).abs() > 0.5;
+        self.view = (w, h);
+        if changed && self.sheet.is_some() && (self.view2d.zoom - 1.0).abs() < 1e-4 {
+            self.fit_plan();
+        }
     }
 
     // ---------------------------------------------------------------- the panel
@@ -467,15 +476,13 @@ impl PageState {
         // (1565.1,479.7)` on 26-3), so this box and the paper frame are the same space. The plan's
         // model box is NOT: it is 93 m across against a 467 mm drawing, and fitting it zoomed the
         // page inside the building - a fit in the wrong space is worse than no fit at all.
-        // NOT YET: the fit still takes the frame. Three attempts this round took a box in the
-        // wrong space - the plan's model box is 93.3 m across, the ink's own `draw_box` came back
-        // 102.7 m, and the drawing itself is 467 x 537 mm inside a 796 x 558 frame. The box that
-        // belongs to the space the page draws in is the one the plan-ink line already prints
-        // (`mapped_box=(1097.7,-57.4)..(1565.1,479.7)`); until it is carried on the sheet, the
-        // fit takes the frame rather than a box that zooms the page inside the building.
-        let building = sheet.frame_box.unwrap_or(sheet.model_box);
-        let has_building = false;
-        let _ = building;
+        // The box of the ink the page draws, in the space it draws it in. Main's order of
+        // 25 December: the fit box is stored with the sheet, not computed here, and it is the
+        // box of what is drawn - the plan's model box is 93.3 m across against a 467 mm drawing,
+        // and fitting that zoomed the page inside the building.
+        let building = sheet.ink_box;
+        let has_building = (building.1[0] - building.0[0]).abs() > 1.0
+            && (building.1[1] - building.0[1]).abs() > 1.0;
         let mut took_fallback = false;
         let (min, max, source) = if has_building {
             (building.0, building.1, "the box of what is drawn")
