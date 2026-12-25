@@ -417,31 +417,42 @@ impl PageState {
     }
 
     pub fn fit_plan(&mut self) {
-        // The same rule the old Core screen uses, copied rather than re-invented
-        // (`src/lib.rs:9790-9827`): the box is the sheet ink's own points, a dimension never
-        // decides the page (its points are model millimetres sitting on paper), the outermost
-        // 0.2% of points on each side are strays from another sheet, and the fit is two per
-        // cent past that box. Fitting the paper box instead put a model-space drawing in the
-        // corner of a paper-space frame: the two are not the same coordinates.
+        // The rule, copied from the old Core screen rather than re-invented, and written here
+        // so the next reader knows which box is which:
+        //   * the fit is the DRAWN sheet frame x 1.02, and the centre is that same box;
+        //   * `paper_box_mm` (841 x 594) and `frame_box_mm` (796 x 558) are the reader's two
+        //     measures and neither of them feeds the fit - the drawn frame is 841 x 594 at
+        //     (978.4, -85.8) on 26-3, which is the paper's own edge 28 mm right and 84 mm
+        //     down from `paper_box_mm`;
+        //   * `paper_ink` holds both outlines, so it measures their union (869 x 678) and is
+        //     a diagnostic, never the fit.
         let Some(sheet) = self.sheet.as_ref() else { return };
         let mut xs: Vec<f32> = Vec::new();
         let mut ys: Vec<f32> = Vec::new();
-        // `paper_ink` is a diagnostic, not the fit: it measured 869 x 678 against the sheet's
-        // 841 x 594 on 26-3, so some `sp == "paper"` primitives sit outside the paper. The
-        // fit is the sheet's own `paper_box_mm` x 1.02 - the same number the old screen shows
-        // (841 x 1.02 = 857.82).
+        let mut skipped_dims = 0usize;
         for shape in &sheet.paper_ink {
             if shape.rank == 7 {
+                skipped_dims += 1;
                 continue;
             }
-            for p in &shape.pts {
-                xs.push(p[0]);
-                ys.push(p[1]);
+            // The reader's paper outline is not the drawn frame: it sits a little off it and
+            // would widen the box to the union of the two. It is one primitive per sheet whose
+            // points all lie on `paper_box_mm`'s edges.
+            if let Some((p0, p1)) = sheet.paper_box {
+                let on_edge = |q: &[f32; 2]| {
+                    let near = |a: f32, b: f32| (a - b).abs() < 1.0;
+                    (near(q[0], p0[0]) || near(q[0], p1[0]) || near(q[1], p0[1]) || near(q[1], p1[1]))
+                };
+                if !shape.pts.is_empty() && shape.pts.iter().all(on_edge) {
+                    continue;
+                }
+            }
+            for q in &shape.pts {
+                xs.push(q[0]);
+                ys.push(q[1]);
             }
         }
-        let (min, max) = if sheet.paper_box.is_some() {
-            sheet.paper_box.unwrap_or(sheet.draw_box)
-        } else if xs.len() > 64 {
+        let (min, max) = if xs.len() > 64 {
             let pick = |v: &mut Vec<f32>, q: f32| -> f32 {
                 v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
                 v[((v.len() - 1) as f32 * q) as usize]
@@ -449,12 +460,19 @@ impl PageState {
             let (x0, y0) = (pick(&mut xs, 0.002), pick(&mut ys, 0.002));
             let (x1, y1) = (pick(&mut xs, 0.998), pick(&mut ys, 0.998));
             ([x0, y0], [x1, y1])
+        } else if let Some(b) = sheet.paper_box {
+            b
         } else {
-            let (b0, b1) = sheet.paper_box.unwrap_or(sheet.draw_box);
-            (b0, b1)
+            sheet.draw_box
         };
+        if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+            eprintln!(
+                "plan-frame page=new pts={} dims_skipped={} box=({:.1},{:.1})..({:.1},{:.1}) size=({:.1},{:.1})",
+                xs.len(), skipped_dims, min[0], min[1], max[0], max[1],
+                max[0] - min[0], max[1] - min[1]);
+        }
         self.view2d.fit_box(min, max);
-        // Two per cent past the box: the old screen's own number, not a new one.
+        // Two per cent past the frame: the old screen's own number, not a new one.
         self.view2d.extents = [self.view2d.extents[0] * 1.02, self.view2d.extents[1] * 1.02];
         self.view2d.span *= 1.02;
     }
