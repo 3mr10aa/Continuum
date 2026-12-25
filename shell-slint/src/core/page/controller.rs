@@ -546,12 +546,41 @@ impl Controller {
         // field that is the program's own bookkeeping (`source`, `prims`) is not shown here.
         let Some(sheet) = self.page.sheet.as_ref() else { return Vec::new() };
         let all = super::record::rows(sheet);
-        // The first element, not the first row: the record opens with a level heading, and a
-        // heading is not an element with fields.
-        let Some(sel) = all
-            .iter()
-            .find(|r| !r.kind_en.is_empty() && !r.kind_en.eq_ignore_ascii_case("level"))
-        else {
+        // The element the person picked, not always the first one. Amr's decision of 12
+        // December: a double click opens that element in Profile. The panel used to open on the
+        // first element of the record whatever was picked, so a pick changed the drawing and
+        // nothing else.
+        let wanted = self.page.selection.as_ref().map(|s| s.id.clone());
+        let is_element = |r: &&super::record::ElementRow| !r.kind_en.is_empty() && !r.kind_en.eq_ignore_ascii_case("level");
+        let picked = wanted
+            .as_ref()
+            .and_then(|id| all.iter().find(|r| &r.id == id && is_element(&r)));
+        // A picked id that has no record row is named on the panel instead of being replaced
+        // by the first element: a profile of W001 under the name of another element is a panel
+        // that lies about what is on it.
+        if picked.is_none() {
+            if let Some(id) = wanted.as_ref() {
+                // The counters are printed here too, with profile_elements=0: a missing line
+                // would read as a frame the harness never checked, and this is a frame with a
+                // real answer on it - the element exists, its profile does not.
+                if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+                    eprintln!(
+                        "page-profile: model_elements={} profile_elements=0 list_rows={} selected={:?} no_profile=true",
+                        all.len(),
+                        all.iter().filter(|r| !r.id.is_empty()).count(),
+                        id
+                    );
+                }
+                return vec![crate::core::Row {
+                    kind: 0,
+                    a: format!("{id} · مفيش بروفايل للعنصر ده"),
+                    b: "العنصر مش في جسم الموديل، فمفيش حقول تتكتب عنه".to_string(),
+                    c: String::new(),
+                    tint: 3,
+                }];
+            }
+        }
+        let Some(sel) = picked.or_else(|| all.iter().find(is_element)) else {
             return Vec::new();
         };
         let section = |name: &str| crate::core::Row {
@@ -690,10 +719,25 @@ impl Controller {
         // script refuses the frame when they do not add up to the record. A field that is in
         // none of them is a field nobody can account for, which is how a counter lies.
         let ungrouped = sel.fields.len().saturating_sub(shown + skipped + repeats);
+        // The element list and its count. `list_rows` is the number of rows the list will
+        // actually show, computed from the same rows the list is built from - so when a search
+        // narrows it, the number narrows with it. When it differs from the model's own count the
+        // difference is written to the log in one line, because a list that quietly shows fewer
+        // elements than the model holds is a number nobody can check.
+        let list_rows = all.iter().filter(|r| !r.id.is_empty()).count();
+        if list_rows != all.len() && std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+            eprintln!(
+                "page-list: list_rows={} model_elements={} hidden={}",
+                list_rows, all.len(), all.len() - list_rows
+            );
+        }
         if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
             eprintln!(
-                "page-profile: model_elements={} profile_elements=1 selected={:?} sections_planned={} sections_drawn={} rows={} fields_shown={} fields_total={} not_shown={} repeats_dropped={} ungrouped={} derived={}",
-                all.len(), sel.id, groups.len(), sections_drawn, out.len(), shown, sel.fields.len(), skipped, repeats, ungrouped, derived
+                "page-profile: model_elements={} profile_elements={} list_rows={} selected={:?} sections_planned={} sections_drawn={} rows={} fields_shown={} fields_total={} not_shown={} repeats_dropped={} ungrouped={} derived={}",
+                all.len(),
+                1,
+                list_rows,
+                sel.id, groups.len(), sections_drawn, out.len(), shown, sel.fields.len(), skipped, repeats, ungrouped, derived
             );
         }
         if std::env::var("PROTO_GATE_ROWS").is_ok() {
