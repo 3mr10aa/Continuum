@@ -458,12 +458,19 @@ impl PageState {
         // than half of it: fitting the frame left the building at 45% of the canvas width, which
         // is the "third of the screen" Amr saw. The building's own box comes first; the paper
         // frame is the fallback for a file whose model holds no geometry, and the log says which.
-        let building = sheet.model_box;
+        // The plan's own box is the drawing's size in the space it is drawn in. `model_box` is
+        // the solid's box, and it is empty whenever the drawing has no bodies - which is the
+        // honest state of a plan with no height, and was the state on 26-3: the fallback to the
+        // paper frame was taken and the building stayed at 45% of the width.
+        let building = {
+            let b = sheet.plan_box;
+            if (b.1[0] - b.0[0]).abs() > 1.0 && (b.1[1] - b.0[1]).abs() > 1.0 { b } else { sheet.model_box }
+        };
         let has_building = (building.1[0] - building.0[0]).abs() > 1.0
             && (building.1[1] - building.0[1]).abs() > 1.0;
         let mut took_fallback = false;
         let (min, max, source) = if has_building {
-            (building.0, building.1, "the building's own box")
+            (building.0, building.1, "the plan's own box")
         } else {
             match (frame, paper) {
                 (Some(b), _) => (b.0, b.1, "the drawn frame (no building box)"),

@@ -59,6 +59,11 @@ pub struct Sheet {
     pub levels: Vec<(String, String, f32)>,
     /// The plan of `level`.
     pub plan: Vec<PlanShape>,
+    /// The box the plan's own shapes occupy, in model millimetres. This is the drawing's size in
+    /// the space it is drawn in, and it is what the 2D page is fitted to: the paper frame is a
+    /// different space (a 1:100 plot of the same building is 100 times smaller), so a fit that
+    /// mixes the two leaves the drawing at a fraction of the window.
+    pub plan_box: ([f32; 2], [f32; 2]),
     /// The drawing itself, primitive by primitive.
     pub ink: Vec<SheetShape>,
     /// The primitives the drawing puts on the paper itself (`sp == "paper"`), which is what
@@ -589,6 +594,19 @@ impl Sheet {
                 let n = |i: usize| b.get(i).and_then(|x| x.as_f64()).map(|x| x as f32);
                 Some(([n(0)?, n(1)?], [n(2)?, n(3)?]))
             });
+        // The box the plan's own shapes occupy, in model millimetres: the drawing's size in the
+        // space it is drawn in. Counted before the sheet is built, because the plan moves into it.
+        let plan_box = {
+            let mut lo = [f32::INFINITY, f32::INFINITY];
+            let mut hi = [f32::NEG_INFINITY, f32::NEG_INFINITY];
+            for shape in &plan {
+                for q in &shape.points {
+                    lo[0] = lo[0].min(q[0]); lo[1] = lo[1].min(q[1]);
+                    hi[0] = hi[0].max(q[0]); hi[1] = hi[1].max(q[1]);
+                }
+            }
+            if lo[0] > hi[0] { ([0.0, 0.0], [0.0, 0.0]) } else { (lo, hi) }
+        };
         Ok(Sheet {
             name: text_of(v, "name", "نموذج"),
             path: text_of(v, "path", ""),
@@ -609,6 +627,7 @@ impl Sheet {
             refusals,
             verify_errors,
             verify_warnings,
+            plan_box,
             draw_box,
             paper_box,
             frame_box,
