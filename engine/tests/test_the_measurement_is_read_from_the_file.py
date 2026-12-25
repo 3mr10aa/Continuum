@@ -14,6 +14,8 @@ from continuum_mcp.programs.unified import dxf_reader
 
 FIXTURE = Path(__file__).parent / "fixtures" / "measurement_metric.dxf"
 FIXTURE_CONVERTED = Path(__file__).parent / "fixtures" / "measurement_from_converter.dxf"
+FIXTURE_MARK_CONFLICT = Path(__file__).parent / "fixtures" / "converter_mark_and_conflicting_units.dxf"
+FIXTURE_NO_MARK_CONFLICT = Path(__file__).parent / "fixtures" / "no_mark_and_conflicting_units.dxf"
 
 
 def test_a_native_dxf_states_its_own_system():
@@ -56,3 +58,21 @@ def test_a_dxf_written_by_the_converter_is_the_converters_whatever_it_is_called(
     assert read["measurement_source"] == "converter", read["measurement_source"]
     assert read["scale_mm"] == 25.4, read["scale_mm"]
     assert "LibreDWG" in (read.get("converter_mark") or ""), read.get("converter_mark")
+
+
+def test_the_mark_decides_who_wrote_it_and_insunits_decides_the_scale():
+    """Two files, the same contradictory header, one difference: who wrote it.
+
+    $INSUNITS 1 (inch) beside $MEASUREMENT 1 (metric) is a header that argues with itself. The
+    scale must be the declared inch in both files - a stated unit wins - and the only thing the
+    converter's mark changes is whether the metric statement is the drawing's or the converter's.
+    That is what the verifier can run without LibreDWG: the mark, not the conversion, is the
+    evidence.
+    """
+    marked = dxf_reader.read_dxf(str(FIXTURE_MARK_CONFLICT))
+    plain = dxf_reader.read_dxf(str(FIXTURE_NO_MARK_CONFLICT))
+    assert marked["insunits"] == 1 and marked["measurement"] == 1
+    assert marked["scale_mm"] == 25.4, marked["scale_mm"]
+    assert plain["scale_mm"] == 25.4, plain["scale_mm"]
+    assert marked["measurement_source"] == "converter", marked["measurement_source"]
+    assert plain["measurement_source"] == "dxf_header", plain["measurement_source"]
