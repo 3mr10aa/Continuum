@@ -784,6 +784,12 @@ class _Expander:
         self.hatch_counts["boundaries"] += len(loops)
         region = {"handle": base["handle"], "layer": base["layer"], "pattern": info["name"],
                   "solid": info["solid"], "loops": loops,
+                  # Where the fill is drawn. The record knows its own space and sheet, and the
+                  # primitives it emits are looked up after a filter that drops some of them, so
+                  # the place is kept here where it cannot be lost: 36 of 26-3's 242 fills are the
+                  # same loop drawn on more than one sheet.
+                  "layout": (r.first(410, "") or "").strip(),
+                  "space": "paper" if (r.first(67, "0") or "").strip() == "1" else "model",
                   "line_handles": [], "boundary_handles": []}
         self.hatch_regions.append(region)
         if not loops:

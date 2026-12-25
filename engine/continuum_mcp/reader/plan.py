@@ -3287,11 +3287,21 @@ def _concrete_areas(drawing):
     if not regions:
         return []
     id_of = {}
+    where_of = {}
     for prim in drawing.prims:
         handle = prim.get("handle")
         if handle:
             id_of[handle] = prim.get("id")
+            where_of[handle] = (prim.get("layout") or "",
+                                prim.get("space") or "model")
     areas = []
+    # A fill's identity is its record AND its place. A block that carries a HATCH and is placed
+    # twenty times emits twenty fills with the same handle at twenty places, and every one of them
+    # is a real fill; the same record reached twice down two paths is the same fill twice. The key
+    # is the handle together with the boundary's own coordinates, so a placement is kept and a
+    # double walk is not.
+    _seen_handles = {}
+    _repeated = 0
     for index, region in enumerate(regions, start=1):
         lines = [id_of[h] for h in region.get("line_handles") or () if h in id_of]
         boundaries = [id_of[h] for h in region.get("boundary_handles") or () if h in id_of]
@@ -3306,6 +3316,20 @@ def _concrete_areas(drawing):
         for loop in loops:
             for (ax, ay), (bx, by) in zip(loop, loop[1:] + loop[:1]):
                 twice_area += abs(ax * by - bx * ay)
+        _place = tuple(sorted((round(x, 1), round(y, 1))
+                              for loop in (region.get("loops") or []) for x, y in loop))
+        _key = (region.get("handle"), _place)
+        if _key in _seen_handles:
+            _repeated += 1
+            continue
+        _seen_handles[_key] = True
+        _sheet_of = region.get("layout") or ""
+        _space_of = region.get("space") or "model"
+        if not _sheet_of:
+            for _handle in (region.get("boundary_handles") or []) + (region.get("line_handles") or []):
+                if _handle in where_of:
+                    _sheet_of, _space_of = where_of[_handle]
+                    break
         areas.append({"id": f"CA{index:03d}",
                       "hatch": region.get("handle"),
                       "kind": None,
@@ -3313,6 +3337,12 @@ def _concrete_areas(drawing):
                                       "opening: a raft, a slab and a section through a wall are "
                                       "the same picture here"),
                       "layer": region.get("layer"),
+                      # Which sheet the fill is drawn on. The same loop is drawn on five sheets -
+                      # a legend drawn once per sheet - and a total across sheets counts one fill
+                      # five times: 36 of 26-3's 242 loops repeat across sheets, worth 318,922.5
+                      # of the 540,048.3 that a single total printed.
+                      "sheet": _sheet_of,
+                      "space": _space_of,
                       "pattern": region.get("pattern"),
                       "area": round(twice_area / 2.0, 1),
                       "area_unit": "drawing units squared",
@@ -3322,6 +3352,7 @@ def _concrete_areas(drawing):
                       "boundary_stated": bool(loops),
                       "prims": [pid for pid in boundaries if pid],
                       "hatch_prims": [pid for pid in lines if pid]})
+    _concrete_areas.repeated = _repeated
     return areas
 
 
@@ -4530,6 +4561,7 @@ def _recognise(drawing, wall_height: float | None = None) -> dict:
     _regions = ((getattr(drawing, "hatch", None)
                  or (getattr(drawing, "meta", None) or {}).get("hatch") or {}).get("regions") or [])
     hatch_records = {"records": len(_regions),
+                     "areas_repeated_by_handle": getattr(_concrete_areas, "repeated", 0),
                      "with_lines": sum(1 for r in _regions if r.get("line_handles")),
                      "with_a_boundary": sum(1 for r in _regions if r.get("loops")),
                      "without_a_boundary": sum(1 for r in _regions if not r.get("loops")),
