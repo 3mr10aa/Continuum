@@ -593,7 +593,12 @@ class _Expander:
                 _before_hatch = len(self.out)
                 self.hatch(r, transform, parent, layer)
                 for _prim in self.out[_before_hatch:]:
-                    _prim["annotation"] = "hatch_graphics"
+                    # The pattern's lines are drawn graphics; the fill's boundary is the fill.
+                    # Marking both left the boundary out of the drawing's entities, and a solid
+                    # fill has no lines at all - so 280 fills on 26-3 arrived as 280 regions and
+                    # no geometry, and the six hatches on sheet D01 read as zero.
+                    if _prim.get("type") == "hatch_line":
+                        _prim["annotation"] = "hatch_graphics"
                 # One record per HATCH, whatever its boundary draws: the count a reader compares
                 # is hatches, not the lines of one.
                 _boundary = _primitive(r) or {}

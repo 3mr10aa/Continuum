@@ -20,11 +20,13 @@ def test_the_wall_count_is_split_and_the_parts_add_up_to_it():
     counts = model["counts"]
     interior = counts["interior_walls"]
     facade = counts["facade_walls"]
-    total = counts["walls_total"]
-    assert interior["count"] + facade["count"] == total["count"], counts
-    assert total["count"] == counts["walls"], (total, counts["walls"])
-    assert abs(interior["length_mm"] + facade["length_mm"] - total["length_mm"]) <= 0.2, counts
-    assert abs(total["length_mm"] - counts["walls_length_mm"]) <= 0.2, counts
+    # The total counts the curved wall as well: it was in the number before the split and it
+    # stays in it, or the number moves by one for a reason nobody reading it can see.
+    assert interior["count"] + facade["count"] + counts["curved_walls"] == counts["walls_total"], counts
+    assert counts["walls_total"] == counts["walls"] + counts["curved_walls"], counts
+    assert abs(interior["length_mm"] + facade["length_mm"]
+               - counts["walls_total_length_mm"]) <= 0.2, counts
+    assert abs(counts["walls_total_length_mm"] - counts["walls_length_mm"]) <= 0.2, counts
     # Both parts are real on this drawing, so neither can be zero by a rule that put everything
     # in one bucket: a split that always answers 220 and 0 answers nothing.
     assert interior["count"] > 0 and facade["count"] > 0, counts

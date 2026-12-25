@@ -4830,9 +4830,16 @@ def _recognise(drawing, wall_height: float | None = None) -> dict:
     counts["facade_walls"] = {"count": len(_facade),
                               "length_mm": round(sum(w.get("length") or 0.0
                                                      for w in _facade), 1)}
-    counts["walls_total"] = {"count": len(_interior) + len(_facade),
-                             "length_mm": round(counts["interior_walls"]["length_mm"]
-                                                + counts["facade_walls"]["length_mm"], 1)}
+    # `walls_total` was a number before this split and stays one: a field that changes its type
+    # under the same name breaks every reader of it, and the count is what it always answered.
+    # The length is its own name beside it.
+    # `walls_total` counted the curved wall before this split and still does: the interior and
+    # facade parts are the straight walls, and a curved wall is a wall of its own with its own
+    # length. Taking it out of the total would have made the number move by one for a reason
+    # nobody reading it could see.
+    counts["walls_total"] = len(_interior) + len(_facade) + len(curved or ())
+    counts["walls_total_length_mm"] = round(counts["interior_walls"]["length_mm"]
+                                            + counts["facade_walls"]["length_mm"], 1)
     # A wall's length is two numbers, and one number cannot answer both questions: the ink that
     # is solid, and the run through the openings the drawing puts in it. 26-3's 32 facade windows
     # are 2,740 mm each and its 66 interior doors 94,400 mm together, and a wall that stops at
@@ -4845,8 +4852,8 @@ def _recognise(drawing, wall_height: float | None = None) -> dict:
             continue
         _opening_width_on[host] = _opening_width_on.get(host, 0.0) + (opening.get("width") or 0.0)
     _through = sum(_opening_width_on.get(w["id"], 0.0) for w in walls)
-    counts["wall_length_solid_mm"] = counts["walls_total"]["length_mm"]
-    counts["wall_length_through_openings_mm"] = round(counts["walls_total"]["length_mm"] + _through, 1)
+    counts["wall_length_solid_mm"] = counts["walls_total_length_mm"]
+    counts["wall_length_through_openings_mm"] = round(counts["walls_total_length_mm"] + _through, 1)
     counts["openings_on_walls"] = {"count": sum(1 for o in openings
                                                 if o.get("host_type") == "wall" and o.get("host")),
                                    "width_mm": round(_through, 1)}
@@ -4980,7 +4987,7 @@ def _recognise(drawing, wall_height: float | None = None) -> dict:
     # short at each corner is not the building's facade. 1,224,357.3 was the solid plus the
     # openings, and it left the four corner zones out - 27,760 mm a reader would have taken for
     # wall length.
-    counts["wall_length_through_openings_mm"] = round(counts["walls_total"]["length_mm"]
+    counts["wall_length_through_openings_mm"] = round(counts["walls_total_length_mm"]
                                                       + _through
                                                       + counts["facade_corner_zone"]["length_mm"], 1)
     out = {
