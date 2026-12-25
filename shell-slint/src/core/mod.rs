@@ -993,6 +993,17 @@ impl Core {
     }
 
     fn plan_args(&self) -> raster::PlanArgs<'_> {
+        if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+            let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+            for sh in &self.sheet {
+                for q in &sh.pts {
+                    x0 = x0.min(q[0]); y0 = y0.min(q[1]);
+                    x1 = x1.max(q[0]); y1 = y1.max(q[1]);
+                }
+            }
+            println!("handoff: sheet={} box=({:.1},{:.1})..({:.1},{:.1}) extents=({:.1},{:.1}) centre=({:.1},{:.1})",
+                     self.sheet.len(), x0, y0, x1, y1, self.plan_extents[0], self.plan_extents[1], self.plan_center[0], self.plan_center[1]);
+        }
         raster::PlanArgs {
             ss: self.ss_used,
             shapes: &self.plan,

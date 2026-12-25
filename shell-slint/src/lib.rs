@@ -10105,6 +10105,35 @@ fn core_show_answer(
                             } else {
                                 (mx, my)
                             };
+                            #[cfg(feature = "frames")]
+                            if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+                                let mut ax: Vec<f32> = Vec::new();
+                                let mut ay: Vec<f32> = Vec::new();
+                                for item in &model_items {
+                                    if let Some(points) = item.get("p").and_then(|x| x.as_array()) {
+                                        for q in points {
+                                            let Some(pair) = q.as_array() else { continue };
+                                            let f = |i: usize| pair.get(i).and_then(|x| x.as_f64()).unwrap_or(0.0) as f32;
+                                            ax.push(f(0)); ay.push(f(1));
+                                        }
+                                    }
+                                }
+                                let pickq = |v: &mut Vec<f32>, q: f32| -> f32 {
+                                    v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+                                    v[((v.len() - 1) as f32 * q) as usize]
+                                };
+                                let (qx0, qx1) = (pickq(&mut ax, 0.005), pickq(&mut ax, 0.995));
+                                let (qy0, qy1) = (pickq(&mut ay, 0.005), pickq(&mut ay, 0.995));
+                                println!("window raw p005..p995: x=({:.1},{:.1}) y=({:.1},{:.1}) span={:.1}x{:.1} pts={}",
+                                         qx0, qx1, qy0, qy1, qx1 - qx0, qy1 - qy0, ax.len());
+
+                                println!(
+                                    "window: paper={:.1}x{:.1} win=({:.1},{:.1}) {:.1}x{:.1} model_box=({:.1},{:.1})..({:.1},{:.1}) mw={:.1} mh={:.1} scale={:.6} stated={:.6} m=({:.1},{:.1}) items={}",
+                                    paper_w, paper_h, cx, cy, pw, ph, bx0, by0, bx1, by1,
+                                    mw, mh_box, scale, scale_stated, mx, my, model_items.len()
+                                );
+                            }
+                            let sheet_start = c.sheet.len();
                             for item in &model_items {
                                 let kind = item.get("k").and_then(|x| x.as_str()).unwrap_or("other");
                                 let t = item.get("t").and_then(|x| x.as_str()).unwrap_or("line");
@@ -10173,6 +10202,17 @@ fn core_show_answer(
                             // The frame is the sheet's paper, not the windows drawn on it: the
                             // outermost fifth of a per cent of the paper's points is a stray
                             // line carried over from another sheet, and the rest is the sheet.
+                            if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+                                let (mut sx0, mut sy0, mut sx1, mut sy1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+                                for sh in &c.sheet[sheet_start..] {
+                                    for q in &sh.pts {
+                                        sx0 = sx0.min(q[0]); sy0 = sy0.min(q[1]);
+                                        sx1 = sx1.max(q[0]); sy1 = sy1.max(q[1]);
+                                    }
+                                }
+                                println!("window after transform: c.sheet box=({:.1},{:.1})..({:.1},{:.1}) span={:.1}x{:.1} shapes={}",
+                                         sx0, sy0, sx1, sy1, sx1 - sx0, sy1 - sy0, c.sheet.len() - sheet_start);
+                            }
                             let mut xs: Vec<f32> = Vec::new();
                             let mut ys: Vec<f32> = Vec::new();
                             let mut skipped_dims = 0usize;
