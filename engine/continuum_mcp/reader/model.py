@@ -1370,6 +1370,25 @@ def build_model(path, wall_height: float | None = None, svg_path: str | None = N
     # 243 lost items.
     counts["prims_total"] = len(drawing.prims)
     counts["wall_faces"] = sum(len(w.get("prims") or []) for w in walls)
+    # The openings these counts are about are the ones in the answer, not the ones the plan held:
+    # three openings the plan hosted on a wall are not openings in the model, and a count taken
+    # before that boundary said 101 hosted and 8 loose where the model has 98 and 11.
+    _on_a_wall = [o for o in openings if o.get("host") and o.get("host_type") == "wall"]
+    _loose = [o for o in openings if not o.get("host")]
+    counts["openings_on_walls"] = {"count": len(_on_a_wall),
+                                   "width_mm": round(sum(o.get("width") or 0.0
+                                                         for o in _on_a_wall), 1)}
+    counts["openings_on_no_wall"] = {"count": len(_loose),
+                                     "width_mm": round(sum(o.get("width") or 0.0
+                                                           for o in _loose), 1),
+                                     "named": [{"id": o.get("id"), "kind": o.get("kind"),
+                                                "width_mm": o.get("width"),
+                                                "center": o.get("center"),
+                                                "handles": o.get("prim_handles") or []}
+                                               for o in _loose]}
+    counts["wall_length_through_openings_mm"] = round(
+        (counts.get("wall_length_solid_mm") or 0.0)
+        + sum(o.get("width") or 0.0 for o in _on_a_wall), 1)
     counts["solids"] = len(walls) + len(plates) + len(openings) + len(columns) + len(stairs)
     # Nothing may fall between the three lists: a primitive in none of them was dropped, and
     # a model with a dropped primitive is refused, not accepted with a note.

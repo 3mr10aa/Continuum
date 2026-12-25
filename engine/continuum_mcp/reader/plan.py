@@ -719,7 +719,56 @@ def _bodies(segs, bands=None, allow_fallback=True, refused=None):
     return out
 
 
-def _unpaired_ink(segs, bodies, bands, walls=()):
+def _end_caps_summary(caps):
+    """How many wall ends are drawn, and every one named by the wall it closes."""
+    return {"count": len(caps),
+            "length_mm": round(sum(cap["length_mm"] for cap in caps), 1),
+            "named": caps}
+
+
+def _wall_end_caps(segs, walls):
+    """The short line across a wall's thickness at its end, named by the wall it closes.
+
+    A 400 mm thick wall ends with a line across its thickness, and that line is exactly 400 mm
+    long: 26-3 has 48 segments of exactly 400.0 mm, and 32 of them are the end of a wall. Counted
+    as ink that became no wall, they say the reader lost 32 walls; they are the walls' own ends.
+    """
+    caps = []
+    for seg in segs:
+        length = seg["b"] - seg["a"]
+        if length >= MIN_WALL:
+            continue
+        for wall in walls:
+            (x1, y1), (x2, y2) = wall["start"], wall["end"]
+            t = wall.get("thickness") or 0.0
+            if t <= 0.0:
+                continue
+            if seg["o"] == "V" and abs(y1 - y2) < 1.0:
+                if abs(seg["off"] - x1) > 1.0 and abs(seg["off"] - x2) > 1.0:
+                    continue
+                if abs(seg["a"] - (y1 - t / 2.0)) <= 2.0 and \
+                        abs(seg["b"] - (y1 + t / 2.0)) <= 2.0:
+                    caps.append({"handle": (seg.get("prim") or {}).get("handle"),
+                                 "prim": (seg.get("prim") or {}).get("id"),
+                                 "layer": seg["layer"], "length_mm": round(length, 1),
+                                 "wall": wall["id"], "thickness_mm": t,
+                                 "at_mm": round(seg["off"], 1)})
+                    break
+            elif seg["o"] == "H" and abs(x1 - x2) < 1.0:
+                if abs(seg["off"] - y1) > 1.0 and abs(seg["off"] - y2) > 1.0:
+                    continue
+                if abs(seg["a"] - (x1 - t / 2.0)) <= 2.0 and \
+                        abs(seg["b"] - (x1 + t / 2.0)) <= 2.0:
+                    caps.append({"handle": (seg.get("prim") or {}).get("handle"),
+                                 "prim": (seg.get("prim") or {}).get("id"),
+                                 "layer": seg["layer"], "length_mm": round(length, 1),
+                                 "wall": wall["id"], "thickness_mm": t,
+                                 "at_mm": round(seg["off"], 1)})
+                    break
+    return caps
+
+
+def _unpaired_ink(segs, bodies, bands, walls=(), claimed=()):
     """The lines on a wall layer that ended in no wall, each with the reason it did not.
 
     A line the pairing rule leaves out used to disappear: the count of walls said nothing about it
@@ -736,7 +785,7 @@ def _unpaired_ink(segs, bodies, bands, walls=()):
     wall and in the ink that became no wall, so the list is keyed by the file's own handle and a
     handle a wall holds leaves it.
     """
-    used = set()
+    used = set(claimed or ())
     for body in bodies:
         for face in body.get("faces") or ():
             used.add(face.get("id"))
@@ -4645,7 +4694,10 @@ def _recognise(drawing, wall_height: float | None = None) -> dict:
         "hatch_fill_ambiguous_lines": fills["ambiguous_lines"],
         # A line on a wall layer that became no wall is named here with the reason it did not:
         # silence is how a rule that leaves real ink out of the count looks like a clean reading.
-        "unpaired_ink": _unpaired_ink(segs, bodies, thickness_bands, walls),
+        "wall_end_caps": _end_caps_summary(_wall_end_caps(segs, walls)),
+        "unpaired_ink": _unpaired_ink(segs, bodies, thickness_bands, walls,
+                                      claimed={cap["prim"] for cap in
+                                               _wall_end_caps(segs, walls)}),
         **coverage,
     }
     # The pairing's own counters, which `_facade_walls` computed and the payload never carried:
@@ -4674,6 +4726,57 @@ def _recognise(drawing, wall_height: float | None = None) -> dict:
     counts["walls_total"] = {"count": len(_interior) + len(_facade),
                              "length_mm": round(counts["interior_walls"]["length_mm"]
                                                 + counts["facade_walls"]["length_mm"], 1)}
+    # A wall's length is two numbers, and one number cannot answer both questions: the ink that
+    # is solid, and the run through the openings the drawing puts in it. 26-3's 32 facade windows
+    # are 2,740 mm each and its 66 interior doors 94,400 mm together, and a wall that stops at
+    # every one of them is not the same wall as one that runs through them. The shell reads the
+    # run; this reader read the solid part; both were called "the wall length".
+    _opening_width_on = {}
+    for opening in openings:
+        host = opening.get("host")
+        if opening.get("host_type") != "wall" or not host:
+            continue
+        _opening_width_on[host] = _opening_width_on.get(host, 0.0) + (opening.get("width") or 0.0)
+    _through = sum(_opening_width_on.get(w["id"], 0.0) for w in walls)
+    counts["wall_length_solid_mm"] = counts["walls_total"]["length_mm"]
+    counts["wall_length_through_openings_mm"] = round(counts["walls_total"]["length_mm"] + _through, 1)
+    counts["openings_on_walls"] = {"count": sum(1 for o in openings
+                                                if o.get("host_type") == "wall" and o.get("host")),
+                                   "width_mm": round(_through, 1)}
+    counts["openings_on_no_wall"] = {
+        "count": sum(1 for o in openings if not o.get("host")),
+        "width_mm": round(sum(o.get("width") or 0.0 for o in openings if not o.get("host")), 1)}
+    # The facade, as the drawing draws it: panels with a pitch, an extent from the first panel to
+    # the last, and the windows between them. A facade measured by its panels is 256,720 mm on
+    # 26-3; measured from end to end it is 372,160 mm; through its windows it is 344,400 mm. One
+    # number called "facade length" would be wrong for two of the three questions.
+    _facade_by_line = {}
+    for w in _facade:
+        (fx1, fy1), (fx2, fy2) = w["start"], w["end"]
+        if abs(fy1 - fy2) < 1.0:
+            key, a, b = ("H", round(fy1, 1)), min(fx1, fx2), max(fx1, fx2)
+        elif abs(fx1 - fx2) < 1.0:
+            key, a, b = ("V", round(fx1, 1)), min(fy1, fy2), max(fy1, fy2)
+        else:
+            continue
+        _facade_by_line.setdefault(key, []).append((a, b))
+    _pitches = {}
+    _extent = 0.0
+    for key, spans in _facade_by_line.items():
+        spans.sort()
+        _extent += spans[-1][1] - spans[0][0]
+        starts = [span[0] for span in spans]
+        for i in range(len(starts) - 1):
+            pitch = round(starts[i + 1] - starts[i], 1)
+            _pitches[pitch] = _pitches.get(pitch, 0) + 1
+    _panel_length = counts["facade_walls"]["length_mm"]
+    counts["facade_panels"] = len(_facade)
+    counts["facade_panel_length_mm"] = _panel_length
+    counts["facade_extent_mm"] = round(_extent, 1)
+    counts["facade_pitch_mm"] = sorted(_pitches, key=lambda v: -_pitches[v])[0] if _pitches else None
+    counts["facade_pitches_mm"] = sorted(_pitches)
+    counts["facade_solid_ratio"] = (round(_panel_length / _extent, 3) if _extent else None)
+    counts["facade_lines"] = {f"{k[0]}@{k[1]:g}": len(v) for k, v in _facade_by_line.items()}
     out = {
         "walls": walls,
         "axis_walls": axis_walls,
