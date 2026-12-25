@@ -1520,6 +1520,21 @@ fn key_label(k: &str) -> String {
         "start" => "البداية".into(),
         "end" => "النهاية".into(),
         "thickness" => "السماكة".into(),
+        // What an opening is, in the words a person sets one out with. A profile that shows
+        // `clear_width_mm` and `no_gap` is showing the reader's own key names, not a fact about
+        // the door: the field and its value are both said in Arabic.
+        "width" => "العرض".into(),
+        "clear_width_mm" => "العرض الصافي".into(),
+        "height" => "الارتفاع".into(),
+        "sill" => "منسوب العتبة".into(),
+        "host" => "الحيطة المضيفة".into(),
+        "host_type" => "نوع المضيف".into(),
+        "cut_by" => "القص".into(),
+        "opening_source" => "مصدر الفتحة".into(),
+        "station_mm" => "الموقع على الحيطة".into(),
+        "lateral_mm" => "الإزاحة الجانبية".into(),
+        "inside_wall" => "داخل الحيطة".into(),
+        "leaves" => "المصراع".into(),
         "height" => "الارتفاع".into(),
         "level" => "المستوى".into(),
         "center" => "المركز".into(),

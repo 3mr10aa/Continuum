@@ -603,8 +603,15 @@ impl Controller {
             c: String::new(),
             tint: 8,
         }];
-        let groups: [(&str, &[&str]); 4] = [
+        let groups: [(&str, &[&str]); 5] = [
             ("الهوية", &["id", "kind", "level", "type", "form"]),
+            // What an opening is, in the terms a person sets it out with: its clear width, its
+            // height, the level of its sill, the wall that holds it and what kind of opening it
+            // is. A door read as "layer: a_bu_door_s" and nothing else is a row, not a profile -
+            // and a door the reader could not put in a wall says so here instead of leaving the
+            // host blank, because a blank host reads as "no host needed".
+            ("الفتحة", &["width", "clear_width_mm", "height", "sill", "host", "host_type",
+                        "cut_by", "opening_source", "station_mm", "lateral_mm"]),
             // `length` and `span_mm` are not in this group. On 26-3-b the reader's `length`
             // is 10650 and the one primitive that is W001 is a 600 x 8400 rectangle: 10650 is
             // the merged body, and the wall that is drawn is 8.40. The drawn length comes from
@@ -632,6 +639,9 @@ impl Controller {
         // One number, one name. A length field that repeats a number already on the panel is
         // dropped and counted, not shown twice under two words.
         let mut repeats = 0usize;
+        // The labels this profile has already shown, so a fact cannot appear twice under the
+        // same word.
+        let mut shown_names: Vec<String> = Vec::new();
         for (title, keys) in groups {
             let fields: Vec<&(String, String)> = sel
                 .fields
@@ -645,6 +655,14 @@ impl Controller {
             sections_drawn += 1;
             for (k, v) in fields {
                 let (name, value) = engineer_text(k, v);
+                // One label, one row. The same fact written under two keys - `layer` and
+                // «الطبقة» - was drawn twice on the door's profile, and a duplicated label
+                // reads as two facts about the element.
+                if shown_names.iter().any(|n| n == &name) {
+                    repeats += 1;
+                    continue;
+                }
+                shown_names.push(name.clone());
                 out.push(crate::core::Row {
                     kind: 1,
                     a: name,
@@ -1097,6 +1115,18 @@ fn engineer_text(key: &str, value: &str) -> (String, String) {
         "path" => "المسار",
         "الأرقام" => "الأرقام",
         "bbox" => "الحدود",
+        // The opening's own fields: a door's profile is its width, height, sill, host and what
+        // kind of opening it is - not the reader's key names in English.
+        "clear_width_mm" => "العرض الصافي",
+        "sill" => "منسوب العتبة",
+        "host" => "الحيطة المضيفة",
+        "host_type" => "نوع المضيف",
+        "cut_by" => "القص",
+        "opening_source" => "مصدر الفتحة",
+        "station_mm" => "الموقع على الحيطة",
+        "lateral_mm" => "الإزاحة الجانبية",
+        "inside_wall" => "داخل الحيطة",
+        "leaves" => "المصراع",
         other => other,
     };
     let nums: Vec<f32> = value
@@ -1122,6 +1152,22 @@ fn engineer_text(key: &str, value: &str) -> (String, String) {
                 super::state::PageState::isolated(format!("{:.0}", mm))
             ),
             Err(_) => value.to_string(),
+        }
+    } else if key == "cut_by" {
+        // What happened to this opening in its wall, in a sentence: a token like `no_gap` is a
+        // variable name, and a person reading his own door should not have to learn one.
+        match value.trim() {
+            "no_gap" => "الحيطة اللي شايلاها مالها فتحة في وشها".to_string(),
+            "gap" => "مقصوصة في الحيطة".to_string(),
+            "" => "—".to_string(),
+            other => other.to_string(),
+        }
+    } else if key == "opening_source" {
+        match value.trim() {
+            "symbol_without_a_wall" => "رمز من غير حيطة مضيفة".to_string(),
+            "symbol_with_a_wall" => "رمز جوّه حيطة".to_string(),
+            "" => "—".to_string(),
+            other => other.to_string(),
         }
     } else if key == "form" {
         match value.trim() {
