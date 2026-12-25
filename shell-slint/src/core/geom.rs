@@ -296,6 +296,10 @@ pub struct Model {
     pub schema: String,
     pub units: String,
     pub levels: Vec<Level>,
+    /// Every elevation the drawing writes, with the layer it is written on and the primitive it
+    /// is: (layer, elevation mm, prim id, text). The layer is what says whether the number is a
+    /// level of the building or a detail beside one, so it travels with the number.
+    pub level_marks: Vec<(String, f32, String, String)>,
     pub walls: Vec<Wall>,
     pub facades: Vec<Facade>,
     pub curved_walls: Vec<CurvedWall>,
@@ -1285,6 +1289,43 @@ impl LevelSource {
 /// because only the ground plate was recognised. The truth is the pairs collapsed: anything
 /// within a tenth of a metre of another is the same floor. Nothing here is a fixed number -
 /// the next drawing collapses its own pairs and gets its own count.
+/// The layer the drawing writes its building levels on, and the one it writes the slab soffits
+/// beside them on. Not a name from one file: `Detail-L-MS1` is where 26-3 states +16.50 and
+/// +18.00, and `Detail-Text` is where it states +16.43 and +17.93 next to them.
+pub const LEVEL_LAYER: &str = "Detail-L-MS1";
+pub const DETAIL_LAYER: &str = "Detail-Text";
+
+/// The building's own floors, from the layer that states them: each one with the slab soffit
+/// written beside it (70 mm below on 26-3) and the primitives both numbers came from.
+pub fn drawing_floors(model: &Model) -> Vec<(f32, String, f32, String)> {
+    let mut levels: Vec<(f32, String)> = model
+        .level_marks
+        .iter()
+        .filter(|(layer, _, _, _)| layer == LEVEL_LAYER)
+        .map(|(_, mm, id, _)| (*mm, id.clone()))
+        .collect();
+    levels.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    levels.dedup_by(|a, b| (a.0 - b.0).abs() < 0.5);
+    levels
+        .into_iter()
+        .map(|(mm, id)| {
+            // The soffit is the detail number written just under the level, never above it: a
+            // level's own structural slab is below its finished floor.
+            let mut soffit = mm;
+            let mut soffit_id = String::new();
+            for (layer, other, other_id, _) in &model.level_marks {
+                if layer != DETAIL_LAYER { continue; }
+                let below = mm - *other;
+                if below > 0.5 && below <= 250.0 && (mm - soffit).abs() < 0.5 {
+                    soffit = *other;
+                    soffit_id = other_id.clone();
+                }
+            }
+            (mm, id, soffit, soffit_id)
+        })
+        .collect()
+}
+
 pub fn derived_levels(model: &Model) -> Vec<(String, f32, String, LevelSource)> {
     // The levels the drawing itself names, and the walls that stand on them, come first: a
     // level a wall stands on is the level the file states, and a storey between two of them is
@@ -1300,7 +1341,11 @@ pub fn derived_levels(model: &Model) -> Vec<(String, f32, String, LevelSource)> 
     // from here is a number a section states, not a level this plan declares. It is kept,
     // because a wall's height has to come from somewhere, and it is marked provisional so the
     // page says where the number came from instead of presenting it as a reading.
-    let mut heights: Vec<f32> = model.storeys.clone();
+    let mut heights: Vec<f32> = drawing_floors(model).into_iter().map(|(mm, _, _, _)| mm).collect();
+    if heights.is_empty() {
+        // A file that writes no level layer keeps the old reading: the storeys the model states.
+        heights = model.storeys.clone();
+    }
     heights.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     // A floor's two written levels are the structural one and the finished one: 70 mm apart on
     // the upper floors of 26-3 (+16.43/+16.50, +17.93/+18.00) and 200 mm at the ground
@@ -1450,6 +1495,7 @@ pub fn build_scene(model: &Model) -> Scene {
     // model's own list, which holds only the level a plate was recognised on. See
     // `derived_levels`: a fixed number would be right for one drawing and wrong for the next.
     let derived = derived_levels(model);
+    let floors = drawing_floors(model);
     let levels: Vec<(String, f32)> = derived.iter().map(|(id, e, _, _)| (id.clone(), *e)).collect();
     // The walls, joined where they meet: the same list the plan closes rooms from, so the
     // solid and the floor cannot disagree about where a wall ends.
@@ -1760,7 +1806,16 @@ pub fn build_scene(model: &Model) -> Scene {
             continue;
         }
         let (ux, uy) = (dx / len, dy / len);
-        let base = model.elevation(&w.level);
+        // Where the plan stands. A plan names its level but often not its elevation - on 26-3
+        // `F04` arrives with 0.0 from the sheet - so the drawing's own level layer is asked
+        // first, and its lowest stated floor is the floor this plan is drawn on.
+        let base = {
+            let stated = model.elevation(&w.level);
+            match floors.first() {
+                Some((lowest, _, _, _)) if stated < *lowest - 0.5 => *lowest,
+                _ => stated,
+            }
+        };
         let ht = w.thickness * 0.5;
         // A wall's height comes from the drawing, or the wall has no body. Three sources, each
         // with its own name: the storey the plan states, the storey a detail block marks
@@ -1770,7 +1825,15 @@ pub fn build_scene(model: &Model) -> Scene {
         let mut wall_height: Option<f32> = None;
         let mut height_source = "unstated";
         let mut height_top: Option<f32> = None;
-        if let Some((top, src)) = storey_above(&derived, base) {
+        if let Some((floor_above, src)) = storey_above(&derived, base) {
+            // The wall stops at the underside of the slab above, not at the finished floor of
+            // that level: the drawing writes both, 70 mm apart, and the slab is the one a wall
+            // is cast against.
+            let top = floors
+                .iter()
+                .find(|(mm, _, _, _)| (mm - floor_above).abs() < 0.5)
+                .map(|(_, _, soffit, _)| *soffit)
+                .unwrap_or(floor_above);
             if top - base > 1.0 {
                 wall_height = Some(top - base);
                 height_top = Some(top);
@@ -1807,8 +1870,8 @@ pub fn build_scene(model: &Model) -> Scene {
             let to = height_top.and_then(|t| {
                 derived.iter().find(|(_, e, _, _)| (*e - t).abs() < 0.5)
             });
-            let above = to
-                .map(|(_, _, label, _)| label.clone())
+            let above = height_top
+                .map(|t| format!("{:.2}", t / 1000.0))
                 .unwrap_or_else(|| "-".to_string());
             s.wall_heights.push((
                 w.id.clone(),
@@ -1819,14 +1882,13 @@ pub fn build_scene(model: &Model) -> Scene {
             ));
         }
         if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
-            let to = height_top.and_then(|t| {
-                derived.iter().find(|(_, e, _, _)| (*e - t).abs() < 0.5)
-            });
+            let from = floors.iter().find(|(mm, _, _, _)| (*mm - base).abs() < 0.5);
+            let to = height_top.and_then(|t| floors.iter().find(|(_, _, soffit, _)| (*soffit - t).abs() < 0.5));
             eprintln!(
                 "wall_height: {} from={} to={} base={:.0} top={:.0} source={}",
                 w.id,
-                w.level,
-                to.map(|(id, _, label, _)| format!("{id} {}", label)).unwrap_or_else(|| "-".to_string()),
+                from.map(|(mm, id, _, _)| format!("{:.2} ({id})", mm / 1000.0)).unwrap_or_else(|| "-".to_string()),
+                to.map(|(_, _, soffit, id)| format!("{:.2} ({id})", soffit / 1000.0)).unwrap_or_else(|| "-".to_string()),
                 base,
                 height_top.unwrap_or(0.0),
                 height_source

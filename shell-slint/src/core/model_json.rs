@@ -123,6 +123,17 @@ pub fn parse(v: &Value) -> Result<Model, String> {
             }
         }
     }
+    if let Some(marks) = v.get("level_annotations").and_then(|x| x.as_array()) {
+        for k in marks {
+            let mm = k.get("elevation_mm").and_then(|x| x.as_f64());
+            let layer = k.get("layer").and_then(|x| x.as_str()).unwrap_or("");
+            let id = k.get("id").and_then(|x| x.as_str()).unwrap_or("");
+            let text = k.get("text").and_then(|x| x.as_str()).unwrap_or("");
+            if let Some(mm) = mm {
+                m.level_marks.push((layer.to_string(), mm as f32, id.to_string(), text.to_string()));
+            }
+        }
+    }
     if let Some(levels) = v.get("levels").and_then(|x| x.as_array()) {
         for l in levels {
             m.levels.push(Level {
