@@ -9790,6 +9790,11 @@ fn core_show_answer(
                                 })
                             })
                             .unwrap_or_default();
+                        // A tab is a sheet, and a sheet has a name. `sheet_index` carries a
+                        // layout the reader could not name, and drawn as a tab it is "(no
+                        // sheet)" - a sixth tab that is not a page anyone can switch to. The
+                        // named sheets are the ones the reader states, and those are the tabs.
+                        c.sheets.retain(|n| !n.starts_with("(no sheet)") && !n.starts_with("(ورقة بلا اسم)"));
                         // How much of the page the drawing fills is decided here, from the
                         // drawing itself, on every load.
                         // The drawing itself, primitive by primitive: every line, polyline and
