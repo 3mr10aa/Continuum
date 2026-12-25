@@ -1137,6 +1137,26 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                 "the wall this gap was measured between is not in the final wall list, and no "
                 "two collinear walls end at this gap's two sides")
 
+    # A host that is not a wall is not a host. 3 of the 101 openings that named a wall named one
+    # the final list does not have, and a host field pointing at nothing reads as "hosted" to
+    # every counter that trusts it. An opening is re-hosted only on a wall that really contains
+    # it; one that no wall contains says so and names no host.
+    for _opening in plan["openings"]:
+        _host = _opening.get("host")
+        if not _host or _host in _walls_by_id:
+            continue
+        _replacement = _wall_that_contains(_opening, walls)
+        if _replacement is not None:
+            _opening["host"] = _replacement
+            _opening["host_resolved_by"] = "geometry"
+        else:
+            _opening["host"] = None
+            _opening["host_type"] = None
+            _opening["host_resolved_by"] = None
+            _opening["host_unresolved_reason"] = (
+                f"named {_host}, which is not in the final wall list, and no wall on this "
+                "opening's own line contains it")
+
     openings = [{"id": f"{'D' if o['kind'] == 'door' else 'O'}{index:03d}",
                  "kind": o["kind"], "host": o.get("host"), "axis_coordinate_mm": o.get("axis_coordinate_mm"),
                  "host_type": o.get("host_type"), "station_mm": o.get("station_mm"),
@@ -1150,6 +1170,8 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                  # The two walls a gap-opening is cut between, and its station measured on the
                  # pair rather than on one of them: the gap is the part neither wall covers, so
                  # a station measured on one wall alone falls past its end.
+                 "host_resolved_by": o.get("host_resolved_by"),
+                 "host_unresolved_reason": o.get("host_unresolved_reason"),
                  "host_pair": o.get("host_pair"),
                  "host_pair_resolved_by": o.get("host_pair_resolved_by"),
                  "host_pair_unresolved_reason": o.get("host_pair_unresolved_reason"),
@@ -1683,3 +1705,30 @@ def _pair_of_walls_around_a_gap(opening, walls, tolerance_mm=600.0, touch_mm=60.
     if left is None or right is None or left is right:
         return None
     return [left["id"], right["id"]]
+
+
+def _wall_that_contains(opening, walls, tolerance_mm=600.0, slack_mm=0.5):
+    """The wall whose line and span really contain this opening, or None.
+
+    Containment is measured, not assumed: the wall must be on the opening's own line and its
+    span must cover the opening's station on that wall. A wall that is merely nearby is not a
+    host, and returning one would put the opening back outside its wall.
+    """
+    point = opening.get("axis_point")
+    width = opening.get("width")
+    if not point:
+        return None
+    half = (width or 0.0) / 2.0
+    for wall in walls:
+        (ax, ay), (bx, by) = wall["start"], wall["end"]
+        horizontal = abs(bx - ax) >= abs(by - ay)
+        offset = ay if horizontal else ax
+        mine = point[1] if horizontal else point[0]
+        if abs(offset - mine) > tolerance_mm:
+            continue
+        lo, hi = ((ax, bx) if horizontal else (ay, by))
+        lo, hi = min(lo, hi), max(lo, hi)
+        along = point[0] if horizontal else point[1]
+        if lo - slack_mm <= along - half and along + half <= hi + slack_mm:
+            return wall["id"]
+    return None

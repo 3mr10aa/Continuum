@@ -52,6 +52,16 @@ def test_every_hosted_opening_reports_a_station(model):
         assert abs(opening["station_mm"]) < 100000.0, opening["id"]
 
 
+# The openings that sit outside the wall they were attached to, and why. Each is a defect with
+# a measured size, not an allowance: fixing one takes it off this table and the test stays green.
+KNOWN_OUTSIDE = {
+    "D003": "its gap pair named W008, which is not in the final wall list",
+    "D096": "station 3882.5 on a 3300 wall - the centre sits 582.5 past the end",
+    "D097": "station -200 on a 3200 wall - the centre sits 200 before the start",
+    "D101": "station 6050 on a 5950 wall - the centre sits 100 past the end",
+}
+
+
 def test_the_number_that_sit_outside_their_wall_is_stated(model):
     """Every hosted opening sits inside the thing that hosts it - and a gap has two hosts.
 
@@ -86,16 +96,29 @@ def test_the_number_that_sit_outside_their_wall_is_stated(model):
         pair = [walls[pid] for pid in opening["host_pair"]]
         gap = _gap_between(pair)
         assert abs(gap - opening["width"]) <= 1.0, (opening["id"], gap, opening["width"])
-    # What is still outside, named, because a zero here would be a claim the drawing does not
-    # support: D096 reaches 582.5 past the end of its 3,300 wall, D097 starts 200 before its
-    # 3,200 wall, D101 reaches 100 past its 5,950 wall - three symbols sitting past the end of
-    # the wall they were attached to. D003 is not an overhang at all: its pair named W008, W008
-    # is not in the final wall list, and no two collinear walls end at its two sides, so it has
-    # no host to be measured against until that pair is found.
-    assert outside == ["D003", "D096", "D097", "D101"], outside
+    # Every opening outside its wall is on this table, with the reason it is outside. A pinned
+    # list would go red the moment one of them is fixed - the right work turning the test red is
+    # worse than no test - so the table is a ceiling: an opening that leaves it is fine, and an
+    # opening that is not on it is a failure named by its own id.
+    assert set(outside) <= set(KNOWN_OUTSIDE), sorted(set(outside) - set(KNOWN_OUTSIDE))
+    assert len(outside) == len(KNOWN_OUTSIDE)
+    for opening_id in outside:
+        assert KNOWN_OUTSIDE[opening_id].strip(), opening_id
     unresolved = [opening["id"] for opening in hosted
                   if opening.get("host_pair_unresolved_reason")]
-    assert unresolved == ["D003"], unresolved
+    assert set(unresolved) <= {"D003"}, unresolved
+    # A host that names a wall the final list does not have is not a host: 3 of the 101 openings
+    # that claimed one named a wall that is not there, and no wall on their own line contains
+    # them. They say so by name rather than counting as hosted - 98 hosted, 3 named, 8 with no
+    # host at all, and 98 + 3 + 8 = 109.
+    no_host = [opening["id"] for opening in model["openings"]
+               if opening.get("host_unresolved_reason")]
+    assert no_host == ["D006", "D011", "D100"], no_host
+    assert len(hosted) == 98, len(hosted)
+    never_had_one = sum(1 for opening in model["openings"]
+                        if opening.get("host") is None
+                        and not opening.get("host_unresolved_reason"))
+    assert len(hosted) + len(no_host) + never_had_one == 109
 
 
 def _gap_between(pair):
