@@ -9266,6 +9266,25 @@ fn plan_box_fit(c: &mut core::Core) {
         c.plan_extents = [w, h];
         c.plan_span = w.max(h);
     }
+    // A sheet's paper is the page's own box. When the file states a sheet, the plan opens on
+    // the paper and not on the walls: a 95 m drawing printed on an 841 mm sheet is 1:113, and
+    // fitting the walls to the window puts the sheet's border, its frame and its title block
+    // off the screen - the page then shows a drawing with no paper under it.
+    {
+        let (mut px0, mut py0, mut px1, mut py1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+        for s in c.sheet.iter().filter(|s| s.space == "paper") {
+            for p in &s.pts {
+                px0 = px0.min(p[0]); py0 = py0.min(p[1]);
+                px1 = px1.max(p[0]); py1 = py1.max(p[1]);
+            }
+        }
+        if px0 < px1 && py0 < py1 {
+            let (pw, ph) = (px1 - px0, py1 - py0);
+            c.plan_center = [(px0 + px1) / 2.0, (py0 + py1) / 2.0];
+            c.plan_extents = [pw, ph];
+            c.plan_span = pw.max(ph);
+        }
+    }
     // What the box leaves out, counted and left in place: a number nobody can see is a number
     // nobody can act on.
     let (bx0, by0) = (c.plan_center[0] - c.plan_extents[0] / 2.0,
@@ -10491,8 +10510,11 @@ fn core_show_answer(
                             let mut ikeys: Vec<String> = inner.as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default();
                             ikeys.sort();
                             println!("gate model_keys: {} | model.model_keys: {}", keys.join(","), ikeys.join(","));
+                            let draw = v.get("draw").cloned().unwrap_or(serde_json::Value::Null);
                             let sheets = v.get("sheets").cloned()
                                 .or_else(|| inner.get("sheets").cloned())
+                                .or_else(|| draw.get("sheets").cloned())
+                                .or_else(|| draw.get("accepted").and_then(|a| a.get("sheets")).cloned())
                                 .unwrap_or(serde_json::Value::Null);
                             let implied = v.get("implied_sheet").cloned()
                                 .or_else(|| inner.get("implied_sheet").cloned())
