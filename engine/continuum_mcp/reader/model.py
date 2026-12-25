@@ -169,6 +169,14 @@ def _reader_commit(folder) -> str | None:
     return answer.stdout.strip() or None
 
 
+def _reader_files(folder=None):
+    """The files the reader's fingerprint is taken over: its own top-level .py files, by name."""
+    from pathlib import Path
+
+    folder = Path(folder) if folder else Path(__file__).resolve().parent
+    return [file for file in sorted(folder.glob("*.py"))]
+
+
 def _reader_fingerprint(folder=None) -> str | None:
     """A hash of the reader's own source: the files, not the commit.
 
@@ -182,8 +190,7 @@ def _reader_fingerprint(folder=None) -> str | None:
     import hashlib
     from pathlib import Path
 
-    folder = Path(folder) if folder else Path(__file__).resolve().parent
-    files = sorted(folder.glob("*.py"))
+    files = _reader_files(folder)
     if not files:
         return None
     digest = hashlib.sha256()
@@ -213,9 +220,16 @@ def _reader_identity() -> dict:
     if not commit:
         commit = _reader_commit(folder)
         source = "the last commit that changed the reader's own files" if commit else None
+    files = [file.name for file in _reader_files(folder)]
     return {"reader_version": version,
             "reader_stamp": _reader_fingerprint(folder),
-            "reader_stamp_source": "sha256 of the reader's own .py files, by name and content",
+            # The files the stamp is taken over, named beside it. A stamp that does not say what it
+            # covered cannot be checked by the person comparing two of them - the hole is not
+            # visible in the number, and "the reader" is a bigger claim than this list makes. What
+            # is NOT in this list does not move the stamp: `programs/unified/dxf_reader.py`
+            # produces the primitives every count divides and is outside it.
+            "reader_stamp_files": files,
+            "reader_stamp_source": "sha256 of reader_stamp_files: each name, then its bytes",
             "reader_commit": commit, "reader_commit_source": source}
 
 
