@@ -634,6 +634,14 @@ def _fills(drawing, walls, plates, columns, slabs):
         boundary = max(scaled, key=_fill_area)
         area = _fill_area(boundary)
         if free and area >= FILL_SLAB_AREA:
+            if "slab_area_from_loops_in_file_units" not in report:
+                # The first plate that becomes a slab, measured both ways, so the factor is in the
+                # log: nobody should have to trust a number that came out of a conversion they
+                # cannot see. 0.5 in the file's units and 529,346 in mm is the same plate.
+                report["slab_area_from_loops_in_file_units"] = round(
+                    _fill_area(max(loops, key=_fill_area)), 1)
+                report["slab_area_from_loops_in_mm"] = round(area, 1)
+                report["unit_scale_applied"] = scale
             # A closed filled region whose lines are in no element: the plate itself, and its
             # fill is its own.
             # A slab is not a stair, and its id may not be one: the two counters both start
@@ -4119,6 +4127,9 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         "openings_with_leaves": sum(1 for opening in openings if opening.get("leaves")),
         "openings_on_plate": sum(1 for opening in openings if opening.get("host_type") == "plate"),
         "slabs_from_fills": fills["slabs"],
+        "slab_area_from_loops_in_file_units": fills.get("slab_area_from_loops_in_file_units"),
+        "slab_area_from_loops_in_mm": fills.get("slab_area_from_loops_in_mm"),
+        "unit_scale_applied": fills.get("unit_scale_applied"),
         "hatch_fill_lines": fills["lines"],
         "hatch_fill_lines_in_element": fills["lines_in_element"],
         "hatch_fill_ambiguous_regions": fills["ambiguous_regions"],
