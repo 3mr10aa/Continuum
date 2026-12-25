@@ -10554,7 +10554,12 @@ fn core_show_answer(
             // The page itself: the sheet's own bounds, in the sheet's own coordinates. This is
             // the one rectangle the white fill and the view both come from, so the paper that
             // is drawn and the paper that is fitted cannot be two different boxes.
-            if let Some(pb) = sh.get("paper_box_mm").and_then(|x| x.as_array()) {
+            // The page the person sees is the drawing's own frame, not the printed sheet: the
+            // sheet's box is computed from the registration crosses and runs past the drawing,
+            // and a white rectangle that sticks out past the last line is not the paper, it is
+            // a panel. `paper_box_mm` stays as data - it is the size of the paper this was
+            // printed on - and the frame is what is drawn.
+            if let Some(pb) = sh.get("frame_box_mm").and_then(|x| x.as_array()) {
                 let g = |i: usize| pb.get(i).and_then(|x| x.as_f64()).unwrap_or(0.0) as f32;
                 let (x0, y0, x1, y1) = (g(0), g(1), g(2), g(3));
                 if x1 > x0 && y1 > y0 {

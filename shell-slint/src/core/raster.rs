@@ -646,9 +646,27 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
             let b = v.to([px1, py0]);
             let (x0, x1) = (a[0].min(b[0]).floor().max(0.0) as usize, a[0].max(b[0]).ceil().min(w as f32) as usize);
             let (y0, y1) = (a[1].min(b[1]).floor().max(0.0) as usize, a[1].max(b[1]).ceil().min(h as f32) as usize);
+            // A veil, not a slab: 20% white over what is already there, so the sheet reads as a
+            // sheet without hiding the program behind it. Amr's own words: a white layer at
+            // twenty per cent, the other eighty transparent.
+            const VEIL: f32 = 0.20;
+            // The corners are the app's own box radius, taken from the component it uses
+            // everywhere else - not a number invented here.
+            const RADIUS_PX: f32 = 12.0;
+            let r = RADIUS_PX * ss as f32;
             for y in y0..y1 {
                 for x in x0..x1 {
-                    buf.px[y * w + x] = [255, 255, 255, 255];
+                    let fx = x as f32 + 0.5;
+                    let fy = y as f32 + 0.5;
+                    let dx = if fx < x0 as f32 + r { x0 as f32 + r - fx }
+                             else if fx > x1 as f32 - r { fx - (x1 as f32 - r) } else { 0.0 };
+                    let dy = if fy < y0 as f32 + r { y0 as f32 + r - fy }
+                             else if fy > y1 as f32 - r { fy - (y1 as f32 - r) } else { 0.0 };
+                    if dx * dx + dy * dy > r * r { continue; }
+                    let p = &mut buf.px[y * w + x];
+                    for i in 0..3 {
+                        p[i] = (p[i] as f32 * (1.0 - VEIL) + 255.0 * VEIL) as u8;
+                    }
                 }
             }
         }
