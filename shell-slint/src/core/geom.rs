@@ -1836,27 +1836,10 @@ pub fn scene_from_faces(verts: &[[f32; 3]], faces: &[Vec<usize>], color: [f32; 3
 pub fn build_plan(model: &Model, level: &str) -> Vec<PlanShape> {
     let mut out = Vec::new();
     let on_level = |l: &str| level.is_empty() || l == level;
-    // The floor plate reads in the plan as a light shade under everything else,
-    // taken from the walls' own extents rather than a written rectangle.
-    let (mut x0, mut y0, mut x1, mut y1) = (f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
-    for w in &model.walls {
-        for p in [w.start, w.end] {
-            x0 = x0.min(p[0]);
-            y0 = y0.min(p[1]);
-            x1 = x1.max(p[0]);
-            y1 = y1.max(p[1]);
-        }
-    }
-    if x0.is_finite() && x1 > x0 {
-        out.push(PlanShape {
-            kind: PlanKind::Slab,
-            points: vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]],
-                closed: true,
-            id: String::from("slab"),
-            label: String::new(),
-            step: 0.0,
-        });
-    }
+    // No floor plate is invented here. A plate used to be made from the walls' own bounding
+    // box, and on a drawing whose four walls are a slab outline that plate covered the whole
+    // plan: a pale rectangle over the ink, with the drawing reading as paper stacked on paper.
+    // A plate is drawn when the model states one, and the model has no plate to state.
     // Rooms: the boundary the file gives, and the area computed from it.
     for r in &model.rooms {
         if !on_level(&r.level) || r.boundary.len() < 3 {
