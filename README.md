@@ -433,6 +433,18 @@ in this repository. The 2026-12-07 run against that supplied vocabulary passed 1
 5. Only then extend the resolution layer: the phrase layer covers one product per
    product, and coverage against a real command list is unmeasured (the brief's D2).
 
+## A condition is a line of code, not a filter in a script
+
+A measurement script's filter is not a condition in the reader, and a word the shell uses is not a
+field the reader has. Both were reported as if they were on 25 December: `thickness > 0` was a
+filter in a probe and was written as a condition of the model, and `unqualified` is the shell's
+word for its own refusal while the reader's fields are `thickness`, `thickness_reason`, `footprint`
+and `footprint_reason`. Two fields that measure two different things must not share one name, and
+the shared name is how one number gets reported for two questions.
+
+So: every condition is quoted with its file and its line, and every count is quoted with the field
+it was read from. A condition that cannot be shown as a line of code has not been shown.
+
 ## Applying a bundle
 
 The reader's work travels as git bundles: `reader-full-<sha>.bundle` is a whole clone,
