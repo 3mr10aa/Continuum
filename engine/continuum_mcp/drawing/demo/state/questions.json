@@ -1,0 +1,114 @@
+{
+  "schema": "revitdwgseed.questions/1",
+  "version": "2026-12-07.1",
+  "max_questions_per_run": 5,
+  "note": "A question is asked only where the answer changes what happens. Every option names the effect it produces, so the unit never asks a question it cannot act on.",
+  "questions": [
+    {
+      "id": "Q-LAYER-TARGET",
+      "ask": "Layer {layer} holds {count} {curve_classes}. Which element are they in this drawing?",
+      "when": [{"gap": "layer_unmapped", "script": "latin"}],
+      "answers_change": "which element type this layer becomes, or whether it is refused",
+      "options": [
+        {"value": "wall", "label": "walls", "effect": {"kind": "map", "target": "wall"}},
+        {"value": "column", "label": "columns", "effect": {"kind": "map", "target": "column"}},
+        {"value": "grid", "label": "grid lines", "effect": {"kind": "map", "target": "grid"}},
+        {"value": "floor", "label": "slabs or floors", "effect": {"kind": "map", "target": "floor"}},
+        {"value": "refuse", "label": "neither, leave it out", "effect": {"kind": "refuse", "reason": "answered: not a convertible element in this drawing"}}
+      ]
+    },
+    {
+      "id": "Q-LAYER-NAME-AR",
+      "ask": "The layer name {layer} is Arabic. It reads as \"{gloss}\". Is that the element these {count} {curve_classes} are?",
+      "when": [{"gap": "layer_unmapped", "script": "arabic"}],
+      "answers_change": "which element type an Arabic-named layer becomes, or whether it is refused",
+      "options": [
+        {"value": "wall", "label": "walls", "effect": {"kind": "map", "target": "wall"}},
+        {"value": "column", "label": "columns", "effect": {"kind": "map", "target": "column"}},
+        {"value": "floor", "label": "slabs", "effect": {"kind": "map", "target": "floor"}},
+        {"value": "grid", "label": "grid lines", "effect": {"kind": "map", "target": "grid"}},
+        {"value": "refuse", "label": "not an element, leave it out", "effect": {"kind": "refuse", "reason": "answered: the layer is annotation, not geometry to convert"}}
+      ]
+    },
+    {
+      "id": "Q-BLOCK-ROLE",
+      "ask": "Block {block_name} is referenced {count} times and its geometry is already drawn on a converted layer. Rebuild it, or skip it as a duplicate?",
+      "when": [{"gap": "block_reference"}],
+      "answers_change": "whether the block's geometry is created a second time or recorded as a duplicate",
+      "options": [
+        {"value": "skip", "label": "already drawn, skip", "effect": {"kind": "correct", "correction": "C-SKIP-DUPLICATE"}},
+        {"value": "refuse", "label": "neither, stop here", "effect": {"kind": "refuse", "reason": "answered: block geometry is not reconstructible from the dump"}}
+      ]
+    },
+    {
+      "id": "Q-LOOP-GAP",
+      "ask": "The loop on {layer} misses closing by {gap_mm} mm. Close it, or leave the {count} curves out?",
+      "when": [{"gap": "loop_not_closed", "max_gap_mm": 50}],
+      "answers_change": "whether a floor or column is created from an almost-closed loop, or nothing is",
+      "options": [
+        {"value": "close", "label": "close the gap and continue", "effect": {"kind": "correct", "correction": "C-SNAP-LOOP"}},
+        {"value": "refuse", "label": "leave it out", "effect": {"kind": "refuse", "reason": "answered: the loop is open by design"}}
+      ]
+    },
+    {
+      "id": "Q-COLLINEAR-PAIR",
+      "ask": "Two lines on {layer} are collinear and touch within {gap_mm} mm. One wall or two?",
+      "when": [{"gap": "collinear_pair", "max_gap_mm": 5}],
+      "answers_change": "one wall or two walls, which changes the model, not just the log",
+      "options": [
+        {"value": "merge", "label": "one wall", "effect": {"kind": "correct", "correction": "C-MERGE-COLLINEAR"}},
+        {"value": "keep", "label": "two walls", "effect": {"kind": "map", "target": "wall"}}
+      ]
+    },
+    {
+      "id": "Q-SMALL-RECT",
+      "ask": "A closed rectangle of {width_mm} by {height_mm} mm sits on {layer}. Column footprint, or a small slab?",
+      "when": [{"gap": "small_closed_loop", "max_dim_mm": 600}],
+      "answers_change": "a column placed at the loop centroid or a floor built from the loop",
+      "options": [
+        {"value": "column", "label": "a column", "effect": {"kind": "correct", "correction": "C-COLUMN-FROM-LOOP"}},
+        {"value": "floor", "label": "a slab", "effect": {"kind": "map", "target": "floor"}}
+      ]
+    },
+    {
+      "id": "Q-HOST-STRUCTURAL",
+      "ask": "The floor is a valid host shape but not set up as one: material is {material}, structural flag is {structural}. Set it structural and place the bar?",
+      "when": [{"gap": "host_not_valid"}],
+      "answers_change": "whether rebar is placed at all, or the element is left untouched",
+      "options": [
+        {"value": "set", "label": "set it structural and place the bar", "effect": {"kind": "correct", "correction": "C-SET-STRUCTURAL"}},
+        {"value": "refuse", "label": "leave the element as it is", "effect": {"kind": "refuse", "reason": "answered: the element must stay non-structural, so no rebar"}}
+      ]
+    },
+    {
+      "id": "Q-UNITS",
+      "ask": "The drawing extents are {extent} drawing units across, which is plausible as {plausible}. Which unit is it drawn in?",
+      "when": [{"gap": "units_suspect"}],
+      "answers_change": "every length in the model, by a factor of 1000",
+      "options": [
+        {"value": "mm", "label": "millimetres", "effect": {"kind": "correct", "correction": "C-UNITS-MM"}},
+        {"value": "m", "label": "metres", "effect": {"kind": "correct", "correction": "C-UNITS-M"}}
+      ]
+    },
+    {
+      "id": "Q-MULTI-LEVEL",
+      "ask": "{count} curves sit at {z_count} different elevations on {layer}. One level, or a level per elevation?",
+      "when": [{"gap": "curves_at_multiple_z"}],
+      "answers_change": "one level with flattened geometry, or one level per elevation",
+      "options": [
+        {"value": "flatten", "label": "one level", "effect": {"kind": "correct", "correction": "C-FLATTEN-TO-LEVEL"}},
+        {"value": "refuse", "label": "a level per elevation, which this run cannot build", "effect": {"kind": "refuse", "reason": "answered: multiple levels are wanted, and this run builds one"}}
+      ]
+    },
+    {
+      "id": "Q-DIMENSION-ROLE",
+      "ask": "{count} dimensions on {layer} carry measured values. Keep them as evidence only, or stop?",
+      "when": [{"gap": "dimension_entities"}],
+      "answers_change": "whether the values are recorded as evidence in the manifest or the layer is refused",
+      "options": [
+        {"value": "evidence", "label": "record the values as evidence", "effect": {"kind": "correct", "correction": "C-DIMENSION-EVIDENCE"}},
+        {"value": "refuse", "label": "stop on this layer", "effect": {"kind": "refuse", "reason": "answered: dimensions must become driven dimensions, which this run does not create"}}
+      ]
+    }
+  ]
+}

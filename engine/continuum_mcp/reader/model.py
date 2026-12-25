@@ -234,6 +234,25 @@ def _reader_files(folder=None):
     return files
 
 
+def _module_name_of(file, folder) -> str:
+    """The dotted name a file has inside the package, whatever directory it is unpacked in.
+
+    `continuum_mcp/reader/plan.py` is `continuum_mcp.reader.plan` whether the tree sits at
+    /tmp/t21 or /tmp/old. A file outside the package (nothing in the closure should be) falls
+    back to its own name, which is still stable across directories.
+    """
+    from pathlib import Path
+
+    file = Path(file).resolve()
+    parts = list(file.with_suffix("").parts)
+    if parts and parts[-1] == "__init__":
+        parts.pop()
+    for index in range(len(parts) - 1, -1, -1):
+        if parts[index] == "continuum_mcp":
+            return ".".join(parts[index:])
+    return file.name
+
+
 def _reader_fingerprint(folder=None) -> str | None:
     """A hash of the reader's own source: the files, not the commit.
 
@@ -251,11 +270,14 @@ def _reader_fingerprint(folder=None) -> str | None:
     files = _reader_files(folder)
     if not files:
         return None
-    root = folder.parent.parent
     digest = hashlib.sha256()
     for file in files:
         try:
-            digest.update(str(file.resolve().relative_to(root)).encode("utf-8"))
+            # The module's own name, not its path on this disk. Hashing the path made the
+            # fingerprint depend on the directory: two copies of the same files in `tree-one`
+            # and `tree-two` hashed differently, while the docstring here promises the opposite
+            # and the promise is the point - the content is the identity, not where it sits.
+            digest.update(_module_name_of(file, folder).encode("utf-8"))
             digest.update(file.read_bytes())
         except (OSError, ValueError):
             continue
