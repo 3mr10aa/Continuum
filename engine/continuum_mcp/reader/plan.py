@@ -438,6 +438,8 @@ def _refusals(refused):
 FACADE_GAP_MIN_MM = 100.0       # mm: nearer than this the partner is the same face drawn twice
 FACADE_GAP_MAX_MM = 800.0       # mm: further than this the partner is another element
 FACADE_OVERLAP_MIN_MM = 1000.0  # mm: a partner shorter than this alongside is a mullion
+FACADE_OVERLAP_SHARE = 0.9      # the partner must run alongside 90% of the shorter of the two
+FACADE_ANGLE_TOL_DEG = 1.0      # a partner that is not parallel is not a face of the same wall
 
 
 def _facade_walls(segs, walls, roles, partner_segs):
@@ -454,9 +456,27 @@ def _facade_walls(segs, walls, roles, partner_segs):
         for pid in wall.get("prims") or ():
             if pid:
                 used.add(pid)
+    # A partner that is part of a closed loop is a column or a beam drawn as a closed outline,
+    # not a face: a wall's other face runs alongside the wall and is open at both ends. The loop
+    # test is the segment's own two ends - when both are shared with other segments of the same
+    # layer, the segment closes something and cannot be a face.
+    ends = defaultdict(int)
+    for seg in partner_segs:
+        if roles.get(seg["layer"]) == "wall":
+            continue
+        for end in (seg["a"], seg["b"]):
+            ends[(seg["layer"], seg["o"], round(seg["off"], 1), round(end, 1))] += 1
+
+    def in_a_loop(seg):
+        first = ends.get((seg["layer"], seg["o"], round(seg["off"], 1), round(seg["a"], 1)), 0)
+        second = ends.get((seg["layer"], seg["o"], round(seg["off"], 1), round(seg["b"], 1)), 0)
+        return first > 1 and second > 1
+
     partners = {}
     for seg in partner_segs:
         if roles.get(seg["layer"]) == "wall":
+            continue
+        if in_a_loop(seg):
             continue
         partners.setdefault((seg["o"], round(seg["off"], 1)), []).append(seg)
     facade, unpaired = [], []
@@ -482,7 +502,8 @@ def _facade_walls(segs, walls, roles, partner_segs):
                 if not (FACADE_GAP_MIN_MM <= gap <= FACADE_GAP_MAX_MM):
                     continue
                 overlap = min(seg["b"], partner["b"]) - max(seg["a"], partner["a"])
-                if overlap < FACADE_OVERLAP_MIN_MM:
+                shorter = min(seg["b"] - seg["a"], partner["b"] - partner["a"])
+                if overlap < FACADE_OVERLAP_MIN_MM or overlap < shorter * FACADE_OVERLAP_SHARE:
                     continue
                 found.append((gap, partner))
         if not found:
