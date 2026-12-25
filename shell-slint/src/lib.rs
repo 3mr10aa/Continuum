@@ -5130,9 +5130,11 @@ slint::slint! {
                 }
             }
 
-            // ---- the judge's panel, at the left end of the content ----
+            // ---- the judge's panel, at the right end of the content ----
+            // His reference puts the judge on the right and the models to its left; this panel
+            // was on the left and the row started 273 px in, which is the same page mirrored.
             Rectangle {
-                x: root.col-x; y: 56px; width: 261px; height: parent.height - 212px;
+                x: root.col-x + root.col-w - 261px; y: 56px; width: 261px; height: parent.height - 212px;
                 border-radius: 12px; background: panel;
                 border-width: 1px; border-color: hairline;
                 // Where the table starts: pinned above the button, so the reasons above it take
@@ -5300,7 +5302,7 @@ slint::slint! {
             // column; the other four are reached with «بدّل النماذج» at the top of the page. A card
             // is at least 180 high and grows with its answer, and never stretches to fill.
             Rectangle {
-                x: root.col-x + 273px; y: 56px;
+                x: root.col-x; y: 56px;
                 width: root.cards-area; height: parent.height - 212px;
                 background: transparent;
                 // One row, anchored at the top of the strip: a short answer stays a short card.
@@ -5362,13 +5364,19 @@ slint::slint! {
                         interactive: answer.height > self.height;
                         answer := Text {
                             width: parent.width;
-                            text: card.error != "" ? card.error : card.output;
-                            color: card.error != "" ? bad : ink-body;
+                            // A card is the model's place before it is an answer: before a round
+                            // it says so, in the same slot the answer will land in, rather than
+                            // drawing an empty card that reads as a model with nothing to say.
+                            text: card.error != "" ? card.error
+                                : card.output != "" ? card.output : "لم يُسأل بعد";
+                            color: card.error != "" ? bad : card.output != "" ? ink-body : root.dim;
                             font-size: 10px; wrap: word-wrap; horizontal-alignment: root.is-rtl ? right : left;
                         }
                     }
-                    // the judge's average for this panel, at its foot
-                    Text {
+                    // the judge's average for this panel, at its foot - and no line at all
+                    // before a round: an empty line under an answer reads as a defect, so the
+                    // row is absent until the judge has a number to put in it.
+                    if card.verdict != "" : Text {
                         x: 10px; y: parent.height - 28px; width: parent.width - 20px;
                         text: card.verdict; color: #ffffff6b; font-size: 9px;
                         horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
@@ -14277,12 +14285,52 @@ pub fn run() -> Result<(), slint::PlatformError> {
         let ui_weak = ui.as_weak();
         off(ui_weak.clone(), || load_automation().4, |ui, on| { ui.set_arena_granted(on); });
     }
-    // How many models this install has, beside the word الساحة, read from the engine's own
-    // list on a thread of its own. An empty list leaves the count empty rather than a zero.
+    // How many models this install has, beside the word الساحة, and the cards before a round:
+    // one card per offered model in the state «لم يُسأل بعد». A card is the model's place on the
+    // page, not the result of a round - a page that draws nothing until someone asks is the empty
+    // page Amr was shown eight times. A round fills the same cards with answers.
     {
         let ui_weak = ui.as_weak();
-        off(ui_weak, || contestants(8).len(), |ui, n| {
+        off(ui_weak, || contestants(8), |ui, offered| {
+            let n = offered.len();
             ui.set_arena_count_text(if n == 0 { String::new() } else { digits(&format!("{n}")) }.into());
+            // The bar says how many cards the page is offering: a number in words that disagrees
+            // with the row beside it is the same defect as two counters with one name.
+            ui.set_arena_ask(ask_label(n).into());
+            if n == 0 {
+                return;
+            }
+            if let Some(vm) = ui.get_cards().as_any().downcast_ref::<slint::VecModel<Card>>() {
+                if vm.row_count() > 0 {
+                    return; // a round is already on the page; its cards are the answer
+                }
+            }
+            let cards: Vec<Card> = offered
+                .iter()
+                .enumerate()
+                .map(|(i, m)| {
+                    let name = m.get("name").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                    let provider = m.get("provider").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                    let letter = name
+                        .chars()
+                        .next()
+                        .map(|c| c.to_uppercase().to_string())
+                        .unwrap_or_default();
+                    Card {
+                        name: name.into(),
+                        output: "".into(),
+                        error: "".into(),
+                        badge: letter.into(),
+                        tone: (i % 5) as i32,
+                        order: digits(&format!("{}", i + 1)).into(),
+                        meta: provider.into(),
+                        verdict: "".into(),
+                        h: 0,
+                        full_h: 0,
+                    }
+                })
+                .collect();
+            set_cards(ui, cards);
         });
     }
     // The screenshot step can point the arena page at a recorded run. Off unless the
@@ -17567,6 +17615,26 @@ fn http_with_timeout(method: &str, path: &str, body: Option<&serde_json::Value>,
 ///   chat uses when it names no model - instead of this screen choosing one for him.
 /// - Nothing is invented here: a provider this engine cannot call is not on the panel, and an
 ///   empty list means the screen says so.
+/// The ask bar's own number, in words, taken from the row it sits under.
+///
+/// The reference says «اسأل الأربعة» over five cards, which is a contradiction in the reference.
+/// A number in words that disagrees with the cards beside it is the same defect as two counters
+/// with one name, so the bar reads the count.
+fn ask_label(n: usize) -> String {
+    let word = match n {
+        1 => "الواحد",
+        2 => "الاتنين",
+        3 => "التلاتة",
+        4 => "الأربعة",
+        5 => "الخمسة",
+        6 => "الستة",
+        7 => "السبعة",
+        8 => "التمانية",
+        _ => return "اسأل الموديلات…".to_string(),
+    };
+    format!("اسأل {word}…")
+}
+
 fn contestants(limit: usize) -> Vec<serde_json::Value> {
     let mut per_provider: Vec<Vec<serde_json::Value>> = Vec::new();
     let mut automatic: Vec<serde_json::Value> = Vec::new();
