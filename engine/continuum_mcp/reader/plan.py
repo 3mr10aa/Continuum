@@ -404,6 +404,57 @@ def _bodies(segs, bands=None, allow_fallback=True, refused=None):
     return out
 
 
+def _unpaired_ink(segs, bodies, bands):
+    """The lines on a wall layer that ended in no wall, each with the reason it did not.
+
+    A line the pairing rule leaves out used to disappear: the count of walls said nothing about it
+    and nothing else named it. Every line is accounted for here, by the reason it is not a face of
+    a body, and the ones that are not named individually are counted by reason and layer.
+    """
+    used = set()
+    for body in bodies:
+        for face in body.get("faces") or ():
+            used.add(face.get("id"))
+    by_reason = {}
+    by_layer = {}
+    named = []
+    for seg in segs:
+        prim = seg.get("prim") or {}
+        if prim.get("id") in used:
+            continue
+        length = seg["b"] - seg["a"]
+        if length < MIN_WALL:
+            reason = f"shorter than the shortest wall ({MIN_WALL:g} mm)"
+        else:
+            band = bands.get(seg["layer"]) or {}
+            partner = False
+            for other in segs:
+                if other is seg or other["o"] != seg["o"] or other["layer"] != seg["layer"]:
+                    continue
+                gap = abs(other["off"] - seg["off"])
+                if gap <= 0.0:
+                    continue
+                if band.get("values"):
+                    if not any(abs(gap - value) <= value * BAND_TOL for value in band["values"]):
+                        continue
+                elif not (band.get("lo", 0.0) <= gap <= band.get("hi", 0.0)):
+                    continue
+                if min(seg["b"], other["b"]) - max(seg["a"], other["a"]) < MIN_OVERLAP:
+                    continue
+                partner = True
+                break
+            reason = ("a parallel line exists at this layer's thickness but another body took it"
+                      if partner else "no parallel line at this layer's thickness")
+        by_reason[reason] = by_reason.get(reason, 0) + 1
+        by_layer[seg["layer"]] = by_layer.get(seg["layer"], 0) + 1
+        if len(named) < 20:
+            named.append({"prim": prim.get("id"), "handle": prim.get("handle"),
+                          "layer": seg["layer"], "length_mm": round(length, 1),
+                          "reason": reason})
+    return {"count": sum(by_reason.values()), "by_reason": by_reason,
+            "by_layer": by_layer, "named": named}
+
+
 def _merge(bodies):
     """Collinear pieces that meet are one wall, whatever order the drawing lists them in.
 
@@ -3816,6 +3867,9 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         "leaves_unattached": sum(1 for leaf in opening_leaves if not leaf.get("opening_index")),
         "openings_with_leaves": sum(1 for opening in openings if opening.get("leaves")),
         "openings_on_plate": sum(1 for opening in openings if opening.get("host_type") == "plate"),
+        # A line on a wall layer that became no wall is named here with the reason it did not:
+        # silence is how a rule that leaves real ink out of the count looks like a clean reading.
+        "unpaired_ink": _unpaired_ink(segs, bodies, thickness_bands),
         **coverage,
     }
     return {
