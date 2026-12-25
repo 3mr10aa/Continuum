@@ -1671,6 +1671,12 @@ impl Camera {
         // both foreshortened the same way, which is how a building is read in a picture. The
         // distance is the model's own longest side times 2.5, so a 93 m plan is looked at from
         // 233 m and the whole of it is in the frame.
+        #[cfg(feature = "frames")]
+        if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+            let c = scene.center();
+            eprintln!("for_scene: span={:.0}mm distance={:.0}mm target=({:.0}, {:.0}, {:.0})",
+                      scene.span(), (scene.span() * 2.5).max(1000.0), c[0], c[1], c[2]);
+        }
         Self {
             target: scene.center(),
             distance: (scene.span() * 2.5).max(1000.0),
