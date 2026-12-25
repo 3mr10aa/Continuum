@@ -185,13 +185,19 @@ def read_drawing(path: str, wall_height: float = 3000.0, svg_path: str | None = 
         "evidence": built["evidence"],
         "discipline": verdict.get("discipline"),
         "model": model,
-        # The sheets, at the top level as well: a page asks the answer for its layouts, not for
-        # the model's meta and then the meta's layouts, and finding nothing there it drew a
-        # drawing with no sheet.
+        # The two shapes that live under `meta`, promoted to the root together: `layouts` and
+        # `sheets` are siblings in `meta`, and promoting one of them alone is how the shell read
+        # the root, found no `sheets`, and drew a page with no paper while the reader was holding
+        # four sheets. If you add one of these here, add the other. `meta` stays the source; what
+        # is here is a copy of it, and `model.meta.sheets` is the same object.
+        # DEPRECATED 2026-12-25 as a way to reach a sheet's windows: each sheet carries its own in
+        # `sheets[].views`, with the scale every window shows. This line stays while the shell
+        # still reads it, and goes when it reads `sheets`.
         "layouts": (model.get("meta") or {}).get("layouts") or [],
-        # What each sheet holds, counted from the items themselves, plus the paper geometry the
-        # file gives no sheet name at all: a page opens a tab per line here instead of inferring
-        # which sheet an element belongs to from its coordinates.
+        "sheets": (model.get("meta") or {}).get("sheets"),
+        # DEPRECATED 2026-12-25: the old per-sheet shape, kept only until the shell reads
+        # `sheets`. Read payload["sheets"] (or model.meta.sheets) instead: this row set is
+        # counted from the drawn items and carries no paper, no window and no scale witness.
         "sheet_index": _with_empty_attribs(_sheet_index(model, draw_items(drawing, model), drawing),
                                            drawing),
         "draw": draw_items(drawing, model),
