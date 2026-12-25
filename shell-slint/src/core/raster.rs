@@ -679,11 +679,14 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
                         || (fx >= x0 as f32 + r && fx <= x1 as f32 - r && (fy - y1 as f32).abs() <= 1.0 * ss as f32)
                         || (fy >= y0 as f32 + r && fy <= y1 as f32 - r && (fx - x0 as f32).abs() <= 1.0 * ss as f32)
                         || (fy >= y0 as f32 + r && fy <= y1 as f32 - r && (fx - x1 as f32).abs() <= 1.0 * ss as f32);
+                    // The buffer starts transparent, so a veil is an alpha, not a blend: writing
+                    // 255 * 0.20 into RGB and leaving alpha at zero draws nothing at all, which
+                    // is exactly what happened - the code said twenty per cent and the screen
+                    // showed one.
                     let p = &mut buf.px[y * w + x];
                     let a = if edge { 0.35 } else { VEIL };
-                    for i in 0..3 {
-                        p[i] = (p[i] as f32 * (1.0 - a) + 255.0 * a) as u8;
-                    }
+                    p[0] = 255; p[1] = 255; p[2] = 255;
+                    p[3] = (a * 255.0).round().clamp(0.0, 255.0) as u8;
                 }
             }
         }
