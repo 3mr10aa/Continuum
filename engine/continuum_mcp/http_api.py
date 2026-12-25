@@ -892,15 +892,19 @@ class ApiApp:
         try:
             counts = keyless.answering()
         except Exception as exc:  # a probe that breaks is a fact about the probe, written down
-            self.keyless_probe = {"answered": 0, "asked": 0,
-                                  "error": f"{type(exc).__name__}: {exc}"}
-            self.run_log.append({"event": "keyless_probe", **self.keyless_probe})
+            failed = {"answered": 0, "asked": 0, "error": f"{type(exc).__name__}: {exc}"}
+            # The line is the record and the count is the promise: the record is written first, so
+            # a reader that waits for the count cannot find the file without the line in it. The
+            # other order left a window of microseconds that came back from another machine as
+            # "0 != 1 : []" with a FileNotFoundError on the day's file.
+            self.run_log.append({"event": "keyless_probe", **failed})
+            self.keyless_probe = failed
             return
         answered, asked, good, why = counts
+        line = {"event": "keyless_probe", "answered": answered, "asked": asked,
+                "answering": good, "why": why, "line": keyless.answering_line(counts)}
+        self.run_log.append(line)
         self.keyless_probe = {"answered": answered, "asked": asked, "answering": good, "why": why}
-        self.run_log.append({"event": "keyless_probe", "answered": answered, "asked": asked,
-                             "answering": good, "why": why,
-                             "line": keyless.answering_line(counts)})
 
     def definitions(self) -> dict:
         """What has been named by hand, and the kinds a name can be."""

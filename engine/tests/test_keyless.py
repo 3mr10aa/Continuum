@@ -135,6 +135,63 @@ class KeylessFailureTests(unittest.TestCase):
 class StartupProbeTests(unittest.TestCase):
     """The count is written at start, so tomorrow's 1 of 2 is visible instead of assumed."""
 
+    def test_the_run_log_names_the_day_it_is_told_to(self):
+        """A test that reads what it wrote does not depend on which day it runs."""
+        tmp = tempfile.TemporaryDirectory()
+        try:
+            log = RunLog(Path(tmp.name), date="20261225")
+            log.append({"event": "keyless_probe", "answered": 1, "asked": 2})
+            self.assertEqual([p.name for p in Path(tmp.name).glob("*.jsonl")],
+                             ["run-20261225.jsonl"])
+            rows = log.read()
+            self.assertEqual(len(rows), 1, rows)
+            self.assertEqual(rows[0]["event"], "keyless_probe")
+        finally:
+            tmp.cleanup()
+
+    def test_the_line_is_on_disk_before_the_count_is_published(self):
+        """The count in memory is the promise; the line on disk is the record. Publish after.
+
+        The failure came back from another machine as `0 != 1 : []` with a FileNotFoundError on
+        the day's file, and did not reproduce here in twenty runs - a window of microseconds
+        between setting the count and appending the line. A run log that takes half a second to
+        append makes the window wide enough to see: if the count is published first, a reader that
+        waits for it reads a file the line has not reached yet.
+        """
+        import os, time
+        from continuum_mcp import keyless
+
+        class SlowRunLog(RunLog):
+            def append(self, event):
+                time.sleep(0.5)
+                return super().append(event)
+
+        tmp = tempfile.TemporaryDirectory()
+        root = Path(tmp.name)
+        log = SlowRunLog(root / "runlog")
+        gate = PermissionGate(root / "grants.json", runlog=log)
+        keys = ProviderKeyStore(root / "keys", allow_plaintext=True)
+        real = keyless.answering
+        keyless.answering = lambda *a, **k: (1, 2, ["kilo"], {"pollinations": "404"})
+        os.environ.pop("CONTINUUM_NO_KEYLESS_PROBE", None)
+        try:
+            app = ApiApp(providers_path=PROVIDERS, key_store=keys, run_log=log,
+                         permissions=gate, panel=None, model_caller=None)
+            for _ in range(300):
+                if app.keyless_probe:
+                    break
+                time.sleep(0.02)
+            # Read once, immediately: the count is published, so the line must already be there.
+            rows = [json.loads(line) for f in (root / "runlog").glob("*.jsonl")
+                    for line in f.read_text(encoding="utf-8").splitlines() if line.strip()]
+        finally:
+            keyless.answering = real
+            os.environ["CONTINUUM_NO_KEYLESS_PROBE"] = "1"
+            time.sleep(0.6)
+            tmp.cleanup()
+        probes = [r for r in rows if r.get("event") == "keyless_probe"]
+        self.assertEqual(len(probes), 1, rows)
+
     def test_the_startup_probe_writes_its_count(self):
         import os, time
         from continuum_mcp import keyless
@@ -159,6 +216,9 @@ class StartupProbeTests(unittest.TestCase):
         finally:
             keyless.answering = real
             os.environ["CONTINUUM_NO_KEYLESS_PROBE"] = "1"
+            # The probe runs on its own thread: deleting the directory under it is how a clean
+            # test produces a FileNotFoundError in a thread nobody is watching.
+            time.sleep(0.6)
             tmp.cleanup()
         self.assertEqual(app.keyless_probe.get("answered"), 1)
         self.assertEqual(app.keyless_probe.get("asked"), 2)

@@ -5,11 +5,15 @@ from pathlib import Path
 from .redaction import redact_obj
 
 class RunLog:
-    def __init__(self, directory: Path):
+    def __init__(self, directory: Path, date: str | None = None):
+        # A run log names its file by the day. A test that reads what it wrote must not depend on
+        # which day that is: a run across midnight writes to one file and reads another, and the
+        # reader gets FileNotFoundError on a file the writer never named.
         self.dir = Path(directory); self.dir.mkdir(parents=True, exist_ok=True)
+        self.date = date
 
     def _file(self) -> Path:
-        return self.dir / f"run-{time.strftime('%Y%m%d')}.jsonl"
+        return self.dir / f"run-{self.date or time.strftime('%Y%m%d')}.jsonl"
 
     def append(self, event: dict) -> dict:
         row = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"), **redact_obj(event)}
