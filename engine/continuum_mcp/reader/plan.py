@@ -529,37 +529,46 @@ def _facade_walls(segs, walls, roles, partner_segs):
                              "at_mm": round(seg["off"], 1),
                              "handle": str((seg.get("prim") or {}).get("handle") or "")})
             continue
-        found.sort(key=lambda pair: pair[0])
-        gap, partner = found[0]
-        alternatives += len(found) - 1
-        # The wall is the strip the two faces share, not the longer of them. A primary face runs
-        # past several short partners - a facade panel between two mullions is 1,460 mm inside a
-        # 9,860 mm face - and taking the primary's length closes the gap between panels and
-        # reports a wall where the drawing has a mullion. The intersection is the wall.
-        lo = max(seg["a"], partner["a"])
-        hi = min(seg["b"], partner["b"])
-        if hi <= lo:
-            continue
-        if seg["o"] == "H":
-            start = [round(lo, 1), round(seg["off"], 1)]
-            end = [round(hi, 1), round(seg["off"], 1)]
-            face_left = [[round(lo, 1), round(seg["off"], 1)], [round(hi, 1), round(seg["off"], 1)]]
-            face_right = [[round(lo, 1), round(partner["off"], 1)], [round(hi, 1), round(partner["off"], 1)]]
-        else:
-            start = [round(seg["off"], 1), round(lo, 1)]
-            end = [round(seg["off"], 1), round(hi, 1)]
-            face_left = [[round(seg["off"], 1), round(lo, 1)], [round(seg["off"], 1), round(hi, 1)]]
-            face_right = [[round(partner["off"], 1), round(lo, 1)], [round(partner["off"], 1), round(hi, 1)]]
-        facade.append({
-            "id": f"F{len(facade) + 1:03d}", "layer": seg["layer"], "form": "facade",
-            "certainty": "derived", "start": start, "end": end,
-            "length": round(hi - lo, 1), "thickness": round(gap, 1),
-            "face_left": face_left, "face_right": face_right, "axis": [start, end],
-            "partner_layer": partner["layer"],
-            "partner_handle": str((partner.get("prim") or {}).get("handle") or ""),
-            "prims": [p for p in (prim_id, (partner.get("prim") or {}).get("id")) if p],
-            "source": "a wall-layer face paired with a face on a layer that is not a wall",
-        })
+        found.sort(key=lambda pair: pair[1]["a"])
+        # One wall per partner, and the space between two partners stays a space. A facade face
+        # carries several short partners - a panel between two mullions - and one wall per face
+        # merged the panels and closed the 2,740 mm the drawing leaves between them. The nearest
+        # partner alone is worse: where the two faces are cut at different places its intersection
+        # is a sliver, and the south side fell from 86,100 mm to 2,680. Every partner inside the
+        # face is a wall; what lies between two partners is not.
+        made = 0
+        for gap, partner in found:
+            lo = max(seg["a"], partner["a"])
+            hi = min(seg["b"], partner["b"])
+            if hi - lo < FACADE_OVERLAP_MIN_MM:
+                continue
+            if seg["o"] == "H":
+                start = [round(lo, 1), round(seg["off"], 1)]
+                end = [round(hi, 1), round(seg["off"], 1)]
+                face_left = [[round(lo, 1), round(seg["off"], 1)], [round(hi, 1), round(seg["off"], 1)]]
+                face_right = [[round(lo, 1), round(partner["off"], 1)], [round(hi, 1), round(partner["off"], 1)]]
+            else:
+                start = [round(seg["off"], 1), round(lo, 1)]
+                end = [round(seg["off"], 1), round(hi, 1)]
+                face_left = [[round(seg["off"], 1), round(lo, 1)], [round(seg["off"], 1), round(hi, 1)]]
+                face_right = [[round(partner["off"], 1), round(lo, 1)], [round(partner["off"], 1), round(hi, 1)]]
+            facade.append({
+                "id": f"F{len(facade) + 1:03d}", "layer": seg["layer"], "form": "facade",
+                "certainty": "derived", "start": start, "end": end,
+                "length": round(hi - lo, 1), "thickness": round(gap, 1),
+                "face_left": face_left, "face_right": face_right, "axis": [start, end],
+                "partner_layer": partner["layer"],
+                "partner_handle": str((partner.get("prim") or {}).get("handle") or ""),
+                "prims": [p for p in (prim_id, (partner.get("prim") or {}).get("id")) if p],
+                "source": "a wall-layer face paired with a face on a layer that is not a wall",
+            })
+            made += 1
+        if not made:
+            unpaired.append({"layer": seg["layer"], "axis": seg["o"],
+                             "from_mm": round(seg["a"], 1), "to_mm": round(seg["b"], 1),
+                             "at_mm": round(seg["off"], 1),
+                             "handle": str((seg.get("prim") or {}).get("handle") or "")})
+        alternatives += len(found) - made
     seen, merged = set(), 0
     unique = []
     for wall in facade:
