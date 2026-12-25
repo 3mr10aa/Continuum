@@ -604,7 +604,10 @@ impl Controller {
         if walls_h + cols_h + openings_h > 0 {
             let mut said: Vec<String> = Vec::new();
             if walls_h > 0 {
-                said.push(format!("{walls_h} حيطة"));
+                let interior = all.iter().filter(|r| r.kind_en == "Wall" && r.fields.iter()
+                    .any(|(k, v)| k == "الشكل" && v == "wall")).count();
+                let interior = if interior == 0 { walls_h } else { interior };
+                said.push(format!("{interior} حيطة"));
             }
             if cols_h > 0 {
                 said.push(format!("{cols_h} عمود"));
@@ -632,10 +635,14 @@ impl Controller {
             out.push(crate::core::Row {
                 kind: 0,
                 a: format!("{} · {}", name, iso(*walls)),
-                b: format!(
-                    "صلب {} مم · خلال الفتحات {} مم · {} فتحة {} مم",
-                    iso(*solid as usize), iso(*through as usize), iso(*openings), iso(*opening_len as usize)
-                ),
+                b: if name == "curved" {
+                    format!("خلال الفتحات {} مم · مفيش صلب: القوس طول واحد", iso(*through as usize))
+                } else {
+                    format!(
+                        "صلب {} مم · خلال الفتحات {} مم · {} فتحة {} مم",
+                        iso(*solid as usize), iso(*through as usize), iso(*openings), iso(*opening_len as usize)
+                    )
+                },
                 c: String::new(),
                 tint: 9,
             });
@@ -748,6 +755,11 @@ impl Controller {
                     eprintln!("wall_table_scope: straight={} curved_excluded={}",
                         group.len(), sheet.model.curved_walls.len());
                 }
+            }
+            if en == "Wall" && !sheet.model.wall_lengths.is_empty() {
+                // The four rows above carry the wall length in its two senses; the mixed summary
+                // that added the facade into "walls" is gone with them.
+                continue;
             }
             out.push(crate::core::Row {
                 kind: 0,
