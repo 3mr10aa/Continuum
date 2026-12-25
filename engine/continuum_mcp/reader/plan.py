@@ -433,6 +433,88 @@ def _refusals(refused):
     return out
 
 
+
+# The facade rule's own numbers, named here so no reader has to guess what a facade wall is.
+FACADE_GAP_MIN_MM = 100.0       # mm: nearer than this the partner is the same face drawn twice
+FACADE_GAP_MAX_MM = 800.0       # mm: further than this the partner is another element
+FACADE_OVERLAP_MIN_MM = 1000.0  # mm: a partner shorter than this alongside is a mullion
+
+
+def _facade_walls(segs, walls, roles, partner_segs):
+    """Walls whose second face is on a layer that is not a wall, and the faces that found none.
+
+    A face is a candidate when it lies on a wall layer and is not already part of a wall. Its
+    partner must be parallel, on a layer whose role is not "wall", 100-800 mm away, and run
+    alongside it for at least 1,000 mm. The nearest partner is the wall's other face; the rest are
+    counted in `partner_alternatives_dropped`. A candidate with no partner is named in
+    `face_unpaired` with its layer and its two ends - never dropped, never counted as zero.
+    """
+    used = set()
+    for wall in walls:
+        for pid in wall.get("prims") or ():
+            if pid:
+                used.add(pid)
+    partners = {}
+    for seg in partner_segs:
+        if roles.get(seg["layer"]) == "wall":
+            continue
+        partners.setdefault((seg["o"], round(seg["off"], 1)), []).append(seg)
+    facade, unpaired = [], []
+    alternatives = 0
+    for seg in segs:
+        if roles.get(seg["layer"]) != "wall":
+            continue
+        prim_id = (seg.get("prim") or {}).get("id")
+        if prim_id in used:
+            continue
+        length = seg["b"] - seg["a"]
+        if length < FACADE_OVERLAP_MIN_MM:
+            continue
+        # A partner is a face that runs the same way: two parallel lines, never a horizontal one
+        # paired with a vertical. The first version looked in the other direction and made nine
+        # walls out of a horizontal face and a vertical mullion whose offsets happened to be
+        # close - the tests caught it before the number reached anyone.
+        other = seg["o"]
+        found = []
+        for offset in range(int(seg["off"] - FACADE_GAP_MAX_MM), int(seg["off"] + FACADE_GAP_MAX_MM) + 1):
+            for partner in partners.get((other, float(offset)), ()):
+                gap = abs(partner["off"] - seg["off"])
+                if not (FACADE_GAP_MIN_MM <= gap <= FACADE_GAP_MAX_MM):
+                    continue
+                overlap = min(seg["b"], partner["b"]) - max(seg["a"], partner["a"])
+                if overlap < FACADE_OVERLAP_MIN_MM:
+                    continue
+                found.append((gap, partner))
+        if not found:
+            unpaired.append({"layer": seg["layer"], "axis": seg["o"],
+                             "from_mm": round(seg["a"], 1), "to_mm": round(seg["b"], 1),
+                             "at_mm": round(seg["off"], 1),
+                             "handle": str((seg.get("prim") or {}).get("handle") or "")})
+            continue
+        found.sort(key=lambda pair: pair[0])
+        gap, partner = found[0]
+        alternatives += len(found) - 1
+        if seg["o"] == "H":
+            start = [round(seg["a"], 1), round(seg["off"], 1)]
+            end = [round(seg["b"], 1), round(seg["off"], 1)]
+        else:
+            start = [round(seg["off"], 1), round(seg["a"], 1)]
+            end = [round(seg["off"], 1), round(seg["b"], 1)]
+        facade.append({
+            "id": f"F{len(facade) + 1:03d}", "layer": seg["layer"], "form": "facade",
+            "certainty": "derived", "start": start, "end": end,
+            "length": round(length, 1), "thickness": round(gap, 1),
+            "partner_layer": partner["layer"],
+            "partner_handle": str((partner.get("prim") or {}).get("handle") or ""),
+            "prims": [p for p in (prim_id, (partner.get("prim") or {}).get("id")) if p],
+            "source": "a wall-layer face paired with a face on a layer that is not a wall",
+        })
+    counts = {"facade_walls_formed": len(facade),
+              "partner_alternatives_dropped": alternatives,
+              "face_unpaired": {"count": len(unpaired), "named": unpaired[:50],
+                                "named_truncated_to": 50 if len(unpaired) > 50 else None}}
+    return facade, counts
+
 def _bodies(segs, bands=None, allow_fallback=True, refused=None):
     """Wall bodies from parallel faces, and the pairs that were read and refused.
 
@@ -3498,6 +3580,22 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
     duplicate_walls = []
     walls, plates, bodies = _walls(segs, thickness_bands, refused=refused_face_pairs,
                                    duplicates=duplicate_walls)
+    # A facade's second face is not on a wall layer. On 26-3 the outer face of the curtain wall
+    # sits on `a_bu_drywall_s` and its partner 200 mm inside on `a_bu_steel_e` (and the glass 280
+    # mm inside on `a_bu_glass_s`). The pairing above only joins faces on wall layers, so the
+    # facade is not a wall there and the building's perimeter has nothing on it.
+    #
+    # The rule, in one direction and one only: the PRIMARY face is on a wall layer, the PARTNER
+    # is on a layer that is not a wall. A steel line may not be a primary and two steel lines may
+    # not pair - steel carries columns and beams everywhere, and pairing it with itself would
+    # make walls out of a frame's ink. One wall per primary face: the nearest partner is the
+    # wall's other face, and every other partner is counted, not built, because 136 faces with
+    # two partners each would otherwise arrive as 272 walls.
+    partner_layers = {n for n, r in roles.items()
+                      if r in ("steel", "glass", "aluminium", "facing", "stone")}
+    partner_segs = _segments(building, partner_layers) if partner_layers else []
+    facade_walls, facade_counts = _facade_walls(segs, walls, roles, partner_segs)
+    walls = walls + facade_walls
     # The walls the layer-values rule removed, from this one reading. The same pairing runs again
     # with each layer's thicknesses as the range the reader used before `ed79538` (a band around
     # them), and the bodies that are not in this reading are the ones the rule took away. One

@@ -52,17 +52,20 @@ def test_the_wall_the_rule_used_to_stretch_keeps_its_drawn_length():
 def test_the_count_says_how_many_walls_had_an_opening_past_their_end():
     payload = _payload()
     counts = payload["counts"]
-    # 178 until the layer's own caps were allowed to widen its thickness list: two 500 mm walls
-    # at the building's two ends (x -38,350..-37,300 and 37,300..38,350, y 12,550) closed on
-    # `a_bu_drywall_s` five times, and that layer's fixed list stops at 400.
-    assert counts["walls"] == 180, counts["walls"]
+    # 178 -> 180 when the layer's own caps widened its thickness list (two 500 mm walls at the
+    # building's two ends), and 180 -> 211 when a wall face was allowed to pair with a face on a
+    # layer that is not a wall: 31 facade walls, 24 of them at exactly 200 mm on the building's
+    # own perimeter (±46,520) where the curtain wall `pb-bt-fac_200_stand` runs.
+    assert counts["walls"] == 211, counts["walls"]
     # Two of the walls that stood at 180 were only walls because a door stretched them: as drawn
     # they are 985 mm and 550 mm long, and both are piers in this reading.
     # 12 until the same widening: the piers now stand at 450 mm and 498.5 mm on
     # `a_bu_drywall_s`, two thicknesses the fixed list did not have, and five of them are
     # bodies the reader could not see before.
     assert counts["piers"] == 17, counts["piers"]
-    assert counts["walls_with_openings_beyond_their_end"] == 54, counts
+    # 54 -> 55 when the facade walls arrived: one facade wall carries an opening whose reach
+    # passes its end, and it is a wall in this reading like any other.
+    assert counts["walls_with_openings_beyond_their_end"] == 55, counts
     # Three of the fifty-seven that the rule met are piers in the final reading, so the count is
     # taken on the walls this payload publishes: 54 walls carry the number.
     named = counts["walls_with_openings_beyond_their_end_named"]

@@ -32,15 +32,17 @@ def test_the_depth_cap_says_how_deep_the_reading_went_and_what_it_left():
 
 def test_the_coverage_buckets_are_all_published_and_add_up():
     counts = _payload()["counts"]
-    assert counts["unmodelled_by_buckets"] == 75, counts["unmodelled_by_buckets"]
-    assert len(counts["unmodelled_by"]) == 75, len(counts["unmodelled_by"])
+    # 75 -> 76 when the facade walls arrived: a face that became a wall leaves one bucket and
+    # lands in another, so the ledger gains a bucket and stays a partition.
+    assert counts["unmodelled_by_buckets"] == 76, counts["unmodelled_by_buckets"]
+    assert len(counts["unmodelled_by"]) == 76, len(counts["unmodelled_by"])
     assert sum(counts["unmodelled_by"].values()) == counts["unmodelled"], counts["unmodelled"]
 
 
 def test_every_wall_that_carries_the_number_is_named():
     counts = _payload()["counts"]
-    assert counts["walls_with_openings_beyond_their_end"] == 54, counts
-    assert len(counts["walls_with_openings_beyond_their_end_named"]) == 54, counts
+    assert counts["walls_with_openings_beyond_their_end"] == 55, counts
+    assert len(counts["walls_with_openings_beyond_their_end_named"]) == 55, counts
 
 
 def test_the_thicknesses_the_bounds_refused_are_listed_with_their_gaps():
