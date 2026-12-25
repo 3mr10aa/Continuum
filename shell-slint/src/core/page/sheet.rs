@@ -599,10 +599,19 @@ impl Sheet {
         let plan_box = {
             let mut lo = [f32::INFINITY, f32::INFINITY];
             let mut hi = [f32::NEG_INFINITY, f32::NEG_INFINITY];
-            for shape in &plan {
+            for shape in plan.iter().filter(|sh| !matches!(sh.kind, crate::core::geom::PlanKind::Annotation)) {
                 for q in &shape.points {
                     lo[0] = lo[0].min(q[0]); lo[1] = lo[1].min(q[1]);
                     hi[0] = hi[0].max(q[0]); hi[1] = hi[1].max(q[1]);
+                }
+            }
+            if lo[0] > hi[0] {
+                // No structural shape: the annotation is the drawing, and it is the box.
+                for shape in &plan {
+                    for q in &shape.points {
+                        lo[0] = lo[0].min(q[0]); lo[1] = lo[1].min(q[1]);
+                        hi[0] = hi[0].max(q[0]); hi[1] = hi[1].max(q[1]);
+                    }
                 }
             }
             if lo[0] > hi[0] { ([0.0, 0.0], [0.0, 0.0]) } else { (lo, hi) }
