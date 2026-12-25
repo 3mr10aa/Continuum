@@ -4285,6 +4285,68 @@ def _recognise(drawing, wall_height: float | None = None) -> dict:
     # four are drawn where the file has no wall line at all, and four stand 602-1,540 mm from a
     # wall too short to hold them. Each one now carries the nearest wall, the distance to it, and
     # which of the two situations it is in, so the count of 8 explains itself.
+    # An opening can carry the name of a wall from a stage before the final list: on 26-3 three
+    # openings name W017, W046 and W006, and no wall by those names is in the answer. The name is
+    # a leftover, not a fact. The wall that holds an opening is the one on the opening's own line
+    # that contains its centre, and it is found here instead of the opening being reported as
+    # unhosted with the reason "the name is not in the list" - which names the failure and not
+    # the wall. Only when no wall lies on that line is the opening unhosted, and the reason says
+    # so.
+    _by_id = {wall["id"]: wall for wall in walls}
+    _rebound = []
+    for opening in openings:
+        host = opening.get("host")
+        if host and host in _by_id:
+            continue
+        centre = opening.get("center") or opening.get("axis_point") or (0.0, 0.0)
+        found = None
+        for wall in walls:
+            start, end = wall.get("start"), wall.get("end")
+            if not start or not end:
+                continue
+            (x1, y1), (x2, y2) = start, end
+            slack = (wall.get("thickness") or 0.0) / 2.0 + 25.0
+            if abs(y1 - y2) < 1.0:
+                if abs(centre[1] - y1) > slack:
+                    continue
+                a, b = min(x1, x2), max(x1, x2)
+                if a - 1.0 <= centre[0] <= b + 1.0:
+                    found = wall
+                    break
+            elif abs(x1 - x2) < 1.0:
+                if abs(centre[0] - x1) > slack:
+                    continue
+                a, b = min(y1, y2), max(y1, y2)
+                if a - 1.0 <= centre[1] <= b + 1.0:
+                    found = wall
+                    break
+        if found is not None:
+            _rebound.append({"opening": opening.get("id"), "named": host, "wall": found["id"]})
+            opening["host"] = found["id"]
+            opening["host_type"] = "wall"
+            opening["host_rebound_from"] = host
+            opening.pop("host_absent_reason", None)
+    _opening_rebounds = {"count": len(_rebound), "named": _rebound}
+    # The handle the file writes on the opening's own symbol, so an opening can point at the
+    # drawing the way a wall does. `symbol` is this reading's sequence number and it moves
+    # between readings; the handle does not.
+    _handle_of = {prim.get("id"): prim.get("handle") for prim in drawing.prims}
+    _with_handle = 0
+    for opening in openings:
+        symbol = opening.get("symbol")
+        if isinstance(symbol, (list, tuple)):
+            symbol = symbol[0] if symbol else None
+        handle = _handle_of.get(symbol) if symbol else None
+        if not handle:
+            for prim_id in opening.get("prims") or ():
+                handle = _handle_of.get(prim_id)
+                if handle:
+                    break
+        if handle:
+            opening["prim_handles"] = [handle]
+            _with_handle += 1
+        opening["sequence"] = opening.pop("symbol", None)
+    _opening_handles = {"count": _with_handle, "of": len(openings)}
     wall_segments = [(wall["start"], wall["end"], wall["id"]) for wall in walls
                      if wall.get("start") and wall.get("end")]
     wall_linework = [prim for prim in drawing.prims
@@ -4705,6 +4767,8 @@ def _recognise(drawing, wall_height: float | None = None) -> dict:
     # refused, and how many alternatives it dropped. A wall built by a rule with no count of what
     # the rule did is a number nobody can check.
     counts.update(facade_counts)
+    counts["openings_rebound"] = _opening_rebounds
+    counts["openings_with_a_handle"] = _opening_handles
     # What the collinear merge took: pieces absorbed into a longer wall, the faces carried over
     # with them, and the twins marked on the wall they repeat. `pieces_absorbed` is the number of
     # bodies that stopped being walls of their own; it is not a wall count, and it does not move
