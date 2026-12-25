@@ -998,6 +998,88 @@ def _element_handles(drawing, *groups):
     return out
 
 
+def _wall_lengths(walls, openings, facades=None):
+    """The wall length, in the two senses that are both true, and the facade in four parts.
+
+    `solid` is ink: the wall run less the openings hosted in it. `through_openings` is the run
+    itself, the length a person means by "the wall". A facade is measured on the envelope: the
+    extent of its line, the solid between the panels, the glazing in the openings, and the corner
+    zone where nothing is drawn - named, because a corner is not a window and not a wall.
+    """
+    hosted = {}
+    for opening in openings or ():
+        host = opening.get("host")
+        if not host:
+            continue
+        hosted.setdefault(host, []).append(opening)
+    def sums(group):
+        run = sum((w.get("length") or 0.0) for w in group)
+        glass = 0.0
+        solid = 0.0
+        count = 0
+        for w in group:
+            inside = hosted.get(w.get("id"), [])
+            cut = sum((o.get("width") or 0.0) for o in inside)
+            glass += cut
+            solid += (w.get("length") or 0.0) - cut
+            count += len(inside)
+        return {"walls": len(group), "solid": round(solid, 1), "through_openings": round(run, 1),
+                "openings": count, "opening_length": round(glass, 1)}
+    interior = [w for w in (walls or ()) if w.get("form") != "facade"]
+    facade = [w for w in (walls or ()) if w.get("form") == "facade"]
+    curved = list(facades or ())
+    out = {"interior": sums(interior), "facade": sums(facade),
+           "curved": {"walls": len(curved),
+                      "through_openings": round(sum((c.get("length") or 0.0) for c in curved), 1)}}
+    # The envelope, per line: its extent is from the first panel to the last, and the corner zone
+    # is what is left when the panels and the glazing are taken out of it.
+    lines = {}
+    for w in facade:
+        (x1, y1), (x2, y2) = w.get("start") or (0, 0), w.get("end") or (0, 0)
+        if abs(x1 - x2) < 1.0:
+            key = ("x", round(x1))
+            lo, hi = sorted((y1, y2))
+        else:
+            key = ("y", round(y1))
+            lo, hi = sorted((x1, x2))
+        a, b = lines.get(key, (lo, hi))
+        lines[key] = (min(a, lo), max(b, hi))
+    extent = sum(hi - lo for (lo, hi) in lines.values())
+    f = out["facade"]
+    # The corner zone: what is left of the envelope line when the panels and their glazing are
+    # taken out. On 26-3 it is 4 x 6,940 mm, and the band either side of the line holds glazing,
+    # aluminium and steel (measured: a_bu_glass_s, A_BU_ALU_S, a_bu_steel_s, a_bu_steel_e,
+    # a_bu_floorcover_e_U1, __insert_block), so it is a bay of the facade and not a hole. It is
+    # named with its own state until the band rule is written into the reader and tested.
+    corner_zone = round(extent - f["solid"] - f["opening_length"], 1)
+    out["facade"].update({
+        "extent": round(extent, 1),
+        "solid_ratio": round(f["solid"] / extent, 3) if extent else None,
+        "corner_zone": corner_zone,
+        "corner_zone_state": "glazed_measured_not_yet_summed",
+        "lines": {f"{axis}{value}": {"extent": round(hi - lo, 1)}
+                  for (axis, value), (lo, hi) in sorted(lines.items())},
+    })
+    # The totals are added here, by the code that owns the rows, and not by whoever is reading
+    # them: on 25 December two people added the same column in their heads in the same hour and
+    # both got it wrong. A total that is typed is a defect waiting to happen; this one is summed.
+    out["totals"] = {
+        "solid": round(out["interior"]["solid"] + out["facade"]["solid"]
+                       + out["curved"]["through_openings"], 1),
+        "through_openings": round(out["interior"]["through_openings"] + out["facade"]["through_openings"]
+                                  + out["curved"]["through_openings"], 1),
+        "note": ("curved has no separate solid length: its arc is one run, so it is counted once "
+                 "in both columns"),
+    }
+    out["unhosted_openings"] = {
+        "count": sum(1 for o in openings or () if not o.get("host")),
+        "length": round(sum((o.get("width") or 0.0) for o in openings or () if not o.get("host")), 1),
+        "named": [{"id": o.get("id"), "width": o.get("width"), "handles": o.get("handles")}
+                  for o in openings or () if not o.get("host")],
+    }
+    return out
+
+
 def build_model(path, wall_height: float | None = None, svg_path: str | None = None,
                 pdf_scale: float | None = None, keep: bool = False,
                 svg3d_path: str | None = None):
@@ -1585,6 +1667,12 @@ def build_model(path, wall_height: float | None = None, svg_path: str | None = N
         "handles": _element_handles(drawing, walls, openings, columns, plates,
                                     plan.get("beams") or [], plan.get("curved_walls") or [], stairs),
         "counts": counts,
+        # Wall length, said twice, because the two numbers answer different questions and one
+        # name for both is how 256,720 and 344,400 came to look like a disagreement: the solid
+        # length is what is drawn, and the length through openings is the wall the openings sit
+        # in. The facade is not a wall: its own four keys, with the corner zone named, because
+        # 27,760 mm of envelope with nothing drawn on it is not facade length.
+        "wall_lengths": _wall_lengths(walls, openings, plan.get("curved_walls") or []),
         "ledger": plan["ledger"],
         "layers": {name: {"role": state.get("role"), "off": state.get("off", False),
                           "frozen": state.get("frozen", False)}
