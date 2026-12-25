@@ -3267,6 +3267,23 @@ def _axis_labels(drawing, axis_layers, grid, max_gap=None):
     return labels
 
 
+def _loop_area(loops):
+    """The area a set of closed loops encloses, in the drawing's own units squared.
+
+    The signed shoelace, and the sign taken once at the end. Taking the absolute value of each
+    edge's cross product instead throws away the sign that makes the terms cancel, so the total
+    depends on where the shape sits relative to the origin and not on the shape: a 560 x 600
+    plate 19 m out read 23.0 where its own area is 0.336, and moving a legend 1,000 units moved
+    its area from 31,932.8 to 68,803.1. A number that changes when the shape is moved is not an
+    area.
+    """
+    twice = 0.0
+    for loop in loops or ():
+        for (ax, ay), (bx, by) in zip(loop, loop[1:] + loop[:1]):
+            twice += ax * by - bx * ay
+    return abs(twice) / 2.0
+
+
 def _concrete_areas(drawing):
     """A filled region the file closes: one HATCH record, its boundary, and the lines it drew.
 
@@ -3312,10 +3329,7 @@ def _concrete_areas(drawing):
         # it threw away an area the file states.
         if not lines and not boundaries and not loops:
             continue
-        twice_area = 0.0
-        for loop in loops:
-            for (ax, ay), (bx, by) in zip(loop, loop[1:] + loop[:1]):
-                twice_area += abs(ax * by - bx * ay)
+        twice_area = _loop_area(loops)
         _place = tuple(sorted((round(x, 1), round(y, 1))
                               for loop in (region.get("loops") or []) for x, y in loop))
         _key = (region.get("handle"), _place)
@@ -3344,7 +3358,7 @@ def _concrete_areas(drawing):
                       "sheet": _sheet_of,
                       "space": _space_of,
                       "pattern": region.get("pattern"),
-                      "area": round(twice_area / 2.0, 1),
+                      "area": round(twice_area, 1),
                       "area_unit": "drawing units squared",
                       "boundary": loops,
                       # A record that states no boundary is a fill with nothing to be the fill
