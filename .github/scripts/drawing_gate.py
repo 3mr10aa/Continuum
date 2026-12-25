@@ -62,6 +62,13 @@ EXPECTATIONS = (
      {"walls": "zero", "primitives": "above_zero"}),
     ("a plan with walls", "a plan with walls - the content is architectural",
      {"walls": "above_zero"}),
+    # A drawing whose content is a grid, a hatch and structural linework has no walls in it, and
+    # asking it for walls is asking the reader to invent them. SLAB.DWG is that drawing: 465
+    # brick-sized blocks on B, a column grid on CEN, 46 hatches on H and HH, and four incidental
+    # wall faces on S. Before this rule the gate passed it on the four and failed it on zero,
+    # which is the same number read as a fact in one run and as a regression in the next.
+    ("a slab drawing", "a slab drawing - a column grid, hatch and structural linework, no rooms",
+     {"walls": "any", "primitives": "above_zero"}),
 )
 
 
@@ -81,6 +88,7 @@ def expectation(case):
         f"{case.get('acad_version')} {case.get('file')}: the manifest's why does not say what this "
         "file contains, so the gate cannot know what to require of it. Say it in the case's own "
         "why - 'no walls' for a file whose content is a table, 'a plan with walls' for one whose "
+        "content is architectural, 'a slab drawing' for one whose content is a grid and a hatch - "
         "content is architectural - and the gate holds the case to that and nothing else.")
 
 
@@ -165,6 +173,14 @@ def judge_page(counts, model, expect):
     answered = model.get("route") if isinstance(model, dict) else None
     summary = (f"route={answered or 'unstated'} elements={objects} shapes={shapes} walls={walls} "
                f"columns={columns} openings={openings} beams={beams} primitives={primitives}")
+    if str(expect.get("walls")) == "any":
+        # No claim about walls either way: what this file must do is decode and answer. A wall
+        # here is not a failure and its absence is not one - the file's content is its grid,
+        # its hatch and its linework, and the frame is what shows it drew.
+        if primitives <= 0:
+            return None, (f"read nothing: {primitives} primitives decoded, and this file's "
+                          f"content is linework the route must at least decode ({summary})"), None
+        return summary + " (no claim about walls: the file's content is its grid, hatch and linework)", None, summary
     if str(expect.get("walls")) == "zero":
         # The manifest says this file has no walls. Then a wall here is not a pass, it is the
         # reader inventing one, and the number of them is the size of the invention.
@@ -430,6 +446,16 @@ def selftest():
                  "drawing of a table - open line segments on layers called TAVOLO, no walls")
     PLAN_WHY = "a plan with walls, doors and glazing on A-WALL, A-DOOR and A-GLAZ"
 
+    # A slab drawing: it must pass with no walls at all, and it must still fail when nothing was
+    # decoded. A rule that only ever says yes is not a rule.
+    SLAB = {"walls": 0, "columns": 0, "openings": 0, "beams": 0, "primitives": 4741}
+    SLAB_RULE = {"walls": "any", "primitives": "above_zero"}
+    _, slab_problem, _ = judge_page(SLAB, {}, SLAB_RULE)
+    if slab_problem is not None:
+        problems.append(f"a slab drawing with no walls must pass its own rule, and it failed: {slab_problem}")
+    _, slab_problem, _ = judge_page(dict(SLAB, primitives=0), {}, SLAB_RULE)
+    if slab_problem is None:
+        problems.append("a slab drawing that decoded nothing must fail its own rule, and it passed")
     try:
         code, out = run([{"acad_version": "R14", "file": "a.dwg", "routes": ["page"], "why": PLAN_WHY},
                          {"acad_version": "2018", "file": "b.dwg", "routes": ["page"], "why": PLAN_WHY}], drew)

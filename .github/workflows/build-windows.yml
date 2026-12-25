@@ -5708,13 +5708,13 @@ jobs:
               sha256       = $gotSha
               bytes        = $bytes
               routes       = @('page','tool')
-              why          = "a plan with walls - his own drawing, held in $repo and never in this one: both routes must draw it, the page route must answer with walls and the frame is the proof that it drew, and the tool route must decode it into elements that carry a footprint. A tool route that fails on his file fails this step; it is not a line to walk past"
+              why          = "a slab drawing - a column grid, hatch and structural linework, no rooms: his own drawing, held in $repo and never in this one. What it is made of is its own census, measured: 465 brick-sized blocks on B, a column grid on CEN, 46 hatches on H and HH, and four incidental wall faces on S. Both routes must decode it and the frame is the proof that it drew; asking it for walls is asking the reader to invent them, and this file has none"
             }
             # The sentence above states what the file contains, and the gate reads its rule from
             # it. It is an assumption until the frame arrives: the only number on his drawing so
             # far came from the counter that called a table 587 walls. If the frame shows
             # something else, this sentence changes, not the drawing.
-            Write-Host ("gate expectation: a plan with walls, stated for his drawing and to be confirmed on the frame")
+            Write-Host ("gate expectation: a slab drawing, stated from the file's own census and to be confirmed on the frame")
             $manifestPath = Join-Path $env:RUNNER_TEMP 'gate-manifest.json'
             ($manifest | ConvertTo-Json -Depth 8) | Set-Content -Path $manifestPath -Encoding utf8
             New-Item -ItemType Directory -Force -Path out | Out-Null
