@@ -4100,6 +4100,16 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
                                     "expanded_from_caps": band.get("expanded_from_caps") or [],
                                     "thickness_out_of_band": band.get("thickness_out_of_band") or []}
                             for layer, band in sorted(thickness_bands.items())},
+        # A fill's lines are not primitives. The drawing's own count must not be inflated by a
+        # representation of a fill, and a click on a hatch must hit the fill and not one of its
+        # lines. So the lines stay inside the fill's record, counted and referenced, and this
+        # block is where that is said in the payload rather than in a comment nobody reads.
+        "hatch_fills": fills,
+        "hatch_fills_note": (
+            "the fill's lines are not primitives: %s lines sit inside %s fills, every one of them "
+            "in the fill's own record and none of them in the drawing's primitives; a click on a "
+            "hatch is the fill itself, never a line"
+            % (fills.get("lines"), fills.get("slabs"))),
         # The fixed list is the prior; these are the distances the drawing closed on that the
         # list did not have. Each one names its layer, its thickness, how many times the layer
         # closed on it and handles to look at, so no thickness in a reading is a number that
