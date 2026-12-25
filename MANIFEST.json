@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-25T05:02Z",
+ "generated_at": "2026-12-25T05:03Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -197,8 +197,8 @@
   },
   {
    "path": ".github/scripts/struct_parity.py",
-   "bytes": 4014,
-   "sha256": "8abaa22896f9466823e647f94fc9d54b9473dbf5017ba0223e25290f2038f597",
+   "bytes": 4622,
+   "sha256": "5428c111a7d8c96e1f8b1f793c16d956c9e17d5ca3f20224eae18add823e94f8",
    "state": "unclassified"
   },
   {
@@ -8693,8 +8693,8 @@
   },
   {
    "path": "shell/src/geom.rs",
-   "bytes": 35441,
-   "sha256": "1f9810937c85d756a3ea167d541b096a2edccdb744570fe0aafbfa57ac44e993",
+   "bytes": 35867,
+   "sha256": "23d2cbc89fb7778e5658faa03786365ffd090ca4609e64e6fad495819d7c23aa",
    "state": "unclassified"
   },
   {

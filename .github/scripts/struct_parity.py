@@ -11,6 +11,14 @@ live crate and not in the other is a named failure with the file and the field, 
 instead of a build that dies ten minutes later somewhere else.
 
 Usage: python3 .github/scripts/struct_parity.py [repo-root]
+
+The rule this cost a run to learn: a check that finds declarations by splitting on a keyword
+must strip comments and string literals first, or it measures prose and calls the difference
+code. This one read "and they are not hidden:" and "measured from its end: both produce" out of
+two doc comments and reported `Model.hidden` and `Opening.end` as fields the other tree was
+missing - four of the sixteen known gaps were that artefact, and the shell was asked to invent
+two fields that do not exist. Strip first, then parse. The same rule applies to every script in
+this folder that reads source by pattern.
 """
 from __future__ import annotations
 
