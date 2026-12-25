@@ -1623,7 +1623,13 @@ slint::slint! {
         // the one thin connection between the palette and the page's layout.
         property <length> pal-w: root.screen == 2 && root.pal-docked && !root.core-profile && !root.core-clock ? 208px : 0px;
         property <length> col-x: (root.is-rtl ? 24px + root.hist-span : 200px) + root.pal-w;
-        property <length> col-w: root.width - 224px - root.hist-span - root.pal-w;
+        // The columns add up to the window. The right panel starts at x = width - 400 (measured
+        // on the running window: the boundary is at 1200 of 1600), and the 224 was the left
+        // margin and the wall together - so the drawing column ends 200 px before the right
+        // edge, not 224. With 224 the canvas ran 176 px under the panel and the sheet was drawn
+        // and then covered: every picture was squeezed by the part nobody could see.
+        property <length> panel-w: 200px;
+        property <length> col-w: root.width - 224px - root.panel-w - root.hist-span - root.pal-w;
         // The wall the chat's own controls live on: inside the chat's area, at its left
         // edge, so nothing sits above the chat and nothing is tucked into a bottom corner.
         property <length> wall-w: 136px;

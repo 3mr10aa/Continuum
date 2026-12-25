@@ -650,6 +650,13 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
             // sheet without hiding the program behind it. Amr's own words: a white layer at
             // twenty per cent, the other eighty transparent.
             const VEIL: f32 = 0.20;
+            #[cfg(feature = "frames")]
+            if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+                let pw = (x1 - x0) as f32;
+                let ph = (y1 - y0) as f32;
+                eprintln!("paper_px: x={}..{} y={}..{} w={:.0} h={:.0} ratio={:.3} canvas={}x{} mm=({:.1},{:.1})..({:.1},{:.1})",
+                          x0, x1, y0, y1, pw, ph, pw / ph.max(1.0), w, h, px0, py0, px1, py1);
+            }
             // The corners are the app's own box radius, taken from the component it uses
             // everywhere else - not a number invented here.
             const RADIUS_PX: f32 = 12.0;
@@ -663,9 +670,19 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
                     let dy = if fy < y0 as f32 + r { y0 as f32 + r - fy }
                              else if fy > y1 as f32 - r { fy - (y1 as f32 - r) } else { 0.0 };
                     if dx * dx + dy * dy > r * r { continue; }
+                    // The edge is what makes the sheet visible: a 20% veil on a dark field has
+                    // almost no contrast of its own, and Amr read the page as "no paper at all".
+                    // One pixel, white at 35%, the same radius as the fill.
+                    let edge = (dx * dx + dy * dy > (r - 1.0 * ss as f32).max(0.0).powi(2)
+                                && dx * dx + dy * dy <= r * r)
+                        || (fx >= x0 as f32 + r && fx <= x1 as f32 - r && (fy - y0 as f32).abs() <= 1.0 * ss as f32)
+                        || (fx >= x0 as f32 + r && fx <= x1 as f32 - r && (fy - y1 as f32).abs() <= 1.0 * ss as f32)
+                        || (fy >= y0 as f32 + r && fy <= y1 as f32 - r && (fx - x0 as f32).abs() <= 1.0 * ss as f32)
+                        || (fy >= y0 as f32 + r && fy <= y1 as f32 - r && (fx - x1 as f32).abs() <= 1.0 * ss as f32);
                     let p = &mut buf.px[y * w + x];
+                    let a = if edge { 0.35 } else { VEIL };
                     for i in 0..3 {
-                        p[i] = (p[i] as f32 * (1.0 - VEIL) + 255.0 * VEIL) as u8;
+                        p[i] = (p[i] as f32 * (1.0 - a) + 255.0 * a) as u8;
                     }
                 }
             }
