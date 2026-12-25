@@ -710,6 +710,64 @@ impl PageState {
         format!("\u{2066}{value}\u{2069}")
     }
 
+    /// How wide one character is at a size, in pixels, for the wrap the gate measures with.
+    ///
+    /// The strip is drawn by the window's own text layout, which cannot be asked for its
+    /// height before it draws. So the height is computed here from the same sentence the strip
+    /// is given, and a sentence that needs more room than the row has is refused instead of
+    /// being cut. An estimate that is a little wide is the safe direction: it can refuse a
+    /// line that would have fitted, and it can never pass one that is cut.
+    fn char_px(ch: char, font_px: f32) -> f32 {
+        let em = match ch {
+            '\u{2066}' | '\u{2069}' | '\u{200f}' | '\u{200e}' => 0.0,
+            ' ' => 0.30,
+            '.' | ',' | ':' | ';' | '·' | '|' | '(' | ')' => 0.34,
+            '0'..='9' => 0.58,
+            _ if ch.is_ascii() => 0.56,
+            _ => 0.54,
+        };
+        em * font_px
+    }
+
+    /// How many lines a sentence takes in a box, wrapped at spaces.
+    pub fn wrapped_lines(text: &str, width_px: f32, font_px: f32) -> usize {
+        let width = width_px.max(1.0);
+        let mut lines = 1usize;
+        let mut used = 0.0f32;
+        for word in text.split(' ').filter(|w| !w.is_empty()) {
+            let w: f32 = word.chars().map(|c| Self::char_px(c, font_px)).sum();
+            let space = Self::char_px(' ', font_px);
+            if used > 0.0 && used + space + w > width {
+                lines += 1;
+                used = w;
+            } else {
+                used += if used > 0.0 { space } else { 0.0 } + w;
+            }
+        }
+        lines
+    }
+
+    /// A strip line that is cut is refused.
+    ///
+    /// Main's rule of 25 December: the strip is as tall as what it says, and a line that is
+    /// cut or that runs into a control is a refusal, not a cosmetic defect. The numbers a cut
+    /// line loses are the ones the file needed explaining most - "5104 بداية مش على الصفحة
+    /// 1509" was the whole line, with the end of it off the window.
+    pub fn strip_fits(text: &str, width_px: f32, font_px: f32, height_px: f32) -> Result<usize, String> {
+        let lines = Self::wrapped_lines(text, width_px, font_px);
+        let line_h = (font_px * 1.36).ceil();
+        let needed = lines as f32 * line_h;
+        if needed > height_px + 0.5 {
+            return Err(format!(
+                "سطر مقطوع: {} سطور ({} بكسل) في {} بكسل: {text}",
+                Self::isolated(lines),
+                Self::isolated(needed as i64),
+                Self::isolated(height_px as i64)
+            ));
+        }
+        Ok(lines)
+    }
+
     /// The two defects that put a right-to-left line on screen reading as a different line.
     ///
     /// A Latin full stop between two Arabic letters is the shape of a word that came apart:
@@ -771,14 +829,19 @@ impl PageState {
     pub fn counts_line(&self) -> String {
         let Some(s) = self.sheet.as_ref() else { return "مفيش رسمة".to_string() };
         let c = s.counts;
+        // Each number carries the name of what it counted. A number whose thing is not in the
+        // record is not written at all: this page holds no opening count yet, so it claims none
+        // instead of writing "0 فتحات", which reads as "the drawing has no openings".
         let mut parts = vec![
-            format!("{} كيان", Self::counted(c.ink)),
+            format!("{} بدائي", Self::counted(c.ink)),
             format!("{} شكل بلان", Self::counted(c.plan)),
             format!("{} بعد", Self::counted(c.dims)),
+            format!("{} كلمة", Self::counted(c.words)),
             format!("{} طبقة", Self::counted(c.layers)),
+            format!("{} مستوى", Self::counted(self.levels().len())),
         ];
         if c.mismatch > 0 {
-            parts.push(format!("{} مش مطابق", Self::counted(c.mismatch)));
+            parts.push(format!("{} بعد مش مطابق", Self::counted(c.mismatch)));
         }
         if let Some(ms) = self.read_ms {
             parts.push(format!("قرأ في {} مللي", Self::counted(ms)));
@@ -823,6 +886,25 @@ mod tests {
         serde_json::from_str(crate::core::DEMO_JSON).unwrap_or(Value::Null)
     }
 
+    /// Main's rule of 25 December: a strip line that is cut is a refusal, and the height comes
+    /// from the sentence. The line that was cut on screen is the line this test refuses.
+    #[test]
+    fn a_strip_line_that_is_cut_is_refused_and_the_height_comes_from_the_sentence() {
+        let short = "5,104 كيان · 1,509 شكل بلان · 560 بعد · 40 طبقة";
+        assert!(PageState::strip_fits(short, 1176.0, 10.5, 30.0).is_ok());
+        // The line that was drawn on one row on 25 December: the counters and the whole reason
+        // shared a single row, so the end of the sentence was off the window.
+        let long = "5104 بداية مش على الصفحة (1509 مرجع بلوك بيترسم بمحتواه، 769 نص مش هندسة، 2826 من نوع مش مسمّى) · 560 مقروءة · 0 مش مرسومة · مخطط · معماري · الوحدة من الملف: 1000 mm — الوحدة من الوحدة · 5104 بداية مش على الصفحة (1509 مرجع بلوك بيترسم بمحتواه، 769 نص مش هندسة، 2826 من نوع مش مسمّى) · 560 مقروءة · 0 مش مرسومة";
+        let lines = PageState::wrapped_lines(long, 1176.0, 10.5);
+        assert!(lines >= 2, "the line that was cut needs more than one line: {lines}");
+        // One line's height cannot hold it: that is the frame 16 defect, and it is refused.
+        assert!(PageState::strip_fits(long, 1176.0, 10.5, 14.0).is_err());
+        // The height the sentence asks for holds it, and the refusal names the line it refused.
+        assert!(PageState::strip_fits(long, 1176.0, 10.5, lines as f32 * 15.0).is_ok());
+        let err = PageState::strip_fits(long, 1176.0, 10.5, 14.0).unwrap_err();
+        assert!(err.contains("سطر مقطوع"), "{err}");
+    }
+
     #[test]
     fn opening_a_drawing_fits_both_cameras_and_states_its_numbers() {
         let mut p = PageState::default();
@@ -834,7 +916,18 @@ mod tests {
         assert_eq!(p.section, Some(Section::View));
         assert!(p.view2d.extents[0] > 1.0);
         assert_eq!(p.view3d.hidden.len(), p.levels().len());
-        assert!(p.status.contains("بدائي"), "the status line counts what is drawn: {}", p.status);
+        // The strip states named counters, and each number is the field it names - not a
+        // sentence about them. The wording changed by Main's order of 25 December, so this
+        // assertion changed with the decision; the numbers are read back from the counts.
+        let c = p.sheet.as_ref().expect("the demo is a sheet").counts;
+        for want in [
+            format!("{} بدائي", PageState::counted(c.ink)),
+            format!("{} شكل بلان", PageState::counted(c.plan)),
+            format!("{} بعد", PageState::counted(c.dims)),
+            format!("{} طبقة", PageState::counted(c.layers)),
+        ] {
+            assert!(p.status.contains(&want), "the strip names {want}: {}", p.status);
+        }
     }
 
     #[test]

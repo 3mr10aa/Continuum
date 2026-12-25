@@ -594,6 +594,11 @@ slint::slint! {
         // last row of a fifteen-row record was cut in half - a half row of Arabic reads as dots
         // and fragments, which is how "مظلل" was read as a word nobody could say.
         in-out property <length> core-card-h: 0px;
+        // How tall the strip's reason line is, set from the sentence itself: a row that has to
+        // hold two lines is two lines tall, and the content below it moves down by exactly that.
+        // A fixed height was the whole defect - the sentence was drawn into a row sized for one
+        // line, and the part that did not fit was simply gone.
+        in-out property <length> core-reason-h: 0px;
         in property <[CoreRow]> core-history;
         in property <[CoreRow]> core-detail-rows;
         in property <[CoreRow]> core-dim-rows;
@@ -3489,11 +3494,15 @@ slint::slint! {
             // The reason: what the counters mean, and why a zero is a zero. It has its own line
             // and its own width, so a long sentence is cut at the window's edge instead of
             // cutting a number out of the line above it.
+            // It sits below the control row, not on it: at 60 px it was drawn across the 3D/2D
+            // capsule and the Details button, which is what frame 16 showed - two lines on top
+            // of each other with one of them inside a button. The control row is 58 to 90, so
+            // the reason starts at 94 and everything under it moves by its own height.
             Text {
-                x: root.col-x; y: 60px; width: root.col-w; height: 28px;
+                x: root.col-x; y: 94px; width: root.col-w; height: root.core-reason-h;
                 text: root.core-status-reason;
                 visible: root.core-status-reason != "";
-                color: #ffffff8c; font-size: 9.5px;
+                color: #ffffff8c; font-size: 9.5px; vertical-alignment: top;
                 horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap; overflow: clip;
             }
 
@@ -3910,8 +3919,8 @@ slint::slint! {
             if root.core-has-model && root.core-profile : Rectangle {
                 // The card is the size of what it holds: a panel with a thousand pixels of
                 // nothing under it reads as a page that is missing its other half.
-                x: root.col-x; y: 100px; width: root.col-w;
-                height: Math.min(parent.height - 124px, root.core-card-h);
+                x: root.col-x; y: 100px + root.core-reason-h; width: root.col-w;
+                height: Math.min(parent.height - 124px - root.core-reason-h, root.core-card-h);
                 border-radius: 14px; background: rail; border-width: 1px; border-color: #ffffff1f;
                 ScrollView {
                     x: 8px; y: 8px; width: parent.width - 16px; height: parent.height - 16px;
@@ -8471,7 +8480,47 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
     // reads at a glance and they keep a line of their own, and the reason is a sentence that
     // grows with the drawing. Sharing one line meant the longest reason pushed the numbers off
     // the window, so the only thing left to read was the explanation of a number that was gone.
-    ui.set_core_status(c.status.clone().into());
+    // The column the strip is drawn in, in pixels, worked out the way the layout works it out:
+    // the window less the left wall and the right panel. The estimate is deliberately narrow
+    // (the palette's own 208 px is not taken off), so the gate can refuse a line that would
+    // have fitted but can never pass one that is cut.
+    // The counters are the page's own line, not the controller's: the controller's status is
+    // empty on the profile and the clock, because those two tabs draw no page, and the strip
+    // then showed nothing but the reason. Frame 17 showed exactly that - the explanation with
+    // no numbers to explain.
+    // The counters are computed from the page at the moment it is drawn, not read from a
+    // stored line: `page.status` carries the tab's own line ("البلان"), and a strip that read
+    // it showed the tab's name instead of a single number. Counted here, printed here, drawn
+    // here - one source, one moment.
+    let status_line = c.page_runtime.page.counts_line();
+    ui.set_core_status(status_line.clone().into());
+    let strip_w = (ui.window().size().width as f32 - 224.0 - 200.0).max(320.0);
+    // The counters: a line that needs more room than its row has is refused here, before the
+    // frame is taken, instead of being elided on screen where nobody sees what was lost.
+    if let Err(e) = crate::core::page::state::PageState::strip_fits(&status_line, strip_w, 10.5, 30.0) {
+        eprintln!("GATE FAIL: {e}");
+    }
+    if let Err(e) = crate::core::page::state::PageState::display_gate(&status_line) {
+        eprintln!("GATE FAIL: {e}");
+    }
+    // The reason is as tall as it reads. Two lines is 30 px; the row gets the height the
+    // sentence asks for, and the card below it moves by the same amount, so the two can never
+    // be drawn on top of each other however long a file's explanation is.
+    let reason_h = if reason.is_empty() {
+        0.0
+    } else {
+        match crate::core::page::state::PageState::strip_fits(&reason, strip_w, 9.5, 300.0) {
+            Ok(lines) => lines as f32 * 13.0 + 4.0,
+            Err(e) => {
+                eprintln!("GATE FAIL: {e}");
+                0.0
+            }
+        }
+    };
+    if let Err(e) = crate::core::page::state::PageState::display_gate(&reason) {
+        eprintln!("GATE FAIL: {e}");
+    }
+    ui.set_core_reason_h(reason_h);
     ui.set_core_status_reason(reason.into());
     ui.set_core_perf(core_perf_line(c.ss_used).into());
     let labels: Vec<CoreLabel> = c
@@ -8532,7 +8581,9 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
             x: l.x, y: l.y, text: l.text.into(), w: l.w, size: l.size,
         }).collect();
         ui.set_core_labels(slint::ModelRc::new(slint::VecModel::from(labels)));
-        ui.set_core_status(c.page_runtime.page.status.clone().into());
+        // The plan tab reaches the strip through this path, and it wrote the page's tab line
+        // ("البلان") where the counters belong. One strip, one source: the counters.
+        ui.set_core_status(c.page_runtime.page.counts_line().into());
         ui.window().request_redraw();
     }
 }
