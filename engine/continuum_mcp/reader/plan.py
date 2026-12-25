@@ -723,12 +723,18 @@ def _unpaired_ink(segs, bodies, bands, walls=()):
     """The lines on a wall layer that ended in no wall, each with the reason it did not.
 
     A line the pairing rule leaves out used to disappear: the count of walls said nothing about it
-    and nothing else named it. Every line is accounted for here, by the reason it is not a face of
-    a body, and the ones that are not named individually are counted by reason and layer.
+    and nothing else named it. Every primitive is accounted for here, by the reason it is not a
+    face of a wall, and the ones that are not named individually are counted by reason and layer.
 
     `walls` is every wall, not only the bodies: a facade wall is built from a face on a wall layer
     and a partner on another layer, so it is no body at all, and reading only the bodies counted
     each facade wall's own face as ink that became nothing - 112 segments, 260.3 m of wall on 26-3.
+
+    A primitive is one owner. A polyline on a wall layer splits into several segments, and the
+    count used to be of segments: 758 entries were 400 primitives, 358 of them counted twice or
+    more, and 38 of those 400 were already the face of a wall. A primitive cannot be both in a
+    wall and in the ink that became no wall, so the list is keyed by the file's own handle and a
+    handle a wall holds leaves it.
     """
     used = set()
     for body in bodies:
@@ -741,11 +747,13 @@ def _unpaired_ink(segs, bodies, bands, walls=()):
             owner_of.setdefault(prim_id, wall.get("id"))
     by_reason = {}
     by_layer = {}
-    named = []
+    per_prim = {}
+    segments = 0
     for seg in segs:
         prim = seg.get("prim") or {}
         if prim.get("id") in used:
             continue
+        segments += 1
         length = seg["b"] - seg["a"]
         partner = None
         if length < MIN_WALL:
@@ -797,21 +805,44 @@ def _unpaired_ink(segs, bodies, bands, walls=()):
                 else:
                     kind = "a parallel line exists but another wall took it"
                     reason = f"a parallel line exists but {owner} took it"
-        by_reason[kind] = by_reason.get(kind, 0) + 1
-        by_layer[seg["layer"]] = by_layer.get(seg["layer"], 0) + 1
-        # Named, not counted: a line shorter than the shortest wall is a detail and the first
-        # twenty say what they look like, but a line with no parallel partner is a wall the
+        handle = prim.get("handle")
+        entry = per_prim.get(handle)
+        if entry is None:
+            entry = {"prim": prim.get("id"), "handle": handle, "layer": seg["layer"],
+                     "segments": 0, "length_mm": 0.0, "reason": reason, "reason_kind": kind,
+                     "longest_mm": 0.0, "reasons": []}
+            per_prim[handle] = entry
+        entry["segments"] += 1
+        entry["length_mm"] += length
+        if kind not in entry["reasons"]:
+            entry["reasons"].append(kind)
+        # The reason that answers for a primitive is the one on its longest segment: a 43 m
+        # line with a 50 mm end cap is not a line that is too short to be a wall.
+        if length > entry["longest_mm"]:
+            entry["longest_mm"] = length
+            entry["reason"] = reason
+            entry["reason_kind"] = kind
+        if partner is not None:
+            entry["partner"] = (partner.get("prim") or {}).get("handle")
+            entry["partner_length_mm"] = round(partner["b"] - partner["a"], 1)
+    named = []
+    for handle, entry in per_prim.items():
+        entry["length_mm"] = round(entry["length_mm"], 1)
+        entry.pop("longest_mm", None)
+        by_reason[entry["reason_kind"]] = by_reason.get(entry["reason_kind"], 0) + 1
+        by_layer[entry["layer"]] = by_layer.get(entry["layer"], 0) + 1
+        # Named, not counted: a primitive shorter than the shortest wall is a detail and the first
+        # twenty say what they look like, but a primitive with no parallel partner is a wall the
         # drawing may have and the reader did not read - every one of those is named.
-        if len(named) < 20 or kind != f"shorter than the shortest wall ({MIN_WALL:g} mm)":
-            entry = {"prim": prim.get("id"), "handle": prim.get("handle"),
-                     "layer": seg["layer"], "length_mm": round(length, 1),
-                     "reason": reason, "reason_kind": kind}
-            if partner is not None:
-                entry["partner"] = (partner.get("prim") or {}).get("handle")
-                entry["partner_length_mm"] = round(partner["b"] - partner["a"], 1)
+        if len(named) < 20 or entry["reason_kind"] != \
+                f"shorter than the shortest wall ({MIN_WALL:g} mm)":
             named.append(entry)
-    return {"count": sum(by_reason.values()), "by_reason": by_reason,
-            "by_layer": by_layer, "named": named}
+    # The list names every primitive with a reason that is not "too short to be a wall", and the
+    # first twenty of those. What it leaves out is counted, not silent: a list that stops at
+    # twenty and says nothing reads exactly like a list of twenty.
+    return {"count": len(per_prim), "segments": segments, "by_reason": by_reason,
+            "by_layer": by_layer, "named": named, "named_count": len(named),
+            "not_named": len(per_prim) - len(named)}
 
 
 def _fill_area(points):
@@ -4628,6 +4659,21 @@ def _recognise(drawing, wall_height: float | None = None) -> dict:
     # `walls`. Without it the merge reports only its result, and a reader that drops a piece it
     # absorbed reads exactly like one that never saw it.
     counts["merge"] = dict(merge_counts)
+    # A wall count that does not say which walls it counted is one number answering two
+    # questions: 26-3's 220 walls are 180 inside the building and 40 on its envelope, and one of
+    # the envelope walls is 43,050 mm. A person reading "220 walls" cannot tell that from a plan
+    # whose 220 walls are all inside it.
+    _interior = [w for w in walls if w.get("form") != "facade"]
+    _facade = [w for w in walls if w.get("form") == "facade"]
+    counts["interior_walls"] = {"count": len(_interior),
+                                "length_mm": round(sum(w.get("length") or 0.0
+                                                       for w in _interior), 1)}
+    counts["facade_walls"] = {"count": len(_facade),
+                              "length_mm": round(sum(w.get("length") or 0.0
+                                                     for w in _facade), 1)}
+    counts["walls_total"] = {"count": len(_interior) + len(_facade),
+                             "length_mm": round(counts["interior_walls"]["length_mm"]
+                                                + counts["facade_walls"]["length_mm"], 1)}
     out = {
         "walls": walls,
         "axis_walls": axis_walls,
