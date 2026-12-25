@@ -1200,7 +1200,7 @@ pub fn build_scene(model: &Model) -> Scene {
     let mut void_boxes = 0usize;
     let mut walls_with_boxes = 0usize;
     let mut slab_quads = 0usize;
-    let mut assumed_heights = 0usize;
+    let mut heights_unknown = 0usize;
     let mut hosted_seen = 0usize;
 
     // The elevations the drawing writes, with each floor's two entries collapsed - not the
@@ -1461,11 +1461,20 @@ pub fn build_scene(model: &Model) -> Scene {
             storey_wall.height = storey;
         } else if storey_wall.height <= 1.0 {
             // A plan has no z, so a drawing that states no height has no height to read: any
-            // number here is a decision, not a measurement. It is made once, named on the
-            // screen as an assumption, and counted - never written into the model as if the
-            // drawing had said it.
-            storey_wall.height = WALL_HEIGHT_ASSUMED_MM;
-            assumed_heights += 1;
+            // number here would be a decision, not a measurement, and a wall extruded to 3,000 mm
+            // would be a picture of that decision. The wall is refused by name and no body is
+            // built for it. This is the same rule as the level box above: an absent number is
+            // said as absent, never replaced by a default.
+            s.refusals.push(Refusal {
+                code: "wall_height_unknown".into(),
+                element: w.id.clone(),
+                detail: format!(
+                    "wall {} on level {} states no height and the level states no storey above it, so no body is built for it: an unknown height is not {} mm",
+                    w.id, w.level, WALL_HEIGHT_ASSUMED_MM as i64
+                ),
+            });
+            heights_unknown += 1;
+            continue;
         }
         let mut pushed_here = 0usize;
         hosted_seen += model.openings.iter().filter(|o| o.host == w.id).count();
@@ -1563,9 +1572,9 @@ pub fn build_scene(model: &Model) -> Scene {
         let traced = s.regions.iter().filter(|r| r.source == "face_trace").count();
         let envelope = s.regions.iter().filter(|r| r.source != "face_trace").count();
         eprintln!(
-            "scene3d: walls_unqualified={} facade_openings_drawn={} facade_openings_unplaced={} walls_in_model={} wall_records={} walls_boxed={} wall_boxes={} void_boxes={} closed_regions={} floor_regions_traced={} envelope_regions={} slab_quads={} openings_in_model={} openings_hosted_on_these_walls={} openings_cut={} wall_height_assumed={}x{}mm",
+            "scene3d: walls_unqualified={} facade_openings_drawn={} facade_openings_unplaced={} walls_in_model={} wall_records={} walls_boxed={} wall_boxes={} void_boxes={} closed_regions={} floor_regions_traced={} envelope_regions={} slab_quads={} openings_in_model={} openings_hosted_on_these_walls={} openings_cut={} wall_height_unknown={}x{}mm",
             model.walls_unqualified.len(), facade_openings_drawn, facade_openings_unplaced, model.walls.len(), joined.len(), walls_with_boxes, wall_boxes, void_boxes, s.regions.len(), traced, envelope, slab_quads,
-            model.openings.len(), hosted_seen, void_boxes, assumed_heights, WALL_HEIGHT_ASSUMED_MM);
+            model.openings.len(), hosted_seen, void_boxes, heights_unknown, WALL_HEIGHT_ASSUMED_MM);
         for r in &s.refusals {
             eprintln!("refusal: {} {} {}", r.code, r.element, r.detail);
         }
