@@ -3677,7 +3677,7 @@ def _level_annotations(drawing) -> list:
     # 84.4 m and a telephone number became a storey. A line that names a telephone, a fax or a
     # mail address states no level, whatever numbers are in it.
     contact = _re.compile(r"(\b(tel|fax|phone|email|e-mail|mobile|www)\b|@)", _re.I)
-    _level_named = _re.compile(r"\bLevel\s*([0-9]+)\b", _re.I)
+    _level_named = _re.compile(r"\bLevel\s*([0-9]+)", _re.I)
     for prim in drawing.prims:
         if prim.get("type") != "text":
             continue

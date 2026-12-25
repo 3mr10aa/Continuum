@@ -62,7 +62,7 @@ def _level_from_the_drawing(drawing, texts):
     has to doubt everything else on the screen.
     """
     import re as _re
-    named = _re.compile(r"\bLevel\s*([0-9]+)\b", _re.I)
+    named = _re.compile(r"\bLevel\s*([0-9]+)", _re.I)
     for entry in texts or ():
         text = entry.get("text") if isinstance(entry, dict) else entry
         match = named.search(str(text or ""))
