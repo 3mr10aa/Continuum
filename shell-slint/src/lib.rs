@@ -8481,6 +8481,9 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
             .map(|f| (f, Vec::new())),
         _ => c.page_runtime.render_plan(c.view.0, c.view.1),
     };
+    if page_render.is_none() && c.mode_3d {
+        eprintln!("GATE FAIL: the solid view is on and the page drew nothing - the canvas must not keep an older frame");
+    }
     if let Some((f, page_labels)) = page_render {
         let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&f.rgba, f.width, f.height);
         ui.set_core_img(slint::Image::from_rgba8(buf));
@@ -9952,7 +9955,23 @@ fn core_show_answer(
                         // while the page had never drawn a pixel. A page that does not take
                         // the drawing says so out loud instead of leaving the old frame up.
                         match c.page_runtime.open(&v, &sheet_name) {
-                            Ok(()) => println!("page: sheet {sheet_name:?} taken by the page"),
+                            Ok(()) => {
+                                println!("page: sheet {sheet_name:?} taken by the page");
+                                // The view, set where the drawing lands and not before it: a
+                                // load puts the page back on the plan, so a view chosen before
+                                // the load is a view the load throws away.
+                                #[cfg(feature = "frames")]
+                                if let Ok(v) = std::env::var("PROTO_CORE_VIEW") {
+                                    let three = matches!(v.trim(), "3d" | "solid");
+                                    c.mode_3d = three;
+                                    c.page_runtime.set_tab(if three {
+                                        core::page::Tab::Solid
+                                    } else {
+                                        core::page::Tab::Plan
+                                    });
+                                    println!("core view at load: {}", if three { "3d" } else { "2d" });
+                                }
+                            }
                             Err(e) => eprintln!(
                                 "GATE FAIL: the page did not take the drawing ({e:?}) - the canvas must not keep an older frame"
                             ),
@@ -15641,8 +15660,19 @@ pub fn run() -> Result<(), slint::PlatformError> {
         let ui_weak = ui.as_weak();
         let st = core_state.clone();
         let first = path.clone();
+        // The view is set AFTER the file is on the page, through the same switch the button
+        // uses. On 25 December the 3D view was set before the load and the load put the page
+        // back on the plan: the frame came out 2D and the log said nothing.
+        let view_after = std::env::var("PROTO_CORE_VIEW").ok();
         slint::Timer::single_shot(std::time::Duration::from_millis(400), move || {
             core_open(ui_weak.clone(), st.clone(), first.clone());
+            if let Some(v) = view_after.as_deref() {
+                if let Some(ui) = ui_weak.upgrade() {
+                    let three = matches!(v.trim(), "3d" | "solid");
+                    println!("core view after load: {}", if three { "3d" } else { "2d" });
+                    ui.invoke_core_mode(three);
+                }
+            }
         });
         // The same file a second time, for the number a person actually meets: the first
         // read pays the engine, the second is the same file already known.
