@@ -321,7 +321,13 @@ impl Scene {
         let base = self.vertices.len() as u32;
         for p in [a, b, c, d] {
             self.vertices.push(Vertex { pos: p, normal: n, color, kind, alpha });
-            self.note(p);
+            // The scene's box is the box of its elements. A quad that belongs to no element -
+            // a level's wire box - is drawn but is not part of the model's extent: on 26-3 it
+            // put the box's top at 18 m above a building whose walls stop at 3 m, and the
+            // camera was fitted to that.
+            if !owner.is_empty() {
+                self.note(p);
+            }
         }
         self.indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
         self.quad_ids.push(owner.to_string());

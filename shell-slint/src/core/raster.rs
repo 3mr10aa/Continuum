@@ -1126,6 +1126,18 @@ pub fn solid_frame(width: u32, height: u32, args: &SolidArgs) -> Frame {
     // The fit is the view the page opens with; the person's zoom is applied on top of
     // it, and the pivot is theirs too once they have zoomed at a point.
     let fitted = cam.distance;
+    #[cfg(feature = "frames")]
+    if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+        let first = args.scene.quad_ids.first().cloned().unwrap_or_default();
+        eprintln!("solid_frame: quads={} vertices={} span={:.0}mm box=({:.0}, {:.0}, {:.0})-({:.0}, {:.0}, {:.0}) first_owner={:?}",
+                  args.scene.quad_ids.len(), args.scene.vertices.len(), args.scene.span(),
+                  args.scene.bbox_min[0], args.scene.bbox_min[1], args.scene.bbox_min[2],
+                  args.scene.bbox_max[0], args.scene.bbox_max[1], args.scene.bbox_max[2], first);
+        let walls = args.scene.quad_ids.iter().filter(|i| i.starts_with('W') && i.len() == 4).count();
+        let curved = args.scene.quad_ids.iter().filter(|i| *i == "curved").count();
+        let glass = args.scene.quad_ids.iter().filter(|i| i.starts_with("FA")).count();
+        eprintln!("solid_frame_kinds: wall_quads={} curved_quads={} facade_quads={}", walls, curved, glass);
+    }
     cam.distance = (cam.distance * args.zoom).max(1.0);
     cam.target = args.target;
     #[cfg(feature = "frames")]

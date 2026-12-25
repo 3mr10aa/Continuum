@@ -910,7 +910,11 @@ impl Core {
             let hidden = self.hidden_indexes();
             let Some(scene) = self.scene.as_ref() else { return };
             let args = raster::SolidArgs {
-                fit_ratio: self.fit_ratio(),
+                // The page's box is the page's, not the building's. This ratio scaled the
+                // solid's fitted distance down to the box the plan is on - 13,440 mm of page
+                // against 95,800 mm of building - so the eye that was fitted 244 m away drew
+                // from 33.6 m. The camera that is drawn is the camera that was fitted.
+                fit_ratio: None,
                 ss: self.ss_used,
                 zoom: self.zoom,
                 target: self.pivot3d,
@@ -988,7 +992,12 @@ impl Core {
             let hidden = self.hidden_indexes();
             let scene = self.scene.as_ref()?;
             let args = raster::SolidArgs {
-                fit_ratio: self.fit_ratio(),
+                // The page's box is the page's, not the building's: this ratio scaled the
+                // solid's fitted distance down to the page box - 13,440 mm of page against
+                // 95,320 mm of building - so an eye fitted 238 m away drew from 33.6 m. The
+                // camera that is drawn is the camera that was fitted, and a pick reads the
+                // same frame, so neither takes the page's ratio.
+                fit_ratio: None,
                 ss: self.ss_used,
                 zoom: self.zoom,
                 target: self.pivot3d,
@@ -1263,6 +1272,11 @@ impl Core {
 
     pub fn live_camera(&self) -> Camera {
         let mut c = self.cam.clone();
+        #[cfg(feature = "frames")]
+        if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+            eprintln!("live_camera: stored={:.0}mm zoom={:.6} -> {:.0}mm",
+                      self.cam.distance, self.zoom, (self.cam.distance * self.zoom).clamp(200.0, 400_000.0));
+        }
         c.yaw += self.yaw;
         c.pitch = (c.pitch + self.pitch).clamp(-1.45, 1.45);
         c.distance = (c.distance * self.zoom).clamp(200.0, 400_000.0);
