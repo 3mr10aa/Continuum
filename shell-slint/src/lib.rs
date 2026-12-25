@@ -8446,6 +8446,14 @@ fn core_perf_log(c: &core::Core, frames: u64, nanos: u64) {
 
 /// Everything the page shows, set from the one state it has.
 fn core_apply(ui: &AppWindow, c: &mut core::Core) {
+    // The commit baked into this binary, printed on every apply: the harness compares it with
+    // the tree it asked to render and refuses the frame when they differ. A frame that cannot
+    // say which code made it is not evidence, and three frames named a commit they were not
+    // built from because the build script had gone stale.
+    #[cfg(feature = "frames")]
+    if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+        eprintln!("build_sha: {}", env!("CONTINUUM_BUILD_SHA"));
+    }
     // Once the canonical page has a drawing, its active view is authoritative. Executors
     // such as Orbit can switch Plan -> Solid themselves; the header and legacy controls must
     // follow that same state before the page paints its frame.
@@ -8837,8 +8845,21 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
     };
     if page_render.is_none() && c.mode_3d {
         eprintln!("GATE FAIL: the solid view is on and the page drew nothing - the canvas must not keep an older frame");
+        eprintln!("page_paint: none - render_solid returned None in core_apply, so nothing is painted this frame");
+        // And it must not keep it: the canvas is cleared and the strip is given the page's own
+        // numbers and the reason the canvas is empty. Without this the picture and the line both
+        // stayed at the frame before the drawing landed - three frames of an empty page carried
+        // the same md5, and each one looked like a result.
+        ui.set_core_img(slint::Image::default());
+        ui.set_core_labels(slint::ModelRc::new(slint::VecModel::from(Vec::new())));
+        ui.set_core_status(c.page_runtime.page.counts_line().into());
     }
     if let Some((f, page_labels)) = page_render {
+        {
+            static PAINTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let n = PAINTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+            eprintln!("page_paint: {n} {}x{}", f.width, f.height);
+        }
         let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&f.rgba, f.width, f.height);
         ui.set_core_img(slint::Image::from_rgba8(buf));
         let labels: Vec<CoreLabel> = page_labels.into_iter().map(|l| CoreLabel {
