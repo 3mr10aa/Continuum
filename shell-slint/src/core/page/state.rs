@@ -862,6 +862,54 @@ impl PageState {
             format!("{} طبقة", Self::counted(c.layers)),
             format!("{} مستوى", Self::counted(self.levels().len())),
         ];
+        // The bodies the solid view has, counted from the scene the page holds - and when there
+        // are none, the reason on the same line. A page that read a drawing and built nothing
+        // used to leave the reader to work out why; "مفيش رسمة" was worse than wrong, it said the
+        // file was never opened when it was opened and refused. Main's order of 25 December.
+        let bodies = {
+            let mut ids: Vec<&str> = s
+                .scene
+                .quad_ids
+                .iter()
+                .map(|id| id.as_str())
+                .filter(|id| !id.is_empty() && *id != "curved")
+                .collect();
+            ids.sort_unstable();
+            ids.dedup();
+            ids.len()
+        };
+        parts.push(format!("{} جسم", Self::counted(bodies)));
+        if bodies == 0 {
+            // Which refusals made it zero, by name and by count, and the candidates the sheet
+            // writes for the storey it does not declare. The line says what is missing; it does
+            // not say the drawing is missing.
+            // The scene's own refusals, not the reader's: the reader refused elements it could not
+            // read, and the scene refuses the ones it could not build. Two different lists, and
+            // the one that explains a zero body is the second.
+            let refused = |code: &str| s.scene.refusals.iter().filter(|r| r.code == code).count();
+            let walls = refused("wall_height_unknown");
+            let columns = refused("column_height_unknown");
+            let facades = refused("facade_height_unknown") + refused("facade_detail_no_window_band");
+            let candidates: Vec<String> = crate::core::geom::candidate_levels(&s.model)
+                .iter()
+                .map(|mm| format!("{mm:.0}"))
+                .collect();
+            let mut why = String::from("مفيش جسم: ");
+            let mut said: Vec<String> = Vec::new();
+            if walls > 0 { said.push(format!("{walls} حيطة ارتفاعها مش مقروء")); }
+            if columns > 0 { said.push(format!("{columns} عمود ارتفاعه مش مقروء")); }
+            if facades > 0 { said.push(format!("{facades} واجهة ارتفاعها مش مقروء")); }
+            if said.is_empty() { said.push("مفيش عنصر اتبنى".to_string()); }
+            why.push_str(&said.join(" · "));
+            if !candidates.is_empty() {
+                why.push_str(&format!(
+                    " — الرسمة مفيهاش مستوى بلان فوق المستوى ده، والمرشّحين {}: {} — وولا واحد منهم مستوى",
+                    candidates.len(),
+                    candidates.join(" · ")
+                ));
+            }
+            parts.push(why);
+        }
         if c.mismatch > 0 {
             parts.push(format!("{} بعد مش مطابق", Self::counted(c.mismatch)));
         }
@@ -953,6 +1001,47 @@ mod tests {
         ] {
             assert!(p.status.contains(&want), "the strip names {want}: {}", p.status);
         }
+    }
+
+    /// Main's order of 25 December: a sheet the page took with no body says the sheet's own name,
+    /// "0 جسم" and the reason, and it never says "مفيش رسمة" - that sentence says the file was
+    /// never opened, when the truth is that it was opened and refused.
+    #[test]
+    fn a_sheet_with_no_body_says_so_and_never_says_there_is_no_drawing() {
+        let mut v = demo();
+        // One level and no stated height anywhere: the drawing is there and nothing is built.
+        if let Some(o) = v.as_object_mut() {
+            o.insert("levels".into(), serde_json::json!([
+                {"id": "L1", "name": "الدور الأرضي", "elevation": 0.0}
+            ]));
+            o.insert("storeys".into(), serde_json::json!([]));
+            // Every element that could stand on its own height is removed too: the point of the
+            // test is a drawing whose bodies are all refused for want of a storey, not a drawing
+            // with a floor and two beams still standing.
+            for key in ["columns", "beams", "foundations", "facades", "curved_walls", "stairs",
+                        "plates", "slabs", "hatch_fills"] {
+                o.remove(key);
+            }
+            if let Some(walls) = o.get_mut("walls").and_then(|w| w.as_array_mut()) {
+                for w in walls {
+                    if let Some(w) = w.as_object_mut() {
+                        w.insert("height".into(), Value::Null);
+                        w.insert("level".into(), Value::String("L1".into()));
+                    }
+                }
+            }
+        }
+        let mut p = PageState::default();
+        p.open(&v, "").expect("the drawing opens");
+        assert!(p.has_drawing(), "the page took the sheet");
+        let line = p.counts_line();
+        assert!(!line.contains("مفيش رسمة"), "the page says there is no drawing: {line}");
+        assert!(
+            line.contains(&format!("{} جسم", PageState::counted(0))),
+            "the line counts the bodies it has: {line}"
+        );
+        assert!(line.contains("مفيش جسم"), "the line says why nothing was built: {line}");
+        assert_ne!(p.drawing_name(), "مفيش رسمة", "the sheet's own name is shown");
     }
 
     #[test]

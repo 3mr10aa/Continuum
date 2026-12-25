@@ -8539,17 +8539,37 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
     // The status bar's own facts, from the page's state and nowhere else: the level the
     // plan is on, the sheet, the zoom, and the file's own unit. A field with nothing
     // behind it says so rather than showing a zero that looks like a measurement.
-    ui.set_stat_level(if c.plan_level.is_empty() { "—".to_string() } else { c.plan_level.clone() }.into());
-    let sheet = if c.sheets.is_empty() {
-        "—".to_string()
+    // A field the page knows is shown even when the Core's own copy is empty: the frame harness
+    // opens the drawing through the page, so the Core's level list and sheet list can both be
+    // empty while the page holds the sheet. "—" is for what is genuinely unknown, and hiding a
+    // number the page has read is the same defect as writing one nobody read.
+    let page = &c.page_runtime.page;
+    let level_now = if !c.plan_level.is_empty() {
+        c.plan_level.clone()
+    } else if page.has_drawing() {
+        page.levels().first().map(|l| l.0.clone()).unwrap_or_default()
     } else {
+        String::new()
+    };
+    ui.set_stat_level(if level_now.is_empty() { "—".to_string() } else { level_now }.into());
+    let sheet = if !c.sheets.is_empty() {
         let name = c.sheets.get(c.sheet_i).cloned().unwrap_or_default();
         format!("{}/{} {}", c.sheet_i + 1, c.sheets.len(), name)
+    } else if page.has_drawing() {
+        page.drawing_name()
+    } else {
+        "—".to_string()
     };
     ui.set_stat_sheet(sheet.into());
     let z = if c.mode_3d { c.zoom } else { c.plan_zoom };
     ui.set_stat_zoom(format!("{:.2}x", z).into());
-    let units = c.model.as_ref().map(|m| m.units.clone()).unwrap_or_default();
+    let units = c
+        .model
+        .as_ref()
+        .map(|m| m.units.clone())
+        .filter(|u| !u.is_empty())
+        .or_else(|| page.sheet.as_ref().map(|sh| sh.units.clone()).filter(|u| !u.is_empty()))
+        .unwrap_or_default();
     ui.set_stat_units(slint::SharedString::from(if units.is_empty() { "—".to_string() } else { units }));
     if ui.get_stat_scale().as_str().is_empty() {
         ui.set_stat_scale(core::tools::SCALES[7].into());
@@ -11753,7 +11773,12 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
         ui.on_core_enter(move || {
             let Some(ui) = ui_weak.upgrade() else { return };
             let mut c = lock_core(&st);
-            if !c.loaded {
+            // The handle decides, not a flag of its own: the page can hold a sheet the Core
+            // never loaded through `load_value` (the frame harness opens through the page), and
+            // a status line that reads a second flag then says "no drawing is open" over a page
+            // that took the drawing and printed its numbers. Main's order of 25 December.
+            let page_has_drawing = c.page_runtime.page.has_drawing();
+            if !c.loaded && !page_has_drawing {
                 // The demo never opens by itself. Main's rule of 25 December: a demo that appears
                 // when a real file failed is a picture of invented data standing where a
                 // measurement should be, and the only thing that caught it was the strip saying
