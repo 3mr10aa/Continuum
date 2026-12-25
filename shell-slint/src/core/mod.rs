@@ -1017,6 +1017,20 @@ impl Core {
                     println!("handoff space {sp:?}: {n} shapes box=({a0:.1},{b0:.1})..({a1:.1},{b1:.1}) span={:.1}x{:.1}",
                              a1 - a0, b1 - b0);
                 }
+                if sp == "paper" {
+                    let mut shown = 0;
+                    for sh in self.sheet.iter().filter(|s| s.space == sp) {
+                        if sh.pts.len() < 3 || shown >= 12 { continue; }
+                        let (mut c0, mut d0, mut c1, mut d1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+                        for q in &sh.pts {
+                            c0 = c0.min(q[0]); d0 = d0.min(q[1]);
+                            c1 = c1.max(q[0]); d1 = d1.max(q[1]);
+                        }
+                        println!("  paper closed: id={:?} layer={:?} n={} box=({c0:.1},{d0:.1})..({c1:.1},{d1:.1})",
+                                 sh.id, sh.layer, sh.pts.len());
+                        shown += 1;
+                    }
+                }
             }
         }
         raster::PlanArgs {

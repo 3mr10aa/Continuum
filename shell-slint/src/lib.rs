@@ -9844,6 +9844,53 @@ fn core_show_answer(
                                     Some((w, h, window))
                                 })
                             });
+                        // The window and the frame must come from the same sheet. The frame
+                        // box is read from `sheets.sheets[i]`; a window read from a different
+                        // layout placed the drawing 73 mm below that frame's own bottom edge.
+                        let sheet_layout = v
+                            .get("sheets")
+                            .and_then(|x| x.get("sheets"))
+                            .and_then(|x| x.as_array())
+                            .and_then(|list| {
+                                if list.is_empty() {
+                                    return None;
+                                }
+                                let sh = list.get(c.sheet_i.min(list.len() - 1))?;
+                                let w = sh.get("paper_width_mm")?.as_f64()? as f32;
+                                let h = sh.get("paper_height_mm")?.as_f64()? as f32;
+                                if w <= 1.0 || h <= 1.0 {
+                                    return None;
+                                }
+                                let v0 = sh.get("views")?.as_array()?.first()?.clone();
+                                let c = v0.get("paper_center_mm")?.as_array()?;
+                                let m = v0.get("model_view_center_mm")?.as_array()?;
+                                let pw = v0.get("paper_width_mm")?.as_f64()? as f32;
+                                let ph = v0.get("paper_height_mm")?.as_f64()? as f32;
+                                let mh = v0.get("model_view_height_mm")?.as_f64()? as f32;
+                                if pw <= 0.0 || ph <= 0.0 || mh <= 0.0 {
+                                    return None;
+                                }
+                                let stated = v0
+                                    .get("custom_scale_paper_to_model")
+                                    .and_then(|x| x.as_f64())
+                                    .map(|x| x as f32)
+                                    .unwrap_or(ph / mh);
+                                Some((
+                                    w,
+                                    h,
+                                    (
+                                        c[0].as_f64()? as f32,
+                                        c[1].as_f64()? as f32,
+                                        pw,
+                                        ph,
+                                        m[0].as_f64()? as f32,
+                                        m[1].as_f64()? as f32,
+                                        stated,
+                                        1.0f32,
+                                    ),
+                                ))
+                            })
+                            .or(sheet_layout);
                         let sheet_default = v
                             .get("layouts")
                             .and_then(|x| x.as_array())
@@ -9899,6 +9946,18 @@ fn core_show_answer(
                                 }
                             }
                         }
+                        let self_frame_box: Option<(f32, f32, f32, f32)> = v
+                            .get("sheets")
+                            .and_then(|x| x.get("sheets"))
+                            .and_then(|x| x.as_array())
+                            .and_then(|list| {
+                                if list.is_empty() { return None; }
+                                let sh = list.get(c.sheet_i.min(list.len() - 1))?;
+                                let b = sh.get("frame_box_mm")?.as_array()?;
+                                let g = |i: usize| b.get(i).and_then(|x| x.as_f64()).map(|x| x as f32);
+                                Some((g(0)?, g(1)?, g(2)?, g(3)?))
+                            });
+                        let mut paper_off = 0usize;
                         if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
                             println!("build: sheet_i={} name={:?} layout={} sheet_before={}",
                                      c.sheet_i, sheet_name, sheet_layout.is_some(), c.sheet.len());
@@ -9943,6 +10002,31 @@ fn core_show_answer(
                                 // Every paper element carries the sheet it lives on. Drawing
                                 // them all puts five sheets in one space: five borders and five
                                 // title blocks on top of each other.
+                                // The page draws its own sheet, not its neighbours': the file
+                                // holds four sheets in one paper space, and a paper element
+                                // whose box is entirely outside this sheet's frame belongs to
+                                // another page. Drawn here it is a border and a title block
+                                // sitting on the wrong sheet - it is counted and left out.
+                                if item.get("sp").and_then(|x| x.as_str()) == Some("paper") {
+                                    if let Some(fb) = self_frame_box {
+                                        let (mut qx0, mut qy0, mut qx1, mut qy1) =
+                                            (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+                                        let mut any = false;
+                                        if let Some(points) = item.get("p").and_then(|x| x.as_array()) {
+                                            for q in points {
+                                                let Some(pair) = q.as_array() else { continue };
+                                                let f = |i: usize| pair.get(i).and_then(|x| x.as_f64()).unwrap_or(0.0) as f32;
+                                                any = true;
+                                                qx0 = qx0.min(f(0)); qy0 = qy0.min(f(1));
+                                                qx1 = qx1.max(f(0)); qy1 = qy1.max(f(1));
+                                            }
+                                        }
+                                        if any && (qx1 < fb.0 || qx0 > fb.2 || qy1 < fb.1 || qy0 > fb.3) {
+                                            paper_off += 1;
+                                            continue;
+                                        }
+                                    }
+                                }
                                 if sheet_layout.is_some()
                                     && item.get("sp").and_then(|x| x.as_str()) == Some("paper")
                                 {
