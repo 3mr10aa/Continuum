@@ -934,9 +934,16 @@ class ApiApp:
         return self._chat_catalogue
 
     def solid(self, body: dict) -> dict:
-        """A plan ring -> a closed solid, with the geometry kernel's own checks."""
+        """A plan ring -> a closed solid, with the geometry kernel's own checks.
+
+        `z1` has no default. It used to be 3,000 mm, so a request that named a ring and no height
+        came back as a three-metre body and nothing said the height had been chosen here.
+        """
+        if body.get("z1") is None:
+            raise ValueError("SOLID_NEEDS_A_HEIGHT: z1 (the top, in millimetres) is required; "
+                             "no height is read from the drawing and none may be assumed here")
         return extrude(body.get("points") or [], body.get("holes") or [],
-                       float(body.get("z0", 0.0)), float(body.get("z1", 3000.0)))
+                       float(body.get("z0", 0.0)), float(body["z1"]))
 
     def geometry(self, path: str) -> dict:
         """The Core page's one read: a drawing file -> canonical model + verify.

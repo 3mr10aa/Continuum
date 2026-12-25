@@ -530,11 +530,12 @@ def create_mcp_server():
         "Inputs: points (a closed plan ring in millimetres, at least three [x,y] pairs), holes "
         "(optional list of rings to cut out), z0 and z1 (bottom and top in millimetres). Output: the "
         "kernel's own report as JSON - a watertight manifold mesh, its bounding box and section area, "
-        "the thickness features it measured and its lint. Reads no file, writes no file, calls no "
+        "the thickness features it measured and its lint. z1 is required: a height is never assumed. "
+        "Reads no file, writes no file, calls no "
         "network. If the kernel is not on this machine the call refuses with sculta_missing and a "
         "reason, never with an empty solid."))
-    def solid_extrude(points:list[list[float]],holes:list[list[list[float]]]|None=None,
-                      z0:float=0.0,z1:float=3000.0)->str:
+    def solid_extrude(points:list[list[float]],z1:float,holes:list[list[list[float]]]|None=None,
+                      z0:float=0.0)->str:
         from .solid import SolidRefused, extrude
         try:
             report = extrude(points, holes or [], z0, z1)

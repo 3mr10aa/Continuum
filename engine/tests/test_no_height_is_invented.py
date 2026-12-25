@@ -63,3 +63,13 @@ def test_a_solid_without_a_height_is_refused_by_name_not_built_at_3000():
     # And with a height it builds: the refusal is about the missing number, not about the model.
     built = solid.solids(model, wall_height=3000.0)
     assert built, "a model with a declared height must still build"
+
+
+def test_the_solid_endpoint_refuses_a_body_with_no_top():
+    """`z1` had a default of 3,000 mm, so a ring with no height came back three metres tall."""
+    from continuum_mcp.http_api import ApiApp
+
+    app = ApiApp.__new__(ApiApp)     # the method reads nothing off the instance
+    with pytest.raises(ValueError) as refused:
+        app.solid({"points": [[0, 0], [1000, 0], [1000, 1000]]})
+    assert "SOLID_NEEDS_A_HEIGHT" in str(refused.value), str(refused.value)
