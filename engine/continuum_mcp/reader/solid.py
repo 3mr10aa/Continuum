@@ -111,8 +111,19 @@ def footprint(model: dict):
         return [(min(xs), min(ys)), (max(xs), min(ys)), (max(xs), max(ys)), (min(xs), max(ys))]
 
 
-def solids(model: dict, wall_height: float = 3000.0):
-    """Every element of the model as (faces, colour) - the 3D of the 2D, nothing else."""
+class NoWallHeight(Exception):
+    """A solid needs a height, and a drawing does not carry one. Refused, not invented."""
+
+
+def solids(model: dict, wall_height: float | None = None):
+    """Every element of the model as (faces, colour) - the 3D of the 2D, nothing else.
+
+    A solid needs a height, and a plan drawing does not carry one: 3,000 mm used to stand in for
+    it here, so every body was 3,000 mm tall and nothing on the page said nobody had read that.
+    """
+    wall_height = wall_height if wall_height is not None else model.get("wall_height")
+    if wall_height is None:
+        raise NoWallHeight("no wall height is read from this drawing and none was declared")
     out = []
     openings = model.get("openings") or []
     for wall in model.get("walls") or []:
@@ -189,7 +200,12 @@ def _project(x, y, z, azimuth_deg, elevation_deg):
 def view3d_svg(model: dict, drawing, width_px: int = 1600, azimuth: float = -35.0,
                elevation: float = 38.0, frame: bool = True, title: str = "") -> str:
     """The model standing up, as SVG, with the counts on the frame."""
-    wall_height = float(model.get("wall_height") or 3000.0)
+    # A view with no height is not a view of a 3,000 mm building: it is a view of a drawing
+    # whose height nobody read. The number that used to be here reached every consumer as if it
+    # had been measured.
+    wall_height = model.get("wall_height")
+    if wall_height is None:
+        raise NoWallHeight("no wall height is read from this drawing and none was declared")
     pieces = solids(model, wall_height)
     a = math.radians(azimuth)
     light = (math.cos(a - math.radians(35)) * 0.6, 0.75, 0.55)
@@ -288,7 +304,9 @@ def mesh(model: dict, wall_height: float | None = None, roof: str = "band") -> d
     which is the one thing a person opening the 3D wants to see; `roof="solid"` is there for
     anyone who wants the slab, and `roof="none"` for a view of the walls alone.
     """
-    height = float(wall_height or model.get("wall_height") or 3000.0)
+    height = wall_height if wall_height is not None else model.get("wall_height")
+    if height is None:
+        raise NoWallHeight("no wall height is read from this drawing and none was declared")
     vertices: list[list[float]] = []
     faces: list[list[int]] = []
     parts: dict[str, int] = {}

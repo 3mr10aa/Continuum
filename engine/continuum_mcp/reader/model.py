@@ -940,7 +940,7 @@ def _stair_levels(stair, annotations):
                             f"{STAIR_LEVEL_REACH_MM:g} mm of this flight")}
 
 
-def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
+def build_model(path, wall_height: float | None = None, svg_path: str | None = None,
                 pdf_scale: float | None = None, keep: bool = False,
                 svg3d_path: str | None = None):
     """A drawing's path -> the model, the counts, the ledger and (optionally) the SVG file."""
@@ -1028,7 +1028,8 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                     f"{_why}")
                 plan["walls"] = [
                     {"id": w["id"], "level": "L1", "start": tuple(w["start"]), "end": tuple(w["end"]),
-                     "thickness": w["thickness"], "height": wall_height, "layer": w["layer"],
+                     "thickness": w["thickness"], "height": wall_height,
+                      "height_source": _height_source(wall_height), "layer": w["layer"],
                      "form": "straight", "path": [tuple(w["start"]), tuple(w["end"])],
                      "length": math.hypot(w["end"][0] - w["start"][0], w["end"][1] - w["start"][1]),
                      "source": {"layer": w["layer"], "form": "straight"}}
@@ -1052,7 +1053,8 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
     walls = [{"id": w["id"], "level": "L1", "start": w["start"], "end": w["end"],
               "axis": w.get("axis"), "face_left": w.get("face_left"),
               "face_right": w.get("face_right"),
-              "thickness": w["thickness"], "height": wall_height, "layer": w["layer"],
+              "thickness": w["thickness"], "height": wall_height,
+                      "height_source": _height_source(wall_height), "layer": w["layer"],
               "form": w["form"], "path": w.get("path") or [w["start"], w["end"]],
               "length": w.get("length") or math.hypot(w["end"][0] - w["start"][0],
                                                       w["end"][1] - w["start"][1]),
@@ -1073,7 +1075,8 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
     piers = [{"id": w["id"], "level": "L1", "start": w["start"], "end": w["end"],
               "axis": w.get("axis"), "face_left": w.get("face_left"),
               "face_right": w.get("face_right"),
-              "thickness": w["thickness"], "height": wall_height, "layer": w["layer"],
+              "thickness": w["thickness"], "height": wall_height,
+                      "height_source": _height_source(wall_height), "layer": w["layer"],
               "form": w.get("form"), "path": w.get("path") or [w["start"], w["end"]],
               "length": w.get("length") or math.hypot(w["end"][0] - w["start"][0],
                                                       w["end"][1] - w["start"][1]),
@@ -1209,6 +1212,7 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                 for index, o in enumerate(plan["openings"], start=1)]
     columns = [{"id": f"C{index:03d}", "level": "L1", "center": c["center"],
                 "width": c["width"], "depth": c["depth"], "height": wall_height,
+                      "height_source": _height_source(wall_height),
                 "block": c["block"], "layer": c["layer"], "prims": c.get("prims") or [],
                "certainty": "observed"}
                for index, c in enumerate(plan["columns"], start=1)]
@@ -1230,6 +1234,7 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                "layer": p["layer"]} for p in plan.get("plates") or []]
     facades = [{"id": f["id"], "level": "L1", "start": f["start"], "end": f["end"],
                 "thickness": f["thickness"], "height": wall_height,
+                      "height_source": _height_source(wall_height),
                 "length": f.get("length"), "layer": f["layer"], "form": f.get("form"),
                 "layers": f.get("layers") or [], "prims": f.get("prims") or [],
                 "certainty": "observed",
@@ -1596,7 +1601,11 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                    for name, state in drawing.layers.items()},
         "notes": list(drawing.notes),
         "meta": _meta_with_wall_form(drawing.meta, plan),
+        # No height is read from a plan drawing, and a number invented here reaches every
+        # consumer as if it had been measured. None says "not read"; `declared` says a
+        # person passed one in.
         "wall_height": wall_height,
+        "wall_height_source": _height_source(wall_height),
         # Two units, two fields: the model's and the sheet's. A number that does not say which
         # one it is in cannot be checked, and the sheet is not drawn in the model's unit.
         "scale_mm": drawing.meta.get("scale_mm"),
@@ -1733,3 +1742,8 @@ def _wall_that_contains(opening, walls, tolerance_mm=600.0, slack_mm=0.5):
         if lo - slack_mm <= along - half and along + half <= hi + slack_mm:
             return wall["id"]
     return None
+
+
+def _height_source(wall_height):
+    """Where an element's height came from: a person (`declared`) or nowhere (`none`)."""
+    return "declared" if wall_height is not None else "none"

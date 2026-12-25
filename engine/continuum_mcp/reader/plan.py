@@ -3638,7 +3638,7 @@ def _split_piers(walls: list) -> tuple:
     return [wall for wall in walls if id(wall) not in taken], piers, unmeasured
 
 
-def recognise(drawing, wall_height: float = 3000.0) -> dict:
+def recognise(drawing, wall_height: float | None = None) -> dict:
     """A plan Drawing -> the model the page draws and the numbers it prints.
 
     A drawing turned against the world is read in its own axes and reported in the file's: the
@@ -3688,7 +3688,7 @@ def recognise(drawing, wall_height: float = 3000.0) -> dict:
     return out
 
 
-def _recognise(drawing, wall_height: float = 3000.0) -> dict:
+def _recognise(drawing, wall_height: float | None = None) -> dict:
     """The pipeline itself, on geometry already aligned to the drawing's own axes."""
     roles = {name: state.get("role") for name, state in drawing.layers.items()}
     wall_layers = {n for n, r in roles.items() if r == "wall"}

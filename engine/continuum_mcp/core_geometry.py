@@ -101,7 +101,7 @@ def _counts(model: dict) -> dict:
     }
 
 
-def read_drawing(path: str, wall_height: float = 3000.0, svg_path: str | None = None,
+def read_drawing(path: str, wall_height: float | None = None, svg_path: str | None = None,
                  pdf_scale: float | None = None, include_svg: bool = False) -> dict:
     """A drawing's path -> {model, verify, counts, layers, kind, refusals}. Raises GeometryRefused.
 
