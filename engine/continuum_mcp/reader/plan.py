@@ -719,17 +719,26 @@ def _bodies(segs, bands=None, allow_fallback=True, refused=None):
     return out
 
 
-def _unpaired_ink(segs, bodies, bands):
+def _unpaired_ink(segs, bodies, bands, walls=()):
     """The lines on a wall layer that ended in no wall, each with the reason it did not.
 
     A line the pairing rule leaves out used to disappear: the count of walls said nothing about it
     and nothing else named it. Every line is accounted for here, by the reason it is not a face of
     a body, and the ones that are not named individually are counted by reason and layer.
+
+    `walls` is every wall, not only the bodies: a facade wall is built from a face on a wall layer
+    and a partner on another layer, so it is no body at all, and reading only the bodies counted
+    each facade wall's own face as ink that became nothing - 112 segments, 260.3 m of wall on 26-3.
     """
     used = set()
     for body in bodies:
         for face in body.get("faces") or ():
             used.add(face.get("id"))
+    owner_of = {}
+    for wall in walls or ():
+        for prim_id in wall.get("prims") or ():
+            used.add(prim_id)
+            owner_of.setdefault(prim_id, wall.get("id"))
     by_reason = {}
     by_layer = {}
     named = []
@@ -738,11 +747,13 @@ def _unpaired_ink(segs, bodies, bands):
         if prim.get("id") in used:
             continue
         length = seg["b"] - seg["a"]
+        partner = None
         if length < MIN_WALL:
-            reason = f"shorter than the shortest wall ({MIN_WALL:g} mm)"
+            kind = f"shorter than the shortest wall ({MIN_WALL:g} mm)"
+            reason = kind
         else:
             band = bands.get(seg["layer"]) or {}
-            partner = False
+            best = None
             for other in segs:
                 if other is seg or other["o"] != seg["o"] or other["layer"] != seg["layer"]:
                     continue
@@ -750,25 +761,55 @@ def _unpaired_ink(segs, bodies, bands):
                 if gap <= 0.0:
                     continue
                 if band.get("values"):
-                    if not any(abs(gap - value) <= value * BAND_TOL for value in band["values"]):
+                    if not any(abs(gap - value) <= value * BAND_TOL
+                               for value in band["values"]):
                         continue
                 elif not (band.get("lo", 0.0) <= gap <= band.get("hi", 0.0)):
                     continue
-                if min(seg["b"], other["b"]) - max(seg["a"], other["a"]) < MIN_OVERLAP:
+                overlap = min(seg["b"], other["b"]) - max(seg["a"], other["a"])
+                if overlap < MIN_OVERLAP:
                     continue
-                partner = True
-                break
-            reason = ("a parallel line exists at this layer's thickness but another body took it"
-                      if partner else "no parallel line at this layer's thickness")
-        by_reason[reason] = by_reason.get(reason, 0) + 1
+                # The line that runs alongside this one for the longest is the one that answers
+                # for it. The first one found was a 400 mm fragment against a 43 m line, and the
+                # reason then named a line that says nothing about why this one is not a wall.
+                if best is None or overlap > best[0]:
+                    best = (overlap, other)
+            if best is None:
+                kind = "no parallel line at this layer's thickness"
+                reason = kind
+            else:
+                partner = best[1]
+                owner = owner_of.get((partner.get("prim") or {}).get("id"))
+                partner_length = partner["b"] - partner["a"]
+                # Three different things were one sentence. A line at the thickness with no
+                # wall on it is not "another body took it" - nothing took it - and a partner
+                # shorter than the line answers a different question again. The kind is the
+                # count; the sentence names the handle or the wall, so the reason can be checked.
+                if owner is None:
+                    kind = "a parallel line at the layer thickness is part of no wall"
+                    reason = (f"a parallel line at the layer thickness exists at "
+                              f"{(partner.get('prim') or {}).get('handle')}; it is not part of "
+                              f"any wall body")
+                elif partner_length < length - 0.5:
+                    kind = "the parallel line is shorter than the segment"
+                    reason = (f"the parallel line is {partner_length:g} mm, shorter than this "
+                              f"{length:g} mm segment")
+                else:
+                    kind = "a parallel line exists but another wall took it"
+                    reason = f"a parallel line exists but {owner} took it"
+        by_reason[kind] = by_reason.get(kind, 0) + 1
         by_layer[seg["layer"]] = by_layer.get(seg["layer"], 0) + 1
         # Named, not counted: a line shorter than the shortest wall is a detail and the first
         # twenty say what they look like, but a line with no parallel partner is a wall the
         # drawing may have and the reader did not read - every one of those is named.
-        if len(named) < 20 or reason != f"shorter than the shortest wall ({MIN_WALL:g} mm)":
-            named.append({"prim": prim.get("id"), "handle": prim.get("handle"),
-                          "layer": seg["layer"], "length_mm": round(length, 1),
-                          "reason": reason})
+        if len(named) < 20 or kind != f"shorter than the shortest wall ({MIN_WALL:g} mm)":
+            entry = {"prim": prim.get("id"), "handle": prim.get("handle"),
+                     "layer": seg["layer"], "length_mm": round(length, 1),
+                     "reason": reason, "reason_kind": kind}
+            if partner is not None:
+                entry["partner"] = (partner.get("prim") or {}).get("handle")
+                entry["partner_length_mm"] = round(partner["b"] - partner["a"], 1)
+            named.append(entry)
     return {"count": sum(by_reason.values()), "by_reason": by_reason,
             "by_layer": by_layer, "named": named}
 
@@ -4573,7 +4614,7 @@ def _recognise(drawing, wall_height: float | None = None) -> dict:
         "hatch_fill_ambiguous_lines": fills["ambiguous_lines"],
         # A line on a wall layer that became no wall is named here with the reason it did not:
         # silence is how a rule that leaves real ink out of the count looks like a clean reading.
-        "unpaired_ink": _unpaired_ink(segs, bodies, thickness_bands),
+        "unpaired_ink": _unpaired_ink(segs, bodies, thickness_bands, walls),
         **coverage,
     }
     # The pairing's own counters, which `_facade_walls` computed and the payload never carried:
