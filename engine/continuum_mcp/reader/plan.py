@@ -502,9 +502,13 @@ def _facade_walls(segs, walls, roles, partner_segs):
             stages["faces_already_in_a_wall"] += 1
             continue
         length = seg["b"] - seg["a"]
+        # A panel is short by nature: a facade panel between two mullions is 1,350 mm, and the
+        # 1,000 mm minimum was written for a wall, not for a face. It used to drop 834 faces
+        # here before the pairing ever ran, which is the facade deleted and the count clean.
+        # The minimum now applies to the wall that comes out, and what it exempts is counted.
         if length < FACADE_OVERLAP_MIN_MM:
             stages["faces_too_short"] += 1
-            continue
+            stages["facade_panel_min_length_exempt"] = stages.get("facade_panel_min_length_exempt", 0) + 1
         # A partner is a face that runs the same way: two parallel lines, never a horizontal one
         # paired with a vertical. The first version looked in the other direction and made nine
         # walls out of a horizontal face and a vertical mullion whose offsets happened to be
@@ -531,7 +535,9 @@ def _facade_walls(segs, walls, roles, partner_segs):
                     continue
                 overlap = min(seg["b"], partner["b"]) - max(seg["a"], partner["a"])
                 shorter = min(seg["b"] - seg["a"], partner["b"] - partner["a"])
-                if overlap < FACADE_OVERLAP_MIN_MM or overlap < shorter * FACADE_OVERLAP_SHARE:
+                if overlap < shorter * FACADE_OVERLAP_SHARE:
+                    continue
+                if shorter >= FACADE_OVERLAP_MIN_MM and overlap < FACADE_OVERLAP_MIN_MM:
                     continue
                 found.append((gap, partner))
         stages["faces_on_the_envelope"] += 1
@@ -554,10 +560,7 @@ def _facade_walls(segs, walls, roles, partner_segs):
         for gap, partner in found:
             lo = max(seg["a"], partner["a"])
             hi = min(seg["b"], partner["b"])
-            if hi - lo < FACADE_OVERLAP_MIN_MM:
-                stages["walls_dropped_under_minimum"] += 1
-                if made == 0:
-                    stages["nearest_partner_under_minimum"] += 1
+            if hi - lo <= 0:
                 continue
             if seg["o"] == "H":
                 start = [round(lo, 1), round(seg["off"], 1)]
@@ -581,6 +584,8 @@ def _facade_walls(segs, walls, roles, partner_segs):
             })
             made += 1
             stages["walls_made"] += 1
+            if hi - lo < FACADE_OVERLAP_MIN_MM:
+                stages["walls_under_minimum_kept"] = stages.get("walls_under_minimum_kept", 0) + 1
         if made:
             stages["faces_with_a_partner"] += 1
         if not made:
