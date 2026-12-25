@@ -39,21 +39,29 @@ def test_a_table_of_slats_is_refused_by_name(lattice_path):
 
 @pytest.mark.needs_drawing("26-3")
 def test_a_real_plan_is_not_refused(drawing_path):
-    """The rule must not cost the drawing it was written for: 26-3 has 187 walls and 109 openings."""
+    """The rule must not cost the drawing it was written for: 26-3 has 180 walls and 109 openings.
+
+    187 before `ed79538`, when a layer's thickness band still fell back to a fixed range; the
+    openings did not move (109 either way).
+    """
     model = build_model(str(drawing_path))
     assert model["recogniser_rejected"] is None
-    assert model["counts"]["walls"] == 187
+    assert model["counts"]["walls"] == 180
     assert model["counts"]["openings"] == 109
 
 
 @pytest.mark.needs_drawing("26-3")
 def test_where_the_walls_came_from_is_on_the_page(drawing_path):
-    """16 walls from the one layer that derives a band, 171 from two that fall back to the fixed
-    one. A rule that refused the fallback outright would leave 16 walls of 187."""
+    """All 180 walls come from a band the layer itself supports, none from the fixed fallback.
+
+    Before `ed79538` this was 16 derived and 171 from the fallback: three layers named their
+    thicknesses and the rest leaned on the fixed 80-610 mm range. A layer now pairs only the
+    thicknesses it repeats, so the fallback contributes nothing here and the count is 180 + 0.
+    """
     counts = build_model(str(drawing_path))["counts"]
-    assert counts["walls_from_a_derived_band"] == 16
-    assert counts["walls_from_the_fallback_band"] == 171
-    assert counts["walls"] == 187
+    assert counts["walls_from_a_derived_band"] == 180
+    assert counts["walls_from_the_fallback_band"] == 0
+    assert counts["walls"] == 180
 
 
 def test_a_refused_drawing_still_says_which_layers_it_saw(lattice_path):

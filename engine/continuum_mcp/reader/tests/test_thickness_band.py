@@ -36,7 +36,9 @@ def test_a_sixty_millimetre_partition_is_a_wall_once_the_band_is_measured():
     assert plan._bodies(segs) == [], "the fixed 80 mm floor must refuse a 60 mm partition"
     band = plan._thickness_band(segs)
     assert band is not None
-    assert band["lo"] <= 60.0 <= band["hi"], band
+    # The band is the thicknesses the layer repeats, not a lo/hi range: `ed79538`, decided 13:04
+    # as "the thickness band as a set of values". This layer repeats one thickness.
+    assert band["values"] == [60.0], band
     assert len(plan._bodies(segs, {"A-WALL": band})) == 3
 
 
@@ -44,7 +46,7 @@ def test_a_seven_hundred_millimetre_shear_wall_is_a_wall_once_the_band_is_measur
     segs = walls(3, 700.0, 5000.0)
     assert plan._bodies(segs) == [], "the fixed 610 mm ceiling must refuse a 700 mm wall"
     band = plan._thickness_band(segs)
-    assert band is not None and band["lo"] <= 700.0 <= band["hi"], band
+    assert band is not None and band["values"] == [700.0], band
     assert len(plan._bodies(segs, {"A-WALL": band})) == 3
 
 
@@ -69,7 +71,7 @@ def test_the_band_is_not_the_distance_between_walls():
     segs = walls(3, 200.0, 2500.0)
     band = plan._thickness_band(segs)
     assert band is not None
-    assert band["hi"] < 400.0, band
+    assert band["values"] == [200.0], band
     assert len(plan._bodies(segs, {"A-WALL": band})) == 3
 
 
@@ -79,13 +81,15 @@ def test_a_band_wider_than_its_own_ratio_is_refused():
     for index, thickness in enumerate((40.0, 40.0, 40.0, 900.0, 900.0, 900.0, 2900.0, 2900.0, 2900.0)):
         segs += wall_at(index * 5000.0, thickness)
     band = plan._thickness_band(segs)
-    assert band is None or band["hi"] / band["lo"] <= plan.BAND_MAX_RATIO
+    # A band of 40 to 2,900 mm is not one thickness. The set says the same thing: 40 and 2,900
+    # are outside the wall-thickness bounds, so the layer keeps only the one it repeats.
+    assert band is None or band["values"] == [900.0], band
 
 
 def test_a_drawing_with_one_thickness_gets_a_band_around_it():
     segs = walls(6, 250.0, 4000.0)
     band = plan._thickness_band(segs)
     assert band is not None
-    assert abs(band["lo"] - 250.0 * (1 - plan.BAND_TOL)) < 1.0
-    assert abs(band["hi"] - 250.0 * (1 + plan.BAND_TOL)) < 1.0
+    assert band["values"] == [250.0], band
+    assert band["supported"] == 6, band
     assert band["source"].startswith("measured")

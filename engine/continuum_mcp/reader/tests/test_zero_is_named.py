@@ -84,8 +84,12 @@ def test_a_file_with_no_linework_at_all_is_named_as_that(tmp_path):
 
 @pytest.mark.needs_drawing("26-3")
 def test_a_drawing_that_reads_its_walls_carries_no_zero_reason(drawing_path):
-    """The naming must not fire on a drawing that answered: 187 walls, no zero reason."""
+    """The naming must not fire on a drawing that answered: 180 walls, no zero reason.
+
+    187 before `ed79538`: seven `a_bu_drywall_s` pairs stopped being walls when the layer's own
+    thicknesses (120/150/200/330/400) became the only ones it would pair.
+    """
     model = build_model(str(drawing_path))
-    assert model["counts"]["walls"] == 187
+    assert model["counts"]["walls"] == 180
     assert model["walls_zero_reason"] is None
     assert model["counts"]["walls_zero_reason"] is None

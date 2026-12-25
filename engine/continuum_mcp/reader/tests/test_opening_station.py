@@ -34,7 +34,9 @@ def _station(opening, wall):
 def test_every_hosted_opening_reports_a_station(model):
     walls = {wall["id"]: wall for wall in model["walls"]}
     hosted = [opening for opening in model["openings"] if opening.get("host") in walls]
-    assert len(hosted) == 73
+    # 73 before `ed79538`, 72 after: one hosted opening lost its wall when seven drywall walls
+    # stopped being walls (a layer now pairs only the thicknesses it repeats).
+    assert len(hosted) == 72
     for opening in hosted:
         assert isinstance(opening["station_mm"], float), opening["id"]
         # A station is measured on the wall, so it is a number in millimetres and not a
@@ -43,7 +45,10 @@ def test_every_hosted_opening_reports_a_station(model):
 
 
 def test_the_number_that_sit_outside_their_wall_is_stated(model):
-    """After the bodies were extended to cover their openings: all 73 hosted openings are inside."""
+    """After the bodies were extended to cover their openings: all 72 hosted openings are inside.
+
+    73 before `ed79538`; the one that left is the opening whose wall stopped being a wall.
+    """
     walls = {wall["id"]: wall for wall in model["walls"]}
     hosted = [opening for opening in model["openings"] if opening.get("host") in walls]
     outside = []
@@ -52,5 +57,5 @@ def test_the_number_that_sit_outside_their_wall_is_stated(model):
         span = math.hypot(wall["end"][0] - wall["start"][0], wall["end"][1] - wall["start"][1])
         if not -0.5 <= opening["station_mm"] <= span + 0.5:
             outside.append(opening["id"])
-    assert len(hosted) - len(outside) == 73
+    assert len(hosted) - len(outside) == 72
     assert outside == []
