@@ -11331,6 +11331,10 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
             if (w, h) == c.view {
                 return;
             }
+            #[cfg(feature = "frames")]
+            if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+                eprintln!("on_core_size: element says {}x{} (view was {}x{})", w, h, c.view.0, c.view.1);
+            }
             c.view = (w, h);
             core_apply(&ui, &mut c);
         });
