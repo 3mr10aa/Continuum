@@ -835,7 +835,11 @@ impl PageState {
         let mut parts = vec![
             format!("{} بدائي", Self::counted(c.ink)),
             format!("{} شكل بلان", Self::counted(c.plan)),
-            format!("{} بعد", Self::counted(c.dims)),
+            // "بعد" alone is the name of two different numbers: this one counts every
+            // dimension the drawing states, and the reason line counts the 560 of them whose
+            // number is readable at this zoom. Two numbers with one name is the defect that
+            // keeps coming back, so each one says what it counted.
+            format!("{} بعد في الملف", Self::counted(c.dims)),
             format!("{} كلمة", Self::counted(c.words)),
             format!("{} طبقة", Self::counted(c.layers)),
             format!("{} مستوى", Self::counted(self.levels().len())),
@@ -923,7 +927,7 @@ mod tests {
         for want in [
             format!("{} بدائي", PageState::counted(c.ink)),
             format!("{} شكل بلان", PageState::counted(c.plan)),
-            format!("{} بعد", PageState::counted(c.dims)),
+            format!("{} بعد في الملف", PageState::counted(c.dims)),
             format!("{} طبقة", PageState::counted(c.layers)),
         ] {
             assert!(p.status.contains(&want), "the strip names {want}: {}", p.status);

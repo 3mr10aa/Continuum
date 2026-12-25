@@ -3484,7 +3484,12 @@ slint::slint! {
             // fell off were the ones the file needed explaining most: "5104 بداية مش على الصفحة
             // 1509" with its end missing. Cutting is not an answer; a second line is.
             Text {
-                x: root.col-x; y: 28px; width: root.col-w; height: 30px;
+                // Below the name's own band (14 to 31), not on it: at 28 the counters were
+                // drawn across the file's name and under the clock and info icons, which is
+                // what frame 20 showed. The row is 40, and its width leaves the icons their
+                // own 40 px on the leading edge.
+                x: root.is-rtl ? root.col-x : root.col-x + 40px;
+                y: 40px; width: root.col-w - 40px; height: 30px;
                 text: root.core-demo
                     ? (root.lang == "en" ? "demo project · demonstration data, not from an engine and not a measurement" : "مشروع تجريبي · بيانات للعرض، مش من محرك ومش قياس")
                     : root.core-status;
