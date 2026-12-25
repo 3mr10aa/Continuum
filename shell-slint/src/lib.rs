@@ -3447,7 +3447,11 @@ slint::slint! {
             Text {
                 x: !root.is-rtl ? root.col-x + 62px : root.col-x;
                 y: 22px; width: 180px;
-                text: (root.lang == "en" ? "last sync  " : "آخر مزامنة  ") + (root.core-sync == "" ? "—" : root.core-sync);
+                // The stamp is an ISO string (2026-12-25T10:56:49Z) inside an Arabic line, and
+                // bidi reorders it into "25T10:56:49Z-12-2026" - a date nobody wrote. The
+                // isolation marks keep it left-to-right as one run, so the line reads as the
+                // time it is. This is a display fix; the value itself was always correct.
+                text: (root.lang == "en" ? "last sync  " : "آخر مزامنة  ") + (root.core-sync == "" ? "—" : "\u{2066}" + root.core-sync + "\u{2069}");
                 color: root.dim; font-size: 10.5px; horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
             }
             Text {
