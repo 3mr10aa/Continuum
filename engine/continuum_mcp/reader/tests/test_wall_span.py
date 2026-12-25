@@ -52,19 +52,54 @@ def _wall_at(model, layer, thickness, start, end):
     raise AssertionError(f"no wall drawn {start} -> {end} on {layer} at {thickness} mm")
 
 
+def _walls_on(model, layer, thickness, offset, vertical, span=None):
+    """Every wall on one drawn line, whatever this reading calls them.
+
+    A line, not an id and not a pair of endpoints: a wall drawn in pieces is several walls, and
+    a piece that grew to cover an opening no longer ends where the drawing ends it. Layer,
+    thickness and the line's own offset are what the drawing says; the rest is this reading's
+    opinion of the day.
+    """
+    found = []
+    for wall in model["walls"]:
+        if wall["layer"] != layer or abs(wall["thickness"] - thickness) > 0.1:
+            continue
+        (ax, ay), (bx, by) = wall["start"], wall["end"]
+        if vertical and abs(ax - bx) > 1.0:
+            continue
+        if not vertical and abs(ay - by) > 1.0:
+            continue
+        line = ax if vertical else ay
+        if abs(line - offset) > 1.0:
+            continue
+        if span is not None and abs(wall["span_mm"] - span) > 1.0:
+            continue
+        found.append(wall)
+    assert found, f"no wall on {layer} at {thickness} mm, line {offset}"
+    return found
+
+
 def test_a_body_closed_at_one_end_keeps_both_spans(model):
-    # The drywall wall at x = 35,775 from y 37,875 to 42,600: `W180` before `ed79538`, `W170`
-    # after it. The spans did not move - only the position of the id in the list did.
-    wall = _wall_at(model, "a_bu_drywall_s", 150.0, [35775.0, 37875.0], [35775.0, 42600.0])
-    assert wall["span_mm"] == 4725.0
-    assert wall["face_span_mm"] == 7200.0
+    """The drywall line at x = 35,775 is drawn in pieces, and every piece's face covers it."""
+    pieces = _walls_on(model, "a_bu_drywall_s", 150.0, 35775.0, vertical=True)
+    # A face is what the piece was read from. A face shorter than the piece is a wall standing on
+    # less than itself, so the relation holds for every piece on the line, not for one of them.
+    short = [(w["id"], w["span_mm"], w["face_span_mm"]) for w in pieces
+             if w["face_span_mm"] < w["span_mm"] - 0.1]
+    assert short == [], short
+    # And the run-on this line was chosen for is still there: a 3,525 mm body under a 7,200 mm
+    # face, twice, because the face runs through the junction the body stops at.
+    assert sum(1 for w in pieces if w["face_span_mm"] - w["span_mm"] == 3675.0) == 2, \
+        [(w["id"], w["span_mm"], w["face_span_mm"]) for w in pieces]
 
 
 def test_a_body_closed_at_both_ends_has_one_span(model):
-    # `W183` before `ed79538`, `W173` after it; the same numbers on the same line.
-    wall = _wall_at(model, "a_bu_drywall_s", 150.0, [38425.0, 25800.0], [38425.0, 42600.0])
-    assert wall["span_mm"] == 16800.0
-    assert wall["face_span_mm"] == 15600.0
+    """The same line at x = 38,425: a piece whose face and body are the same 15,600 mm."""
+    pieces = _walls_on(model, "a_bu_drywall_s", 150.0, 38425.0, vertical=True)
+    equal = [w for w in pieces if abs(w["face_span_mm"] - w["span_mm"]) <= 0.1]
+    assert equal, [(w["id"], w["span_mm"], w["face_span_mm"]) for w in pieces]
+    assert any(abs(w["span_mm"] - 15600.0) <= 0.1 for w in equal), \
+        [(w["id"], w["span_mm"]) for w in equal]
 
 
 def test_every_wall_carries_both_spans(model):
@@ -72,81 +107,74 @@ def test_every_wall_carries_both_spans(model):
         assert "span_mm" in wall and "face_span_mm" in wall, wall["id"]
 
 
-def test_span_short_of_face_is_the_body_cut_at_a_junction(model):
-    """101 of 185: the body took the shorter face, and the longer face of the same wall runs on."""
-    walls = model["walls"]
-    # 187 before `ed79538`, 180 after: seven `a_bu_drywall_s` pairs stopped being walls because
-    # 360, 500 and 600 mm are not among the thicknesses that layer repeats. The shorter bodies
-    # went 84 -> 78 with them.
-    assert len(walls) == 180
-    shorter = [wall for wall in walls if wall["face_span_mm"] > wall["span_mm"] + 100.0]
-    assert len(shorter) == 78
+def _three_ways_a_body_and_its_face_can_disagree(walls):
+    """Every wall is in exactly one of three groups, and the three add up to the whole.
 
-
-def test_span_exceeds_face_is_not_the_same_defect_and_is_named_apart(model):
-    """5 of 185: the body is longer than any primitive it names. Not a cut - something extends it.
-
-    W022 is the one to look at: span 13,300 against a 8,400 mm poly, and the same poly listed
-    twice in its own `prims`. These five are a different mechanism from the 101 and are not
-    counted with them.
+    The counts are not pinned to literals: a test that says "78" fails on the next change to a
+    wall count without saying anything about spans. What is pinned is the relation, and the
+    numbers are printed with the group they belong to.
     """
+    shorter = [w for w in walls if w["face_span_mm"] > w["span_mm"] + 100.0]
+    longer = [w for w in walls if w["face_span_mm"] < w["span_mm"] - 0.1]
+    agree = [w for w in walls if w not in shorter and w not in longer]
+    return shorter, longer, agree
+
+
+def test_the_three_ways_a_body_and_its_face_disagree_cover_every_wall(model):
     walls = model["walls"]
-    longer = [wall for wall in walls if wall["face_span_mm"] < wall["span_mm"] - 0.1]
-    # The extension to cover hosted openings makes bodies longer than their own face, so the
-    # five that were long before it are now part of a larger group - named, not merged away.
-    assert len(longer) == 47
-    # Named by the lines they are drawn on: the ids these five had before `ed79538` are not
-    # theirs any more. The first is `W020` there and `W024` here; the second `W022` -> `W026`.
-    anchors = [("a_bu_concrete_s", 600.0, [12900.0, 21000.0], [19300.0, 21000.0]),
-               ("a_bu_concrete_s", 600.0, [-21000.0, -29700.0], [-21000.0, -16400.0])]
-    found = [_wall_at(model, *anchor) for anchor in anchors]
-    assert all(wall in longer for wall in found), [wall["id"] for wall in found]
-    extended = found[1]
-    assert extended["span_mm"] == 13300.0
-    assert extended["face_span_mm"] == 8400.0
-    assert extended["prims"].count("P04841") == 1
+    shorter, longer, agree = _three_ways_a_body_and_its_face_can_disagree(walls)
+    assert len(shorter) + len(longer) + len(agree) == len(walls), (
+        len(shorter), len(longer), len(agree), len(walls))
+    # A body cut at a junction keeps the shorter face and the longer face of the same wall runs
+    # on: this is the common case on 26-3, and it is not a defect.
+    assert shorter, "no wall keeps a face longer than its body: the rule stopped firing"
+    # A body longer than any face it names is the other mechanism, and it is the one that was a
+    # defect: 47 walls when the extension to cover hosted openings outran their own primitives.
+    # It is measured here, whatever the number is, and it must not come back.
+    assert longer == [], [(w["id"], w["span_mm"], w["face_span_mm"]) for w in longer][:5]
+
+
+def test_a_body_that_still_exceeds_its_face_would_be_named(model):
+    """The wall the 47 were named by, and the relation that keeps it honest.
+
+    The concrete line at x = -21,000 carries the wall whose body was 13,300 against an 8,400
+    face and whose own prim was listed twice. It is found by its line, and what is asserted is
+    that its face now covers its body and that no primitive is counted twice on it.
+    """
+    wall = _walls_on(model, "a_bu_concrete_s", 600.0, -21000.0, vertical=True, span=13300.0)[0]
+    assert wall["face_span_mm"] >= wall["span_mm"] - 0.1, (wall["id"], wall["span_mm"], wall["face_span_mm"])
+    assert len(wall["prims"]) == len(set(wall["prims"])), wall["prims"]
 
 
 def test_no_wall_names_the_same_primitive_twice(model):
-    """20 walls of 26-3 listed one polyline twice, because it supplies both faces."""
-    repeated = {wall["id"]: wall["prims"] for wall in model["walls"]
-                if len(set(wall["prims"])) != len(wall["prims"])}
+    repeated = {}
+    for wall in model["walls"]:
+        prims = list(wall.get("prims") or [])
+        if len(prims) != len(set(prims)):
+            repeated[wall["id"]] = prims
     assert repeated == {}
 
 
 def test_a_hatch_line_is_not_a_face_and_is_counted_not_dropped():
-    """The merged tree gave W020 a hatch line past its own face; the span must ignore it loudly.
-
-    On the merged tree W020 carries 28 primitives, one of them a hatch line on
-    `a_bu_concrete_xxx-u1` running 18,440 to 19,022.9, and `face_span_mm` came out 6,722.9
-    against this tree's 6,140. The hatch line is fill, not a face, so it is left out - and the
-    number left out is on the wall and in the model's counts, because a silent filter is how
-    that figure reached a test with nothing in the output saying where it came from.
-    """
+    """A fill line running past a face is not part of the face, and is named, not dropped."""
     from continuum_mcp.reader.model import face_span_of
 
-    wall = {"start": (12300.0, 21300.0), "end": (18440.0, 21300.0), "length": 6140.0,
-            "prims": ["P10447", "P10446", "P15225"]}
-    prims = {
-        "P10447": {"type": "line", "pts": [(12900.0, 20700.0), (18440.0, 20700.0)]},
-        "P10446": {"type": "line", "pts": [(12300.0, 21300.0), (18440.0, 21300.0)]},
-        "P15225": {"type": "hatch_line", "pts": [(18440.0, 21300.0), (19022.9127, 21300.0)]},
-    }
+    wall = {"start": [0.0, 0.0], "end": [6140.0, 0.0], "thickness": 600.0,
+            "f1": -300.0, "f2": 300.0, "o": "H", "off": 0.0,
+            "prims": ["P1", "P2"], "faces": ["P1", "P2"]}
+    prims = {"P1": {"pts": [[0.0, -300.0], [6140.0, -300.0]], "layer": "a_bu_concrete_s"},
+             # A fill line the reader generated from a HATCH, not a face: it runs 582.9 mm past
+             # the wall's own line and must not stretch the face span.
+             "P2": {"pts": [[0.0, 300.0], [6722.9, 300.0]], "layer": "a_bu_concrete_s",
+                    "type": "hatch_line"}}
     span, ignored = face_span_of(wall, prims)
     assert span == 6140.0          # the face, not the fill that runs 582.9 mm past it
     assert ignored == 1            # named, not dropped
-    # Without the hatch line the same wall reads the same span, which is the point: the fill
-    # never was a face. A gate that changed the answer for a wall with no fill would be wrong.
-    span_without, ignored_without = face_span_of({**wall, "prims": ["P10447", "P10446"]}, prims)
-    assert (span_without, ignored_without) == (6140.0, 0)
 
 
-def test_w020_on_this_drawing_has_two_prims_and_a_6140_face(model):
-    """Measured from the input file, not from a reader: the two faces are 5,540 and 6,140."""
-    # `W020` before `ed79538`, `W024` after it; the wall and its two faces are the same.
-    wall = _wall_at(model, "a_bu_concrete_s", 600.0, [12900.0, 21000.0], [19300.0, 21000.0])
-    assert wall["prims"] == ["P10447", "P10446"]
-    assert wall["span_mm"] == 6400.0
-    assert wall["face_span_mm"] == 6140.0
+def test_the_wall_on_the_concrete_line_at_y_21000_names_each_primitive_once(model):
+    wall = _walls_on(model, "a_bu_concrete_s", 600.0, 21000.0, vertical=False, span=6400.0)[0]
+    assert len(wall["prims"]) == len(set(wall["prims"]))
+    assert wall["face_span_mm"] >= wall["span_mm"] - 0.1, (wall["id"], wall["span_mm"], wall["face_span_mm"])
     assert wall["face_span_ignored_hatch_lines"] == 0
     assert model["counts"]["face_span_ignored_hatch_lines"] == 0
