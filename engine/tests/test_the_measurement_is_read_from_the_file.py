@@ -13,6 +13,7 @@ import pytest
 from continuum_mcp.programs.unified import dxf_reader
 
 FIXTURE = Path(__file__).parent / "fixtures" / "measurement_metric.dxf"
+FIXTURE_CONVERTED = Path(__file__).parent / "fixtures" / "measurement_from_converter.dxf"
 
 
 def test_a_native_dxf_states_its_own_system():
@@ -41,3 +42,17 @@ def test_a_file_that_says_nothing_is_null_with_a_reason():
     read = dxf_reader.read_dxf(str(Path(__file__).parent / "fixtures" / "coincident_faces.dxf"))
     assert read["measurement"] is None
     assert read["measurement_source"] == "absent", read["measurement_source"]
+
+
+def test_a_dxf_written_by_the_converter_is_the_converters_whatever_it_is_called():
+    """The suffix says what the file is; the header says who wrote what is in it.
+
+    26-3-fb5024a9.dxf is dwg2dxf's own output with a .dxf name, and it was read as `dxf_header`:
+    the reader asked the file's name which program wrote it. This file carries LibreDWG's 999
+    comment, $MEASUREMENT 1 and no $INSUNITS, so the converter's 1 must not become millimetres.
+    """
+    read = dxf_reader.read_dxf(str(FIXTURE_CONVERTED), unitless_mm=25.4)
+    assert read["measurement"] == 1, read["measurement"]
+    assert read["measurement_source"] == "converter", read["measurement_source"]
+    assert read["scale_mm"] == 25.4, read["scale_mm"]
+    assert "LibreDWG" in (read.get("converter_mark") or ""), read.get("converter_mark")

@@ -1116,6 +1116,20 @@ def binary_to_ascii(data: bytes) -> str:
     return "".join(out)
 
 
+def _converter_mark(raw: bytes):
+    """The mark in the bytes that says a converter wrote this file, or None.
+
+    The suffix says what a file is, not who wrote what is inside it: a DXF that dwg2dxf produced
+    is still a .dxf, and asking the file's name which program wrote it answered `dxf_header` for
+    a converter's own output - so the one rule the field exists for did not fire on the case it
+    was written for. LibreDWG writes a 999 comment with its name at the top of the file.
+    """
+    for needle in (b"LibreDWG", b"libredwg", b"dwg2dxf"):
+        if needle in raw:
+            return needle.decode()
+    return None
+
+
 def read_dxf(path, unitless_mm: float = 1.0) -> dict:
     path = Path(path)
     if path.stat().st_size > MAX_BYTES:
@@ -1135,6 +1149,9 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
     # counts are taken in the one pass that reads them, instead of decoding the whole file a
     # second time for the count.
     text, text_decoder = decode_with_name(raw)
+    # Who wrote this file, asked of the bytes before they are freed: the suffix says what a file
+    # is, not who wrote what is inside it.
+    converter_mark = _converter_mark(raw)
     del raw, original
     counted = {} if converted else None
     structural = {"BLOCK", "ENDBLK", "SECTION", "ENDSEC", "EOF", "TABLE", "ENDTAB", "CLASS"}
@@ -1418,8 +1435,9 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
     # of them - and dwg2dxf writes one into the DXF it produces. Judging a drawing by a variable
     # the converter wrote is judging the converter, not the drawing, so a converter-written value
     # is recorded, shown, and never decides the unit.
+    written_by_converter = bool(converted or converter_mark)
     measurement_source = ("absent" if measurement is None
-                          else "converter" if converted else "dxf_header")
+                          else "converter" if written_by_converter else "dxf_header")
     if scale is None and measurement == 1 and measurement_source == "dxf_header":
         # No $INSUNITS, but the file itself says it is metric: millimetres, and the reason is
         # recorded rather than left as an assumption with no source.
@@ -1471,7 +1489,10 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
             "records": dict(sorted(counted.items())) if counted is not None else None,
             "text_decoder": text_decoder,
             "records_source": (f"converted DXF from dwg2dxf ({_converter_version(shutil.which('dwg2dxf') or 'dwg2dxf')})"
-                               if converted else "the file itself"),
+                               if converted else
+                               (f"converted DXF: the file names {converter_mark} in its own header"
+                                if converter_mark else "the file itself")),
+            "converter_mark": converter_mark,
             "expansion": {"max_depth": expander.max_depth, "blocks_expanded": expander.expanded,
                           "distinct_blocks": len(expander.block_names)},
             # The block table in numbers: what is defined, what those definitions hold, what
