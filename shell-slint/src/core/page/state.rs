@@ -1185,7 +1185,7 @@ mod tests {
             // test is a drawing whose bodies are all refused for want of a storey, not a drawing
             // with a floor and two beams still standing.
             for key in ["columns", "beams", "foundations", "facades", "curved_walls", "stairs",
-                        "plates", "slabs", "hatch_fills"] {
+                        "plates", "hatch_areas", "hatch_fills"] {
                 o.remove(key);
             }
             if let Some(walls) = o.get_mut("walls").and_then(|w| w.as_array_mut()) {

@@ -589,7 +589,7 @@ def _contract_elements(model: dict, unit: str = "mm") -> list:
             "source": "derived", "certainty": room.get("certainty"),
             "unit": unit,
         })
-    for slab in model.get("slabs") or ():
+    for slab in model.get("hatch_areas") or ():
         elements.append({
             "id": slab.get("id"), "category": "slab",
             "properties": {"thickness": slab.get("thickness"), "start": None, "end": None},
@@ -1605,7 +1605,13 @@ def build_model(path, wall_height: float | None = None, svg_path: str | None = N
         "columns": columns,
         "stairs": stairs,
         "suspects": plan.get("suspects") or [],
-        "slabs": plan.get("slabs") or [],
+        # Hatch fills are areas of concrete, not slabs: a slab is a body with a thickness, and
+        # none of these states one. The name is what a reader trusts, so the record says what it
+        # is and the thickness it has not got.
+        "hatch_areas": [
+            {**slab, "thickness_state": ("stated" if slab.get("thickness") else "thickness_unmeasured")}
+            for slab in (plan.get("slabs") or [])
+        ],
         # Every fill attached to the element it fills, and every fill that could not be, with
         # the sentence that says what each number counted.
         "hatch_fills": plan.get("hatch_fills") or {},
