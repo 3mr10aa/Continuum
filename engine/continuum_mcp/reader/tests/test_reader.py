@@ -903,3 +903,19 @@ def test_every_counted_body_is_drawn_and_the_categories_add_up():
                + len(model["columns"]) + len(model["stairs"]) + len(model["rooms"])
                + len(model.get("slabs") or []))
     assert len(elements) == counted == sum(categories.values()), (len(elements), counted, categories)
+
+
+@pytest.mark.needs_drawing("26-3")
+def test_a_curved_wall_has_ends_and_a_length_or_a_named_reason():
+    """A curved wall with a radius and three nulls is a cylinder waiting to happen: WC01 had a
+    centre at the origin, a 13.1 m radius and no start, end or length, and a renderer drew a
+    body across the frame. The arc it was drawn with gives the extent; when it cannot, the reason
+    travels with the null."""
+    model = build_model(str(DRAWING))
+    curved = model["curved_walls"]
+    assert curved, "26-3 carries a curved wall"
+    for wall in curved:
+        if wall.get("start") and wall.get("end") and wall.get("length"):
+            assert wall["length"] > 0
+            continue
+        assert wall.get("extent_reason"), wall

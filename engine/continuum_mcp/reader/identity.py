@@ -221,7 +221,8 @@ def sheets(drawing) -> dict:
         if not points:
             sheets_out.append({"frame": frame["id"], "size_mm": None,
                                "scale": None, "scale_reason": "nothing is drawn inside this frame",
-                               "paper": "no_iso_match", "paper_mm": None})
+                               "paper": "no_iso_match",
+                               "paper_width_mm": None, "paper_height_mm": None})
             continue
         xs = [q[0] for q in points]; ys = [q[1] for q in points]
         drawn = (max(xs) - min(xs), max(ys) - min(ys))
@@ -230,13 +231,16 @@ def sheets(drawing) -> dict:
         distinct = sorted({c["scale"] for c in scales}, key=lambda v: int(v.split(":")[1]))
         if len(distinct) != 1:
             sheets_out.append({
-                "frame": frame["id"], "frame_mm": [round(frame["width"], 1),
-                                                  round(frame["height"], 1)],
-                "drawn_mm": [round(drawn[0], 1), round(drawn[1], 1)],
+                "frame": frame["id"],
+                "frame_width_mm": round(frame["width"], 1),
+                "frame_height_mm": round(frame["height"], 1),
+                "drawn_width_mm": round(drawn[0], 1),
+                "drawn_height_mm": round(drawn[1], 1),
                 "scale": None,
                 "scale_reason": ("no scale is written inside this frame" if not distinct
                                  else f"more than one scale inside this frame: {', '.join(distinct)}"),
-                "paper": "no_iso_match", "paper_mm": None})
+                "paper": "no_iso_match",
+                "paper_width_mm": None, "paper_height_mm": None})
             continue
         denominator = int(distinct[0].split(":")[1])
         # The frame is the sheet's edge, so the frame divided by the scale is the paper. The
@@ -248,12 +252,17 @@ def sheets(drawing) -> dict:
                     if abs(short - w) <= 8.0 and abs(long_ - h) <= 8.0), None)
         sheets_out.append({
             "frame": frame["id"],
-            "frame_mm": [round(frame["width"], 1), round(frame["height"], 1)],
-            "drawn_mm": [round(drawn[0], 1), round(drawn[1], 1)],
+            "frame_width_mm": round(frame["width"], 1),
+            "frame_height_mm": round(frame["height"], 1),
+            "drawn_width_mm": round(drawn[0], 1),
+            "drawn_height_mm": round(drawn[1], 1),
             "scale": distinct[0], "scale_reason": None,
             "paper": iso or "no_iso_match",
-            "paper_mm": [round(short, 1), round(long_, 1)],
-            "content_mm": [round(drawn[0] / denominator, 1), round(drawn[1] / denominator, 1)]})
+            # The name carries the order: a list of two numbers in a row is how 820 x 710 and
+            # 710 x 820 get read as the same thing. Width first, then height, both named.
+            "paper_width_mm": round(short, 1), "paper_height_mm": round(long_, 1),
+            "content_width_mm": round(drawn[0] / denominator, 1),
+            "content_height_mm": round(drawn[1] / denominator, 1)})
     return {"count": len(sheets_out), "sheets": sheets_out,
             "reason": None if sheets_out else "frame_not_identified",
             "candidates": len(candidates)}
@@ -303,6 +312,18 @@ def identity(drawing) -> dict:
     # name it - which is how 08-.dwg writes its scale, twice. The pair is a candidate beside the
     # one-line scale, so two different pairs are still two answers.
     candidates.extend(_scale_pairs(texts, frame_layers))
+    # The same label is read once per instance, so one "1:100" written in a title block arrived
+    # four times and the count beside it said four scales were written. A candidate is one label
+    # at one place: the same scale at the same point on the same layer is one, and the count
+    # beside it then means what it says.
+    _seen, _unique = set(), []
+    for candidate in candidates:
+        key = (candidate.get("scale"), candidate.get("at"), candidate.get("layer"))
+        if key in _seen:
+            continue
+        _seen.add(key)
+        _unique.append(candidate)
+    candidates = _unique
     inside_candidates = [c for c in candidates if c["inside_frame"] is not False] or candidates
     # A text that IS a scale ("1:125") outranks one that mentions one in a sentence.
     exact = [c for c in inside_candidates if re.fullmatch(r"1\s*[:/]\s*\d{1,4}", c["text"])]

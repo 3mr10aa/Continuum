@@ -880,12 +880,58 @@ def _curved(drawing, wall_layers):
         rings[key]["layer"] = prim["layer"]
         rings[key]["centre"] = centre
         rings[key]["r"] = prim.get("r")
+        # The arc's own ends give the wall its extent. Without them a curved wall had a radius
+        # and no length, and a renderer given a centre at the origin and no ends drew a cylinder
+        # across the frame. The angles are read from the points the arc was drawn with, about the
+        # centre it was drawn around.
+        points = prim.get("pts") or []
+        if len(points) >= 2:
+            angles = [math.atan2(q[1] - centre[1], q[0] - centre[0]) for q in points]
+            span = 0.0
+            for first, second in zip(angles, angles[1:]):
+                delta = second - first
+                while delta > math.pi:
+                    delta -= 2 * math.pi
+                while delta < -math.pi:
+                    delta += 2 * math.pi
+                span += abs(delta)
+            rings[key].setdefault("spans", []).append((angles[0], angles[-1], span))
+            rings[key].setdefault("first_point", points[0])
+            rings[key]["last_point"] = points[-1]
     out = []
     for key, ring in rings.items():
         if ring["arcs"] < 2:
             continue
-        out.append({"center": [round(ring["centre"][0], 1), round(ring["centre"][1], 1)],
-                    "radius": round(ring["r"], 1), "arcs": ring["arcs"], "layer": ring["layer"]})
+        entry = {"center": [round(ring["centre"][0], 1), round(ring["centre"][1], 1)],
+                 "radius": round(ring["r"], 1), "arcs": ring["arcs"], "layer": ring["layer"]}
+        spans = ring.get("spans") or []
+        if spans:
+            # A ring drawn as four arcs is four segments, not one: WC01 on 26-3 is 4 arcs of
+            # 53.2 degrees each, covering 212.8 of 360. Taking the longest as "the" arc described
+            # one segment and called it the wall.
+            unique = sorted({(round(first, 4), round(last, 4), round(span, 4))
+                             for first, last, span in spans})
+            total = sum(span for _first, _last, span in unique)
+            entry["segments"] = [{"start_angle": first, "end_angle": last,
+                                  "sweep_deg": round(math.degrees(span), 1)}
+                                 for first, last, span in unique]
+            entry["sweep_deg"] = round(math.degrees(total), 1)
+            if total >= math.radians(350.0):
+                entry["extent"] = "closed_ring"
+                entry["extent_reason"] = None
+            else:
+                entry["extent"] = f"{len(unique)} arcs"
+                entry["extent_reason"] = (
+                    f"the wall is {len(unique)} separate arcs covering "
+                    f"{round(math.degrees(total), 1)} of 360 degrees, so it has no single start "
+                    f"and end; each segment's ends are in `segments`")
+            entry["start_angle"] = unique[0][0]
+            entry["end_angle"] = unique[0][1]
+        else:
+            entry["extent"] = None
+            entry["extent_reason"] = ("the arcs carry no points, so the wall's extent cannot be "
+                                      "measured; the radius is known and the ends are not")
+        out.append(entry)
     return _merge_curved_faces(out)
 
 
@@ -917,6 +963,14 @@ def _merge_curved_faces(rings):
                     "r_inner": first["radius"], "r_outer": second["radius"],
                     "thickness": thickness, "arcs": first["arcs"], "layer": first["layer"],
                     "faces": 2,
+                    # The extent belongs to the wall, not to one of its two faces: it travels
+                    # through the merge, or the merged wall is a radius with no ends again.
+                    "extent": first.get("extent"),
+                    "extent_reason": first.get("extent_reason"),
+                    "sweep_deg": first.get("sweep_deg"),
+                    "segments": first.get("segments"),
+                    "start_angle": first.get("start_angle"),
+                    "end_angle": first.get("end_angle"),
                     "merged": (f"r{first['radius']} + r{second['radius']} -> one wall, "
                                f"thickness {thickness}"),
                 })
@@ -926,6 +980,43 @@ def _merge_curved_faces(rings):
                 index += 1
     for number, wall in enumerate(walls, start=1):
         wall["id"] = f"WC{number:02d}"
+        # A curved wall's ends and length, from the arc it was drawn with: the start and end sit
+        # on the wall's own axis circle, and the length is the radius times the sweep. A closed
+        # ring has no ends, and it says so instead of leaving three nulls with no reason.
+        centre = wall.get("center") or [0.0, 0.0]
+        radius = wall.get("radius")
+        sweep_deg = wall.get("sweep_deg")
+        if radius and sweep_deg is not None:
+            segments = wall.get("segments") or []
+            if len(segments) > 1:
+                centre_xy = (centre[0], centre[1])
+                for segment in segments:
+                    a0 = segment["start_angle"]; a1 = segment["end_angle"]
+                    segment["start"] = [round(centre_xy[0] + radius * math.cos(a0), 1),
+                                        round(centre_xy[1] + radius * math.sin(a0), 1)]
+                    segment["end"] = [round(centre_xy[0] + radius * math.cos(a1), 1),
+                                      round(centre_xy[1] + radius * math.sin(a1), 1)]
+                    segment["length_mm"] = round(radius * math.radians(segment["sweep_deg"]), 1)
+                wall["length"] = round(sum(s["length_mm"] for s in segments), 1)
+                wall["start"] = wall["end"] = None
+            elif wall.get("extent") == "closed_ring":
+                wall["start"] = wall["end"] = [round(centre[0] + radius, 1), round(centre[1], 1)]
+                wall["length"] = round(2 * math.pi * radius, 1)
+                wall["extent_reason"] = "a closed ring: it has no ends, and its length is the circle"
+            else:
+                a0 = wall.get("start_angle") or 0.0
+                a1 = wall.get("end_angle") or 0.0
+                wall["start"] = [round(centre[0] + radius * math.cos(a0), 1),
+                                 round(centre[1] + radius * math.sin(a0), 1)]
+                wall["end"] = [round(centre[0] + radius * math.cos(a1), 1),
+                               round(centre[1] + radius * math.sin(a1), 1)]
+                wall["length"] = round(radius * math.radians(sweep_deg), 1)
+                wall["extent_reason"] = None
+        else:
+            wall["start"] = wall["end"] = wall["length"] = None
+            wall.setdefault("extent_reason",
+                            "the arc's angles were not read, so the ends and the length are "
+                            "unknown; the radius and the centre are measured")
     return walls
 
 
@@ -1339,7 +1430,9 @@ def _ledger(drawing, used_prims):
                               "expanded": was_read > count}
         if was_read < count:
             unread_types[name] = count - was_read
-            named[f"UNREAD {name} (no rule reads this type)"] += count - was_read
+            # A file record that never became a primitive is unread, and it is counted in
+            # `unread_types`, not in `named`. Putting it in both made the buckets sum to 2,440
+            # more than the primitives they were supposed to divide.
             for record in (drawing.meta.get("unsupported_records") or []):
                 if record.get("kind") == name:
                     unread_records.append({"kind": name, "handle": record.get("handle"),
@@ -1354,18 +1447,37 @@ def _ledger(drawing, used_prims):
         unread_types[name] = count - spare
         if not unread_types[name]:
             del unread_types[name]
-        label = f"UNREAD {name} (no rule reads this type)"
-        named[label] = max(0, named.get(label, 0) - spare)
 
     types = {kind: {"read": value["read"], "unread": value["unread"],
                     "layers": sorted(value["layers"])[:12]}
              for kind, value in sorted(by_type.items())}
-    unread = sorted(name for name, count in named.items()
-                    if name.startswith("UNREAD") and count > 0)
+    # One definition of unread, in one place: a record the file carries that no rule read. It has
+    # two named parts and no third - primitives whose type has no handler, and file records that
+    # never became primitives - and the buckets beside it divide the primitives exactly.
+    unread_primitives = sum(count for name, count in named.items()
+                            if name.startswith("UNREAD") and count > 0)
+    unread_file_records = sum(unread_types.values())
+    unread = sorted([name for name, count in named.items()
+                     if name.startswith("UNREAD") and count > 0]
+                    + [f"UNREAD {name} (a file record no rule reads)"
+                       for name, count in unread_types.items() if count > 0])
+    primitive_buckets = sum(named.values())
     return {
         "types": types,
         "named": dict(sorted(named.items(), key=lambda kv: -kv[1])),
+        "primitives": len(drawing.prims),
+        "named_total": primitive_buckets,
+        # The buckets divide the primitives: every primitive is in exactly one, and a total that
+        # does not match is a defect in this ledger rather than a property of the drawing.
+        "buckets_divide_the_primitives": primitive_buckets == len(drawing.prims),
         "unread": unread,
+        "unread_primitives": unread_primitives,
+        "unread_file_records": unread_file_records,
+        "unread_total": unread_primitives + unread_file_records,
+        "unread_definition": (
+            "a record the file carries that no rule read: primitives whose type has no handler "
+            "(`unread_primitives`) plus file records that never became primitives "
+            "(`unread_file_records`); `named` divides the primitives and nothing else"),
         # The same unread set, named record by record: kind, layer, primitive id and the file's
         # own handle. A number with no handle is a number nobody can go and look at.
         "unread_records": unread_records,

@@ -22,6 +22,14 @@ fn quad4(v: &Value, key: &str) -> [f32; 4] {
     out
 }
 
+/// A point the file may not state at all. An absent point is absent, not (0, 0): a curved
+/// wall's start is unknown when the file does not give it, and the shell says so.
+fn opt_pair(v: &Value, k: &str) -> Option<[f32; 2]> {
+    let a = v.get(k)?.as_array()?;
+    if a.len() < 2 { return None; }
+    Some([a[0].as_f64()? as f32, a[1].as_f64()? as f32])
+}
+
 fn pair(v: &Value, key: &str) -> [f32; 2] {
     let a = v.get(key).and_then(|x| x.as_array());
     match a {
@@ -77,10 +85,16 @@ pub fn parse(v: &Value) -> Result<Model, String> {
     if let Some(list) = storey_list {
         for h in list {
             if let Some(n) = h.as_f64() {
-                // The engine states elevations in metres (18.0 for +18.00); the model's own
-                // levels are millimetres. One unit per field, converted once here, or every
-                // threshold that compares them is off by a thousand.
-                m.storeys.push((n as f32) * 1000.0);
+                // The unit comes from the model, not from habit. The reader states these
+                // elevations as `elevation_mm` - millimetres - and this line used to multiply
+                // them by 1000 on the assumption that they were metres: an 18 m level became
+                // 18,000,000 mm and the scene box 18 km tall, which is what the camera was
+                // then asked to fit. A model that states its unit is read in that unit; a
+                // model that states none is read as the field name says.
+                let unit = v.get("storeys_unit").or_else(|| v.get("unit_rule"))
+                    .and_then(|x| x.as_str()).unwrap_or("elevation_mm");
+                let in_mm = unit.contains("mm") || unit.is_empty();
+                m.storeys.push(if in_mm { n as f32 } else { (n as f32) * 1000.0 });
             }
         }
     }
@@ -152,6 +166,11 @@ pub fn parse(v: &Value) -> Result<Model, String> {
                 r_outer: f(c, "r_outer", 0.0),
                 thickness: f(c, "thickness", 0.0),
                 layer: s(c, "layer"),
+                // Absent, not zero: a curved wall with no start, no end and no length has no
+                // extent, and the shell refuses it by name instead of drawing a whole ring.
+                start: opt_pair(c, "start"),
+                end: opt_pair(c, "end"),
+                length: c.get("length").and_then(|x| x.as_f64()).map(|x| x as f32),
             });
         }
     }

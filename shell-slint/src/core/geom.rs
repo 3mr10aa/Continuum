@@ -80,6 +80,22 @@ pub struct CurvedWall {
     pub r_outer: f32,
     pub thickness: f32,
     pub layer: String,
+    /// How much of the circle is built. A ring's centre and radius say where the circle is, not
+    /// how much of it exists; these three are the extent the drawing states, and on 26-3 all
+    /// three are absent for WC01.
+    pub start: Option<[f32; 2]>,
+    pub end: Option<[f32; 2]>,
+    pub length: Option<f32>,
+}
+
+impl CurvedWall {
+    /// A curved wall with no start, no end and no length has no extent: it is a centre and a
+    /// radius. Drawing it as a whole ring is a decision, not a reading - WC01 has radius 13,100
+    /// and no extent, and a full ring of it is the 26 m body that stood in the middle of the
+    /// frame. Such a wall is refused by name and counted, never drawn.
+    pub fn extent_known(&self) -> bool {
+        (self.start.is_some() && self.end.is_some()) || self.length.map(|l| l > 0.0).unwrap_or(false)
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -305,7 +321,13 @@ impl Scene {
         let base = self.vertices.len() as u32;
         for p in [a, b, c, d] {
             self.vertices.push(Vertex { pos: p, normal: n, color, kind, alpha });
-            self.note(p);
+            // The scene's box is the box of its elements. A quad that belongs to no element -
+            // a level's wire box - is drawn but is not part of the model's extent: on 26-3 it
+            // put the box's top at 18 m above a building whose walls stop at 3 m, and the
+            // camera was fitted to that.
+            if !owner.is_empty() {
+                self.note(p);
+            }
         }
         self.indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
         self.quad_ids.push(owner.to_string());
@@ -1425,7 +1447,19 @@ pub fn build_scene(model: &Model) -> Scene {
     // The walls the drawing states as arcs. A ring is the same wall all the way round: it is
     // run out in segments fine enough that the circle reads as a circle at the size it is
     // drawn, and the count is the circle's, not a cap.
+    let mut curved_unbounded = 0usize;
     for cw in &model.curved_walls {
+        if !cw.extent_known() {
+            curved_unbounded += 1;
+            s.refusals.push(Refusal {
+                code: "curved_wall_without_extent".into(),
+                element: cw.id.clone(),
+                detail: format!(
+                    "curved_wall {} states centre ({:.0}, {:.0}) and radius {:.0} mm but no start, no end and no length; no body is built",
+                    cw.id, cw.center[0], cw.center[1], cw.radius),
+            });
+            continue;
+        }
         let r = cw.radius.max(1.0);
         let steps = ((r * 6.283 / 250.0).ceil() as u32).clamp(24, 720);
         let base = 0.0f32;
@@ -1572,11 +1606,53 @@ pub fn build_scene(model: &Model) -> Scene {
         let traced = s.regions.iter().filter(|r| r.source == "face_trace").count();
         let envelope = s.regions.iter().filter(|r| r.source != "face_trace").count();
         eprintln!(
-            "scene3d: walls_unqualified={} facade_openings_drawn={} facade_openings_unplaced={} walls_in_model={} wall_records={} walls_boxed={} wall_boxes={} void_boxes={} closed_regions={} floor_regions_traced={} envelope_regions={} slab_quads={} openings_in_model={} openings_hosted_on_these_walls={} openings_cut={} wall_height_unknown={}x{}mm",
-            model.walls_unqualified.len(), facade_openings_drawn, facade_openings_unplaced, model.walls.len(), joined.len(), walls_with_boxes, wall_boxes, void_boxes, s.regions.len(), traced, envelope, slab_quads,
+            "scene3d: curved_walls_in_model={} curved_walls_unbounded={} walls_unqualified={} facade_openings_drawn={} facade_openings_unplaced={} walls_in_model={} wall_records={} walls_boxed={} wall_boxes={} void_boxes={} closed_regions={} floor_regions_traced={} envelope_regions={} slab_quads={} openings_in_model={} openings_hosted_on_these_walls={} openings_cut={} wall_height_unknown={}x{}mm",
+            model.curved_walls.len(), curved_unbounded, model.walls_unqualified.len(), facade_openings_drawn, facade_openings_unplaced, model.walls.len(), joined.len(), walls_with_boxes, wall_boxes, void_boxes, s.regions.len(), traced, envelope, slab_quads,
             model.openings.len(), hosted_seen, void_boxes, heights_unknown, WALL_HEIGHT_ASSUMED_MM);
         for r in &s.refusals {
             eprintln!("refusal: {} {} {}", r.code, r.element, r.detail);
+        }
+        // The walls' own extremes and the model's box, so a camera and a frame can be argued
+        // with numbers before anyone looks at a picture.
+        let mut longest = (0.0f32, String::new());
+        let mut thickest = (0.0f32, String::new());
+        let mut tallest = (0.0f32, String::new());
+        let (mut bx0, mut by0, mut bx1, mut by1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+        for w in &joined {
+            let l = ((w.end[0] - w.start[0]).powi(2) + (w.end[1] - w.start[1]).powi(2)).sqrt();
+            if l > longest.0 { longest = (l, w.id.clone()); }
+            if w.thickness > thickest.0 { thickest = (w.thickness, w.id.clone()); }
+            if w.height > tallest.0 { tallest = (w.height, w.id.clone()); }
+            for p in [w.start, w.end] {
+                bx0 = bx0.min(p[0]); by0 = by0.min(p[1]);
+                bx1 = bx1.max(p[0]); by1 = by1.max(p[1]);
+            }
+        }
+        {
+            // What makes the scene tall: the highest quads and the element each belongs to.
+            // A box 18 km high is not a building, and the camera fits the box.
+            let mut top: Vec<(f32, String)> = Vec::new();
+            for (i, id) in s.quad_ids.iter().enumerate() {
+                let z = s.vertices[i * 4..(i * 4 + 4).min(s.vertices.len())]
+                    .iter().map(|v| v.pos[2]).fold(f32::MIN, f32::max);
+                top.push((z, if id.is_empty() { "(no element)".to_string() } else { id.clone() }));
+            }
+            top.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+            let mut seen: Vec<String> = Vec::new();
+            let mut line = String::from("scene_top:");
+            for (z, id) in &top {
+                if seen.iter().any(|x| x == id) { continue; }
+                seen.push(id.clone());
+                line.push_str(&format!(" {}={:.0}mm", id, z));
+                if seen.len() >= 4 { break; }
+            }
+            eprintln!("{}", line);
+        }
+        eprintln!("wall_extremes: longest={:.0}mm ({}) thickest={:.0}mm ({}) tallest={:.0}mm ({}) box={:.0}x{:.0}mm",
+                  longest.0, longest.1, thickest.0, thickest.1, tallest.0, tallest.1,
+                  bx1 - bx0, by1 - by0);
+        for w in &joined {
+            eprintln!("wall_id: {}", w.id);
         }
     }
 
@@ -1597,12 +1673,22 @@ pub struct Camera {
 
 impl Camera {
     pub fn for_scene(scene: &Scene) -> Self {
+        // A quarter view, not from above and not from the side: the two horizontal axes are
+        // both foreshortened the same way, which is how a building is read in a picture. The
+        // distance is the model's own longest side times 2.5, so a 93 m plan is looked at from
+        // 233 m and the whole of it is in the frame.
+        #[cfg(feature = "frames")]
+        if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+            let c = scene.center();
+            eprintln!("for_scene: span={:.0}mm distance={:.0}mm target=({:.0}, {:.0}, {:.0})",
+                      scene.span(), (scene.span() * 2.5).max(1000.0), c[0], c[1], c[2]);
+        }
         Self {
             target: scene.center(),
-            distance: (scene.span() * 1.5).max(1000.0),
-            yaw: -1.05,
-            pitch: 0.55,
-            fov_deg: 42.0,
+            distance: (scene.span() * 2.5).max(1000.0),
+            yaw: std::f32::consts::FRAC_PI_4,
+            pitch: 35.264_f32.to_radians(),
+            fov_deg: 45.0,
         }
     }
 
@@ -1640,37 +1726,25 @@ impl Camera {
     /// one gives a lower bound on the distance for both axes; the answer is
     /// the largest bound, so a flat model viewed obliquely still fills the
     /// frame instead of fitting an oversized bounding sphere.
-    pub fn fit(&mut self, scene: &Scene, width: f32, height: f32) {
+    /// The camera for the whole model: the target is the box's centre and the distance is the
+    /// box's longest side times 2.5. It used to be fitted by sampling scene vertices, and a
+    /// sample that misses the extremes puts the eye inside the building - the frame that was
+    /// rejected as "not a building". The box is exact and costs nothing.
+    pub fn fit(&mut self, scene: &Scene, _width: f32, _height: f32) {
         self.target = scene.center();
-        let aspect = if height > 0.0 { width / height } else { 1.0 };
-        let tan_v = (self.fov_deg.to_radians() * 0.5).tan();
-        let tan_h = tan_v * aspect;
-
-        let dir = [
-            self.pitch.cos() * self.yaw.cos(),
-            self.pitch.cos() * self.yaw.sin(),
-            self.pitch.sin(),
-        ];
-        let f = [-dir[0], -dir[1], -dir[2]];
-        let right = normalize(cross(f, [0.0, 0.0, 1.0]));
-        let up = cross(right, f);
-
-        // Real vertices, not the bounding box: a rotated box has empty corners
-        // and fitting them leaves the model small in the frame.
-        let mut d: f32 = 1.0;
-        let stride = (scene.vertices.len() / 20_000).max(1);
-        for v in scene.vertices.iter().step_by(stride) {
-            let r = sub(v.pos, self.target);
-            let s = dot(r, f);
-            let need = (dot(r, right).abs() / tan_h).max(dot(r, up).abs() / tan_v) - s;
-            if need > d {
-                d = need;
-            }
+        self.distance = (scene.span() * 2.5).max(1000.0);
+        // The camera is a number before it is a picture: the eye, what it looks at, and the
+        // box it was computed from, so a frame that reads wrong can be argued with.
+        #[cfg(feature = "frames")]
+        if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+            let e = self.eye();
+            eprintln!(
+                "camera: target=({:.0}, {:.0}, {:.0}) eye=({:.0}, {:.0}, {:.0}) span={:.0}mm distance={:.0}mm yaw={:.1}deg pitch={:.1}deg fov={:.0}deg box={:.0}x{:.0}x{:.0}mm",
+                self.target[0], self.target[1], self.target[2], e[0], e[1], e[2],
+                scene.span(), self.distance, self.yaw.to_degrees(), self.pitch.to_degrees(), self.fov_deg,
+                scene.bbox_max[0] - scene.bbox_min[0], scene.bbox_max[1] - scene.bbox_min[1],
+                scene.bbox_max[2] - scene.bbox_min[2]);
         }
-        // The frame's own margin: 1.06 fitted the model 10% wider than
-        // f_corelayers_all (824 vs 748 px at 1600), so the fit is opened up to
-        // the frame's size rather than left at the old constant.
-        self.distance = (d * 1.270).max(200.0);
     }
 
     pub fn orbit(&mut self, dx: f32, dy: f32) {
@@ -2005,6 +2079,9 @@ pub fn build_plan(model: &Model, level: &str) -> Vec<PlanShape> {
     // wall short and the comparison with his own drawing is wrong without anyone noticing.
     let mut curved_drawn = 0usize;
     for cw in &model.curved_walls {
+        if !cw.extent_known() {
+            continue;
+        }
         let (ri, ro) = if cw.r_outer > cw.r_inner && cw.r_inner > 0.0 {
             (cw.r_inner, cw.r_outer)
         } else {
@@ -2272,6 +2349,9 @@ mod tests {
             r_outer: 13300.0,
             thickness: 400.0,
             layer: "a_bu_concrete_s".into(),
+            start: Some([0.0, 0.0]),
+            end: Some([0.0, 1000.0]),
+            length: None,
         });
         let s = build_scene(&m);
         assert!(s.quad_ids.iter().any(|id| id == "FA001"), "the facade is in the scene");

@@ -193,7 +193,20 @@ READ_PAST_TYPES = {
     # SEQEND carries nothing: it ends the run of attributes that follow a block reference, and
     # those attributes are read. Counting the terminator as unread would be counting a full stop.
     "SEQEND": "ends a block's attribute run; the attributes themselves are read",
+    # A VERTEX is not a record of its own: it is one point of the POLYLINE that owns it, and the
+    # polyline is read with those points. Counting every vertex as unread put 2,376 unread records
+    # in museum-1 while the polylines that hold them were read in full.
+    "VERTEX": "one point of the polyline that owns it, read with that polyline",
 }
+
+
+UNNAMED_RECORDS = "<a group code, not a type name>"
+"""The bucket for a record whose type name is a number.
+
+A DXF type name is never a number. When one appears, the file was read a byte off - a group code
+took the place of a name - and the census says so instead of inventing a type called "10" or
+"100" and counting it as a kind of entity the drawing contains.
+"""
 
 
 def entity_type_census(path: Path) -> dict:
@@ -237,7 +250,16 @@ def entity_type_census(path: Path) -> dict:
                 if value == "SECTION":
                     after_section = 1
                 elif section in ("ENTITIES", "BLOCKS"):
-                    counts[value] = counts.get(value, 0) + 1
+                    if value.isdigit():
+                        # A binary DXF read a byte off reports a group code where a type name
+                        # belongs. A name that is a number is not a name: it goes in a bucket that
+                        # says so, instead of inventing types called "10" and "100".
+                        counts[UNNAMED_RECORDS] = counts.get(UNNAMED_RECORDS, 0) + 1
+                    else:
+                        if value.isdigit():
+                            counts[UNNAMED_RECORDS] = counts.get(UNNAMED_RECORDS, 0) + 1
+                        else:
+                            counts[value] = counts.get(value, 0) + 1
             previous = value
         return counts
     try:

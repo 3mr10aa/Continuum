@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-25T07:02Z",
+ "generated_at": "2026-12-25T07:03Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -2099,8 +2099,8 @@
   },
   {
    "path": "engine/continuum_mcp/reader/drawing.py",
-   "bytes": 60459,
-   "sha256": "f07084fbb218856d5db9e706fd60705ac1c0882cc6fc849d40da5a7488c838cd",
+   "bytes": 61777,
+   "sha256": "47152b7d216941d0313117e3c073c73337462c5bc0f051f8bc625f7422ff66cf",
    "state": "unclassified"
   },
   {
@@ -2117,20 +2117,20 @@
   },
   {
    "path": "engine/continuum_mcp/reader/identity.py",
-   "bytes": 19415,
-   "sha256": "25093e5e9dfc31bb32c6da5b53d122b3349fdc3405e06a91b36c4fedd2df2c6b",
+   "bytes": 20485,
+   "sha256": "d20a0b9090880d1fe57c25c111d04cd4463cd85fb7323cf484d51e5d85d66681",
    "state": "unclassified"
   },
   {
    "path": "engine/continuum_mcp/reader/model.py",
-   "bytes": 76819,
-   "sha256": "d5ed3fd8a3db5158e619fea6eec506abab8f01b90f7359bac4156d6cc22218a5",
+   "bytes": 81621,
+   "sha256": "e2d84e0cf95f5f3ccfd92c2901e250ce445f9ddc023db60b48e1490754b73565",
    "state": "unclassified"
   },
   {
    "path": "engine/continuum_mcp/reader/plan.py",
-   "bytes": 201590,
-   "sha256": "f627960950a541c15063f7cef292949600b4c02c1255c6afe1205841840988da",
+   "bytes": 208741,
+   "sha256": "d0e0cc536fd1e92c35275300542a8b5f8cde666e4e420f411df3d51d76ec67b2",
    "state": "unclassified"
   },
   {
@@ -2212,6 +2212,12 @@
    "state": "unclassified"
   },
   {
+   "path": "engine/continuum_mcp/reader/tests/test_ledger_buckets.py",
+   "bytes": 2266,
+   "sha256": "abd0e2dee61fb48556c9da69fab03a2ba4908dacb89ef9c1bb861590c5fd4c8c",
+   "state": "unclassified"
+  },
+  {
    "path": "engine/continuum_mcp/reader/tests/test_ledger_buckets_partition.py",
    "bytes": 4930,
    "sha256": "ed8a7790794ce52cfdd933719c4431daa519fbeddca0319802905e11c72ac8f0",
@@ -2261,8 +2267,8 @@
   },
   {
    "path": "engine/continuum_mcp/reader/tests/test_reader.py",
-   "bytes": 48175,
-   "sha256": "cd2688551fafb908c8709f98bae9c7ba726b3083f8e311871a8966e0e44aee35",
+   "bytes": 48918,
+   "sha256": "f611c27f3eca4964daa774c79d6c3ee0678362e33d4517e931d66797790025d7",
    "state": "unclassified"
   },
   {
@@ -2279,14 +2285,14 @@
   },
   {
    "path": "engine/continuum_mcp/reader/tests/test_scale_written_as_two_numbers.py",
-   "bytes": 2997,
-   "sha256": "fda76b63296c7bf7543ebe2938cac2eb8125ff5ff804cec18968fc5420a4bc7b",
+   "bytes": 3498,
+   "sha256": "6ebe68a704d56651a3a1b7acd47ceb9ad754c966df3e55456861623f4a00d806",
    "state": "unclassified"
   },
   {
    "path": "engine/continuum_mcp/reader/tests/test_sheets.py",
-   "bytes": 2829,
-   "sha256": "32fbd70ad10d946db390060517c4f0070f04c9d70b50994dc4e36a94debb39a7",
+   "bytes": 2962,
+   "sha256": "e1cf18a200774c045d1be6cd9c4652fbc6e25c4e35b3abe98cd1a3653eb7149b",
    "state": "unclassified"
   },
   {
@@ -8417,26 +8423,26 @@
   },
   {
    "path": "shell-slint/src/core/geom.rs",
-   "bytes": 116912,
-   "sha256": "cf081b1680788fe634966234eb2923640aa7735ff5437487ae7243186ada2bec",
+   "bytes": 121949,
+   "sha256": "45ec67c5d45f787e4808688154b33dcdcc7da8ff070a5f86809e1ca6b0b6a9c1",
    "state": "unclassified"
   },
   {
    "path": "shell-slint/src/core/mod.rs",
-   "bytes": 83930,
-   "sha256": "c1baf794a1a068af368fba6a02ea263ddf4228c734ae886239d728b8ef4e45f0",
+   "bytes": 87507,
+   "sha256": "764199004fe67a44a1e3aa847e04da5841a7640922576e21d79a0767c68d70b5",
    "state": "unclassified"
   },
   {
    "path": "shell-slint/src/core/model_json.rs",
-   "bytes": 14083,
-   "sha256": "d890760df8d01076a081af3cbb24f3bf0ac118e9e2f86b28826d97335294d258",
+   "bytes": 15331,
+   "sha256": "96b4498293146e06cd2d6c9d35abd27d5cf7d7b5030778dc4806d99e41afa9fb",
    "state": "unclassified"
   },
   {
    "path": "shell-slint/src/core/raster.rs",
-   "bytes": 58592,
-   "sha256": "ffda98422c06df6a654acd93bbf89521218f676af21c628aedc87e686ecc1fac",
+   "bytes": 59906,
+   "sha256": "cb59c52d9c347945b34932402b627a894669f87bddf5ed70600cb993ad0e47a8",
    "state": "unclassified"
   },
   {
@@ -9817,6 +9823,7 @@
   "engine/continuum_mcp/reader/tests/test_converter_lookup.py",
   "engine/continuum_mcp/reader/tests/test_holdout.py",
   "engine/continuum_mcp/reader/tests/test_ifc_units.py",
+  "engine/continuum_mcp/reader/tests/test_ledger_buckets.py",
   "engine/continuum_mcp/reader/tests/test_ledger_buckets_partition.py",
   "engine/continuum_mcp/reader/tests/test_model_walls_counted_once.py",
   "engine/continuum_mcp/reader/tests/test_one_id_names_one_body.py",

@@ -68,3 +68,13 @@ def test_a_pair_far_from_the_words_that_name_a_scale_is_not_a_scale():
     read = identity(drawing)
     assert read["scale"] is None
     assert read["scale_candidates"] == []
+
+
+def test_one_label_read_four_times_is_one_label():
+    """A title block's scale arrived four times because the block is placed four times. The count
+    beside the scale said four were written; it says one now, and the answer does not change."""
+    prim = _text("1:100", (0.0, 0.0), "P-KT-TEXT")
+    drawing = _sheet([prim, dict(prim), dict(prim), dict(prim)])
+    read = identity(drawing)
+    assert read["scale"] == "1:100"
+    assert len(read["scale_candidates"]) == 1, read["scale_candidates"]

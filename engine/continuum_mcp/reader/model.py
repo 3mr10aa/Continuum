@@ -149,6 +149,65 @@ def _origin_suspects(prims):
     return found
 
 
+def _reader_identity() -> dict:
+    """Which reader produced this model: the version, and the commit it was built from.
+
+    A number without the code that made it is not comparable with another number: the same file
+    read by two commits gives two counts, and nothing in the model said which one it was.
+    """
+    import os
+    import subprocess
+    from pathlib import Path
+    version = "1.0"
+    commit = os.environ.get("CONTINUUM_READER_COMMIT")
+    if not commit:
+        try:
+            commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"],
+                                    cwd=str(Path(__file__).resolve().parents[3]),
+                                    capture_output=True, text=True, timeout=2).stdout.strip() or None
+        except Exception:  # noqa: BLE001 - a missing git is not a reading failure
+            commit = None
+    return {"reader_version": version, "reader_commit": commit}
+
+
+def _coverage_verdict(drawing, walls, openings, columns, stairs, rooms, slabs) -> dict:
+    """How much of the file reached a body, and what did not, by layer and by type.
+
+    Nothing here is a threshold: a primitive either belongs to a body the model carries or it does
+    not, and every primitive that does not is counted under the layer and type it sits on.
+    """
+    carried = set()
+    for collection in (walls, openings, columns, stairs, rooms, slabs):
+        for item in collection or ():
+            carried.update(item.get("prims") or [])
+            # A door's drawing is its symbol: the leaves are primitives the file carries, and a
+            # body that names them owns them.
+            carried.update(item.get("symbol") or [])
+            carried.update(item.get("leaves") or [])
+    # The sheet is not the building, and the two counts must not be read as one: paper-space
+    # primitives are the sheet's own linework, they are named here, and they are not part of the
+    # model-space total the ledger divides. On 26-3 that was 22,910 against 20,549 - the same file
+    # counted twice under one name.
+    paper = [prim for prim in drawing.prims if prim.get("space") == "paper"]
+    model_space = [prim for prim in drawing.prims if prim.get("space") != "paper"]
+    missing = [prim for prim in model_space if prim.get("id") not in carried]
+    by_layer = defaultdict(lambda: defaultdict(int))
+    for prim in missing:
+        by_layer[prim.get("layer") or ""][prim.get("type") or "unknown"] += 1
+    layers = [{"layer": name, "primitives": sum(kinds.values()),
+               "types": dict(sorted(kinds.items(), key=lambda kv: -kv[1]))}
+              for name, kinds in by_layer.items()]
+    layers.sort(key=lambda row: -row["primitives"])
+    total = len(model_space)
+    return {"primitives": total, "scope": "model space", "paper_space_primitives": len(paper),
+            "in_a_body": total - len(missing), "not_in_a_body": len(missing),
+            "complete": not missing,
+            "reason": None if not missing else
+                      (f"{len(missing)} of {total} primitives are on no body the model carries; "
+                       f"they are counted by layer and type in `not_in_a_body_by_layer`"),
+            "not_in_a_body_by_layer": layers}
+
+
 def _unclassified(drawing) -> list:
     """Layers no rule named, with how much of the drawing sits on them.
 
@@ -156,13 +215,19 @@ def _unclassified(drawing) -> list:
     spot: a drawing in a language the rules do not know reads as zero walls with no reason.
     """
     counts = defaultdict(int)
+    kinds = defaultdict(lambda: defaultdict(int))
     for prim in drawing.prims:
         counts[prim["layer"]] += 1
+        kinds[prim["layer"]][prim.get("type") or "unknown"] += 1
     rows = []
     for name, state in drawing.layers.items():
         if (state or {}).get("role") not in (None, "other"):
             continue
-        rows.append({"layer": name, "primitives": counts.get(name, 0)})
+        # What is on the layer, not only how much: "35 primitives" says nothing a person can
+        # check, "35 primitives: 29 line, 6 poly" says whether the layer holds furniture, a fill
+        # pattern, or a wall drawn in a way no rule knows.
+        rows.append({"layer": name, "primitives": counts.get(name, 0),
+                     "types": dict(sorted(kinds.get(name, {}).items(), key=lambda kv: -kv[1]))})
     rows.sort(key=lambda row: -row["primitives"])
     return rows
 
@@ -1213,12 +1278,26 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         # A layer the reader could not name is not silently "other": it is listed with what it
         # carries, so an unknown naming convention shows up as a number instead of a zero.
         "unclassified_layers": _unclassified(drawing),
+        # Whether the bodies the page draws are the whole drawing or a part of it. A plan whose
+        # walls are read and whose furniture, casework, floor and fill are not is not a complete
+        # reading, and it says so by name instead of presenting eleven bodies as the building.
+        "coverage_verdict": _coverage_verdict(drawing, walls, openings, columns, stairs,
+                                              plan["rooms"], plan.get("slabs") or []),
+        "reader": _reader_identity(),
         # Which layers the walls were read from, and whether the names or the geometry found
         # them: a layer named for walls that carries none is a fact the sheet has to show.
         "walls_by_geometry": plan.get("walls_by_geometry") or {},
         # Which rule found each of those layers: a capped face pair, or faces that run together
         # without caps. A layer read by the second rule is a weaker reading and says so.
         "walls_by_geometry_rule": plan.get("walls_by_geometry_rule") or {},
+        # An empty rule map here was read as "the geometry found no wall". It is not that: the
+        # rule only looks at layers the names did not claim, so a drawing whose walls sit on a
+        # layer called A-WALL reads its walls by face pairing and leaves this map empty. The scope
+        # travels with the field, because the number was read as evidence it is not.
+        "walls_by_geometry_scope": (
+            "layers the names did not claim: a layer named for walls is read by the face-pair "
+            "rule, so an empty map here means no unnamed layer carried walls, not that no wall "
+            "was found"),
         "wall_layer_warnings": plan.get("wall_layer_warnings") or [],
         # Every wall layer with its wall count and the number of distinct (length, thickness)
         # pairs in it, and whether that layer is one symbol drawn again. Described, not judged:
