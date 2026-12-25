@@ -3422,11 +3422,12 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         ux, uy = (wx2 - wx1) / span, (wy2 - wy1) / span
         ax, ay = opening.get("axis_point") or (0.0, 0.0)
         opening["station_mm"] = round((ax - wx1) * ux + (ay - wy1) * uy, 1)
-    # A body that hosts an opening contains it. The body is the overlap of two faces and the
-    # opening is measured on the longer one, so 53 of 71 hosted openings sat outside the body
-    # they were attached to. The body is extended to cover its own openings - never shortened -
-    # and every body that moved is named.
-    walls_extended_for_openings = []
+    # An opening drawn past the end of its wall is named, not absorbed by stretching the wall.
+    # The body was extended to cover its own openings until 25 December, and on 26-3 that put
+    # 2,250 mm on W001: the drawn wall is one closed rectangle, 600 x 8,400 mm (P04958, from
+    # -29,700 to -21,300), and the number a person read was 10,650 mm. A length is the element's
+    # drawn geometry; whatever a rule adds to it is a different number with its own name.
+    walls_with_openings_beyond_their_end = []
     for opening in openings:
         wall = wall_by_id.get(opening.get("host"))
         if wall is None or not wall.get("start") or not wall.get("end"):
@@ -3441,12 +3442,15 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         low, high = station - half, station + half
         if low >= -0.5 and high <= span + 0.5:
             continue
-        new_low, new_high = min(0.0, low), max(span, high)
-        wall["start"] = [round(wx1 + ux * new_low, 1), round(wy1 + uy * new_low, 1)]
-        wall["end"] = [round(wx1 + ux * new_high, 1), round(wy1 + uy * new_high, 1)]
-        wall["length"] = round(new_high - new_low, 1)
-        if wall["id"] not in walls_extended_for_openings:
-            walls_extended_for_openings.append(wall["id"])
+        # How far past its own end the opening reaches. The wall keeps the length it was drawn
+        # with, and this number says what the opening asked of it.
+        over = round(max(high - span, -low), 1)
+        if over <= 0.5:
+            continue
+        opening["beyond_wall_end_mm"] = over
+        wall["opening_overhang_mm"] = max(wall.get("opening_overhang_mm") or 0.0, over)
+        if wall["id"] not in walls_with_openings_beyond_their_end:
+            walls_with_openings_beyond_their_end.append(wall["id"])
     # The body moved, so every station is measured again on the body as it now stands: a station
     # taken before the extension is a distance on a wall that no longer exists, and three
     # openings read as outside a wall that had just been extended to cover them.
@@ -3704,7 +3708,12 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         # drawing has them, and before the extension their openings pointed at nothing.
         "walls_added_by_opening_extension": sorted(wall["id"] for wall in walls
                                                    if wall["id"] not in walls_from_face_pairs),
-        "walls_extended_for_openings": len(walls_extended_for_openings),
+        # Counted on the walls this payload publishes, not on the list the rule kept while it ran:
+        # one of the walls an opening reached past is a pier in the final reading, and a count of
+        # 57 with 56 walls carrying the number is two answers to one question.
+        "walls_with_openings_beyond_their_end": sum(1 for w in walls if w.get("opening_overhang_mm")),
+        "walls_with_openings_beyond_their_end_named": [w["id"] for w in walls
+                                                       if w.get("opening_overhang_mm")][:20],
         # A curved wall is a wall. It is counted apart because its geometry is a ring with two
         # radii, not a pair of straight faces, and folding it in silently would change what every
         # wall count in the project means. The total travels beside it so nobody adds them up in

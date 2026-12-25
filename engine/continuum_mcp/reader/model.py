@@ -1058,6 +1058,10 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
               # at the model boundary: `hatched` said a wall had a fill and `hatch_prims` was
               # never there to name it, and the fill counted as geometry on no body.
               "hatch_prims": w.get("hatch_prims") or [],
+              # How far an opening reached past this wall's own end. The wall is not stretched to
+              # cover it any more, so the number that used to be hidden inside `length` is here,
+              # on the wall it happened to, and on the opening that asked for it.
+              "opening_overhang_mm": w.get("opening_overhang_mm"),
               "source": {"layer": w["layer"], "form": w["form"]}}
              for w in plan["walls"]]
     # The bodies taken out of the walls as piers, in the same shape as a wall: the page draws them
@@ -1137,6 +1141,7 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                  # Carried only on an opening that is still unhosted when the model is built: a
                  # window that found a curtain wall after the reason was written would otherwise
                  # carry "no wall to host it" beside a host.
+                 "beyond_wall_end_mm": o.get("beyond_wall_end_mm"),
                  "nearest_wall": None if o.get("host") else o.get("nearest_wall"),
                  "nearest_wall_distance_mm": None if o.get("host") else o.get("nearest_wall_distance_mm"),
                  "wall_linework_nearby": None if o.get("host") else o.get("wall_linework_nearby"),
