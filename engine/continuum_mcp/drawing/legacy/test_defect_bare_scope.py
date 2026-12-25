@@ -8,13 +8,31 @@ import os
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 DOTNET = os.environ.get("DOTNET", os.path.expanduser("~/.dotnet/dotnet"))
 PROJECT = "/downloads/build/jobtests"
 ADDIN = os.environ.get("ADDIN_SRC", "/downloads/build/revit")
 
 
+SKIP_REASON = (
+    "needs the add-in's .NET project, which is not in this tree: MSBUILD reports MSB1009 'Project file does not exist' on all three checks. Owner: the shell."
+)
+
+
+def _skip_if_the_prerequisite_is_absent():
+    """A named skip, not a silent pass: 77 is the code the legacy scripts already use for it."""
+    # The project this fixture builds is the harness at /downloads/build/jobtests, not any
+    # .csproj in the tree: two Revit add-in projects live in this repo and neither is the
+    # harness, so looking for "a .csproj anywhere" skipped nothing and the build then failed
+    # with MSB1009 on a project file that was never here.
+    if not os.path.exists(os.path.join(PROJECT, "jobtests.csproj")):
+        print("SKIP:", SKIP_REASON)
+        raise SystemExit(77)
+
+
 def main():
+    _skip_if_the_prerequisite_is_absent()
     checks = []
     if not os.path.exists(DOTNET):
         # A skip is not a pass: exit 77 so the suite summary counts this fixture as not run instead

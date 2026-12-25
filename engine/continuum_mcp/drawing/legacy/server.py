@@ -743,6 +743,15 @@ def _inspect_dxf(path, arguments):
                    for name, count in sorted(layers.items(), key=lambda kv: (-kv[1], kv[0]))],
         "classes": dict(sorted(classes.items(), key=lambda kv: (-kv[1], kv[0]))),
         "blocks": blocks,
+        # The counts a caller reads to know what happened, in the reader's own terms. `converted`
+        # and `refused` counted the layers the old reader mapped or refused; this route reads
+        # every layer, so those two numbers described a behaviour that no longer exists.
+        "counts": {"elements": len(entities), "geometry": int(got.get("geometry_count") or 0),
+                   "layers": len(layers), "classes": len(classes),
+                   "routes_tried": 1, "routes_refused": 0},
+        # Nothing refused on this route: it read the file or it refused the whole file. An empty
+        # list here is a measured zero, and the count above is the same zero.
+        "refusals": [],
     }
     if result["status"] == "blocks_only":
         result["message"] = (f"the drawing's content is inside blocks and none of it is placed: "
@@ -777,6 +786,21 @@ def _inspect_dwg(path, arguments):
         "geometry": [{"type": e.get("type"), "layer": e.get("layer"),
                       "pts": e.get("points")} for e in (record.get("geometry") or [])],
         "attempts": record.get("attempts") or [],
+        # The counts a caller reads to know what happened, by name, and the routes that refused,
+        # listed rather than only totalled. `converted` and `refused` used to count layers the
+        # old reader mapped or refused; this reader reads every layer, so those two numbers
+        # described a behaviour that no longer exists and the field is stated in the terms the
+        # reader now works in.
+        "counts": {"elements": record.get("elements", 0),
+                   "geometry": record.get("geometry_count", 0),
+                   "routes_tried": len(record.get("attempts") or []),
+                   "routes_refused": sum(
+                       1 for attempt in (record.get("attempts") or [])
+                       if str(attempt.get("status", "")).lower() not in ("ok", ""))},
+        "refusals": [attempt for attempt in (record.get("attempts") or [])
+                     if str(attempt.get("status", "")).lower() not in ("ok", "")],
+        "layers": sorted({element.get("layer") for element in (record.get("geometry") or [])
+                          if element.get("layer")}),
     }
     if record.get("blocks_only"):
         # A drawing whose content lives inside block definitions is not an empty drawing and not

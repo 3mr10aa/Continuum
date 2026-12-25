@@ -70,6 +70,15 @@ def make_base(mode):
 
 def load_server(base, stub, timeout=20):
     """Import the server with the arguments a real run would pass it."""
+    # The stub a run executes is a program of its own, started from the temporary base and not
+    # from this tree, so it inherited a PYTHONPATH that could not find `continuum_mcp` and every
+    # job came back as TOOL_EXCEPTION "No module named 'continuum_mcp'". The repository root is
+    # put on the child's path here, once, rather than in each stub.
+    _root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__)))))
+    _path = os.environ.get("PYTHONPATH") or ""
+    if _root not in _path.split(os.pathsep):
+        os.environ["PYTHONPATH"] = _root + (os.pathsep + _path if _path else "")
     spec = importlib.util.spec_from_file_location("seed_server_" + str(abs(hash(base))), SERVER_PATH)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
