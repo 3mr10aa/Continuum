@@ -1837,24 +1837,10 @@ pub fn build_scene(model: &Model) -> Scene {
             walls_height_declared += 1;
             height_top = Some(base + h);
         }
-        if let (None, Some((floor_above, src))) = (wall_height, storey_above(&derived, base)) {
-            // The wall stops at the underside of the slab above, not at the finished floor of
-            // that level: the drawing writes both, 70 mm apart, and the slab is the one a wall
-            // is cast against.
-            let top = floors
-                .iter()
-                .find(|(mm, _, _, _)| (mm - floor_above).abs() < 0.5)
-                .map(|(_, _, soffit, _)| *soffit)
-                .unwrap_or(floor_above);
-            if top - base > 1.0 {
-                wall_height = Some(top - base);
-                height_top = Some(top);
-                height_source = src.as_str();
-                if src == LevelSource::Storeys { walls_height_storeys += 1; }
-                else if src.provisional() { walls_height_provisional += 1; }
-                else { walls_height_stated += 1; }
-            }
-        }
+        // No height is read from the drawing's level marks. On 26-3 the marks give 16.50 and
+        // 17.93, which is 1,430 mm - a slab soffit, not a storey - and 0 to 16.50, which is the
+        // whole building. Both were wrong, so the drawing is not asked: the number is declared
+        // once for the project, and until it is, no body is built and one line says so.
         if wall_height.is_none() {
             if let Some(h) = w.height.filter(|h| *h > 1.0) {
                 wall_height = Some(h);
