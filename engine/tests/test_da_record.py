@@ -150,7 +150,14 @@ class DaRecordTests(unittest.TestCase):
     def test_the_extract_pipeline_leaves_a_record_behind(self):
         dwg = Path(self.home) / "drawing.dwg"
         dwg.write_bytes(b"PK\x03\x04not-a-real-dwg")
-        result = P.dwg_extract(APS(FakeTransport()), str(dwg))
+        # The extractor writes the file's own unit into entities.json, and the pipeline refuses an
+        # extract that carries none instead of calling the numbers millimetres. The fake therefore
+        # has to answer with the unit the real script writes, or it is faking an extract that
+        # cannot happen.
+        transport = FakeTransport()
+        transport.workitem_outputs = {"JxExtractEntities": {
+            "entities": json.dumps({"insunits": 4, "entities": []}).encode()}}
+        result = P.dwg_extract(APS(transport), str(dwg))
         record = Path(self.home) / "runs" / result["run"] / "da" / "01" / "job.json"
         self.assertTrue(record.exists(), record)
         stored = Job.load(str(record))

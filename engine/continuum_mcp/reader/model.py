@@ -271,13 +271,19 @@ def _reader_fingerprint(folder=None) -> str | None:
     if not files:
         return None
     digest = hashlib.sha256()
+    root = folder.parent.parent
     for file in files:
         try:
-            # The module's own name, not its path on this disk. Hashing the path made the
-            # fingerprint depend on the directory: two copies of the same files in `tree-one`
-            # and `tree-two` hashed differently, while the docstring here promises the opposite
-            # and the promise is the point - the content is the identity, not where it sits.
-            digest.update(_module_name_of(file, folder).encode("utf-8"))
+            # The name the payload publishes beside the stamp, and no other. The hash used the
+            # dotted module name while `reader_stamp_files` published the file's path, so the list
+            # could not recompute the number it sat next to: two fields describing one thing. The
+            # path here is relative to the package root, so it is the same in every tree that holds
+            # the same files - hashing the absolute path was the thing that made two copies differ.
+            try:
+                name = str(file.resolve().relative_to(root))
+            except ValueError:
+                name = _module_name_of(file, folder)
+            digest.update(name.encode("utf-8"))
             digest.update(file.read_bytes())
         except (OSError, ValueError):
             continue
