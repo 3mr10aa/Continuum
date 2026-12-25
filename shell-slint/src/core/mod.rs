@@ -846,6 +846,12 @@ impl Core {
     }
 
     fn plan_args(&self) -> raster::PlanArgs<'_> {
+        if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+            eprintln!(
+                "plan-transform page=old span={:.3} zoom={:.6} center=({:.3},{:.3}) extents=({:.3},{:.3})",
+                self.plan_span, self.plan_zoom, self.plan_center[0], self.plan_center[1],
+                self.plan_extents[0], self.plan_extents[1]);
+        }
         raster::PlanArgs {
             ss: self.ss_used,
             shapes: &self.plan,

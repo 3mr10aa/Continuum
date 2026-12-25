@@ -524,6 +524,15 @@ impl PageState {
     /// a second copy of the camera or the switches: this is the one place they become the
     /// numbers a frame is drawn with, so a frame and a click cannot disagree about them.
     pub fn plan_args<'a>(&'a self, shapes: &'a [PlanShape], ink: &'a [SheetShape]) -> PlanArgs<'a> {
+        if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+            // The four numbers that decide where every word on the sheet lands. The page and
+            // the old screen are compared on these, not on how the frame looks: the words are
+            // the same count in both, so only the transform can put them on top of each other.
+            eprintln!(
+                "plan-transform page=new span={:.3} zoom={:.6} center=({:.3},{:.3}) extents=({:.3},{:.3})",
+                self.view2d.span, self.view2d.zoom, self.view2d.center[0], self.view2d.center[1],
+                self.view2d.extents[0], self.view2d.extents[1]);
+        }
         PlanArgs {
             ss: crate::core::raster::QUALITY,
             shapes,
