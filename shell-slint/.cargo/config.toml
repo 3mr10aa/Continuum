@@ -1,0 +1,10 @@
+# fontconfig's link search path, taken from this tree.
+#
+# A box with fontconfig's runtime library and no -dev package has libfontconfig.so.1 and
+# neither `fontconfig.pc` for pkg-config nor `libfontconfig.so` for `-lfontconfig` to find.
+# `tools/pkgconfig/` carries both - the metadata file, and a `lib/libfontconfig.so` that points
+# at the versioned object the box actually has - so the missing thing is a search path, not a
+# library. The crate that links fontconfig emits the library name and no path, and a flag that
+# only lives in somebody's shell history is a flag the next build does not have.
+[target.x86_64-unknown-linux-gnu]
+rustflags = ["-L", "native=tools/pkgconfig/lib"]

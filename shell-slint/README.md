@@ -18,6 +18,16 @@ Build: `cargo build` in this directory (Linux needs the Slint/winIt X11 stack;
 on Windows it uses the native backend). Run it with `PROTO_SESSION` pointing at
 the engine's session file and `PROTO_PREFS` at the shell's prefs file.
 
+A box with fontconfig's runtime library and no `-dev` package has
+`libfontconfig.so.1` but neither the headers nor `fontconfig.pc`, and the build
+stops at `Package fontconfig was not found in the pkg-config search path`, and then
+at `unable to find library -lfontconfig`. What is missing there is metadata, not a
+library, so the metadata is in this tree: `tools/pkgconfig/fontconfig.pc`, and
+`tools/pkgconfig/lib/libfontconfig.so` pointing at the versioned object the box
+has. `.cargo/config.toml` puts that directory on the link search path, so the build
+is the ordinary one plus the path to the metadata:
+`PKG_CONFIG_PATH="$PWD/tools/pkgconfig" cargo build --release --features frames`.
+
 ## Frames: taking a still and reading it
 
 A still is taken from a real build under Xvfb: start the app on a display, find

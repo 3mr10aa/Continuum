@@ -1,0 +1,22 @@
+# fontconfig for a box that has the runtime library and not the -dev package.
+#
+# The shared object is here (/lib/x86_64-linux-gnu/libfontconfig.so.1) and the dev symlink
+# `libfontconfig.so` that `-lfontconfig` looks for is not, so `cargo build` on this box stops
+# at `Package fontconfig was not found in the pkg-config search path` and then, once the
+# metadata exists, at `unable to find library -lfontconfig`. Both are the same missing
+# metadata: nothing here compiles against fontconfig's headers, the font backend only links
+# the library.
+#
+# So the metadata lives in the repository: this file, and `lib/libfontconfig.so` pointing at
+# the versioned object the box actually has.
+#
+#   PKG_CONFIG_PATH="$PWD/tools/pkgconfig" cargo build --release --features frames
+prefix=${pcfiledir}
+libdir=${prefix}/lib
+includedir=${prefix}/include
+
+Name: fontconfig
+Description: font configuration and customization library (runtime library present, no -dev package on this box)
+Version: 2.13.1
+Libs: -L${libdir} -lfontconfig
+Cflags:
