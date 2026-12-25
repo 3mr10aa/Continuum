@@ -452,25 +452,51 @@ impl PageState {
                 }
             }
         }
+        // Main's order of 25 December: the drawing is fitted at the element's own size, so what
+        // fills the page is the building, not the paper it was plotted on. On 26-3 the paper frame
+        // is 796 x 558 mm and the plan inside it is a 1:100 plot of a building that covers less
+        // than half of it: fitting the frame left the building at 45% of the canvas width, which
+        // is the "third of the screen" Amr saw. The building's own box comes first; the paper
+        // frame is the fallback for a file whose model holds no geometry, and the log says which.
+        let building = sheet.model_box;
+        let has_building = (building.1[0] - building.0[0]).abs() > 1.0
+            && (building.1[1] - building.0[1]).abs() > 1.0;
         let mut took_fallback = false;
-        let (min, max) = match (frame, paper) {
-            (Some(b), _) => b,
-            (None, Some(b)) => {
-                took_fallback = true;
-                b
+        let (min, max, source) = if has_building {
+            (building.0, building.1, "the building's own box")
+        } else {
+            match (frame, paper) {
+                (Some(b), _) => (b.0, b.1, "the drawn frame (no building box)"),
+                (None, Some(b)) => {
+                    took_fallback = true;
+                    (b.0, b.1, "paper_box_mm (no building, no drawn frame)")
+                }
+                (None, None) => (sheet.draw_box.0, sheet.draw_box.1, "draw_box (fallback)"),
             }
-            (None, None) => sheet.draw_box,
         };
+        let _ = took_fallback;
         if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
             eprintln!(
                 "plan-frame page=new source={} box=({:.1},{:.1})..({:.1},{:.1}) size=({:.1},{:.1})",
-                if took_fallback { "paper_box_mm (no drawn frame)" } else { "the drawn frame" },
-                min[0], min[1], max[0], max[1], max[0] - min[0], max[1] - min[1]);
+                source, min[0], min[1], max[0], max[1], max[0] - min[0], max[1] - min[1]);
         }
         self.view2d.fit_box(min, max);
-        // Two per cent past the frame: the old screen's own number, not a new one.
+        // Two per cent past the box: the old screen's own number, not a new one.
         self.view2d.extents = [self.view2d.extents[0] * 1.02, self.view2d.extents[1] * 1.02];
         self.view2d.span *= 1.02;
+        // The two ratios, from the view the page will draw with: how much of the canvas the
+        // drawing's box takes across and down. One number cannot say it - the fit takes the
+        // smaller ratio, so the other side is short by exactly the aspect difference, and that
+        // short side is what a person sees as empty space.
+        if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+            let (cw, ch) = self.view;
+            let s = self.view2d.scale(cw, ch);
+            eprintln!(
+                "fit2d: box=({:.1},{:.1}) canvas=({:.0},{:.0}) drawn=({:.0},{:.0}) ratio_x={:.2} ratio_y={:.2}",
+                self.view2d.extents[0], self.view2d.extents[1], cw, ch,
+                self.view2d.extents[0] * s, self.view2d.extents[1] * s,
+                self.view2d.extents[0] * s / cw.max(1.0), self.view2d.extents[1] * s / ch.max(1.0));
+        }
     }
 
     pub fn fit_solid(&mut self) {
