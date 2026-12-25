@@ -262,40 +262,45 @@ mod tests {
     }
 
     #[test]
-    fn the_page_reads_the_same_point_the_renderer_drew() {
-        let (w, h) = (900.0f32, 520.0f32);
+    fn the_transform_matches_the_arithmetic_done_by_hand() {
+        // The transform, checked against the sum on paper and not against a second copy of
+        // itself. A box 200 x 100 mm, a window 1000 x 1000 px, the page margin 0.86:
+        //   scale = min(1000 * 0.86 / 200, 1000 * 0.86 / 100) = min(4.3, 8.6) = 4.3 px per mm
+        //   centre (100, 50) -> (500, 500)
+        //   corner (0, 0)    -> (500 - 100*4.3, 500 + 50*4.3) = (70, 715)
+        //   corner (200, 100)-> (500 + 430, 500 - 215) = (930, 285)
+        // The y axis is flipped, because a sheet's y grows up and a window's grows down.
+        let (w, h) = (1000.0f32, 1000.0f32);
         let mut v = View2D::default();
-        v.center = [1200.0, -400.0];
-        v.extents = [24000.0, 9000.0];
-        v.span = 24000.0;
-        v.zoom = 1.7;
-        v.pan = [37.0, -12.0];
-        let a = args(v.center, v.extents, v.zoom, v.pan, &[]);
-        for (x, y) in [(10.0f32, 10.0f32), (450.0, 260.0), (899.0, 519.0)] {
-            let mine = v.model_point(x, y, w, h);
-            // The reference this compared against - `raster::model_point` - was removed from
-            // the renderer by the merge of 25 December; it exists at 9b6194a0 and is gone in
-            // sheet-build. The page's own round trip is still measured below; the comparison
-            // against a function that no longer exists is left out, and the loss of that
-            // reference is reported rather than papered over with a second definition here.
-            let _ = &a;
-            assert!(mine[0].is_finite() && mine[1].is_finite(), "a point maps to a number at ({x},{y})");
+        v.fit_box([0.0, 0.0], [200.0, 100.0]);
+        assert!((v.scale(w, h) - 4.3).abs() < 1e-4, "scale {}", v.scale(w, h));
+        for (p, want) in [
+            ([100.0f32, 50.0f32], [500.0f32, 500.0f32]),
+            ([0.0, 0.0], [70.0, 715.0]),
+            ([200.0, 100.0], [930.0, 285.0]),
+        ] {
+            let got = v.screen_point(p, w, h);
+            assert!((got[0] - want[0]).abs() < 1e-3 && (got[1] - want[1]).abs() < 1e-3,
+                    "{p:?} -> {got:?}, by hand {want:?}");
         }
+        // And back: the pixel under (70, 715) is the model's (0, 0).
+        let back = v.model_point(70.0, 715.0, w, h);
+        assert!(back[0].abs() < 1e-3 && back[1].abs() < 1e-3, "back {back:?}");
     }
 
     #[test]
-    fn a_sheet_gets_the_page_margin_and_the_renderer_agrees() {
+    fn a_sheet_gets_the_page_margin_by_hand() {
+        // The sheet's own numbers: 841 x 594 mm in a 1200 x 800 px window at a 0.99 margin.
+        //   scale = min(1200 * 0.99 / 841, 800 * 0.99 / 594) = min(1.4126, 1.3333) = 1.3333
+        //   the window's centre is the view's centre, so (600, 400) reads back as the centre.
         let (w, h) = (1200.0f32, 800.0f32);
         let mut v = View2D::default();
         v.margin = 0.99;
-        v.extents = [84100.0, 59400.0];
-        v.span = 84100.0;
-        let sheet = vec![a_sheet_shape()];
-        let a = args(v.center, v.extents, v.zoom, v.pan, &sheet);
-        let mine = v.model_point(600.0, 400.0, w, h);
-        // See the note above: the renderer's reference function is gone in the merged tree.
-        let _ = &a;
-        assert!(mine[0].is_finite() && mine[1].is_finite());
+        v.fit_box([0.0, 0.0], [841.0, 594.0]);
+        let s = v.scale(w, h);
+        assert!((s - 1.3333).abs() < 1e-3, "scale {s}");
+        let mid = v.model_point(600.0, 400.0, w, h);
+        assert!((mid[0] - 420.5).abs() < 1e-2 && (mid[1] - 297.0).abs() < 1e-2, "centre {mid:?}");
     }
 
     #[test]
