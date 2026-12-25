@@ -2564,7 +2564,22 @@ class ApiServer:
                                 # the text so the model knows it is reading a summary, and the
                                 # full size is named rather than silently lost.
                                 _numbers_full = str(_outcome.get("said") or "")
-                                _numbers_cap = 3600  # ~1,200 tokens at three characters each
+                                # The cut is what the window leaves, not a number chosen by
+                                # feel: a fixed 3,600 characters left a 3,776-token prompt and
+                                # 512 for the answer on a 4,096 window, and the local server
+                                # answered HTTP 400 - prompt plus answer larger than the context.
+                                # The answer keeps 512 tokens; the tool result takes the rest.
+                                from .security.model_call import estimate_prompt_tokens as _est
+                                _ctx_tokens = int(model.get("context") or 0) or 4096
+                                _base_tokens = _est(messages)
+                                _room_tokens = _ctx_tokens - 512 - 64 - _base_tokens
+                                if _room_tokens < 800:
+                                    # Under 800 tokens the fields the question needs, not the
+                                    # whole list: status and the counts, and a line saying where
+                                    # the rest is. The answer never loses its room.
+                                    _numbers_full = _outcome.get("said_numbers") or _numbers_full
+                                    _room_tokens = 800
+                                _numbers_cap = max(400, int(_room_tokens * 3))
                                 if len(_numbers_full) > _numbers_cap:
                                     _numbers = (_numbers_full[:_numbers_cap] +
                                                 f" … [the reader's full result is {len(_numbers_full)} "
