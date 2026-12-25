@@ -635,7 +635,7 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
     // nothing here is a guessed rectangle.
     {
         let (mut px0, mut py0, mut px1, mut py1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
-        for sh in args.sheet.iter().filter(|s| s.space == "paper") {
+        for sh in args.sheet.iter().filter(|s| s.space == "paper" && s.id == "paper") {
             for q in &sh.pts {
                 px0 = px0.min(q[0]); py0 = py0.min(q[1]);
                 px1 = px1.max(q[0]); py1 = py1.max(q[1]);

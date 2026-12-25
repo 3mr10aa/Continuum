@@ -8357,12 +8357,23 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
         if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
             eprintln!("strip_words: {words} (drawn {}, too_small {})", c.text_readable, c.text_real);
         }
+        // The zoom the words need, from the smallest word's own height and this frame's own
+        // scale: a number computed from what is on the page, not a fixed threshold. A person
+        // reading the sheet knows there is text, and knows how far to zoom for it.
+        let min_h = c.sheet.iter()
+            .filter(|s| s.height > 0.0 && !s.label.is_empty() && s.space == "model")
+            .map(|s| s.height).fold(f32::MAX, f32::min);
+        let canvas_w = c.view.0 as f32;
+        let px_per_mm = if c.plan_span > 0.0 { canvas_w * 0.99 / c.plan_span } else { 0.0 };
+        let need_zoom = if min_h.is_finite() && min_h > 0.0 && px_per_mm > 0.0 {
+            (6.0 / (min_h * px_per_mm)).max(1.0)
+        } else { 1.0 };
         if words > 0 {
             reason = joined(
                 reason,
                 trf(
                     format!(
-                        "{words} كلمة: {} ظاهرة ({} محتاجة عرض الشيت — أصغر من إن تتقري على المقياس ده)",
+                        "{words} كلمة: {} ظاهرة · {} محتاجة زوم {need_zoom:.1}× لقراءتها (أصغر كلمة {min_h:.1} مم)",
                         c.text_readable, c.text_real
                     ),
                     format!(
@@ -9272,7 +9283,7 @@ fn plan_box_fit(c: &mut core::Core) {
     // off the screen - the page then shows a drawing with no paper under it.
     {
         let (mut px0, mut py0, mut px1, mut py1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
-        for s in c.sheet.iter().filter(|s| s.space == "paper") {
+        for s in c.sheet.iter().filter(|s| s.space == "paper" && s.id == "paper") {
             for p in &s.pts {
                 px0 = px0.min(p[0]); py0 = py0.min(p[1]);
                 px1 = px1.max(p[0]); py1 = py1.max(p[1]);
@@ -10540,6 +10551,38 @@ fn core_show_answer(
     if let Some(list) = v.get("sheets").and_then(|x| x.get("sheets")).and_then(|x| x.as_array()) {
         if let Some(sh) = list.first() {
             let ink = [0.72, 0.16, 0.12];
+            // The page itself: the sheet's own bounds, in the sheet's own coordinates. This is
+            // the one rectangle the white fill and the view both come from, so the paper that
+            // is drawn and the paper that is fitted cannot be two different boxes.
+            if let Some(pb) = sh.get("paper_box_mm").and_then(|x| x.as_array()) {
+                let g = |i: usize| pb.get(i).and_then(|x| x.as_f64()).unwrap_or(0.0) as f32;
+                let (x0, y0, x1, y1) = (g(0), g(1), g(2), g(3));
+                if x1 > x0 && y1 > y0 {
+                    c.sheet.push(core::geom::SheetShape {
+                        pts: vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]],
+                        color: [0.85, 0.85, 0.85], weight: 0.25, closed: true, rank: 0,
+                        label: String::new(), height: 0.0,
+                        layer: "paper".to_string(), id: "paper".to_string(),
+                        space: "paper".to_string(),
+                    });
+                    // What is drawn outside the sheet is counted, not hidden: registration
+                    // crosses and title-block marks really do run past the paper's edge, and a
+                    // shape that is drawn but off the page is "not on the sheet", not "not in
+                    // the file". The number is printed where the paper is read.
+                    let mut outside = 0usize;
+                    for sh2 in c.sheet.iter().filter(|s| s.space == "model") {
+                        if sh2.pts.iter().any(|q| q[0] < x0 || q[0] > x1 || q[1] < y0 || q[1] > y1) {
+                            outside += 1;
+                        }
+                    }
+                    #[cfg(feature = "frames")]
+                    if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+                        eprintln!("paper: box=({:.1},{:.1})..({:.1},{:.1}) shapes_outside={} of {}",
+                                  x0, y0, x1, y1, outside,
+                                  c.sheet.iter().filter(|s| s.space == "model").count());
+                    }
+                }
+            }
             if let Some(b) = sh.get("frame_box_mm").and_then(|x| x.as_array()) {
                 let g = |i: usize| b.get(i).and_then(|x| x.as_f64()).unwrap_or(0.0) as f32;
                 let (x0, y0, x1, y1) = (g(0), g(1), g(2), g(3));
