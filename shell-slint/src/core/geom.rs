@@ -2022,6 +2022,8 @@ pub fn build_plan(model: &Model, level: &str) -> Vec<PlanShape> {
     // An opening the drawing gives no width for is not drawn at a width somebody picked: it is
     // counted under its own name. `jamb_pair_not_found` is a measurement that failed, not a door.
     let mut not_placed_no_size = 0usize;
+    // Openings the plan draws whose sill the drawing does not state: drawn, and named.
+    let mut drawn_sill_unstated = 0usize;
     let mut openings_host_not_wall = 0usize;
     let mut openings_on_facade = 0usize;
     let mut openings_dead_reference = 0usize;
@@ -2058,12 +2060,17 @@ pub fn build_plan(model: &Model, level: &str) -> Vec<PlanShape> {
         // drawn in the wrong place is a lie about where the door is.
         let mut gaps: Vec<(f32, f32, PlanKind)> = Vec::new();
         for o in model.openings.iter().filter(|o| o.host == w.id) {
-            let (Some(width), Some(sill)) = (o.width, o.sill) else {
+            // The plan needs the width to place the hole, and nothing else: a sill the drawing
+            // does not state is not a reason to leave a door out of a plan drawn at 1.2 m, it is
+            // a second fact counted on its own. A width nobody measured is still no hole.
+            let Some(width) = o.width else {
                 not_placed_no_size += 1;
                 continue;
             };
-            if sill >= PLAN_CUT_HEIGHT {
-                continue;
+            match o.sill {
+                Some(sill) if sill >= PLAN_CUT_HEIGHT => continue,
+                Some(_) => {}
+                None => drawn_sill_unstated += 1,
             }
             match o.station_mm {
                 // The opening's own width has to lie inside the wall: a door half outside its
@@ -2203,7 +2210,7 @@ pub fn build_plan(model: &Model, level: &str) -> Vec<PlanShape> {
         let total = openings_drawn + not_placed_missing + not_placed_outside
             + openings_host_not_wall + not_placed_no_size;
         eprintln!(
-            "plan_summary: walls_drawn={} (straight {walls_drawn} + curved {curved_drawn}; {} wall records cut by {} openings) openings_total={total} drawn={openings_drawn} beyond_body={not_placed_outside} facade={openings_on_facade} dead_reference={openings_dead_reference} no_host={not_placed_missing} no_measured_size={not_placed_no_size}",
+            "plan_summary: walls_drawn={} (straight {walls_drawn} + curved {curved_drawn}; {} wall records cut by {} openings) openings_total={total} drawn={openings_drawn} beyond_body={not_placed_outside} facade={openings_on_facade} dead_reference={openings_dead_reference} no_host={not_placed_missing} no_measured_size={not_placed_no_size} sill_unstated={drawn_sill_unstated}",
             walls_drawn + curved_drawn,
             model.walls.len() + model.curved_walls.len(),
             openings_drawn
