@@ -10370,13 +10370,20 @@ fn core_show_answer(
                             "الوحدة: (المحرك مابلّغش بـ units_detail)".to_string()
                         } else if unresolved == Some(true) {
                             format!("الوحدة مش متحددة: {}", if reason.is_empty() { "(السبب مش مبلّغ)" } else { reason })
-                        } else if unit_unknown == Some(true) {
-                            // The reader itself says the unit is not settled: its own words,
-                            // its own candidates, no sentence of mine.
-                            format!("الوحدة مش محسومة: {} — {} (المرشحات: {})",
-                                    if reason.is_empty() { "(السبب مش مبلّغ)" } else { reason }, per_unit,
-                                    if candidates.is_empty() { "(مفيش)" } else { &candidates })
-                        } else if declared_mm.is_some() && source == "file_header" {
+                        } else if unit_unknown == Some(true) && declared_mm.is_some() {
+                            // The declaration first, the doubt second, the number last. The file
+                            // said millimetres; what is not settled is whether the numbers fit
+                            // the unit it declared - not the declaration itself. Saying "the unit
+                            // is not settled" first mixed the two.
+                            let as_mm = detail.get("size_as_millimetres_m").and_then(|x| x.as_f64());
+                            let as_m = detail.get("size_as_metres_m").and_then(|x| x.as_f64());
+                            let sizes = match (as_mm, as_m) {
+                                (Some(a), Some(b)) => format!("{} م لو قريتها {}، و{} م لو قريتها {}", num(a), if unit_name.is_empty() { "الوحدة المعلنة" } else { &unit_name }, num(b), if candidates.is_empty() { "غيرها" } else { &candidates }),
+                                _ => "(المقاسين مش مبلّغين)".to_string(),
+                            };
+                            format!("الملف بيقول {}. بس الأرقام: {}. مش محسومة. — {}",
+                                    if unit_name.is_empty() { "(units not stated)" } else { &unit_name }, sizes, per_unit)
+                        } else if declared_mm.is_some() && (source == "file_header" || source == "declared") {
                             format!("الوحدة من الملف: {} — {}", if unit_name.is_empty() { "(units not stated)" } else { &unit_name }, per_unit)
                         } else {
                             format!("الرسمة مابلّغتش عن وحدتها، واتقريت من أرقام الملف: {} — {}",
@@ -10390,6 +10397,31 @@ fn core_show_answer(
                         {
                             // The gate reads the reader's fields, verbatim, so a number on the
                             // strip can be traced to the field it came from.
+                            // Where the reader puts them is a fact to read, not to guess: the
+                            // keys of the dict it sent, and the sheets from either level.
+                            let mut keys: Vec<String> = v.as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default();
+                            keys.sort();
+                            let inner = v.get("model").cloned().unwrap_or(serde_json::Value::Null);
+                            let mut ikeys: Vec<String> = inner.as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default();
+                            ikeys.sort();
+                            println!("gate model_keys: {} | model.model_keys: {}", keys.join(","), ikeys.join(","));
+                            let sheets = v.get("sheets").cloned()
+                                .or_else(|| inner.get("sheets").cloned())
+                                .unwrap_or(serde_json::Value::Null);
+                            let implied = v.get("implied_sheet").cloned()
+                                .or_else(|| inner.get("implied_sheet").cloned())
+                                .unwrap_or(serde_json::Value::Null);
+                            println!("gate sheets: sheets={} implied_sheet={}", sheets, implied);
+                            let layouts = v.get("layouts").cloned()
+                                .or_else(|| inner.get("layouts").cloned())
+                                .unwrap_or(serde_json::Value::Null);
+                            let sidx = v.get("sheet_index").cloned()
+                                .or_else(|| inner.get("sheet_index").cloned())
+                                .unwrap_or(serde_json::Value::Null);
+                            let paper_scale = inner.get("paper_scale_mm").cloned().unwrap_or(serde_json::Value::Null);
+                            let plot_scale = inner.get("plot_scale").cloned().unwrap_or(serde_json::Value::Null);
+                            println!("gate layouts: layouts={:.700} sheet_index={:.400} paper_scale_mm={} plot_scale={}",
+                                     layouts.to_string(), sidx.to_string(), paper_scale, plot_scale);
                             println!("gate units: units_detail={} scale_mm={} units=\"{}\"",
                                      detail, scale.map(num).unwrap_or_else(|| "(not stated)".to_string()), unit_name);
                         }
