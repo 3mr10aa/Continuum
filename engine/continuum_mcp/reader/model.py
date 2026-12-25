@@ -878,6 +878,58 @@ def _band_evidence(drawing) -> dict:
     return {"segments": len(segs), "pairs_50_600_mm": pairs, "closed_at_both_ends": capped}
 
 
+STAIR_LEVEL_REACH_MM = 6000.0
+STAIR_RISER_MIN_MM, STAIR_RISER_MAX_MM = 100.0, 250.0
+
+
+def _stair_levels(stair, annotations):
+    """The level marks drawn beside a flight, and the rise the drawing does not state.
+
+    A stair's bbox is planar - 26-3 carries no third coordinate on any primitive, measured - so
+    there is no top of a bbox to match against an elevation. What the drawing does carry is the
+    level marks drawn beside each flight, and those are linked by distance: the marks whose point
+    sits within `STAIR_LEVEL_REACH_MM` of the flight's own box.
+
+    The rise is only taken when the marks say which two levels are this flight's ends: exactly two
+    distinct elevations beside it, and the step between them over the treads it carries is a riser
+    a stair can have. 26-3 marks six levels beside every flight (+0.00, -0.20, +16.43, +16.50,
+    +17.93, +18.00), which names no flight's ends, so nothing is invented there - 18,000 mm over
+    31 treads would be a 581 mm riser and 1,500 mm would be 48 mm, and neither is a stair.
+    """
+    x0, y0, x1, y1 = stair["bbox"]
+    beside = {}
+    for mark in annotations or ():
+        at = mark.get("at") or ()
+        if len(at) < 2:
+            continue
+        dx = max(x0 - at[0], 0.0, at[0] - x1)
+        dy = max(y0 - at[1], 0.0, at[1] - y1)
+        if math.hypot(dx, dy) <= STAIR_LEVEL_REACH_MM:
+            beside.setdefault(round(float(mark["elevation_mm"]), 1), set()).add(mark.get("text"))
+    levels = sorted(beside)
+    treads = int(stair.get("treads") or 0)
+    if len(levels) == 2 and treads:
+        rise = round(levels[1] - levels[0], 1)
+        riser = rise / treads
+        if STAIR_RISER_MIN_MM <= riser <= STAIR_RISER_MAX_MM:
+            return {"levels_beside_mm": levels, "rise_mm": rise,
+                    "to_level_mm": levels[1], "rise_source": "drawing",
+                    "rise_reason": (f"the two level marks beside this flight are {levels[0]:g} and "
+                                    f"{levels[1]:g}; {rise:g} mm over {treads} treads is a "
+                                    f"{riser:.1f} mm riser")}
+        return {"levels_beside_mm": levels, "rise_mm": None, "to_level_mm": None,
+                "rise_source": "absent",
+                "rise_reason": (f"the two marks beside this flight are {rise:g} mm apart over "
+                                f"{treads} treads, a {riser:.1f} mm riser, which is not a stair")}
+    return {"levels_beside_mm": levels, "rise_mm": None, "to_level_mm": None,
+            "rise_source": "absent",
+            "rise_reason": (f"{len(levels)} level mark(s) sit beside this flight and the drawing "
+                            "does not say which two are its ends"
+                            if levels else
+                            "no level mark sits within "
+                            f"{STAIR_LEVEL_REACH_MM:g} mm of this flight")}
+
+
 def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                 pdf_scale: float | None = None, keep: bool = False,
                 svg3d_path: str | None = None):
@@ -1079,10 +1131,16 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                 "block": c["block"], "layer": c["layer"], "prims": c.get("prims") or [],
                "certainty": "observed"}
                for index, c in enumerate(plan["columns"], start=1)]
-    stairs = [{"id": f"S{index:03d}", "prims": s.get("prims") or [], "certainty": "observed",
-               "bbox": s["bbox"], "width": s["width"],
-               "length": s["length"], "treads": s["treads"]}
+    annotations = plan.get("level_annotations") or []
+    stairs = [dict({"id": f"S{index:03d}", "prims": s.get("prims") or [], "certainty": "observed",
+                    "bbox": s["bbox"], "width": s["width"],
+                    "length": s["length"], "treads": s["treads"]},
+                   **_stair_levels(s, annotations))
               for index, s in enumerate(plan["stairs"], start=1)]
+    # The flights the drawing leaves without a rise, by name. A stair that is drawn and cannot be
+    # told where it goes is not a stair that is not there: it is counted, and it says why.
+    stairs_unlinked = [{"id": stair["id"], "reason": stair["rise_reason"]}
+                       for stair in stairs if stair.get("rise_mm") is None]
 
     plates = [{"id": p["id"], "kind": p.get("kind", "slab_edge"), "prims": p.get("prims") or [],
                "certainty": "observed",
@@ -1374,6 +1432,10 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         "texts": texts,
         "columns": columns,
         "stairs": stairs,
+        # A flight the drawing does not tell where it goes: named, with the reason, and not
+        # dropped. A renderer that throws a stair away because it has no rise is throwing away a
+        # stair the drawing drew; the reader's job is to say which ones and why.
+        "stairs_unlinked": stairs_unlinked,
         "suspects": plan.get("suspects") or [],
         "slabs": plan.get("slabs") or [],
         "curved_walls": _curved_walls_with_length(plan["curved_walls"]),
