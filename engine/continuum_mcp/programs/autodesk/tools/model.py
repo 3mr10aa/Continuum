@@ -481,7 +481,12 @@ def verify(model: dict, rules: dict | None = None) -> dict:
             add("warning", "WALL_SHORT", [w["id"]], f"length {L:.0f} < {r['wall_min_length']}", "merge or delete")
         if not (r["wall_t_min"] <= w["thickness"] <= r["wall_t_max"]):
             add("error", "WALL_THICKNESS", [w["id"]], f"thickness {w['thickness']}", "check pairing tolerance")
-        if w.get("height", 0) <= 0:
+        # A height nobody read is not a defect in the wall and not a number to invent: it is a
+        # question for the drawing, and it is named as one so a caller can answer it.
+        if w.get("height") is None:
+            add("warning", "WALL_WITHOUT_A_HEIGHT", [w["id"]],
+                "no height is read from the drawing", "declare a wall_height to build a body")
+        elif w.get("height") <= 0:
             add("error", "WALL_HEIGHT", [w["id"]], "non-positive height", "set height")
 
     wl = list(walls.values())
@@ -511,7 +516,7 @@ def verify(model: dict, rules: dict | None = None) -> dict:
         c = r["opening_edge_clearance"]
         if lo < c or hi > L - c:
             add("error", "OPENING_OUTSIDE", [o["id"], w["id"]], "opening exceeds wall extents", "shift offset")
-        if o.get("sill", 0) + o["height"] > w["height"]:
+        if w.get("height") is not None and (o.get("sill") or 0) + (o.get("height") or 0) > w["height"]:
             add("error", "OPENING_TOO_TALL", [o["id"]], "opening top above wall", "reduce height/sill")
         mn = r["door_min_width"] if o["kind"] == "door" else r["window_min_width"]
         if o["width"] < mn:

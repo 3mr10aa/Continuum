@@ -84,8 +84,11 @@ class TestPipelineDryRun(unittest.TestCase):
     def test_full_loop(self):
         d = tempfile.mkdtemp()
         dwg = Path(d, "plan.dwg"); dwg.write_bytes(b"DWG")
+        # The height is declared here because this test is about the pipeline, not about the
+        # drawing: a plan carries no storey height, so a body needs one named by the caller.
         r = server.mcp.call_tool("pipeline_dwg_to_revit", {"dwg_path": str(dwg), "autocad_year": 2026,
-                                                           "revit_year": 2026, "out_dir": d})
+                                                           "revit_year": 2026, "out_dir": d,
+                                                           "wall_height": 3000.0})
         self.assertFalse(r["isError"], r["content"][0]["text"])
         res = r["structuredContent"]
         self.assertEqual(res["status"], "draft_ready_for_engineer_review")
@@ -187,7 +190,8 @@ class TestDxf(unittest.TestCase):
     def test_sample_roundtrip(self):
         out = Path(tempfile.mkdtemp(), "o.dxf")
         r = server.mcp.call_tool("pipeline_dxf_roundtrip",
-                                 {"dxf_path": str(ROOT / "examples/sample_plan.dxf"), "out_dxf": str(out)})
+                                 {"dxf_path": str(ROOT / "examples/sample_plan.dxf"), "out_dxf": str(out),
+                                  "wall_height": 3000.0})
         res = r["structuredContent"]
         self.assertEqual(res["summary"], {"walls": 5, "openings": 4, "columns": 4})
         self.assertTrue(res["roundtrip"]["match"] and res["verify"]["ok"])

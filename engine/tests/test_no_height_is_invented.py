@@ -73,3 +73,17 @@ def test_the_solid_endpoint_refuses_a_body_with_no_top():
     with pytest.raises(ValueError) as refused:
         app.solid({"points": [[0, 0], [1000, 0], [1000, 1000]]})
     assert "SOLID_NEEDS_A_HEIGHT" in str(refused.value), str(refused.value)
+
+
+def test_the_autodesk_pipeline_declares_no_height_unless_a_caller_does(tmp_path):
+    """`geometry_to_model` had 3,000 mm in its signature, so every wall of every model it built
+    was three metres tall with nothing on the record saying where the number came from."""
+    import inspect
+
+    from continuum_mcp.programs.autodesk.tools import server as autodesk_server
+
+    default = inspect.signature(autodesk_server.geometry_to_model).parameters["wall_height"].default
+    assert default is None, default
+    for name in ("pipeline_dwg_to_revit", "pipeline_dxf_roundtrip"):
+        default = inspect.signature(getattr(autodesk_server, name)).parameters["wall_height"].default
+        assert default is None, (name, default)

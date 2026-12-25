@@ -185,9 +185,17 @@ def dwg_extract(dwg_path: str, year=None, include_entities=False):
 
 
 @mcp.tool("geometry_to_model",
-          "PLAN: convert extracted entities (file or list) into canonical-bim/1 (walls, openings, columns).",
+          "PLAN: convert extracted entities (file or list) into canonical-bim/1 (walls, openings, columns). "
+          "wall_height is None unless a caller declares one: a drawing does not carry a storey height, "
+          "and the 3,000 mm that used to stand here reached every wall as if it had been read.",
           {"entities_path": S, "entities": {"type": "array"}, "wall_height": N, "save_to": S})
-def geometry_to_model(entities_path=None, entities=None, wall_height=3000.0, save_to=None):
+def geometry_to_model(entities_path=None, entities=None, wall_height=None, save_to=None):
+    """A model, with no height unless a caller declares one.
+
+    A body needs a height and a plan drawing does not carry one. The 3,000 mm that used to stand
+    in this default reached every wall of every model as if it had been read from the file.
+    """
+
     if entities is None and entities_path is not None:
         # A file has one reader: the same one the Core page draws with.
         m = M.model_from_path(entities_path, height=wall_height)
@@ -234,7 +242,7 @@ def model_to_revit(model=None, model_path=None, year=None, template_path=None, o
           "Full loop DWG -> Revit: sense, plan, verify, act, verify round trip. Output is a DRAFT for engineer approval.",
           {"dwg_path": S, "autocad_year": YEAR, "revit_year": YEAR, "wall_height": N,
            "template_path": S, "out_dir": S, "allow_errors": B}, ["dwg_path"])
-def pipeline_dwg_to_revit(dwg_path, autocad_year=None, revit_year=None, wall_height=3000.0,
+def pipeline_dwg_to_revit(dwg_path, autocad_year=None, revit_year=None, wall_height=None,
                           template_path=None, out_dir=None, allow_errors=False):
     return P.dwg_to_revit(aps(), dwg_path, autocad_year, revit_year, wall_height, template_path,
                           out_dir, allow_errors)
@@ -301,7 +309,7 @@ def model_to_dxf(dxf_path: str, model=None, model_path=None):
 @mcp.tool("pipeline_dxf_roundtrip",
           "Offline full loop: DXF -> model -> verify -> DXF -> re-read -> compare. Proves the PLAN/VERIFY layers locally.",
           {"dxf_path": S, "out_dxf": S, "wall_height": N}, ["dxf_path", "out_dxf"])
-def pipeline_dxf_roundtrip(dxf_path: str, out_dxf: str, wall_height=3000.0):
+def pipeline_dxf_roundtrip(dxf_path: str, out_dxf: str, wall_height=None):
     m = M.model_from_path(dxf_path, height=wall_height)
     v = M.verify(m)
     _dxf.write_dxf(m, out_dxf)
