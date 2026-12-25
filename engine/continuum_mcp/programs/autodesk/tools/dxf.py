@@ -8,6 +8,8 @@ import math
 import struct
 from pathlib import Path
 
+from ....reader.handles import child_handle
+
 INSUNITS_TO_MM = {0: 1.0, 1: 25.4, 2: 304.8, 4: 1.0, 5: 10.0, 6: 1000.0, 14: 100.0}
 
 
@@ -499,6 +501,10 @@ def explode_inserts(entities, blocks, *, depth=0, stack=()):
         out.append(e)
         for child in inner:
             placed = dict(child)
+            # The child is named by the block it was placed from, in the one place every
+            # name is built: a name that does not say where it lives is a name that cannot
+            # be matched to the same element read by another path.
+            placed["handle"] = child_handle(e.get("handle"), child.get("handle"))
             placed["pts"] = [_placed(p, base, sx, sy, rot, at) for p in (child.get("pts") or [])]
             if "radius" in child:
                 placed["radius"] = float(child["radius"]) * abs(sx)

@@ -34,6 +34,8 @@ MAX_DEPTH = 8
 #: file says; if that ever costs too much, the cost is measured and answered, not truncated.
 #: A DXF record type: the value that follows group code 0 (LINE, LWPOLYLINE, INSERT ...).
 _RECORD_TYPE = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
+from ...reader.handles import child_handle  # noqa: E402 - the one generator, shared
+
 IDENTITY = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)  # x' = a*x + c*y + e ; y' = b*x + d*y + f
 
 
@@ -69,25 +71,6 @@ def _layer_of(r, parent: str = "") -> str:
     if own and own != "0":
         return own
     return parent or own or "0"
-
-
-def child_handle(parent, own, index=None):
-    """The one place a composite handle is built: the parent's name, a slash, the child's own
-    handle, and - when one record stands for several placed copies - that copy's index.
-
-    Every entity type goes through here: a primitive inside a block, a hatch and its lines and
-    its boundary, a dimension, an attribute, a nested block. The name is what a person reads on
-    the screen and what a program matches on, so building it at each site is how the same shape
-    ends up with one name in one path and another name in another - and how "the analyzer's
-    block entities" and "the primitives inside blocks" become two numbers with one name instead
-    of a comparison.
-    """
-    own = "" if own in (None, "") else str(own)
-    if index is not None:
-        own = f"{own}[{index}]"
-    if not parent:
-        return own
-    return f"{parent}/{own}" if own else str(parent)
 
 
 def _apply(m, p):
