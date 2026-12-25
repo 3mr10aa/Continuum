@@ -325,9 +325,17 @@ def _caps_for(segs):
                         break
             if on_a_face != 2:
                 continue
-            seen = counts.setdefault(length, {"times": 0, "handles": []})
-            seen["times"] += 1
+            # A polyline arrives as many segments, so one primitive can close on the same
+            # distance a hundred times. The rule asks how many places the layer closes on a
+            # distance, not how many segments a single line was cut into, so a primitive counts
+            # once however many of its segments close. The handles are distinct for the same
+            # reason: three copies of one handle show a person one place, not three.
             handle = str(cap["prim"].get("handle") or cap["prim"].get("id") or "?")
+            seen = counts.setdefault(length, {"times": 0, "handles": [], "_prims": set()})
+            if handle in seen["_prims"]:
+                continue
+            seen["_prims"].add(handle)
+            seen["times"] += 1
             if len(seen["handles"]) < 3:
                 seen["handles"].append(handle)
         out[layer] = counts
@@ -4105,6 +4113,19 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
             dict(entry, layer=layer)
             for layer, band in sorted(thickness_bands.items())
             for entry in (band.get("thickness_out_of_band") or [])],
+        # The same distances, added up: what the drawing closes on that the fixed list does not
+        # accept as a wall. This is a record of what the drawing says, and it is never trimmed to
+        # the ones that were used.
+        "thickness_out_of_band_by_thickness": [
+            {"layer": layer, "thickness_mm": thickness, "times_closed": times,
+             "sample_handles": handles}
+            for layer, thickness, times, handles in sorted({
+                (entry["layer"], entry["thickness_mm"], entry["times_closed"],
+                 tuple(entry["sample_handles"]))
+                for entry in [
+                    dict(e, layer=layer)
+                    for layer, band in thickness_bands.items()
+                    for e in (band.get("thickness_out_of_band") or [])]})],
         "layers_without_a_band": sorted({seg["layer"] for seg in segs} - set(thickness_bands)),
         # A wall is counted when it came from a face pair - or when it is a model's own
         # element, which never came from a pair of faces and is a wall all the same. Without
