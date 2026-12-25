@@ -30,7 +30,12 @@ def test_the_reasons_add_up_to_the_count():
 def test_every_named_line_carries_its_layer_its_length_and_its_reason():
     ink = _ink()
     assert ink["named"], ink
-    assert len(ink["named"]) <= 20, len(ink["named"])
+    # Every line with no parallel partner and every line whose partner another body took is named;
+    # the short ones are a detail and twenty of them are enough to say what they look like.
+    assert len(ink["named"]) == 168, len(ink["named"])
+    reasons = [entry["reason"] for entry in ink["named"]]
+    assert reasons.count("no parallel line at this layer's thickness") == 111, reasons.count(
+        "no parallel line at this layer's thickness")
     for entry in ink["named"]:
         assert entry["prim"] and entry["layer"] and entry["reason"], entry
         assert entry["length_mm"] > 0, entry
