@@ -3008,6 +3008,24 @@ class ApiServer:
                         # comes from what the program actually did rather than from what the
                         # model remembers about what it can do. The streamed turn stays
                         # streamed; only the follow-up rounds are whole replies.
+                        if (surface is not None and not outcome.get("tool_calls")
+                                and str(text or "").strip()):
+                            # The first reply was the call itself, in words or as the bare
+                            # name - the loop below only starts on a provider tool_calls
+                            # field, so it never ran and the word reached the chat. Read
+                            # the reply as the call it is and let the loop do its work.
+                            _first_call = (tool_call_from_text(text)
+                                           or tool_call_from_name(text, surface.names()))
+                            if _first_call:
+                                app.run_log.append({"event": "tool_call_as_text",
+                                                    "tool": _first_call["function"]["name"],
+                                                    "turn": "first"})
+                                emit("log", {"event": "tool_call_as_text",
+                                             "tool": _first_call["function"]["name"],
+                                             "turn": "first",
+                                             "effect": "the first reply was the call itself; it is run, not answered"})
+                                outcome["tool_calls"] = [_first_call]
+                                text = ""
                         if surface is not None and outcome.get("tool_calls"):
                             from .agent.chat_tools import execute_call
                             convo = [dict(m) for m in messages]
