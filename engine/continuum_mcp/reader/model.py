@@ -85,6 +85,56 @@ def _elevations(heights):
 _FLOOR_LEVEL_LAYER = re.compile(r"bodenspiegel|floor.?level|niveau|ffb|fok", re.I)
 
 
+def _drawing_kind(drawing, plan, walls, openings, plates, slabs, foundations):
+    """What kind of drawing this is, and the evidence for it - never a default.
+
+    A raft and a floor plan are both plans, and taking one for the other asks for a storey
+    height the drawing never had: on 26-3 the app asked 227 bodies for their height while the
+    file draws partitions, door symbols and windows. The kind is decided from what the file
+    carries, and a drawing whose evidence points two ways is `unknown` with both sides named -
+    because a wrong kind is worse than no kind: it decides what every element is called.
+    """
+    names = [str(n) for n in (drawing.layers or {})]
+    low = [n.lower() for n in names]
+
+    def carrying(*needles):
+        return sorted({n for n, l in zip(names, low) if any(k in l for k in needles)})
+
+    doors = sum(1 for o in openings if str(o.get("kind")) == "door")
+    windows = sum(1 for o in openings if str(o.get("kind")) == "window")
+    partitions = carrying("drywall", "masonry", "trennwand", "trockenbau")
+    structural = carrying("concrete", "beton", "stahl", "steel")
+    details = carrying("detail-")
+    storey_levels = len(((plan.get("floor_levels") or {}).get("levels")) or [])
+    evidence = {
+        "walls": len(walls), "doors": doors, "windows": windows,
+        "plates": len(plates), "slab_fills": len(slabs), "foundations": len(foundations),
+        "plan_storey_levels": storey_levels,
+        "partition_layers": partitions[:4], "structural_layers": structural[:4],
+        "detail_layers": details[:4],
+    }
+
+    if foundations or (slabs and not doors and not windows):
+        kind = "slab_and_foundations"
+        reason = (f"{len(foundations)} foundations and {len(slabs)} slab fills, and no door or "
+                  f"window symbol in the drawing: nothing here is a storey")
+    elif (doors or windows) and partitions:
+        kind = "floor_plan"
+        reason = (f"{doors} door symbols and {windows} window symbols, with partitions on "
+                  f"{', '.join(partitions[:3])}: this is a plan of a storey, not a raft")
+        if not storey_levels:
+            reason += (f"; and it states no storey level of its own - every elevation mark sits "
+                       f"on a detail layer - so a wall's height is not in this drawing")
+    elif details and not walls:
+        kind = "detail"
+        reason = f"{len(details)} detail layers and no wall body: this is a detail sheet"
+    else:
+        kind = "unknown"
+        reason = (f"no rule fits: {len(walls)} wall bodies, {doors} doors, {windows} windows, "
+                  f"{len(plates)} plates, {len(slabs)} slab fills, {storey_levels} storey levels")
+    return {"kind": kind, "reason": reason, "evidence": evidence}
+
+
 def _floor_levels(heights):
     """The floor levels, taken only from a layer that names itself for floors.
 
@@ -1406,6 +1456,11 @@ def build_model(path, wall_height: float | None = None, svg_path: str | None = N
                    for name, state in drawing.layers.items()},
         "notes": list(drawing.notes),
         "meta": _meta_with_wall_form(drawing.meta, plan),
+        # What kind of drawing this is, decided from the file and said with its evidence. A raft
+        # read as a storey plan asks every body for a height the drawing never carried.
+        "drawing_kind": _drawing_kind(drawing, plan, walls, openings, plates,
+                                       (plan.get("hatch_fills") or {}),
+                                       (plan.get("foundations") or [])),
         "wall_height": wall_height,
         # Two units, two fields: the model's and the sheet's. A number that does not say which
         # one it is in cannot be checked, and the sheet is not drawn in the model's unit.

@@ -54,6 +54,18 @@ impl Layer {
     }
 }
 
+/// The roles a drawing shows by default: the structure and the things cut into it.
+///
+/// Everything else the file carries - dimensions, notes, the legend, the detail block, the
+/// helper construction lines, the axes - is drawn when it is asked for. Amr's standing rule of
+/// 12 December is that stairs, beams, the raft, the details and the dimensions table sit behind
+/// one button; a frame that draws them all at once is not a drawing of a building, it is the
+/// file. The roles are the reader's own names for what a layer carries, not a guess at the
+/// layer's spelling.
+pub const SHOWN_BY_DEFAULT: [&str; 7] = [
+    "wall", "door", "window", "glass", "steel", "stone", "aluminium",
+];
+
 #[derive(Debug, Clone, Default)]
 pub struct LayerTable {
     pub rows: Vec<Layer>,
@@ -73,18 +85,27 @@ impl LayerTable {
         }
         let mut rows: Vec<Layer> = found
             .into_iter()
-            .map(|(name, (count, colour))| Layer {
-                role: roles
+            .map(|(name, (count, colour))| {
+                let role = roles
                     .iter()
                     .find(|(n, _)| *n == name)
                     .map(|(_, r)| r.clone())
-                    .unwrap_or_default(),
+                    .unwrap_or_default();
+                Layer {
+                role: role.clone(),
                 name,
-                on: true,
+                // What a drawing shows by default is the structure and its openings, not every
+                // line the file carries. Amr's verdict on 25 December: the frame he was shown was
+                // a mix of elements inside each other with unreadable text - because the helper
+                // layers, the dimensions, the legend and the detail block were all drawn on top of
+                // the building. His standing rule is that stairs, beams, the raft, the details and
+                // the dimensions table sit behind one button; this is that rule at the layer.
+                on: SHOWN_BY_DEFAULT.contains(&role.as_str()),
                 frozen: false,
                 locked: false,
                 ink: count,
                 colour,
+                }
             })
             .collect();
         rows.sort_by(|a, b| {

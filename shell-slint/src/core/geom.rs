@@ -245,6 +245,11 @@ pub struct Model {
     /// screen always has its explanation beside it.
     pub recogniser_rejected: Option<(String, usize, String)>,
     pub elements: Vec<ElementRec>,
+    /// What kind of drawing the file is, decided by the reader and carried with its evidence:
+    /// a raft read as a storey plan asks every body for a height the drawing never had.
+    pub drawing_kind: String,
+    /// Why the reader decided that, in its own words.
+    pub drawing_kind_reason: String,
     pub schema: String,
     pub units: String,
     pub levels: Vec<Level>,
