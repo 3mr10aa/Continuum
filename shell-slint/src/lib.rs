@@ -943,6 +943,12 @@ slint::slint! {
         // While a recording runs: the pill's own state, and the level the capture thread
         // measured, 0.0 to 1.0. Both are written from Rust; the markup only draws them.
         in-out property <bool> mic-on: false;
+        // The clock the pill shows while the microphone is on: how long it has been recording
+        // and the ceiling it is heading for, both from the numbers the buffer itself uses.
+        in-out property <string> mic-clock: "";
+        // True in the last seconds before the ceiling, so the clock is the colour of a thing
+        // about to end rather than a decoration.
+        in-out property <bool> mic-warn: false;
         // What the live line has heard so far, drawn in the pill in place of "listening…". Empty
         // until a word is committed, and cleared when the press ends: it is a reading aid, not
         // the transcript, and the composer gets the transcript.
@@ -2115,7 +2121,11 @@ slint::slint! {
                 // The placeholder while the field is empty, and the microphone's own state
                 // while it is recording. What is typed is drawn by the field itself, in its own
                 // colour, with its own caret, so this line never draws the draft a second time.
-                x: 14px; y: 12px; width: parent.width - (root.mic-on ? 130px : 80px);
+                // While the microphone is on the line shares the pill with three controls and
+                // the clock: it is narrower by exactly their width, so nothing is drawn over
+                // anything and nothing has to be cut to fit.
+                x: (root.mic-on && !root.is-rtl) ? 140px : 14px; y: 12px;
+                width: parent.width - (root.mic-on ? 200px : 80px);
                 visible: root.draft == "";
                 // While the microphone is on, the pill says what it has heard instead of saying
                 // that it is listening: the words are the answer to "is it working", and the
@@ -2166,6 +2176,19 @@ slint::slint! {
                 lang-area := TouchArea {
                     clicked => { root.voice_lang_pick(root.voice-lang == "en" ? "ar" : "en"); }
                 }
+            }
+            // The clock: what the microphone has taken so far, against the ceiling, so the
+            // end of a recording is something a person can see coming instead of a clip that
+            // stops at a minute and a half-sentence that never arrives.
+            Text {
+                visible: root.mic-on;
+                x: root.is-rtl ? parent.width - 166px : 66px;
+                y: parent.height - 27px; width: 66px; height: 16px;
+                text: root.mic-clock;
+                color: root.mic-warn ? bad : root.dim;
+                font-size: 10px;
+                horizontal-alignment: root.is-rtl ? right : left;
+                overflow: elide;
             }
             // The level: four bars whose height is the peak of what the microphone is
             // hearing right now, measured on the capture thread and drawn here. They stand
@@ -6439,8 +6462,15 @@ mod rec {
     /// How many sit in the device at once. The capture thread tops them up every 20 ms, so
     /// this is the cushion for a slow tick and not the length of a recording.
     const CHUNKS: usize = 40;
-    /// Sixty seconds of speech, the same ceiling the single buffer had.
-    const MAX_BYTES: usize = 16_000 * 2 * 60;
+    /// The ceiling on one recording, in seconds. It was one minute, and the clip was cut at
+    /// the ceiling in silence while he was still talking: the end of the sentence was gone and
+    /// nothing on the screen said so. Three minutes now, and the pill carries a clock that
+    /// reads the same number, so the ceiling is something a person can see coming.
+    pub const CAP_S: u32 = 180;
+    /// How much is left when the clock turns to the warning colour.
+    pub const WARN_S: u32 = 15;
+    /// Three minutes of speech at 16 kHz mono 16-bit.
+    const MAX_BYTES: usize = 16_000 * 2 * CAP_S as usize;
     /// What counts as speech worth transcribing: 0.4 s at 16 kHz mono 16-bit, 12 800
     /// bytes. The number before this was 16_000 / 4, a quarter of a second, which is not a
     /// word in any language and rejected a press that had barely started. The sentence the
@@ -6525,6 +6555,10 @@ mod rec {
     /// Where the tap waits between being asked for and the device opening. The press asks for
     /// it before the capture thread exists, because the thread is what fills it.
     static TAP: Mutex<Option<mpsc::Sender<Vec<u8>>>> = Mutex::new(None);
+    /// Set by the capture thread the moment the clip reaches its ceiling. The clip is kept in
+    /// full and this is what lets the window say the ceiling was reached instead of letting a
+    /// shortened sentence arrive as if it were the whole one.
+    static CAP_HIT: AtomicBool = AtomicBool::new(false);
 
     /// A receiver of the audio as it arrives. Called once per press, before `start`, and
     /// nothing at all happens when the device then refuses to open: the receiver disconnects
@@ -6535,6 +6569,16 @@ mod rec {
             *held = Some(tx);
         }
         Some(rx)
+    }
+
+    /// Whether the clip that just ended stopped at its ceiling rather than at the press.
+    pub fn cap_hit() -> bool {
+        CAP_HIT.load(Ordering::Relaxed)
+    }
+
+    /// The ceiling in seconds, so the pill and the clock read the same number the buffer does.
+    pub fn cap_seconds() -> u32 {
+        CAP_S
     }
 
     pub fn recording() -> bool {
@@ -6612,6 +6656,7 @@ mod rec {
             release(&mut device, size);
             return Err(format!("waveInStart {rc}"));
         }
+        CAP_HIT.store(false, Ordering::Relaxed);
         let stop = Arc::new(AtomicBool::new(false));
         let level = Arc::new(AtomicU32::new(0));
         let (tx, clip) = mpsc::channel();
@@ -6680,9 +6725,12 @@ mod rec {
                     if let Some(tx) = tap.as_ref() {
                         let _ = tx.send(buf[..n].to_vec());
                     }
-                    if pcm.len() < MAX_BYTES {
-                        let take = n.min(MAX_BYTES - pcm.len());
-                        pcm.extend_from_slice(&buf[..take]);
+                    // Every byte the driver hands over is kept. The ceiling is checked after
+                    // the whole chunk, never inside it: a clip cut in the middle of a buffer is
+                    // a clip whose last word is half a word.
+                    pcm.extend_from_slice(&buf[..n]);
+                    if pcm.len() >= MAX_BYTES {
+                        CAP_HIT.store(true, Ordering::Relaxed);
                     }
                 }
                 // The same buffer goes straight back in: it is still prepared, and the
@@ -6701,6 +6749,12 @@ mod rec {
                 f32::from_bits(level.load(Ordering::Relaxed)) * 0.6
             };
             level.store(shown.to_bits(), Ordering::Relaxed);
+            if CAP_HIT.load(Ordering::Relaxed) {
+                // The ceiling was reached, not the end of his sentence: the device is closed
+                // here and the clip goes back whole, with CAP_HIT telling the window why it
+                // ended - so the words that were spoken are kept and the screen says why.
+                break;
+            }
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         unsafe {
@@ -6717,8 +6771,7 @@ mod rec {
         for (hdr, buf) in bufs.iter_mut() {
             let n = (hdr.recorded as usize).min(buf.len());
             if hdr.flags & WHDR_DONE != 0 && n > 0 && pcm.len() < MAX_BYTES {
-                let take = n.min(MAX_BYTES - pcm.len());
-                pcm.extend_from_slice(&buf[..take]);
+                pcm.extend_from_slice(&buf[..n]);
             }
             unsafe { waveInUnprepareHeader(handle, &mut **hdr, size) };
         }
@@ -6769,6 +6822,17 @@ mod rec {
 mod rec {
     use std::sync::mpsc;
 
+    /// The ceiling is the same number on every platform: the pill prints it, and a harness
+    /// that cannot record must still be able to say what the ceiling is.
+    pub const CAP_S: u32 = 180;
+    pub const WARN_S: u32 = 15;
+
+    pub fn cap_hit() -> bool {
+        false
+    }
+    pub fn cap_seconds() -> u32 {
+        CAP_S
+    }
     pub fn recording() -> bool {
         false
     }
@@ -6860,6 +6924,16 @@ fn put_text(ui: &AppWindow, field: u8, text: String) {
     }
 }
 
+/// The note a field is showing right now, so a second line can be added to it instead of
+/// replacing what it already says.
+fn note_of(ui: &AppWindow, field: u8) -> String {
+    match field {
+        0 => ui.get_attach_note().to_string(),
+        1 => ui.get_arena_note().to_string(),
+        _ => ui.get_judge_note().to_string(),
+    }
+}
+
 fn put_note(ui: &AppWindow, field: u8, line: String) {
     match field {
         0 => ui.set_attach_note(line.into()),
@@ -6943,6 +7017,15 @@ fn transcribe_clip(bytes: &[u8], language: &str) -> Result<String, (u32, String)
 
 /// The live line of the press that is running, so the press that ends it can stop it. One at a
 /// time, which is what one microphone is.
+thread_local! {
+    /// The recording clock. It lives here so it is not dropped at the end of the press that
+    /// started it: a Timer dropped on the floor stops, and a clock that stops looks like a
+    /// recording that stopped. It is a slint Timer, which is not Send, so it lives on the
+    /// thread that draws the window - the same thread the press arrives on.
+    static MIC_TIMER: std::cell::RefCell<Option<slint::Timer>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 static LIVE_DONE: std::sync::Mutex<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>> =
     std::sync::Mutex::new(None);
 
@@ -7047,6 +7130,8 @@ fn voice_press(ui_weak: slint::Weak<AppWindow>,
         if field == 0 {
             ui.set_mic_on(false);
             ui.set_mic_level(0.0);
+            ui.set_mic_clock("".into());
+            ui.set_mic_warn(false);
         }
     };
     if rec::recording() {
@@ -7058,6 +7143,11 @@ fn voice_press(ui_weak: slint::Weak<AppWindow>,
                 flag.store(true, std::sync::atomic::Ordering::Relaxed);
             }
         }
+        MIC_TIMER.with(|slot| {
+            if let Some(timer) = slot.borrow().as_ref() {
+                timer.stop();
+            }
+        });
         if let Some(ui) = ui_weak.upgrade() {
             idle(&ui);
             say(&ui, tr("بجهّز التسجيل وبفرّغه…", "preparing the recording and transcribing…").to_string());
@@ -7075,6 +7165,11 @@ fn voice_press(ui_weak: slint::Weak<AppWindow>,
                     )
                 }
             };
+            // A clip that ended at the ceiling is named here, with the number, so the log says
+            // why the recording stopped short of the press - and the clip itself is kept whole.
+            if rec::cap_hit() {
+                println!("voice: cap {}s reached, clip kept {} bytes", rec::cap_seconds(), bytes.len());
+            }
             match transcribe_clip(&bytes, &voice_lang_effective()) {
                 Ok(text) => VoiceOutcome::Text(text),
                 Err((code, msg)) => VoiceOutcome::Refused(code, msg),
@@ -7105,6 +7200,14 @@ fn voice_press(ui_weak: slint::Weak<AppWindow>,
                     put_note(ui, field, voice_refusal(code, &msg));
                 }
             }
+            // The ceiling is not a failure and must not replace what the outcome said: it is
+            // added to the line, because a person who spoke for three minutes needs to know
+            // that the rest of what he said is not in the clip.
+            if rec::cap_hit() {
+                let cap = tr("سقف التسجيل ٣ دقايق — اللي اتسجل محفوظ.", "the 3-minute recording cap was reached - what was recorded is kept").to_string();
+                let cur = note_of(ui, field);
+                put_note(ui, field, if cur.is_empty() { cap } else { format!("{cur} · {cap}") });
+            }
         });
     } else if mic_opening.swap(true, std::sync::atomic::Ordering::SeqCst) {
         // A press while the device is still opening is not a second open.
@@ -7116,6 +7219,29 @@ fn voice_press(ui_weak: slint::Weak<AppWindow>,
         if let Some(ui) = ui_weak.upgrade() {
             listening(&ui);
             say(&ui, tr("بسجّل… اضغط تاني لما تخلص.", "recording - press again when you are done").to_string());
+            // The clock starts with the press and counts against the same ceiling the buffer
+            // enforces, so the two can never disagree about when a recording ends.
+            let started = std::time::Instant::now();
+            let clock_ui = ui.as_weak();
+            let timer = slint::Timer::default();
+            timer.start(
+                slint::TimerMode::Repeated,
+                std::time::Duration::from_millis(500),
+                move || {
+                    let Some(ui) = clock_ui.upgrade() else { return };
+                    let secs = started.elapsed().as_secs() as u32;
+                    let cap = rec::cap_seconds();
+                    let left = cap.saturating_sub(secs);
+                    ui.set_mic_clock(
+                        format!("{}:{:02} / {}:{:02}", secs / 60, secs % 60, cap / 60, cap % 60)
+                            .into(),
+                    );
+                    ui.set_mic_warn(left <= rec::WARN_S || rec::cap_hit());
+                },
+            );
+            MIC_TIMER.with(|slot| {
+                *slot.borrow_mut() = Some(timer);
+            });
         }
         // The live line starts with the recording and never decides the text that is kept: the
         // whole-clip pass below replaces it, because that one hears the sentence from its start.
@@ -7238,9 +7364,14 @@ fn conv_title_of(text: &str, fallback: &str) -> String {
         return fallback.to_string();
     }
     let mut out = String::new();
+    // Whether anything was left out: a title that stops at a word looks like the whole
+    // sentence, and a conversation named by half its first message is a conversation the
+    // person cannot tell from one named by all of it.
+    let mut cut = false;
     for word in flat.split(' ') {
         let would = out.chars().count() + if out.is_empty() { 0 } else { 1 } + word.chars().count();
         if !out.is_empty() && would > 44 {
+            cut = true;
             break;
         }
         if !out.is_empty() {
@@ -7249,10 +7380,25 @@ fn conv_title_of(text: &str, fallback: &str) -> String {
         out.push_str(word);
     }
     let mut s: String = out.chars().take(46).collect();
+    if s.chars().count() < out.chars().count() {
+        cut = true;
+    }
     while s.ends_with(|c: char| "،,.؛;:".contains(c)) {
         s.pop();
     }
+    if cut {
+        // The one mark that says "there is more", and nothing else on the row changes.
+        s.push('…');
+    }
     s
+}
+
+/// Every word of a message, folded, into the body a search reads. There is no stop in here:
+/// the 20,000-character stop that used to sit at this call limited the SEARCH, not the screen,
+/// so a long message was unfindable by the words inside it.
+fn fold_into(body: &mut String, text: &str) {
+    body.push_str(&fold_ar(text));
+    body.push(' ');
 }
 
 /// The same letters written two ways are the same word: a search that misses «مقارنة»
@@ -7412,11 +7558,12 @@ fn conv_scan() -> Vec<ConvFile> {
             }
             if !text.is_empty() {
                 count += 1;
-                body.push_str(&fold_ar(text));
-                body.push(' ');
-                if body.len() > 20000 {
-                    body.truncate(20000);
-                }
+                // Every word is indexed. This used to stop at 20,000 characters, which was a
+                // limit on the SEARCH and not on the display: a conversation whose long
+                // message fell past that mark could not be found by the words inside it, and
+                // nothing said so. A limit belongs on the quote a result shows, never on what
+                // the search is allowed to read.
+                fold_into(&mut body, text);
             }
         }
         if count == 0 && named.is_empty() {
@@ -14736,6 +14883,21 @@ pub fn run() -> Result<(), slint::PlatformError> {
     // started in the block below: while a recording runs it reads the peak the capture
     // thread measured, and the pill draws it.
     let mic_meter = slint::Timer::default();
+    // The clock, photographed without a microphone: the harness sets the state the press
+    // draws, with the same numbers the buffer and the ceiling would produce. Nothing on
+    // Windows reads this.
+    if let Ok(secs) = std::env::var("PROTO_MIC_CLOCK") {
+        if let Ok(secs) = secs.trim().parse::<u32>() {
+            let cap = rec::cap_seconds();
+            let left = cap.saturating_sub(secs);
+            ui.set_mic_on(true);
+            ui.set_mic_clock(
+                format!("{}:{:02} / {}:{:02}", secs / 60, secs % 60, cap / 60, cap % 60).into(),
+            );
+            ui.set_mic_warn(left <= rec::WARN_S);
+            println!("mic clock: {secs}s of {cap}s, left {left}s, warn {}", left <= rec::WARN_S);
+        }
+    }
     // A press that is opening the device. Opening can take seconds on a Bluetooth headset or a
     // device another program is holding, and while it runs there is nothing to measure yet -
     // so the meter must not read "not recording" and turn the press's own state back off.
@@ -14744,6 +14906,11 @@ pub fn run() -> Result<(), slint::PlatformError> {
         let ui_weak = ui.as_weak();
         let opening = mic_opening.clone();
         mic_meter.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(60), move || {
+            // A harness frame stands the clock up without a device; the meter must not turn
+            // that state back off a sixteenth of a second later.
+            if std::env::var("PROTO_MIC_CLOCK").is_ok() {
+                return;
+            }
             let Some(ui) = ui_weak.upgrade() else { return };
             if rec::recording() {
                 ui.set_mic_on(true);
@@ -20007,6 +20174,35 @@ mod chat_log_tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir.join("chat.jsonl")
+    }
+
+    #[test]
+    fn a_message_longer_than_twenty_thousand_characters_is_still_searchable() {
+        let rare = "كلمة-نادرة-في-آخر-الرسالة";
+        let long = format!("{}{}", "ا".repeat(25_000), rare);
+        let mut body = String::new();
+        fold_into(&mut body, &long);
+        assert!(
+            body.contains(&fold_ar(rare)),
+            "the words past the old 20,000-character stop must be indexed"
+        );
+        // Every letter of the folded message, and not one fewer: the count is taken from the
+        // same folding the index uses, so a letter dropped anywhere shows up here.
+        let expected = fold_ar(&long).matches('ا').count();
+        assert_eq!(
+            body.chars().filter(|c| *c == 'ا').count(),
+            expected,
+            "every letter of a long message must reach the index"
+        );
+    }
+
+    #[test]
+    fn a_title_that_was_cut_says_there_is_more() {
+        let long = "هذا عنوان طويل جدا محتاج انه يتقص عند حد الكلمة وليس في وسطها ابدا ولا بأي حال من الاحوال";
+        let cut = conv_title_of(long, "محادثة جديدة");
+        assert!(cut.ends_with('…'), "a cut title must say it was cut: {cut}");
+        let short = conv_title_of("سطر قصير", "محادثة جديدة");
+        assert!(!short.ends_with('…'), "an uncut title must not wear the mark: {short}");
     }
 
     #[test]
