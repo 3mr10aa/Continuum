@@ -629,6 +629,30 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
         }
     }
     let v = View2::new(args, w as f32, h as f32);
+    // Paper is paper: a sheet is white with dark ink on it. The app's dark theme is the chrome
+    // around the sheet, not the sheet itself - a drawing read on a grey field is a drawing read
+    // through the window's mood. The sheet's own box comes from the paper-space shapes, so
+    // nothing here is a guessed rectangle.
+    {
+        let (mut px0, mut py0, mut px1, mut py1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+        for sh in args.sheet.iter().filter(|s| s.space == "paper") {
+            for q in &sh.pts {
+                px0 = px0.min(q[0]); py0 = py0.min(q[1]);
+                px1 = px1.max(q[0]); py1 = py1.max(q[1]);
+            }
+        }
+        if px0 < px1 && py0 < py1 {
+            let a = v.to([px0, py1]);
+            let b = v.to([px1, py0]);
+            let (x0, x1) = (a[0].min(b[0]).floor().max(0.0) as usize, a[0].max(b[0]).ceil().min(w as f32) as usize);
+            let (y0, y1) = (a[1].min(b[1]).floor().max(0.0) as usize, a[1].max(b[1]).ceil().min(h as f32) as usize);
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    buf.px[y * w + x] = [255, 255, 255, 255];
+                }
+            }
+        }
+    }
     // One line, once: the box the sheet occupies in drawing units, the box the frame covers,
     // and the scale between them. When the page came out empty and the reader had 12,843
     // shapes, the question was whether the two boxes meet - and nothing in the log said.
