@@ -589,10 +589,11 @@ impl Controller {
             }
             out.push(section(title));
             for (k, v) in fields {
+                let (name, value) = engineer_text(k, v);
                 out.push(crate::core::Row {
                     kind: 1,
-                    a: k.clone(),
-                    b: v.clone(),
+                    a: name,
+                    b: value,
                     c: String::new(),
                     tint: 0,
                 });
@@ -834,4 +835,68 @@ mod tests {
         assert_eq!(solid.rgba.len(), 640 * 420 * 4);
         assert!(solid.rgba.iter().any(|byte| *byte != 0));
     }
+}
+
+/// A field as an engineer reads it: the Arabic term, and the value with its unit. The key
+/// stays in the log; this is the panel. A number without a unit in a geometry panel is a
+/// defect, and four bare numbers in a row are two points, not a list.
+fn engineer_text(key: &str, value: &str) -> (String, String) {
+    let name = match key {
+        "length" => "الطول",
+        "span_mm" => "بحر الحيطة",
+        "face_span_mm" => "بحر الوجه",
+        "thickness" => "السمك",
+        "width" => "العرض",
+        "height" => "الارتفاع",
+        "area_mm2" => "المساحة",
+        "form" => "الشكل",
+        "type" => "النوع",
+        "layer" | "الطبقة" => "الطبقة",
+        "hatched" => "مظلّل",
+        "face_left" => "الوجه الأيسر",
+        "face_right" => "الوجه الأيمن",
+        "axis" => "المحور",
+        "path" => "المسار",
+        "الأرقام" => "الأرقام",
+        "bbox" => "الحدود",
+        other => other,
+    };
+    let nums: Vec<f32> = value
+        .split_whitespace()
+        .filter_map(|t| t.parse::<f32>().ok())
+        .collect();
+    let out = if (key == "axis" || key == "path" || key == "bbox" || key == "face_left" || key == "face_right") && nums.len() >= 4 {
+        format!(
+            "من ({:.2}، {:.2}) إلى ({:.2}، {:.2}) م",
+            nums[0] / 1000.0,
+            nums[1] / 1000.0,
+            nums[2] / 1000.0,
+            nums[3] / 1000.0
+        )
+    } else if key.ends_with("_mm") || key == "length" || key == "thickness" || key == "width" || key == "height" {
+        match value.trim().parse::<f32>() {
+            Ok(mm) => format!("{:.2} م ({:.0} مم)", mm / 1000.0, mm),
+            Err(_) => value.to_string(),
+        }
+    } else if key == "form" {
+        match value.trim() {
+            "wall" => "حيطة".to_string(),
+            "column" => "عمود".to_string(),
+            "beam" => "كمرة".to_string(),
+            "slab" => "بلاطة".to_string(),
+            "opening" => "فتحة".to_string(),
+            "stair" => "سلم".to_string(),
+            "room" => "غرفة".to_string(),
+            "foundation" => "قاعدة".to_string(),
+            other => other.to_string(),
+        }
+    } else if key == "hatched" {
+        match value.trim() {
+            "نعم" | "true" | "1" => "نعم".to_string(),
+            _ => "لا".to_string(),
+        }
+    } else {
+        value.to_string()
+    };
+    (name.to_string(), out)
 }

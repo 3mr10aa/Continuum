@@ -3899,7 +3899,10 @@ slint::slint! {
 
             // The record: every element by level, its number, its kind and its type.
             if root.core-has-model && root.core-profile : Rectangle {
-                x: root.col-x; y: 100px; width: root.col-w; height: parent.height - 124px;
+                // The card is the size of what it holds: a panel with a thousand pixels of
+                // nothing under it reads as a page that is missing its other half.
+                x: root.col-x; y: 100px; width: root.col-w;
+                height: Math.min(parent.height - 124px, 24px + root.core-rows.length * 28px);
                 border-radius: 14px; background: rail; border-width: 1px; border-color: #ffffff1f;
                 ScrollView {
                     x: 8px; y: 8px; width: parent.width - 16px; height: parent.height - 16px;
