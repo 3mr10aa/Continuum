@@ -4912,6 +4912,64 @@ def _recognise(drawing, wall_height: float | None = None) -> dict:
                                       "from_mm": round(gap_from, 1), "to_mm": round(gap_to, 1),
                                       "length_mm": round(gap_to - gap_from, 1),
                                       "state": "nothing_drawn"})
+    # A bay is one panel and the opening beside it, measured from one panel's start to the next:
+    # the pitch is the drawing's, the panel and the opening are what it is made of, and the layers
+    # inside the opening say whether it is glazed, framed or empty. Counted per line, because a
+    # total over four lines hides a line whose bays are all different.
+    _bays = []
+    for key, spans in _facade_by_line.items():
+        spans.sort()
+        for index in range(len(spans) - 1):
+            bay_from, bay_to = spans[index][0], spans[index + 1][0]
+            gap_from, gap_to = spans[index][1], spans[index + 1][0]
+            if bay_to - bay_from <= 0.0:
+                continue
+            layers = set()
+            for prim in drawing.prims:
+                if prim.get("space") == "paper":
+                    continue
+                pts = prim.get("pts") or ()
+                if not pts:
+                    continue
+                xs = [p[0] for p in pts]
+                ys = [p[1] for p in pts]
+                if key[0] == "H":
+                    if max(xs) < gap_from - 1.0 or min(xs) > gap_to + 1.0:
+                        continue
+                    if max(ys) < key[1] - 600.0 or min(ys) > key[1] + 600.0:
+                        continue
+                else:
+                    if max(ys) < gap_from - 1.0 or min(ys) > gap_to + 1.0:
+                        continue
+                    if max(xs) < key[1] - 600.0 or min(xs) > key[1] + 600.0:
+                        continue
+                layers.add(prim.get("layer"))
+            roles_here = sorted({(drawing.layers.get(name) or {}).get("role") or "other"
+                                 for name in layers})
+            # Whether the opening carries a window is the opening's own fact, not a guess from
+            # whatever else shares the band: the four 6,940 mm openings sit in the middle of a
+            # side and the geometry near them is the building, not glazing.
+            has_window = False
+            for candidate in openings:
+                if candidate.get("kind") != "window":
+                    continue
+                centre = candidate.get("center") or (0.0, 0.0)
+                along, across = ((centre[0], centre[1]) if key[0] == "H"
+                                 else (centre[1], centre[0]))
+                if gap_from - 1.0 <= along <= gap_to + 1.0 and abs(across - key[1]) <= 600.0:
+                    has_window = True
+                    break
+            _bays.append({"line": f"{key[0]}@{key[1]:g}",
+                          "bay_from_mm": round(bay_from, 1), "bay_to_mm": round(bay_to, 1),
+                          "pitch_mm": round(bay_to - bay_from, 1),
+                          "opening_mm": round(max(0.0, gap_to - gap_from), 1),
+                          "opening_kind": ("glazed" if has_window else "nothing_drawn"),
+                          "layers": sorted(name for name in layers if name),
+                          "roles": roles_here})
+    counts["facade_bays"] = {"count": len(_bays),
+                             "by_kind": {kind: sum(1 for b in _bays if b["opening_kind"] == kind)
+                                         for kind in sorted({b["opening_kind"] for b in _bays})},
+                             "named": _bays}
     counts["facade_glazed_mm"] = round(_glazed, 1)
     counts["facade_corner_zone"] = {"count": len(_corner_zones),
                                     "length_mm": round(sum(z["length_mm"]
