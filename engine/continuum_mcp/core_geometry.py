@@ -185,6 +185,13 @@ def read_drawing(path: str, wall_height: float = 3000.0, svg_path: str | None = 
         "evidence": built["evidence"],
         "discipline": verdict.get("discipline"),
         "model": model,
+        # Which reader made this answer, at the top level and not only inside the model: a number
+        # without the code that made it is not comparable with another number, and a field that
+        # exists only inside a helper is a field the caller never sees. 25 December: the reader
+        # reported the tree's commit under this name, then the app path returned None.
+        "reader_version": (model.get("reader") or {}).get("reader_version"),
+        "reader_commit": (model.get("reader") or {}).get("reader_commit"),
+        "reader_commit_source": (model.get("reader") or {}).get("reader_commit_source"),
         # The two shapes that live under `meta`, promoted to the root together: `layouts` and
         # `sheets` are siblings in `meta`, and promoting one of them alone is how the shell read
         # the root, found no `sheets`, and drew a page with no paper while the reader was holding
@@ -314,8 +321,13 @@ def _cache_key(path: str, wall_height: float, include_svg: bool) -> str:
     import hashlib
 
     stat = Path(path).stat()
+    # The commit is in the key with the content stamp: the stamp says the code did not change, and
+    # the commit says which code is being named. Without it a cached answer reported the commit
+    # that was HEAD when it was built, which is not the commit whose files produced it.
+    from .reader.model import _reader_identity
+
     raw = (f"{Path(path).resolve()}|{stat.st_size}|{int(stat.st_mtime)}|{wall_height}|"
-           f"{include_svg}|{_reader_stamp()}")
+           f"{include_svg}|{_reader_stamp()}|{_reader_identity().get('reader_commit')}")
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
 
 
