@@ -460,7 +460,11 @@ def explode_inserts(entities, blocks, *, depth=0, stack=()):
     placement's own name and point, and dropping it would trade one lost reading for another.
     """
     out: list[dict] = []
-    stats = {"inserts": 0, "expanded": 0, "missing": 0, "too_deep": 0, "geometry": 0}
+    # `missing` is a count, and a count of a thing nobody can name is a number a person has to
+    # take on trust. The names travel beside it, so the block that is not in the file can be
+    # looked for instead of guessed at.
+    stats = {"inserts": 0, "expanded": 0, "missing": 0, "too_deep": 0, "geometry": 0,
+             "missing_names": [], "too_deep_names": []}
     for e in entities:
         if e.get("type") != "INSERT":
             out.append(e)
@@ -470,10 +474,12 @@ def explode_inserts(entities, blocks, *, depth=0, stack=()):
         block = blocks.get(name)
         if block is None:
             stats["missing"] += 1
+            stats["missing_names"].append(name)
             out.append(e)
             continue
         if name in stack or depth >= MAX_BLOCK_DEPTH:
             stats["too_deep"] += 1
+            stats["too_deep_names"].append(name)
             out.append(e)
             continue
         at = (e.get("pts") or [[0.0, 0.0]])[0]
@@ -486,6 +492,8 @@ def explode_inserts(entities, blocks, *, depth=0, stack=()):
                                      depth=depth + 1, stack=stack + (name,))
         for key in ("inserts", "expanded", "missing", "too_deep", "geometry"):
             stats[key] += sub[key]
+        for key in ("missing_names", "too_deep_names"):
+            stats[key].extend(sub[key])
         # The placement stays: a door or a window is read from the INSERT's own name and
         # point, so the block's linework is added beside it rather than instead of it.
         out.append(e)

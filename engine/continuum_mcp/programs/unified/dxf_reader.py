@@ -71,6 +71,25 @@ def _layer_of(r, parent: str = "") -> str:
     return parent or own or "0"
 
 
+def child_handle(parent, own, index=None):
+    """The one place a composite handle is built: the parent's name, a slash, the child's own
+    handle, and - when one record stands for several placed copies - that copy's index.
+
+    Every entity type goes through here: a primitive inside a block, a hatch and its lines and
+    its boundary, a dimension, an attribute, a nested block. The name is what a person reads on
+    the screen and what a program matches on, so building it at each site is how the same shape
+    ends up with one name in one path and another name in another - and how "the analyzer's
+    block entities" and "the primitives inside blocks" become two numbers with one name instead
+    of a comparison.
+    """
+    own = "" if own in (None, "") else str(own)
+    if index is not None:
+        own = f"{own}[{index}]"
+    if not parent:
+        return own
+    return f"{parent}/{own}" if own else str(parent)
+
+
 def _apply(m, p):
     return (m[0] * p[0] + m[2] * p[1] + m[4], m[1] * p[0] + m[3] * p[1] + m[5])
 
@@ -584,9 +603,7 @@ class _Expander:
                     # walked with the current transform and never with an INSERT matrix (a
                     # dimension's group 70 is its type and 71 its text attachment, not an array).
                     base_point, records = self.blocks[name]
-                    handle = r.first(5, "").strip() or f"d{len(self.out)}"
-                    if parent:
-                        handle = f"{parent}/{handle}"
+                    handle = child_handle(parent, r.first(5, "").strip() or f"d{len(self.out)}")
                     # The block draws the dimension, so it is walked on the dimension's own
                     # layer: the record and the shapes it draws must agree, or hiding the
                     # layer removes the record and leaves the drawing on the sheet.
@@ -637,7 +654,7 @@ class _Expander:
                     e["r"] *= math.hypot(transform[0], transform[1])
                 if e["layer"] == "0":
                     e["layer"] = layer
-                e["handle"] = f"{parent}/{e['handle'] or len(self.out)}"
+                e["handle"] = child_handle(parent, e["handle"] or len(self.out))
                 e["parent"] = parent
             elif not e["handle"]:
                 e["handle"] = "g" + hashlib.sha1(repr((e["type"], e["pts"])).encode()).hexdigest()[:10]
@@ -720,6 +737,9 @@ class _Expander:
         # exactly that - hatches written without a handle, whose lines and whose region were
         # both left nameless and could not be matched to each other.
         owner_key = r.first(5, "") or f"hatch@{len(self.hatch_regions) + 1}"
+        # The hatch's own name says where it lives: a fill inside a block is named by its
+        # block, and its lines and its boundary are named by the fill.
+        hatch_name = child_handle(parent, owner_key)
         base = {"layer": _layer_of(r, layer), "closed": True,
                 "handle": r.first(5, "") or "", "parent": parent,
                 "pattern": info["name"], "solid": info["solid"],
@@ -743,8 +763,8 @@ class _Expander:
                            # The hatch that generated this line. It is the one owner the file
                            # states: the pattern was computed from this boundary, so a line is
                            # inside this area and no other without a single geometric test.
-                           "hatch": base.get("hatch_owner") or base["handle"],
-                           "handle": f"{base['handle']}/h{index}"})
+                           "hatch": hatch_name,
+                           "handle": child_handle(hatch_name, f"h{index}")})
             self.hatch_counts["lines_generated"] += len(lines)
         # The region itself, kept whether or not the pattern produced lines: a solid fill emits
         # a poly below, a patterned one used to emit nothing but its lines, and the area - the
@@ -759,7 +779,7 @@ class _Expander:
             return
         for index, loop in enumerate(loops):
             self.emit({**base, "type": "poly", "pts": loop, "fill": bool(info["solid"]),
-                       "handle": f"{base['handle']}/b{index}"})
+                       "handle": child_handle(hatch_name, f"b{index}")})
 
     def insert(self, r, transform, parent, layer, depth):
         # A block stands for something - a room, a door, a window type - and what it stands for
@@ -784,7 +804,7 @@ class _Expander:
                     self.attribs += 1
                     placed = _apply(transform, (child.num(10), child.num(20)))
                     self.emit({"type": "text", "layer": _layer_of(child, layer),
-                               "handle": f"{parent}/A{self.attribs}" if parent else f"A{self.attribs}",
+                               "handle": child_handle(parent, f"A{self.attribs}"),
                                "parent": parent, "pts": [placed], "text": value,
                                "height": child.num(40, 0.0) or None,
                                "rotation": child.num(50, 0.0),
@@ -799,9 +819,7 @@ class _Expander:
         if own_layer == "0" and layer:
             own_layer = layer
             self.layer_changes += 1
-        handle = r.first(5, "").strip() or f"i{len(self.out)}"
-        if parent:
-            handle = f"{parent}/{handle}"
+        handle = child_handle(parent, r.first(5, "").strip() or f"i{len(self.out)}")
         extent = self.extent(name) or (0.0, 0.0, 0.0, 0.0)
         columns, rows = max(1, int(r.num(70, 1))), max(1, int(r.num(71, 1)))
         if columns * rows > 10_000:
@@ -812,7 +830,7 @@ class _Expander:
                 # matrix() maps block coordinates (not yet base-shifted) to the world.
                 center = _apply(m, (base[0] + (extent[0] + extent[2]) / 2, base[1] + (extent[1] + extent[3]) / 2))
                 scale_x, scale_y = math.hypot(m[0], m[1]), math.hypot(m[2], m[3])
-                key = handle if rows * columns == 1 else f"{handle}[{row},{column}]"
+                key = child_handle(handle, "", index=f"{row},{column}") if rows * columns > 1 else handle
                 self.emit({"type": "insert", "name": name, "layer": own_layer, "handle": key,
                            "closed": False, "parent": parent, "attributes": dict(attributes),
                            "pts": [_apply(m, base)], "center": center,
@@ -1373,6 +1391,7 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
     # from ENTITIES (a handle seen twice) is not read again.
     read_layouts = _layouts(_records(text))
     seen_handles = {prim.get("handle") for prim in expander.out if prim.get("handle")}
+    dropped_repeat_names: list[str] = []
     for block_name in sorted(blocks):
         if not block_name.startswith("*Paper_Space"):
             continue
@@ -1384,14 +1403,22 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
             if layout_name:
                 prim["layout"] = layout_name
         kept = []
+        repeats = []
         for prim in expander.out[before:]:
             handle = prim.get("handle")
             if handle and handle in seen_handles:
+                # A name that two elements answer to is not a duplicate: it is one element
+                # that cannot be told from another. The skip is kept (the sheet is read
+                # twice otherwise) but it is counted and named, because a silent skip is how
+                # 18 elements of one drawing left the sheet without anyone seeing it.
+                repeats.append(handle)
                 continue
             if handle:
                 seen_handles.add(handle)
             kept.append(prim)
         expander.out[before:] = kept
+        if repeats:
+            dropped_repeat_names.extend(repeats)
 
     # A sheet's viewports belong to that sheet: they are what gives it a scale. The fields are
     # copied onto the layout so a reader never has to join two lists to draw one sheet.
@@ -1564,6 +1591,11 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
             "ignored": dict(sorted(expander.ignored.items())),
             "read_by_kind": dict(sorted(expander.read_by_kind.items())),
             "block_names": sorted(expander.block_names),
+            # A paper-space record whose name was already on the sheet is skipped, and the
+            # count and the names travel with the read: a skip nobody can see is how 18
+            # elements of one drawing left the sheet without a word.
+            "dropped_repeat_handles": len(dropped_repeat_names),
+            "dropped_repeat_names": dropped_repeat_names,
             "layouts": read_layouts,
             "hatch": {"boundaries": expander.hatch_counts["boundaries"],
                       "lines_generated": expander.hatch_counts["lines_generated"],

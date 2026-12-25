@@ -344,8 +344,33 @@ class Reader(unittest.TestCase):
         # A hatch is read now: it is counted as a hatch, not as an unsupported record. A hatch
         # with no boundary contributes no primitive, and that is what the hatch counters say.
         self.assertEqual(d["unsupported"], {"DIMENSION": 1})
-        self.assertEqual(d["hatch"], {"boundaries": 0, "lines_generated": 0, "hatches_capped": 0})
+        # The hatch counters carry more than three keys now - what the pattern produced, what
+        # stayed on the sheet, and the region of every fill - so the test reads the decision
+        # instead of comparing a dict that grows every time the record learns something.
+        hatch = d["hatch"]
+        self.assertEqual(hatch["boundaries"], 0)
+        self.assertEqual(hatch["lines_generated"], 0)
+        self.assertEqual(len(hatch["regions"]), 2, "a fill with no boundary keeps its region")
+        self.assertTrue(all(r["lines"] == 0 for r in hatch["regions"]))
         self.assertEqual(d["read_by_kind"].get("HATCH"), 2)
+
+    def test_a_handle_says_which_block_it_lives_in_and_no_two_share_a_name(self):
+        """The name of a primitive is where it lives, and it belongs to one primitive.
+
+        On the real sheet 18 fills inside 18 different blocks wore five names between them, so
+        a name that two things answer to could not be picked, counted or hidden: whatever the
+        lookup found, it was not the one the person meant. Every child name is built in one
+        place now - child_handle - and this is the test that keeps it that way.
+        """
+        inner = [[(0, "LINE"), (8, "0"), (5, "AA"), (10, 0), (20, 0), (11, 1), (21, 1)]]
+        outer = [[(0, "INSERT"), (8, "0"), (5, "BB"), (2, "INNER"), (10, 0), (20, 0)]]
+        d = self.read([[(0, "INSERT"), (8, "L"), (5, "C1"), (2, "OUTER"), (10, 0), (20, 0)],
+                       [(0, "INSERT"), (8, "L"), (5, "C2"), (2, "OUTER"), (10, 50), (20, 0)]],
+                      blocks=[("INNER", inner), ("OUTER", outer)])
+        handles = [e["handle"] for e in d["entities"]]
+        self.assertEqual(len(handles), len(set(handles)), handles)
+        self.assertIn("C1/BB/AA", handles)
+        self.assertIn("C2/BB/AA", handles)
 
     def test_text_codes(self):
         d = self.read([[(0, "TEXT"), (8, "T"), (10, 0), (20, 0), (1, "%%c100 \\U+0627\\U+0644")]])
