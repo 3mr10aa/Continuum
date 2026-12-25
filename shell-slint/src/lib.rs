@@ -8754,6 +8754,17 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
     // stored line: `page.status` carries the tab's own line ("البلان"), and a strip that read
     // it showed the tab's name instead of a single number. Counted here, printed here, drawn
     // here - one source, one moment.
+    #[cfg(feature = "frames")]
+    if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+        // Moment 3: the page whose counters are written on the strip.
+        eprintln!(
+            "page_moment: strip ptr={} sheet={} has_drawing={} line={:?}",
+            &c.page_runtime.page as *const _ as usize,
+            c.page_runtime.page.sheet.is_some(),
+            c.page_runtime.page.has_drawing(),
+            c.page_runtime.page.counts_line()
+        );
+    }
     let status_line = c.page_runtime.page.counts_line();
     ui.set_core_status(status_line.clone().into());
     // The marker a frame waits for: printed from the one place that gives the strip its numbers,
@@ -8838,6 +8849,17 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
         }
     }
     c.page_runtime.set_view(c.view.0 as f32, c.view.1 as f32);
+    #[cfg(feature = "frames")]
+    if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+        // Moment 2: the page whose geometry is rendered.
+        eprintln!(
+            "page_moment: render ptr={} sheet={} has_drawing={} tab={:?}",
+            &c.page_runtime.page as *const _ as usize,
+            c.page_runtime.page.sheet.is_some(),
+            c.page_runtime.page.has_drawing(),
+            c.page_runtime.page.tab
+        );
+    }
     let page_render = match c.page_runtime.page.tab {
         core::page::Tab::Solid => c.page_runtime.render_solid(c.view.0, c.view.1)
             .map(|f| (f, Vec::new())),
@@ -10404,6 +10426,18 @@ fn core_show_answer(
                         match c.page_runtime.open(&v, &sheet_name) {
                             Ok(()) => {
                                 println!("page: sheet {sheet_name:?} taken by the page");
+                                #[cfg(feature = "frames")]
+                                if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+                                    // Moment 1: the page that took the sheet, by address, with the
+                                    // sheet it holds. The other two moments print the same three
+                                    // facts, so a difference names which of the two it is.
+                                    eprintln!(
+                                        "page_moment: open ptr={} sheet={} has_drawing={}",
+                                        &c.page_runtime.page as *const _ as usize,
+                                        c.page_runtime.page.sheet.is_some(),
+                                        c.page_runtime.page.has_drawing()
+                                    );
+                                }
                                 // The view, set where the drawing lands and not before it: a
                                 // load puts the page back on the plan, so a view chosen before
                                 // the load is a view the load throws away.
