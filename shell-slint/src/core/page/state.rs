@@ -1030,15 +1030,21 @@ impl PageState {
         if !kind.is_empty() {
             parts.push(format!("نوع الرسمة: {kind}"));
         }
-        for r in &s.model.ranges {
-            if r.out_of_range > 0 {
-                parts.push(format!(
-                    "{} {} بره المدى (من {})",
-                    Self::counted(r.out_of_range),
-                    r.kind_ar(),
-                    Self::counted(r.count)
-                ));
-            }
+        // One part, not one part per type. The per-type row already says how many of that type
+        // are outside their range, next to the type's own heading and its own count; three
+        // "out of range (of N)" clauses on this line repeated those numbers in a second place
+        // and made the line long enough that the wrap fell inside one of them - "35 باب بره
+        // المدى (من 77)" was read on screen as two broken fragments. The strip names the types
+        // that have any, and the count of each; the denominator stays on the type's own row.
+        let outside: Vec<String> = s
+            .model
+            .ranges
+            .iter()
+            .filter(|r| r.out_of_range > 0)
+            .map(|r| format!("{} {}", Self::counted(r.out_of_range), r.kind_ar()))
+            .collect();
+        if !outside.is_empty() {
+            parts.push(format!("بره المدى: {}", outside.join(" · ")));
         }
         parts.join(" · ")
     }

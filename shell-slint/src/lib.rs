@@ -8562,12 +8562,15 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
     // The strip names the tree that made the frame. The commit is read from git at build
     // time (build.rs) and baked into the binary, so a picture can be traced to its code
     // without a console or a debug build. `+dirty` says the tree had uncommitted changes.
-    // The corner strip is narrow: forty hex characters do not fit in it, and a sha cut in
-    // half is not a sha. The corner shows the first ten, and the long line carries the whole
-    // one with the word that says what it is.
+    //
+    // The sha is not on the sync line any more. It sat there as "last sync <time> . f089a490b1":
+    // two numbers under one name - a sync time and a build commit - and the commit is an
+    // internal id that a person opening a drawing cannot act on. The sync line says when the
+    // file was synced; the `build <sha>` line below carries the commit, whole, with the word
+    // that says what it is, and the frame's own log carries it too, so a photograph is still
+    // tied to the code that drew it without an id inside the drawing's header.
     let build_sha = env!("CONTINUUM_BUILD_SHA");
-    let short: String = build_sha.chars().take(10).collect();
-    ui.set_core_sync(format!("{} · {}", c.synced, short).into());
+    ui.set_core_sync(c.synced.clone().into());
     ui.set_core_status(format!("build {} · {}", build_sha, c.status).into());
     // Set with the frame below, because how many numbers fit is a fact about the frame.
     ui.set_core_note(c.note.clone().into());
