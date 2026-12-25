@@ -8748,6 +8748,16 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
     // here - one source, one moment.
     let status_line = c.page_runtime.page.counts_line();
     ui.set_core_status(status_line.clone().into());
+    // The marker a frame waits for: printed from the one place that gives the strip its numbers,
+    // and only once the page holds a drawing. A frame taken before this line is a photograph of
+    // the screen before the drawing landed - three frames of an empty page carried the same md5
+    // and each looked like a real result.
+    {
+        static APPLIED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if c.page_runtime.page.has_drawing() && !APPLIED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            println!("page: applied {:?}", c.page_runtime.page.drawing_name());
+        }
+    }
     let strip_w = (ui.window().size().width as f32 - 224.0 - 200.0).max(320.0);
     // The counters: a line that needs more room than its row has is refused here, before the
     // frame is taken, instead of being elided on screen where nobody sees what was lost.
