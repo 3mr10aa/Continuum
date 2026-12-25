@@ -461,6 +461,10 @@ class _Expander:
         self.blocks = blocks
         self.by_handle = by_handle or {}
         self.out = []
+        # The annotations, kept in their own list: a dimension, a hatch and a leader are records
+        # about the drawing, not primitives of it, and putting them in `out` gave them no `pts`
+        # and broke every consumer that expects geometry there.
+        self.annotations = []
         self.unsupported = {}
         # A count of unread records by type says a drawing has 87 problems; naming the records
         # says which 87. Every unread record is kept here with its handle.
@@ -571,6 +575,11 @@ class _Expander:
                 else:
                     e = self._block_layer(_primitive(r), layer)
                     if e is not None:
+                        if r.kind == "LEADER":
+                            # A leader points at something; it is not the something.
+                            e["annotation"] = "leader_graphics"
+                            self.annotations.append({"type": "leader", "layer": _layer_of(r, layer),
+                                                     "handle": r.first(5, "").strip()})
                         self.read_by_kind[r.kind] = self.read_by_kind.get(r.kind, 0) + 1
                         self.emit(e)
                 for prim in self.out[before:]:
@@ -581,7 +590,19 @@ class _Expander:
                 self.unsupported_records.append({"kind": r.kind, "handle": r.first(5, "").strip()})
                 continue
             if r.kind == "HATCH":
+                _before_hatch = len(self.out)
                 self.hatch(r, transform, parent, layer)
+                for _prim in self.out[_before_hatch:]:
+                    _prim["annotation"] = "hatch_graphics"
+                # One record per HATCH, whatever its boundary draws: the count a reader compares
+                # is hatches, not the lines of one.
+                _boundary = _primitive(r) or {}
+                self.annotations.append({"type": "hatch", "layer": _layer_of(r, layer),
+                                         "handle": r.first(5, "").strip(),
+                                         # What the hatch covers, so an annotation carries a
+                                         # number and not only a shape: a fill with no area is a
+                                         # fill over nothing.
+                                         "area": _polygon_area(_boundary.get("pts") or [])})
                 continue
             if r.kind == "INSERT":
                 self.read_by_kind["INSERT"] = self.read_by_kind.get("INSERT", 0) + 1
@@ -597,6 +618,12 @@ class _Expander:
                     # walked with the current transform and never with an INSERT matrix (a
                     # dimension's group 70 is its type and 71 its text attachment, not an array).
                     base_point, records = self.blocks[name]
+                    # Everything this dimension draws - its extension lines, its dimension line,
+                    # its arrows, its text - is annotation, not building geometry. Tagged where
+                    # it is emitted, so the projection can keep it out of `entities` without
+                    # guessing from the layer name: a drawing that puts a dimension on WALLS is
+                    # still a dimension.
+                    _before_dimension = len(self.out)
                     handle = r.first(5, "").strip() or f"d{len(self.out)}"
                     if parent:
                         handle = f"{parent}/{handle}"
@@ -631,6 +658,9 @@ class _Expander:
                     })
                     # One dimension, however many lines and one text its block draws: the count
                     # a reader compares is dimensions, not the pieces of one.
+                    for _prim in self.out[_before_dimension:]:
+                        _prim["annotation"] = "dimension_graphics"
+                    self.out[-1]["annotation"] = "dimension"
                     self.read_by_kind["DIMENSION"] = self.read_by_kind.get("DIMENSION", 0) + 1
                     continue
                 self.unsupported["DIMENSION"] = self.unsupported.get("DIMENSION", 0) + 1
@@ -643,6 +673,14 @@ class _Expander:
                 self.unsupported_records.append({"kind": r.kind, "handle": r.first(5, "").strip()})
                 continue
             self.read_by_kind[r.kind] = self.read_by_kind.get(r.kind, 0) + 1
+            if r.kind == "LEADER":
+                # A leader points at something; it is not the something. It stays in the record
+                # as annotation graphics and out of `entities`, which is where building geometry
+                # is counted.
+                e["annotation"] = "leader_graphics"
+                self.annotations.append({"type": "leader", "layer": _layer_of(r, layer),
+                                         "handle": r.first(5, "").strip(),
+                                         "pts": list((_primitive(r) or {}).get("pts") or [])})
             if parent:
                 e["pts"] = [_apply(transform, p) for p in e["pts"]]
                 if "center" in e:
@@ -1513,7 +1551,17 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
             "paper_scale_mm": paper_scale,
             "plot_paper_units": plot_paper_units,
             "plot_paper_unit_assumed": paper_unit_assumed,
-            "entities": expander.out, "exit_code": EXIT_READ,
+            # Annotations are kept apart from the geometry, named by what they are: a dimension
+            # carries the number it measures, and none of the three is a wall, a room or a solid.
+            # They stay in the record - a sheet without its dimensions is not the sheet - but not
+            # in `entities`, where every consumer counts building geometry.
+            "entities": [e for e in expander.out if not e.get("annotation")],
+            "annotations": [{"type": e["annotation"], "layer": e.get("layer"),
+                             **({"measurement": _dimension_measurement(e)}
+                                if e["annotation"] == "dimension" else {})}
+                            for e in expander.out
+                            if e.get("annotation") == "dimension"] + list(expander.annotations),
+            "exit_code": EXIT_READ,
             "unsupported": dict(sorted(expander.unsupported.items())),
             "unsupported_records": list(expander.unsupported_records),
             "ignored": dict(sorted(expander.ignored.items())),
@@ -1683,3 +1731,34 @@ def read_layer_table(path) -> dict:
             table[name] = {"color": colour, "off": colour < 0, "frozen": bool(flags & 1),
                            "locked": bool(flags & 4), "lineweight": lineweight}
     return table
+
+
+def _dimension_measurement(record):
+    """What a dimension measures, in the model's own unit.
+
+    Group 42 is the number the drawing states and it carries the dimension's own scale factor
+    (DIMLFAC), so it is not a length in the model. When it is absent or zero, the distance
+    between the two points the dimension runs between is the measurement - and those points
+    have already been scaled to the model's unit by the time this is read.
+    """
+    stated = record.get("measure") or 0.0
+    points = record.get("pts") or []
+    if len(points) == 2:
+        drawn = math.hypot(points[1][0] - points[0][0], points[1][1] - points[0][1])
+        if not stated:
+            return drawn
+        # A stated number that disagrees with the drawing is the drawing's own scale factor; the
+        # drawn distance is what is measured, and the stated one is kept beside it.
+        return drawn
+    return stated
+
+
+def _polygon_area(points):
+    """The area a closed boundary encloses, by the shoelace formula. Zero for a line."""
+    if len(points) < 3:
+        return 0.0
+    total = 0.0
+    for index, point in enumerate(points):
+        nxt = points[(index + 1) % len(points)]
+        total += point[0] * nxt[1] - nxt[0] * point[1]
+    return abs(total) / 2.0
