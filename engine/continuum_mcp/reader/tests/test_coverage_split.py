@@ -16,6 +16,10 @@ import pytest
 from continuum_mcp.reader.drawing import Drawing
 from continuum_mcp.reader.model import _coverage_verdict
 
+from .corpus import require
+
+DRAWING = require("26-3")
+
 
 def _drawing(prims: list) -> Drawing:
     return Drawing(Path("split.dxf"), prims,

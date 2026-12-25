@@ -15,6 +15,10 @@ import pytest
 from continuum_mcp.reader.drawing import Drawing
 from continuum_mcp.reader.identity import identity, sheets
 
+from .corpus import require
+
+DRAWING = require("26-3")
+
 
 def _frame(x0: float, y0: float, w: float = 400.0, h: float = 277.0, pid: str = "F1") -> dict:
     return {"id": pid, "type": "poly", "closed": True, "layer": "BORDER",

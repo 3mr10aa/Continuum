@@ -15,6 +15,10 @@ import pytest
 
 from continuum_mcp.reader.model import _reader_commit, _reader_identity
 
+from .corpus import require
+
+DRAWING = require("26-3")
+
 
 def _git(folder: Path, *args: str) -> str:
     return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
