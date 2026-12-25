@@ -408,6 +408,11 @@ impl Core {
             .map(|l| (l.id.clone(), l.name.clone(), l.elevation))
             .collect();
         self.hidden = vec![false; self.levels.len()];
+        // The scene is stored before the camera is fitted to it. It used to be the other way
+        // round: the camera was fitted to whatever scene was there before, then the new scene
+        // was stored - so the eye was fitted to the 12 m sample and the frame drew the 95 m
+        // building. The camera is fitted to what is drawn, so what is drawn goes in first.
+        self.scene = Some(scene.clone());
         self.cam = Camera::for_scene(&scene);
         // The camera is rebuilt from the scene here; the box the page is fitted to is the
         // page's, so it goes back on top of that or the solid view jumps to the whole file
@@ -612,6 +617,11 @@ impl Core {
         let features = value.get("features").cloned().unwrap_or(serde_json::Value::Null);
         self.levels = vec![("S".to_string(), "solid".to_string(), scene.bbox_min[2])];
         self.hidden = vec![false];
+        // The scene is stored before the camera is fitted to it. It used to be the other way
+        // round: the camera was fitted to whatever scene was there before, then the new scene
+        // was stored - so the eye was fitted to the 12 m sample and the frame drew the 95 m
+        // building. The camera is fitted to what is drawn, so what is drawn goes in first.
+        self.scene = Some(scene.clone());
         self.cam = Camera::for_scene(&scene);
         // The camera is rebuilt from the scene here; the box the page is fitted to is the
         // page's, so it goes back on top of that or the solid view jumps to the whole file
@@ -648,6 +658,11 @@ impl Core {
         }
         self.levels = vec![("S".to_string(), "solid".to_string(), scene.bbox_min[2])];
         self.hidden = vec![false];
+        // The scene is stored before the camera is fitted to it. It used to be the other way
+        // round: the camera was fitted to whatever scene was there before, then the new scene
+        // was stored - so the eye was fitted to the 12 m sample and the frame drew the 95 m
+        // building. The camera is fitted to what is drawn, so what is drawn goes in first.
+        self.scene = Some(scene.clone());
         self.cam = Camera::for_scene(&scene);
         // The camera is rebuilt from the scene here; the box the page is fitted to is the
         // page's, so it goes back on top of that or the solid view jumps to the whole file
@@ -1165,7 +1180,11 @@ impl Core {
         // eye stands off by the box's diagonal and looks at its middle, and the distance grows
         // until every one of the box's eight corners is inside the frame. A distance taken
         // from a file's element list would be a distance for a different drawing.
-        if self.fit_index < 0 && self.fit_file.is_none() {
+        // The camera is fitted to what is drawn. In the solid view that is the scene the
+        // renderer walks, so the scene's own box is the frame - not the page's box, which is
+        // what this used to fall back to: the page is 13,440 mm wide and the building is
+        // 95,800, so the eye stood 20 m from a 95 m building and the frame was not a building.
+        if self.scene.is_some() {
             if let Some(scene) = self.scene.as_ref() {
                 let (lo, hi) = (scene.bbox_min, scene.bbox_max);
                 if lo[0].is_finite() && hi[0].is_finite() && hi[0] > lo[0] {
@@ -1197,6 +1216,11 @@ impl Core {
                         }
                         dist *= 1.05;
                     }
+                    #[cfg(feature = "frames")]
+                    if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+                        eprintln!("fit_camera: branch=scene_box distance={:.0}mm target=({:.0}, {:.0}, {:.0}) diag={:.0}mm",
+                                  cam.distance, cam.target[0], cam.target[1], cam.target[2], diag);
+                    }
                     self.cam = cam;
                     self.pivot3d = centre;
                     self.zoom = 1.0;
@@ -1224,6 +1248,11 @@ impl Core {
             .map(|m| m.walls.iter().map(|w| w.height).fold(0.0f32, f32::max))
             .unwrap_or(0.0);
         self.cam.distance = (span * 1.5).max(tallest * 2.5).max(200.0);
+        #[cfg(feature = "frames")]
+        if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+            eprintln!("fit_camera: branch=element_list span={:.0}mm tallest={:.0}mm distance={:.0}mm",
+                      span, tallest, self.cam.distance);
+        }
         self.pivot3d = self.cam.target;
     }
 
