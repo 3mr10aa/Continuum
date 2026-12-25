@@ -474,6 +474,31 @@ impl Controller {
                     "page-solid-elements: total={total} drawn={drawn} silent={} by_kind={:?} first_silent={:?}",
                     total - drawn, by_kind, silent
                 );
+                // An opening with no face of its own is not silent when the wall that hosts it
+                // is cut around it: the hole is in the wall's own face. The count says which
+                // ones are represented that way, and how many walls carry a hole at all.
+                if let Some(sheet) = self.page.sheet.as_ref() {
+                    let wall_ids: std::collections::BTreeSet<&str> =
+                        sheet.model.walls.iter().map(|w| w.id.as_str()).collect();
+                    let hosted: Vec<&crate::core::geom::Opening> = sheet
+                        .model
+                        .openings
+                        .iter()
+                        .filter(|o| wall_ids.contains(o.host.as_str()))
+                        .collect();
+                    let mut hosts: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
+                    for o in &hosted {
+                        hosts.insert(o.host.as_str());
+                    }
+                    eprintln!(
+                        "page-openings: total={} represented_in_wall={} walls_with_holes={} of {} walls · silent={}",
+                        sheet.model.openings.len(),
+                        hosted.len(),
+                        hosts.len(),
+                        sheet.model.walls.len(),
+                        sheet.model.openings.len() - hosted.len(),
+                    );
+                }
             }
             // What the solid drew, from the things themselves: the groups in the scene, the
             // faces they hold, the levels, and how long the frame took. A number that says
