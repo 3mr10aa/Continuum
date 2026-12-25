@@ -493,6 +493,46 @@ def carries_image(body: dict) -> bool:
 # attempts, the same ten ROLLOVER_ATTEMPTS allows, so the two ceilings cannot disagree about
 # how far a turn may go.
 MAX_FALLBACKS = 10
+def tool_call_from_text(text: str) -> dict:
+    """A tool call the model wrote as words, read back as a call.
+
+    A small model offered tools sometimes answers with the call itself -
+    `{"name": "diag.selfcheck", "arguments": {}}` - instead of putting it in the
+    provider's tool_calls field. On 25 December that JSON reached Amr's chat as the
+    answer to "how many walls". The words are a request to run a tool, so they are
+    run; the raw JSON never reaches the conversation in any case.
+    """
+    raw = str(text or "").strip()
+    if not raw or "{" not in raw or "}" not in raw:
+        return {}
+    start, end = raw.find("{"), raw.rfind("}")
+    if start < 0 or end <= start:
+        return {}
+    try:
+        obj = json.loads(raw[start:end + 1])
+    except ValueError:
+        return {}
+    if not isinstance(obj, dict):
+        return {}
+    fn = obj.get("function") if isinstance(obj.get("function"), dict) else {}
+    name = obj.get("name") or obj.get("tool") or fn.get("name")
+    if not isinstance(name, str) or not name.strip():
+        return {}
+    args = obj.get("arguments", obj.get("args", fn.get("arguments")))
+    if isinstance(args, str):
+        try:
+            args = json.loads(args)
+        except ValueError:
+            args = {}
+    elif args is None:
+        args = {}
+    if not isinstance(args, (dict, list)):
+        args = {}
+    return {"id": "textcall-%d" % (abs(hash(raw)) % (10 ** 10)), "type": "function",
+            "function": {"name": name.strip(),
+                         "arguments": json.dumps(args, ensure_ascii=False)}}
+
+
 def fallback_chain(app, body: dict, already: set, failed_provider: str = "") -> list[dict]:
     """The models to try after one fails, in order, each once, at most MAX_FALLBACKS of them.
 
@@ -2981,6 +3021,13 @@ class ApiServer:
                                 follow_streamed = 0
                                 if hasattr(app.model_caller, "stream") and surface is not None:
                                     nxt = {"text": "", "tool_calls": [], "usage": {}}
+                                    # Words are held for the length of one short call before they
+                                    # reach the screen. A model that writes its tool call as words
+                                    # had that JSON streamed to Amr on 25 December and printed as
+                                    # the answer; the call is run now, and its text is dropped
+                                    # before anyone sees it. Prose is flushed as soon as it is
+                                    # longer than any call, so an ordinary answer still streams.
+                                    held: list[str] = []
                                     for kind, payload in app.model_caller.stream(
                                             provider=model.get("provider", ""),
                                             base_url=model.get("base_url", ""),
@@ -2990,7 +3037,10 @@ class ApiServer:
                                             api_key=own_key or None, tools=surface.specs):
                                         if kind == "delta":
                                             follow_streamed += len(payload)
-                                            emit("delta", {"text": payload})
+                                            held.append(payload)
+                                            if sum(len(h) for h in held) >= 240:
+                                                emit("delta", {"text": "".join(held)})
+                                                held = []
                                         elif kind == "finish":
                                             nxt = {"text": payload.get("text") or "",
                                                    "tool_calls": payload.get("tool_calls") or [],
@@ -3012,9 +3062,30 @@ class ApiServer:
                                                                 **({"context": local_context}
                                                                    if local_context and _caller_takes(app.model_caller, "context") else {}),
                                                                 **extra)
+                                if held:
+                                    _held_text = "".join(held)
+                                    held = []
+                                    if not tool_call_from_text(_held_text):
+                                        emit("delta", {"text": _held_text})
+                                    else:
+                                        emit("log", {"event": "tool_call_as_text_held",
+                                                     "effect": "the call was held back and never shown"})
                                 text = nxt.get("text") or ""
                                 usage = nxt.get("usage") or usage
                                 pending = list(nxt.get("tool_calls") or [])
+                                if not pending and str(text or "").strip():
+                                    # The call arrived as words. It is still a call: run it and
+                                    # go round again rather than printing it as the answer.
+                                    _as_call = tool_call_from_text(text)
+                                    if _as_call:
+                                        app.run_log.append({"event": "tool_call_as_text",
+                                                            "tool": _as_call["function"]["name"]})
+                                        emit("log", {"event": "tool_call_as_text",
+                                                     "tool": _as_call["function"]["name"],
+                                                     "effect": "the model wrote the call as words; it is run as a call, not printed"})
+                                        pending = [_as_call]
+                                        text = ""
+                                        continue
                                 if follow_streamed:
                                     streamed_followup = True
                                 if not pending:
@@ -3188,6 +3259,15 @@ class ApiServer:
                         except Exception as exc:  # noqa: BLE001 - the answer is already written
                             app.run_log.append({"event": "turn_not_remembered",
                                                 "error": f"{type(exc).__name__}: {exc}"})
+                        if str(text or "").strip() and surface is not None and tool_call_from_text(text):
+                            # Every round ended with the model still asking for a tool. The
+                            # person gets a sentence about what happened, never the JSON.
+                            app.run_log.append({"event": "answer_refused_tool_json",
+                                                "text": str(text)[:200]})
+                            emit("log", {"event": "answer_refused_tool_json",
+                                         "effect": "the model's last turn was another tool call, not an answer"})
+                            text = ("الموديل فضل يطلب أدوات ومكتبش إجابة. ابعت السؤال تاني، "
+                                    "أو غيّر الموديل من زر «تلقائي».")
                         emit("done", {"text": text, "session_id": session_id,
                                       "set_aside": set_aside,
                                       "model": model.get("model"), "usage": usage,
