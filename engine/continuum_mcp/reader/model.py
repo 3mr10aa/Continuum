@@ -149,25 +149,45 @@ def _origin_suspects(prims):
     return found
 
 
+def _reader_commit(folder) -> str | None:
+    """The commit that last changed the reader's own files.
+
+    `git rev-parse HEAD` is the tree's commit, not the reader's: it moves when anything in the
+    repository changes, and it says nothing about the code that read the file. On 25 December the
+    shell reported the shell's own commit under the name `reader_commit`, and two runs of two
+    different readers could not be told apart on the same file with the same bytes. The reader's
+    last commit is asked for by path, so it changes when the reader changes and stays when
+    something else does.
+    """
+    import subprocess
+
+    try:
+        answer = subprocess.run(["git", "log", "-1", "--format=%h", "--", "."],
+                                cwd=str(folder), capture_output=True, text=True, timeout=2)
+    except Exception:  # noqa: BLE001 - a missing git is not a reading failure
+        return None
+    return answer.stdout.strip() or None
+
+
 def _reader_identity() -> dict:
-    """Which reader produced this model: the version, and the commit it was built from.
+    """Which reader produced this model: the version, and the commit that last changed it.
 
     A number without the code that made it is not comparable with another number: the same file
-    read by two commits gives two counts, and nothing in the model said which one it was.
+    read by two commits gives two counts, and nothing in the model said which one it was. The
+    commit is the reader's own, and the answer says where it came from.
     """
     import os
-    import subprocess
     from pathlib import Path
+
     version = "1.0"
+    folder = Path(__file__).resolve().parent
     commit = os.environ.get("CONTINUUM_READER_COMMIT")
+    source = "the CONTINUUM_READER_COMMIT environment" if commit else None
     if not commit:
-        try:
-            commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"],
-                                    cwd=str(Path(__file__).resolve().parents[3]),
-                                    capture_output=True, text=True, timeout=2).stdout.strip() or None
-        except Exception:  # noqa: BLE001 - a missing git is not a reading failure
-            commit = None
-    return {"reader_version": version, "reader_commit": commit}
+        commit = _reader_commit(folder)
+        source = "the last commit that changed the reader's own files" if commit else None
+    return {"reader_version": version, "reader_commit": commit,
+            "reader_commit_source": source}
 
 
 def _coverage_verdict(drawing, walls, openings, columns, stairs, rooms, slabs) -> dict:

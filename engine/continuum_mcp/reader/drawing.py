@@ -744,12 +744,6 @@ def _from_dxf(path: Path) -> Drawing:
     from .identity import identity as _sheet_identity
 
     _identity = _sheet_identity(Drawing(path, prims, layers, {}, []))
-    # The frame is the unit, not the file: a file with two sheets gives two papers, and a file
-    # whose frames cannot be told apart says so with the number of candidates it looked at.
-    from .identity import sheets as _sheet_sheets
-    # The unit travels with it: a viewport's scale is paper millimetres per model unit, so the
-    # file's own unit is what turns it into 1:N.
-    _sheets = _sheet_sheets(Drawing(path, prims, layers, {}, []), units["applied_mm"])
     # A third witness on the unit, and a free one: the scale the sheet states plus the drawing's
     # own extent give the size of the paper it was printed on. 127.5 units at 1:125 is a sheet
     # 1,020 mm wide if a unit is a metre, and 26 mm wide if it is an inch - and 26 mm is not a
@@ -761,31 +755,11 @@ def _from_dxf(path: Path) -> Drawing:
             _denominator = float(_scale_text.split(":", 1)[1])
         except ValueError:
             _denominator = None
-    implied_sheet = None
-    # A file that holds more than one sheet has no file-level paper: the extent covers every sheet
-    # and dividing it by one scale gives a size that does not exist. The per-frame answer is in
-    # `sheets`, and this field says why it is not answering instead of answering wrongly.
-    if (_sheets.get("count") or 0) > 1:
-        implied_sheet = {"scale": _scale_text or None, "paper_mm": None,
-                         "verdict": f"the file holds {_sheets['count']} sheets; each one's paper "
-                                    f"is in `sheets`, and a paper for the whole file is not a "
-                                    f"thing that exists"}
-    elif _denominator and extent_from_header:
-        _paper = max(extent_from_header) * units["applied_mm"] / _denominator
-        if 150.0 <= _paper <= 1300.0:
-            _verdict = "a known sheet size"
-        elif _paper < 150.0:
-            _verdict = "smaller than any sheet: the unit cannot be what the file declares"
-        else:
-            _verdict = "larger than any sheet: the unit cannot be what the file declares"
-        implied_sheet = {"scale": _scale_text, "paper_mm": round(_paper, 1), "verdict": _verdict}
     meta = {"suffix": path.suffix.lower(), "insunits": read["insunits"],
             "declared_unit": declared_unit, "bbox_in_declared_unit": bbox_in_declared_unit,
             "extent_from_header": extent_from_header, "extent_from_geometry": extent_from_geometry,
             "extmin": _emin, "extmax": _emax,
-            "identity": _identity, "implied_sheet": implied_sheet,
-            # Every sheet in the file, each with its own scale and its own paper.
-            "sheets": _sheets,
+            "identity": _identity,
             "extent_disagreement": extent_disagreement,
             "plausibility": plausibility,
             "units": "mm", "scale_mm": units["applied_mm"],
@@ -811,6 +785,34 @@ def _from_dxf(path: Path) -> Drawing:
             "unused_block_records": read.get("unused_block_records") or {},
             "hatch": read.get("hatch") or {},
             "layouts": read.get("layouts") or []}
+    # The frame is the unit, not the file: a file with two sheets gives two papers, and a file
+    # whose frames cannot be told apart says so with the number of candidates it looked at. The
+    # meta goes in, not an empty dict: a layout the file declares and draws no frame for is a
+    # sheet with no bounds, and the reader can only name it if it is told which layouts exist.
+    # The unit travels with it too: a viewport's scale is paper millimetres per model unit.
+    from .identity import sheets as _sheet_sheets
+
+    meta["sheets"] = _sheet_sheets(Drawing(path, prims, layers, meta, []), units["applied_mm"])
+    _sheets = meta["sheets"]
+    implied_sheet = None
+    # A file that holds more than one sheet has no file-level paper: the extent covers every sheet
+    # and dividing it by one scale gives a size that does not exist. The per-frame answer is in
+    # `sheets`, and this field says why it is not answering instead of answering wrongly.
+    if (_sheets.get("count") or 0) > 1:
+        implied_sheet = {"scale": _scale_text or None, "paper_mm": None,
+                         "verdict": f"the file holds {_sheets['count']} sheets; each one's paper "
+                                    f"is in `sheets`, and a paper for the whole file is not a "
+                                    f"thing that exists"}
+    elif _denominator and extent_from_header:
+        _paper = max(extent_from_header) * units["applied_mm"] / _denominator
+        if 150.0 <= _paper <= 1300.0:
+            _verdict = "a known sheet size"
+        elif _paper < 150.0:
+            _verdict = "smaller than any sheet: the unit cannot be what the file declares"
+        else:
+            _verdict = "larger than any sheet: the unit cannot be what the file declares"
+        implied_sheet = {"scale": _scale_text, "paper_mm": round(_paper, 1), "verdict": _verdict}
+    meta["implied_sheet"] = implied_sheet
     return Drawing(path, prims, layers, meta, notes)
 
 
