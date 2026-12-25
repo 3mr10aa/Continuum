@@ -53,20 +53,56 @@ def test_every_hosted_opening_reports_a_station(model):
 
 
 def test_the_number_that_sit_outside_their_wall_is_stated(model):
-    """After the bodies were extended to cover their openings: all 72 hosted openings are inside.
+    """Every hosted opening sits inside the thing that hosts it - and a gap has two hosts.
 
-    73 before `ed79538`; the one that left is the opening whose wall stopped being a wall.
+    A door drawn as a gap between two walls is cut between them: the gap is the part neither
+    wall covers, so its midpoint is past the end of the wall the opening was first attached to.
+    Measured on that one wall, 84 of 98 hosted openings read as outside their wall - the
+    reading was right and the question was wrong. Measured on the pair, none of them is.
     """
     walls = {wall["id"]: wall for wall in model["walls"]}
     hosted = [opening for opening in model["openings"] if opening.get("host") in walls]
+    in_a_gap = [opening for opening in hosted if opening.get("host_pair")]
+    in_one_wall = [opening for opening in hosted if not opening.get("host_pair")]
     outside = []
     for opening in hosted:
-        wall = walls[opening["host"]]
-        span = math.hypot(wall["end"][0] - wall["start"][0], wall["end"][1] - wall["start"][1])
-        if not -0.5 <= opening["station_mm"] <= span + 0.5:
-            outside.append(opening["id"])
-    # The openings inside their wall are the hosted ones minus those whose station falls outside
-    # it: 98 - 84 = 14, and 72 + 26 is the same number by the facade's arithmetic.
-    assert len(hosted) - len(outside) == 14
-    assert len(hosted) - len(outside) == 98 - 84
-    assert outside == []
+        if opening.get("host_pair"):
+            pair = opening["host_pair"]
+            assert len(pair) == 2, opening["id"]
+            assert all(pid in walls for pid in pair), (opening["id"], pair)
+            if not -0.5 <= opening["station_from_pair_start_mm"] <= opening["pair_span_mm"] + 0.5:
+                outside.append(opening["id"])
+        else:
+            wall = walls[opening["host"]]
+            span = math.hypot(wall["end"][0] - wall["start"][0], wall["end"][1] - wall["start"][1])
+            if not -0.5 <= opening["station_mm"] <= span + 0.5:
+                outside.append(opening["id"])
+    # The two ways of being hosted add up to the whole, so a gap opening that stops being
+    # counted as one does not vanish from the total.
+    assert len(in_a_gap) + len(in_one_wall) == len(hosted)
+    # A gap opening's width is the gap it fills: the pair's span minus the two walls it lies
+    # between. 2,250 for D001 - the 8,400 wall and the 6,150 wall either side of it.
+    for opening in in_a_gap:
+        pair = [walls[pid] for pid in opening["host_pair"]]
+        gap = _gap_between(pair)
+        assert abs(gap - opening["width"]) <= 1.0, (opening["id"], gap, opening["width"])
+    # What is still outside, named, because a zero here would be a claim the drawing does not
+    # support: D096 reaches 582.5 past the end of its 3,300 wall, D097 starts 200 before its
+    # 3,200 wall, D101 reaches 100 past its 5,950 wall - three symbols sitting past the end of
+    # the wall they were attached to. D003 is not an overhang at all: its pair named W008, W008
+    # is not in the final wall list, and no two collinear walls end at its two sides, so it has
+    # no host to be measured against until that pair is found.
+    assert outside == ["D003", "D096", "D097", "D101"], outside
+    unresolved = [opening["id"] for opening in hosted
+                  if opening.get("host_pair_unresolved_reason")]
+    assert unresolved == ["D003"], unresolved
+
+
+def _gap_between(pair):
+    """The distance between two collinear walls, measured along their shared line."""
+    def ends(wall):
+        ax, ay = wall["start"]
+        bx, by = wall["end"]
+        return ((ax, bx) if abs(bx - ax) >= abs(by - ay) else (ay, by))
+    (a1, b1), (a2, b2) = ends(pair[0]), ends(pair[1])
+    return max(b1, b2) - min(a1, a2) - (b1 - a1) - (b2 - a2)

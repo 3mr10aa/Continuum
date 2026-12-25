@@ -1113,6 +1113,30 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         wall["face_span_mm"], ignored = face_span_of(wall, _prims_by_id)
         wall["face_span_ignored_hatch_lines"] = ignored
         _ignored_hatch_lines += ignored
+    # A gap opening's pair is two walls, and the ids it was measured between were taken before
+    # the walls were deduped and merged: 3 of 83 named a wall that no longer exists. An id that
+    # no longer means anything is not a host, so the pair is resolved again against the walls as
+    # they now stand, by geometry - the wall that ends where the gap begins and the one that
+    # begins where it ends. What could not be resolved says so and names no pair.
+    _walls_by_id = {wall["id"]: wall for wall in walls}
+    for _opening in plan["openings"]:
+        _pair = _opening.get("host_pair")
+        if not _pair:
+            continue
+        if all(pid in _walls_by_id for pid in _pair):
+            _opening["host_pair_resolved_by"] = "ids"
+            continue
+        _found = _pair_of_walls_around_a_gap(_opening, walls)
+        if _found:
+            _opening["host_pair"] = _found
+            _opening["host_pair_resolved_by"] = "geometry"
+        else:
+            _opening["host_pair"] = None
+            _opening["host_pair_resolved_by"] = None
+            _opening["host_pair_unresolved_reason"] = (
+                "the wall this gap was measured between is not in the final wall list, and no "
+                "two collinear walls end at this gap's two sides")
+
     openings = [{"id": f"{'D' if o['kind'] == 'door' else 'O'}{index:03d}",
                  "kind": o["kind"], "host": o.get("host"), "axis_coordinate_mm": o.get("axis_coordinate_mm"),
                  "host_type": o.get("host_type"), "station_mm": o.get("station_mm"),
@@ -1123,6 +1147,14 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                  "sill": 0.0 if o["kind"] == "door" else 900.0,
                  "center": o["center"], "layer": o["layer"], "symbol": o.get("symbol"),
                  "gap_between": o.get("gap_between"),
+                 # The two walls a gap-opening is cut between, and its station measured on the
+                 # pair rather than on one of them: the gap is the part neither wall covers, so
+                 # a station measured on one wall alone falls past its end.
+                 "host_pair": o.get("host_pair"),
+                 "host_pair_resolved_by": o.get("host_pair_resolved_by"),
+                 "host_pair_unresolved_reason": o.get("host_pair_unresolved_reason"),
+                 "station_from_pair_start_mm": o.get("station_from_pair_start_mm"),
+                 "pair_span_mm": o.get("pair_span_mm"),
                  # What cuts this opening. The gap measured in the wall lines is the opening
                  # itself; a symbol with no gap in front of it is not a cut and is named so
                  # rather than counted as a hole nobody can find in the drawing.
@@ -1615,3 +1647,39 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
     # `keep` hands back the drawing and the recognition that produced the numbers, so a caller
     # that also wants the plan does not read and recognise the file a second time.
     return (model, drawing, plan) if keep else model
+
+
+def _pair_of_walls_around_a_gap(opening, walls, tolerance_mm=600.0, touch_mm=60.0):
+    """The two walls that end at the two sides of a gap opening, or None.
+
+    A gap is a hole between two collinear walls. The pair is found by geometry, not by id:
+    take the walls on the opening's own line, and ask which one ends where the gap starts and
+    which one begins where the gap ends. Nothing is assumed about their order in the list.
+    """
+    point = opening.get("axis_point")
+    width = opening.get("width")
+    if not point or not width:
+        return None
+    half = width / 2.0
+    candidates = []
+    for wall in walls:
+        (ax, ay), (bx, by) = wall["start"], wall["end"]
+        horizontal = abs(bx - ax) >= abs(by - ay)
+        offset = ay if horizontal else ax
+        mine = point[1] if horizontal else point[0]
+        if abs(offset - mine) <= tolerance_mm:
+            candidates.append((wall, horizontal,
+                               (ax, bx) if horizontal else (ay, by)))
+    if not candidates:
+        return None
+    along = point[0] if candidates[0][1] else point[1]
+    gap_start, gap_end = along - half, along + half
+    left = right = None
+    for wall, _horizontal, (lo, hi) in candidates:
+        if abs(hi - gap_start) <= touch_mm:
+            left = wall
+        if abs(lo - gap_end) <= touch_mm:
+            right = wall
+    if left is None or right is None or left is right:
+        return None
+    return [left["id"], right["id"]]

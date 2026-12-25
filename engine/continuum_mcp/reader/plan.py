@@ -2420,6 +2420,14 @@ def _openings_from_gaps(walls, symbols, min_width=100.0, max_width=4000.0):
                 # are counted beside it, and the two numbers then contradict each other.
                 "leaves": [symbols[index].get("id") for index in inside],
                 "gap_between": [first.get("id"), second.get("id")],
+                # A door drawn as a gap has two walls for a host, and its station is a distance
+                # from the first of them: the midpoint of the gap sits past that wall's own end,
+                # because the gap is exactly the part the wall does not cover. Measured against
+                # one wall it reads as an opening outside its wall - 84 of them on 26-3 - and the
+                # reading is right, the question was wrong.
+                "host_pair": [first.get("id"), second.get("id")],
+                "station_from_pair_start_mm": round((b1 + a2) / 2.0 - min(a1, a2), 1),
+                "pair_span_mm": round(max(b1, b2) - min(a1, a2), 1),
             })
     # A window is not drawn as a gap: it is drawn inside the wall, between the two faces, and
     # the wall runs straight through it. Under a gap-only rule every window in the drawing
