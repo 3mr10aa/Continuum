@@ -521,12 +521,15 @@ def sheets(drawing, units_mm=None) -> dict:
             runner = views[1] if len(views) > 1 else None
             if runner and (primary["paper_area_mm2"] - runner["paper_area_mm2"]) \
                     < 0.10 * primary["paper_area_mm2"]:
+                # No single scale, and every scale still named: a null alone says "unknown", and
+                # this is known - two views, two scales, and the area each one covers.
                 sheet["scale"] = None
+                sheet["scales"] = [dict(row) for row in views]
                 sheet["scale_reason"] = (
-                    f"two scales cover the same area: {primary['scale']} "
-                    f"({primary['paper_area_mm2']:.0f} mm2 in {primary['views']} view(s)) and "
-                    f"{runner['scale']} ({runner['paper_area_mm2']:.0f} mm2 in "
-                    f"{runner['views']} view(s)), within 10 percent")
+                    f"no single scale: {primary['scale']} covers "
+                    f"{primary['paper_area_mm2']:.0f} mm2 in {primary['views']} view(s) and "
+                    f"{runner['scale']} covers {runner['paper_area_mm2']:.0f} mm2 in "
+                    f"{runner['views']} view(s), within 10 percent of each other")
                 sheet.update(paper)
                 sheets_out.append(sheet)
                 continue
@@ -541,9 +544,11 @@ def sheets(drawing, units_mm=None) -> dict:
             sheet["scale_source"] = (
                 f"the viewports' own scale and paper area: {primary['scale']} covers "
                 f"{primary['paper_area_mm2']:.0f} mm2 on the sheet in {primary['views']} view(s)")
-            sheet["scale_others"] = sorted(others,
-                                           key=lambda row: (-(row["paper_area_mm2"] or 0.0),
-                                                            row["scale"]))
+            # One list of every scale on the sheet with the area it covers, the primary first:
+            # `scale` names the primary, `scales` names them all, and there is no third field
+            # holding the same list under another name.
+            sheet["scales"] = [dict(primary)] + sorted(
+                others, key=lambda row: (-(row["paper_area_mm2"] or 0.0), row["scale"]))
             sheet.update(paper)
             sheets_out.append(sheet)
             continue

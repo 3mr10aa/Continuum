@@ -167,8 +167,9 @@ def test_the_scale_that_covers_the_largest_area_is_the_primary_and_the_rest_are_
     assert read["scale"] == "1:100", read
     assert "337568" not in (read["scale_source"] or ""), read
     assert read["scale_source"].startswith("the viewports' own scale"), read
-    others = {row["scale"]: row["paper_area_mm2"] for row in read["scale_others"]}
-    assert others == {"1:200": 20000.0, "1:1": None}, read
+    others = {row["scale"]: row["paper_area_mm2"] for row in read["scales"]}
+    assert others == {"1:100": 60000.0, "1:200": 20000.0, "1:1": None}, read
+    assert read["scales"][0]["scale"] == read["scale"] == "1:100", read
 
 
 def test_two_scales_covering_the_same_area_have_no_primary_and_say_why():
@@ -181,8 +182,12 @@ def test_two_scales_covering_the_same_area_have_no_primary_and_say_why():
     ])
     read = sheets(drawing, 1000.0)["sheets"][0]
     assert read["scale"] is None, read
-    assert "two scales cover the same area" in read["scale_reason"], read
+    assert "no single scale" in read["scale_reason"], read
     assert "within 10 percent" in read["scale_reason"], read
+    # The two scales are named with their areas: a null alone would say "unknown", and this is
+    # known.
+    assert {row["scale"]: row["paper_area_mm2"] for row in read["scales"]} == \
+        {"1:100": 60000.0, "1:200": 58500.0}, read
 
 
 def test_a_window_bigger_than_the_sheet_is_not_a_view_of_the_sheet():
@@ -197,8 +202,9 @@ def test_a_window_bigger_than_the_sheet_is_not_a_view_of_the_sheet():
     ])
     read = sheets(drawing, 1000.0)["sheets"][0]
     assert read["scale"] == "1:200", read
-    others = {row["scale"]: row["paper_area_mm2"] for row in read["scale_others"]}
+    others = {row["scale"]: row["paper_area_mm2"] for row in read["scales"]}
     assert others["1:100"] is None, read
+    assert others["1:200"] == 60000.0, read
 
 
 def test_a_sheet_says_where_it_sits_and_not_only_how_big_it_is():
