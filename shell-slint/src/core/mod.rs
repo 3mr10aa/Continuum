@@ -883,9 +883,15 @@ impl Core {
             if host.map(|w| w.level != level).unwrap_or(true) {
                 continue;
             }
+            // A number the drawing does not state is said as unread, by name: an opening with
+            // no measured width is `jamb_pair_not_found`, and a plan states no height at all.
+            let unread = |v: Option<f32>, what: &str| match v {
+                Some(x) => format!("{:.2} م", m2(x)),
+                None => format!("{what} مش مقروء من الرسمة"),
+            };
             push(if o.kind == "door" { "باب" } else { "شباك" }, &o.id,
-                 format!("{:.2} × {:.2} م", m2(o.width), m2(o.height)),
-                 format!("منسوب العتب {:.2} م", m2(o.sill)));
+                 format!("{} × {}", unread(o.width, "العرض"), unread(o.height, "الارتفاع")),
+                 format!("منسوب العتب {}", unread(o.sill, "المنسوب")));
         }
         for r in m.rooms.iter().filter(|r| r.level == level) {
             let a = geom::polygon_area(&r.boundary) / 1_000_000.0;

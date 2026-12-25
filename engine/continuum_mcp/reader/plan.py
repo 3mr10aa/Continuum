@@ -1505,7 +1505,248 @@ def _ledger(drawing, used_prims):
     }
 
 
-def _openings_from_gaps(walls, symbols, min_width=100.0, max_width=4000.0):
+#: Every field an opening carries, and the value it has before anything has been measured.
+#: One builder fills this dict for every opening the reader makes. The record used to be built
+#: three times - once for a gap, once for a symbol in a wall, once for a symbol with no wall -
+#: and each of the three set the fields it happened to know: a field only one path wrote was a
+#: field the other two dropped in silence, and `model.py` then re-picked the fields it
+#: recognised out of a list, which is how a door's height became 2,100 mm in the code and not in
+#: the drawing. A value that was never read is `None` here and says so by name in its `_source`.
+_OPENING_FIELDS = {
+    "kind": "opening",
+    # The clear width between the two jambs, and where that number came from: `gap` (the wall's
+    # own lines stop and start again), `jambs` (the two reveals that cross the wall's thickness)
+    # or `symbol_extent` (a symbol with no wall to measure in: its own drawn extent, which is the
+    # only thing the drawing states about it). `jamb_pair_not_found` is not a width: it is the
+    # name of a measurement that failed, and it travels where a width would have been.
+    "width": None,
+    "width_source": "jamb_pair_not_found",
+    # The swing radius of the leaf, in millimetres: a door's leaf is as long as the radius it
+    # swings through, and that is a second number about the same opening, not the same number.
+    "leaf_mm": None,
+    "leaf_source": "no_arc",
+    # A plan has no z. A height or a sill this reader has not read from the drawing is `None`
+    # and `unstated` by name - never 2,100 mm for a door and 1,200 for a window.
+    "height": None,
+    "height_source": "unstated",
+    "sill": None,
+    "sill_source": "unstated",
+    "center": None,
+    "axis_point": None,
+    "host": None,
+    "host_type": None,
+    "inside_wall": False,
+    "station_mm": None,
+    "axis_coordinate_mm": None,
+    "lateral_mm": None,
+    "offset": None,
+    "opening_source": "",
+    "certainty": "observed",
+    "layer": "",
+    "prims": [],
+    "symbol": [],
+    "leaves": [],
+    "gap_between": None,
+    "cut_by": "no_gap",
+    "measured_from": None,
+    "nearest_wall_mm": None,
+    "symbol_shape": None,
+}
+
+
+def _opening(**fields):
+    """One opening, from the one place a field's name and its unread value are written."""
+    record = {key: (list(value) if isinstance(value, list) else value)
+              for key, value in _OPENING_FIELDS.items()}
+    record.update(fields)
+    return record
+
+
+def _segments_of(prims):
+    """Every straight piece of every primitive, as the jamb rule needs to see them."""
+    out = []
+    for prim in prims or ():
+        pts = [tuple(point[:2]) for point in (prim.get("pts") or []) if len(point) >= 2]
+        if len(pts) < 2:
+            continue
+        pairs = list(zip(pts, pts[1:]))
+        if prim.get("closed") and len(pts) > 2:
+            pairs.append((pts[-1], pts[0]))
+        for a, b in pairs:
+            out.append((a, b, prim.get("id"), prim.get("layer")))
+    return out
+
+
+def _jamb_width(wall, symbol, segments, min_width=100.0, max_width=4000.0):
+    """The clear width of an opening inside a wall, measured between its two reveals.
+
+    A door drawn as a symbol inside a wall leaves no gap in the wall's own lines: the wall runs
+    through it, and the symbol is what says there is a hole. What the drawing does show is the
+    two reveals - the short segments that cross the wall's thickness at each jamb - and the
+    clear width is the distance between them along the wall's axis.
+
+    A reveal is square to the axis and about as long as the wall is thick, so a candidate is a
+    segment square to the axis whose length is between 0.4 and 2.5 times the wall's own
+    thickness (a face line is parallel and cannot qualify; a leaf drawn open is longer than
+    two and a half thicknesses), whose middle stands inside the wall's body, and which stands
+    at the opening's own station - the symbol's extent, one thickness past each end. The pair
+    is the farthest two candidates, and no pair inside that band is a width nobody can draw.
+
+    Returns the width and the name of the measurement: `jambs`, or `jamb_pair_not_found` when
+    the two reveals are not both drawn.
+    """
+    start = wall.get("start") or (0.0, 0.0)
+    end = wall.get("end") or (0.0, 0.0)
+    length = math.hypot(end[0] - start[0], end[1] - start[1])
+    thickness = wall.get("thickness") or 0.0
+    if length < 1e-6 or thickness <= 0.0:
+        return None, "jamb_pair_not_found"
+    ux, uy = (end[0] - start[0]) / length, (end[1] - start[1]) / length
+    # A reveal is the segment that crosses the wall: one end on one face, the other end on the
+    # other face. That is the test, and it is what tells a reveal from the short segments that
+    # stand near a wall and are not part of it - a dimension tick lies inside the wall's band,
+    # a hatch line is 45 degrees, a leaf drawn open is longer than the wall is thick. Each of
+    # those was a candidate under a rule that only asked for a length band, and the pair of
+    # dimension ticks then measured a 1,390 mm door in a 600 mm wall.
+    faces = (-thickness / 2.0, thickness / 2.0)
+    reach = max(5.0 * TOL, thickness * 0.15)
+    points = [tuple(point[:2]) for point in (symbol.get("pts") or []) if len(point) >= 2] \
+        or [tuple(symbol.get("center") or (0.0, 0.0))]
+    stations = [(px - start[0]) * ux + (py - start[1]) * uy for px, py in points]
+    lo, hi = min(stations) - thickness, max(stations) + thickness
+    leaf_span = max(stations) - min(stations)
+    middle = (min(stations) + max(stations)) / 2.0
+    found = []
+    for a, b, _pid, _layer in segments:
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        seg_len = math.hypot(dx, dy)
+        if seg_len < 1e-6:
+            continue
+        if abs(dx * ux + dy * uy) / seg_len > 0.05:  # not square to the wall's axis
+            continue
+        la = (a[0] - start[0]) * (-uy) + (a[1] - start[1]) * ux
+        lb = (b[0] - start[0]) * (-uy) + (b[1] - start[1]) * ux
+        on_the_two_faces = ((abs(la - faces[0]) <= reach and abs(lb - faces[1]) <= reach)
+                            or (abs(lb - faces[0]) <= reach and abs(la - faces[1]) <= reach))
+        if not on_the_two_faces:
+            continue
+        station = ((a[0] + b[0]) / 2.0 - start[0]) * ux + ((a[1] + b[1]) / 2.0 - start[1]) * uy
+        if not (lo <= station <= hi):
+            continue
+        found.append(round(station, 1))
+    if len(set(found)) < 2:
+        return None, "jamb_pair_not_found"
+    found = sorted(set(found))
+    best = None
+    for i, first in enumerate(found):
+        for second in found[i + 1:]:
+            width = second - first
+            if width < min_width or width > max_width:
+                continue
+            # A clear width between two jambs is the width the leaf hangs in: a pair narrower
+            # than the leaf's own drawn extent is two reveals of something else, and a pair
+            # that does not stand either side of the leaf is not this opening's pair.
+            if width < leaf_span * 0.9 or not (first <= middle <= second):
+                continue
+            if best is None or width > best:
+                best = width
+    if best is None:
+        return None, "jamb_pair_not_found"
+    return round(best, 1), "jambs"
+
+
+#: A height or a sill as a drafter writes it: "H=2100", "2100 mm", "2.10 m", "900 x 2100".
+#: A bare number is not a height - on 26-3 every bare number in the file is a dimension text on
+#: layer `Dim 100` measuring a plan distance, and reading those as heights would put a 2,100 mm
+#: door on a drawing that states no door height at all.
+_HEIGHT_TEXT = (
+    re.compile(r"\bH\s*[=:]\s*(\d{3,4})\b", re.I),
+    re.compile(r"(\d{3,4})\s*(?:mm|مم)\b", re.I),
+    re.compile(r"(\d)\.(\d{1,2})\s*m\b", re.I),
+    re.compile(r"\d{3,4}\s*[x×]\s*(\d{3,4})", re.I),
+)
+#: The same for a sill, which is stated in its own words or not at all.
+_SILL_TEXT = (
+    re.compile(r"\bS\s*[=:]\s*(\d{1,4})\b", re.I),
+    re.compile(r"sill\s*[=:]?\s*(\d{1,4})", re.I),
+    re.compile(r"عتبة\s*[=:]?\s*(\d{1,4})"),
+)
+
+
+def _opening_heights(openings, texts):
+    """Read a height and a sill off the drawing, where the drawing states one.
+
+    The statement has to stand in the opening's own place: a text inside the doorway or the
+    window, in the opening's own span along the wall and within half a wall of its axis. A
+    height written anywhere else on the sheet is not this opening's, and a height that is not
+    written at all stays `unstated` - the field keeps `None` and the name of the fact that it
+    was never read, so no 2,100 mm door is invented on a drawing that states no door height.
+    """
+    if not openings:
+        return
+    for opening in openings:
+        point = opening.get("axis_point") or opening.get("center")
+        if not point:
+            continue
+        half = (opening.get("width") or 0.0) / 2.0
+        for text in texts or ():
+            role = (text.get("role") or "").lower()
+            if role in ("dimension", "level"):
+                continue
+            at = text.get("at") or ()
+            if len(at) < 2:
+                continue
+            along = abs(at[0] - point[0])
+            across = abs(at[1] - point[1])
+            if half and along > half + 250.0:
+                continue
+            if across > 1500.0:
+                continue
+            words = text.get("text") or ""
+            if opening.get("height") is None:
+                for pattern in _HEIGHT_TEXT:
+                    match = pattern.search(words)
+                    if match:
+                        groups = [g for g in match.groups() if g]
+                        value = (float(groups[0]) + float("0." + groups[1])) * 1000.0 \
+                            if len(groups) == 2 and len(groups[0]) == 1 else float(groups[-1])
+                        opening["height"] = round(value, 1)
+                        opening["height_source"] = f"text {text.get('id')}: {words.strip()}"
+                        break
+            if opening.get("sill") is None:
+                for pattern in _SILL_TEXT:
+                    match = pattern.search(words)
+                    if match:
+                        opening["sill"] = round(float(match.group(1)), 1)
+                        opening["sill_source"] = f"text {text.get('id')}: {words.strip()}"
+                        break
+
+
+def _leaf_radii(openings, symbols):
+    """The swing radius of each opening's leaf, from the arc the drafter drew.
+
+    A door's leaf is as long as the radius it swings through, so the arc that fills the opening
+    states it: `leaf_mm`. It is a second number about the same opening - the clear width is
+    between the jambs, the leaf is the door that hangs in it - and a profile that shows one and
+    calls it the other reads a 900 mm leaf as a 900 mm opening. An opening whose leaf is drawn
+    without an arc states no radius, and says so.
+    """
+    by_id = {}
+    for symbol in symbols or ():
+        if symbol.get("id"):
+            by_id[symbol["id"]] = symbol
+    for opening in openings:
+        radius = None
+        for sid in opening.get("leaves") or ():
+            symbol = by_id.get(sid)
+            if symbol and (symbol.get("symbol") or "") == "door swing arc":
+                radius = symbol.get("width")
+        if radius:
+            opening["leaf_mm"] = round(radius, 1)
+            opening["leaf_source"] = "arc_radius"
+
+
+def _openings_from_gaps(walls, symbols, min_width=100.0, max_width=4000.0, prims=(), texts=()):
     """An opening is a gap in a wall, and a door or window symbol is a leaf.
 
     The drawing states an opening the same way a builder builds one: the wall stops, the space
@@ -1536,6 +1777,10 @@ def _openings_from_gaps(walls, symbols, min_width=100.0, max_width=4000.0):
             seen_ids.add(sid)
         unique.append(symbol)
     symbols = unique
+    # Every straight piece in the file, once: the jamb rule asks each of them whether it is a
+    # reveal across the wall's thickness, and rebuilding the list per opening was a second copy
+    # of the drawing read once per opening.
+    segments = _segments_of(prims)
     openings, used_symbols = [], set()
     for (orientation, _key), bodies in groups.items():
         bodies.sort(key=lambda row: row[0])
@@ -1573,31 +1818,32 @@ def _openings_from_gaps(walls, symbols, min_width=100.0, max_width=4000.0):
                 kind = "window"
             centre = ((b1 + a2) / 2.0, (off1 + off2) / 2.0) if orientation == "H" \
                 else ((off1 + off2) / 2.0, (b1 + a2) / 2.0)
-            openings.append({
-                "kind": kind, "width": round(gap, 1),
-                "center": [round(centre[0], 1), round(centre[1], 1)],
+            openings.append(_opening(
+                kind=kind, width=round(gap, 1), width_source="gap",
+                center=[round(centre[0], 1), round(centre[1], 1)],
                 # The gap's midpoint is between the two walls, not on the axis of the one that
                 # hosts it: the point on the axis is the midpoint of the gap along the wall, at
                 # the host's own offset.
-                "axis_point": ([round((b1 + a2) / 2.0, 1), round(off1, 1)] if orientation == "H"
-                               else [round(off1, 1), round((b1 + a2) / 2.0, 1)]),
-                "host": first.get("id") or second.get("id"),
-                "host_type": "wall",
-                "inside_wall": True,
-                "station_mm": round((b1 + a2) / 2.0, 1),
-                "offset": round((off1 + off2) / 2.0, 1),
-                "lateral_mm": round(abs(off2 - off1) / 2.0, 1),
-                "source": "gap_between_walls",
-                "certainty": "measured",
-                "layer": first.get("layer") or second.get("layer") or "",
-                "prims": [],
-                "symbol": [symbols[index].get("id") for index in inside],
+                axis_point=([round((b1 + a2) / 2.0, 1), round(off1, 1)] if orientation == "H"
+                            else [round(off1, 1), round((b1 + a2) / 2.0, 1)]),
+                host=first.get("id") or second.get("id"),
+                host_type="wall",
+                inside_wall=True,
+                station_mm=round((b1 + a2) / 2.0, 1),
+                offset=round((off1 + off2) / 2.0, 1),
+                lateral_mm=round(abs(off2 - off1) / 2.0, 1),
+                opening_source="gap_between_walls",
+                cut_by="gap",
+                certainty="measured",
+                layer=first.get("layer") or second.get("layer") or "",
+                prims=[],
+                symbol=[symbols[index].get("id") for index in inside],
                 # The symbols standing in this gap are the leaves that fill it. An opening
                 # that does not name its own leaves shows zero leaves while the same leaves
                 # are counted beside it, and the two numbers then contradict each other.
-                "leaves": [symbols[index].get("id") for index in inside],
-                "gap_between": [first.get("id"), second.get("id")],
-            })
+                leaves=[symbols[index].get("id") for index in inside],
+                gap_between=[first.get("id"), second.get("id")],
+            ))
     # A window is not drawn as a gap: it is drawn inside the wall, between the two faces, and
     # the wall runs straight through it. Under a gap-only rule every window in the drawing
     # stopped being an opening - 32 of them on one file - which is a loss, not a definition. A
@@ -1663,27 +1909,29 @@ def _openings_from_gaps(walls, symbols, min_width=100.0, max_width=4000.0):
                 openings[hinge]["leaves"].append(symbol.get("id"))
                 used_symbols.add(index)
                 break
-            openings.append({
-                "kind": (symbol.get("kind") or "opening").lower(),
-                "width": round(symbol.get("width") or 0.0, 1),
-                "center": [round(centre[0], 1), round(centre[1], 1)],
+            jamb_width, width_source = _jamb_width(wall, symbol, segments, min_width, max_width)
+            openings.append(_opening(
+                kind=(symbol.get("kind") or "opening").lower(),
+                width=jamb_width, width_source=width_source,
+                center=[round(centre[0], 1), round(centre[1], 1)],
                 # The point ON the wall's axis, not the symbol's centre: a door leaf's centre
                 # sits half a leaf inside the room, so a field named axis_point that held it was
                 # 160 to 2,000 mm off the wall it named. `center` stays as it is - the shell
                 # draws the leaf with it.
-                "axis_point": ([round(along, 1), round(axis, 1)] if horizontal
-                               else [round(axis, 1), round(along, 1)]),
-                "host": wall.get("id"), "host_type": "wall", "inside_wall": True,
-                "station_mm": round(along, 1), "axis_coordinate_mm": round(axis, 1),
+                axis_point=([round(along, 1), round(axis, 1)] if horizontal
+                            else [round(axis, 1), round(along, 1)]),
+                host=wall.get("id"), host_type="wall", inside_wall=True,
+                station_mm=round(along, 1), axis_coordinate_mm=round(axis, 1),
                 # Signed, from the wall's axis: positive on the left of start->end, zero when
                 # the symbol's centre is on the axis. It used to be the nearest distance from
                 # any point of the symbol, which read 1,430 mm on a 600 mm wall.
-                "lateral_mm": round(across - axis, 1),
-                "source": "symbol_in_wall", "certainty": "observed",
-                "layer": symbol.get("layer") or "", "prims": symbol.get("prims") or [],
-                "symbol": [symbol.get("id")], "gap_between": None,
-                "leaves": [symbol.get("id")],
-            })
+                lateral_mm=round(across - axis, 1),
+                opening_source="symbol_in_wall", cut_by="no_gap", certainty="observed",
+                layer=symbol.get("layer") or "", prims=symbol.get("prims") or [],
+                symbol=[symbol.get("id")], gap_between=None,
+                leaves=[symbol.get("id")],
+                measured_from="the two reveals that cross the wall's thickness",
+            ))
             for point in symbol.get("pts") or ():
                 if len(point) >= 2:
                     hinge_owner[(round(point[0], 1), round(point[1], 1))] = len(openings) - 1
@@ -1704,37 +1952,46 @@ def _openings_from_gaps(walls, symbols, min_width=100.0, max_width=4000.0):
             used_symbols.add(index)
             placed_ids.add(symbol.get("id"))
             centre = symbol.get("center") or (0.0, 0.0)
-            openings.append({
-                "kind": (symbol.get("kind") or "opening").lower(),
-                "width": round(symbol.get("width") or 0.0, 1),
-                "center": [round(centre[0], 1), round(centre[1], 1)],
-                "axis_point": [round(centre[0], 1), round(centre[1], 1)],
-                "host": None, "host_type": None, "inside_wall": False,
-                "station_mm": None, "axis_coordinate_mm": None, "lateral_mm": None,
-                "source": "symbol_without_a_wall",
+            openings.append(_opening(
+                kind=(symbol.get("kind") or "opening").lower(),
+                # No wall to measure between: the only thing the drawing states about this one
+                # is the symbol's own extent, and that is what its width is - named, not
+                # dressed as a gap it does not have.
+                width=round(symbol.get("width") or 0.0, 1) or None,
+                width_source="symbol_extent",
+                center=[round(centre[0], 1), round(centre[1], 1)],
+                axis_point=[round(centre[0], 1), round(centre[1], 1)],
+                host=None, host_type=None, inside_wall=False,
+                station_mm=None, axis_coordinate_mm=None, lateral_mm=None,
+                opening_source="symbol_without_a_wall",
                 # "No wall within its own width" is not the same fact as "no wall anywhere
                 # near": the distance is what tells a reader whether the rule missed a wall it
                 # should have found (585 mm) or the symbol stands in open space (3,896 mm), and
                 # those are two different defects with two different fixes.
-                "measured_from": ("symbol only: the nearest wall face is "
-                                  f"{round(_nearest_wall_mm(symbol, walls), 1)} mm away"),
-                "nearest_wall_mm": round(_nearest_wall_mm(symbol, walls), 1),
+                measured_from=("symbol only: the nearest wall face is "
+                               f"{round(_nearest_wall_mm(symbol, walls), 1)} mm away"),
+                nearest_wall_mm=round(_nearest_wall_mm(symbol, walls), 1),
                 # A symbol on a door layer that is one straight segment is not a door: a door
                 # needs a leaf and a swing. It is still counted - the drawing carries it and a
                 # person's own count includes it - but it says what it is.
-                "symbol_shape": ("one straight segment" if len(symbol.get("pts") or []) == 2
-                                 and not symbol.get("closed") else None),
-                "certainty": "observed",
-                "layer": symbol.get("layer") or "", "prims": symbol.get("prims") or [],
-                "symbol": [symbol.get("id")], "gap_between": None,
-                "leaves": [symbol.get("id")],
-            })
+                symbol_shape=("one straight segment" if len(symbol.get("pts") or []) == 2
+                              and not symbol.get("closed") else None),
+                certainty="observed",
+                layer=symbol.get("layer") or "", prims=symbol.get("prims") or [],
+                symbol=[symbol.get("id")], gap_between=None,
+                leaves=[symbol.get("id")],
+            ))
 
     # A leaf is a symbol no rule placed. The list was built from the gap pass, before the wall
     # pass and the no-wall pass ran, so it still held symbols that became openings - 39 leaves
     # beside 110 openings, two numbers contradicting each other on one drawing. Rebuilt here
     # from what actually stayed unplaced.
     leaves = [symbol for index, symbol in enumerate(symbols) if index not in used_symbols]
+    # The height and the sill are read off the drawing, where the drawing states them, and the
+    # swing radius off the arc: all three are filled here, after every opening exists, so that a
+    # field is written once for every opening and not once per path that made one.
+    _opening_heights(openings, texts)
+    _leaf_radii(openings, symbols)
     return openings, leaves, used_symbols
 
 
@@ -1788,7 +2045,6 @@ def _attach_hosts(walls, openings):
             opening["host_type"] = None
             opening["station_mm"] = None
             opening["lateral_mm"] = None
-            opening["clear_width_mm"] = None
             opening["inside_wall"] = False
             opening["measured_from"] = "none"
             continue
@@ -1822,7 +2078,6 @@ def _attach_hosts(walls, openings):
             wall["start"][1] if abs(wall["start"][1] - wall["end"][1]) < 1.0 else wall["start"][0], 1)
         opening["axis_point"] = [round(x1 + ux * station, 1), round(y1 + uy * station, 1)]
         opening["lateral_mm"] = round(lateral, 1)
-        opening["clear_width_mm"] = round(span if span > 1.0 else (opening.get("width") or 0.0), 1)
         opening["measured_from"] = "symbol extent on the axis"
         opening["inside_wall"] = abs(lateral) <= (wall.get("thickness") or 0.0) / 2.0 + TOL
     return openings
@@ -3265,7 +3520,9 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
             prim = swing.pop("_prim", None)
             if prim is not None:
                 used.setdefault(id(prim), "door swing arc")
-        gap_openings, leaves, used_symbols = _openings_from_gaps(walls, named + arcs)
+        gap_openings, leaves, used_symbols = _openings_from_gaps(
+            walls, named + arcs, prims=drawing.prims,
+            texts=[prim for prim in drawing.prims if prim.get("type") == "text"])
         # The gap is the opening; the symbols inside it are the leaves it is filled with. What
         # the symbols said about the kind is kept on the opening, and a symbol with no gap is
         # reported as a leaf rather than counted as an opening.
@@ -3566,10 +3823,30 @@ def _recognise(drawing, wall_height: float = 3000.0) -> dict:
         # their head: 26-3 is 185 straight + 1 curved = 186.
         "walls_total": len(walls) + len(curved),
         "piers": len(piers),
-        # An opening is a gap the wall's own lines leave. An opening with no gap is named here
-        # by count, and each one says `cut_by: no_gap`: not a cut, not a zero.
-        "openings_without_a_gap": sum(1 for opening in openings
-                                      if not opening.get("gap_between")),
+        # An opening the wall runs through: the wall's own lines are continuous and the opening
+        # is added to the body, not cut out of the linework. The name says the rule in the words
+        # the drawing is read by, and the sentence beside it is that rule spelled out.
+        "walls_continuous_openings_added": sum(1 for opening in openings
+                                               if not opening.get("gap_between")),
+        "walls_continuous_openings_added_definition": "الحياط مستمرة والفتحات مضيفة",
+        # Where every width came from, by the name of the measurement: a gap between two wall
+        # ends, the two reveals that cross a wall's thickness, or a symbol's own drawn extent
+        # when there is no wall to measure in. `jamb_pair_not_found` is not a source: it is the
+        # name of a measurement that failed, and the opening carries no width at all.
+        "openings_by_width_source": dict(sorted(Counter(
+            opening.get("width_source") for opening in openings).items())),
+        "openings_without_a_measured_width": sum(1 for opening in openings
+                                                 if opening.get("width") is None),
+        # A height the drawing states and a height it does not are two different facts, and the
+        # second is not 2,100 mm for a door and 1,200 for a window.
+        "openings_with_a_stated_height": sum(1 for opening in openings
+                                             if opening.get("height") is not None),
+        "openings_with_no_stated_height": sum(1 for opening in openings
+                                              if opening.get("height") is None),
+        "openings_with_a_stated_sill": sum(1 for opening in openings
+                                           if opening.get("sill") is not None),
+        "openings_with_a_swing_arc": sum(1 for opening in openings
+                                         if opening.get("leaf_mm") is not None),
         # A model's elements are also linework, and the drawing rules pair linework. Those
         # walls are the elements counted a second time: named here, not counted there.
         "walls_from_model_outlines_not_counted": len(doubled_walls),

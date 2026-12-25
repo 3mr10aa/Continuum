@@ -113,9 +113,16 @@ pub struct Opening {
     /// model knows. A facade is not a wall - giving it a wall's thickness would mix a pane with
     /// a structure - so its openings are counted apart, not placed.
     pub host_type: String,
-    pub width: f32,
-    pub height: f32,
-    pub sill: f32,
+    /// The clear width between the two jambs, as the drawing states it. Absent means the
+    /// reader found no pair of reveals to measure between - `jamb_pair_not_found` is the name
+    /// of that failure and it is not a width. An opening with no width is not 900 mm and is not
+    /// cut into a wall.
+    pub width: Option<f32>,
+    /// A plan has no z. A height the drawing does not state is absent, never 2,100 mm for a door
+    /// and 1,200 for a window: an opening cut at a height nobody read is a solid built from a
+    /// number nobody stated.
+    pub height: Option<f32>,
+    pub sill: Option<f32>,
     /// Where the opening sits on the plan, as the reader states it. Without this the shell cannot
     /// tell a station measured from the wall's start from one measured from its end: both produce
     /// a centre inside the wall's length, so the convention is unjudgeable. With it, the
@@ -480,17 +487,24 @@ fn wall_pieces(wall: &Wall, base: f32, openings: &[Opening]) -> Vec<(f32, f32, f
             fits[0].0
         };
         if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
-            eprintln!("opening_station: {} host={} bucket={bucket} fits={} raw={raw:.0} len={lenw:.0} w={:.0} h={:.0} sill={:.0} t={:.0}",
-                      o.id, wall.id, fits.len(), o.width, o.height, o.sill, wall.thickness);
+            let num = |v: Option<f32>| v.map(|x| format!("{x:.0}")).unwrap_or_else(|| "unstated".to_string());
+            eprintln!("opening_station: {} host={} bucket={bucket} fits={} raw={raw:.0} len={lenw:.0} w={} h={} sill={} t={:.0}",
+                      o.id, wall.id, fits.len(), num(o.width), num(o.height), num(o.sill), wall.thickness);
         }
         if fits.is_empty() {
             continue; // named above, never cut, never clamped
         }
+        // A width or a height the drawing does not state is not a cut: the wall stays solid and
+        // the opening is counted by name in the scene's own counters. A void built at 900 by
+        // 2,100 is a picture of two numbers nobody read.
+        let (Some(width), Some(height)) = (o.width, o.height) else {
+            continue;
+        };
         let centre = fits[0].1;
-        let t0 = centre - o.width * 0.5;
-        let t1 = centre + o.width * 0.5;
-        let sill = o.sill;
-        let top = o.sill + o.height;
+        let t0 = centre - width * 0.5;
+        let t1 = centre + width * 0.5;
+        let sill = o.sill.unwrap_or(0.0);
+        let top = sill + height;
         cuts.push((t0, t1, sill, top, if o.kind == "door" { C_DOOR } else { C_WINDOW }, 1.0));
     }
     let len = {
@@ -1592,11 +1606,16 @@ pub fn build_scene(model: &Model) -> Scene {
                 continue;
             }
         };
-        let half = o.width * 0.5;
+        let (Some(width), Some(height)) = (o.width, o.height) else {
+            facade_openings_unplaced += 1;
+            continue;
+        };
+        let half = width * 0.5;
         let a = [q[0] - u[0] * half, q[1] - u[1] * half];
         let b = [q[0] + u[0] * half, q[1] + u[1] * half];
         let base = levels.first().map(|(_, e)| *e).unwrap_or(0.0);
-        let c = oriented_box(a, b, 20.0, base + o.sill, base + o.sill + o.height);
+        let sill = o.sill.unwrap_or(0.0);
+        let c = oriented_box(a, b, 20.0, base + sill, base + sill + height);
         for f in BOX_FACES {
             // Kept at the point the reader states, and drawn translucent so the wall in front of
             // it does not hide it: moving the pane to the facade line would make the picture
@@ -1985,6 +2004,9 @@ pub fn build_plan(model: &Model, level: &str) -> Vec<PlanShape> {
     let mut openings_drawn = 0usize;
     let mut not_placed_missing = 0usize;
     let mut not_placed_outside = 0usize;
+    // An opening the drawing gives no width for is not drawn at a width somebody picked: it is
+    // counted under its own name. `jamb_pair_not_found` is a measurement that failed, not a door.
+    let mut not_placed_no_size = 0usize;
     let mut openings_host_not_wall = 0usize;
     let mut openings_on_facade = 0usize;
     let mut openings_dead_reference = 0usize;
@@ -2021,15 +2043,19 @@ pub fn build_plan(model: &Model, level: &str) -> Vec<PlanShape> {
         // drawn in the wrong place is a lie about where the door is.
         let mut gaps: Vec<(f32, f32, PlanKind)> = Vec::new();
         for o in model.openings.iter().filter(|o| o.host == w.id) {
-            if o.sill >= PLAN_CUT_HEIGHT {
+            let (Some(width), Some(sill)) = (o.width, o.sill) else {
+                not_placed_no_size += 1;
+                continue;
+            };
+            if sill >= PLAN_CUT_HEIGHT {
                 continue;
             }
             match o.station_mm {
                 // The opening's own width has to lie inside the wall: a door half outside its
                 // wall is not a door in that wall.
-                Some(st) if st - o.width / 2.0 >= -1.0 && st + o.width / 2.0 <= len + 1.0 => {
+                Some(st) if st - width / 2.0 >= -1.0 && st + width / 2.0 <= len + 1.0 => {
                     openings_drawn += 1;
-                    gaps.push((st - o.width / 2.0, st + o.width / 2.0,
+                    gaps.push((st - width / 2.0, st + width / 2.0,
                                if o.kind == "door" { PlanKind::Door } else { PlanKind::Window }));
                 }
                 Some(st) => {
@@ -2159,9 +2185,10 @@ pub fn build_plan(model: &Model, level: &str) -> Vec<PlanShape> {
         }
     }
     if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
-        let total = openings_drawn + not_placed_missing + not_placed_outside + openings_host_not_wall;
+        let total = openings_drawn + not_placed_missing + not_placed_outside
+            + openings_host_not_wall + not_placed_no_size;
         eprintln!(
-            "plan_summary: walls_drawn={} (straight {walls_drawn} + curved {curved_drawn}; {} wall records cut by {} openings) openings_total={total} drawn={openings_drawn} beyond_body={not_placed_outside} facade={openings_on_facade} dead_reference={openings_dead_reference} no_host={not_placed_missing}",
+            "plan_summary: walls_drawn={} (straight {walls_drawn} + curved {curved_drawn}; {} wall records cut by {} openings) openings_total={total} drawn={openings_drawn} beyond_body={not_placed_outside} facade={openings_on_facade} dead_reference={openings_dead_reference} no_host={not_placed_missing} no_measured_size={not_placed_no_size}",
             walls_drawn + curved_drawn,
             model.walls.len() + model.curved_walls.len(),
             openings_drawn

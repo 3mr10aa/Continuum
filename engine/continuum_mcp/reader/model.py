@@ -918,7 +918,11 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
                     for w in other["walls"]]
                 plan["openings"] = [
                     {"id": o["id"], "kind": o["kind"], "host": o.get("host"), "axis_coordinate_mm": o.get("axis_coordinate_mm"),
-                     "width": o["width"], "height": o.get("height", 2100.0), "sill": o.get("sill", 0.0),
+                     "width": o["width"],
+                     # The fallback reader states no height and no sill either: they are carried
+                     # as absent, and the shell says `unstated` instead of taking 2,100 mm.
+                     "height": o.get("height"), "height_source": "unstated",
+                     "sill": o.get("sill"), "sill_source": "unstated",
                      "layer": o.get("layer", ""),
                      # The page marks an opening at the point it was drawn at; an opening read
                      # without one is placed at the middle of the wall it sits in.
@@ -993,33 +997,25 @@ def build_model(path, wall_height: float = 3000.0, svg_path: str | None = None,
         wall["face_span_mm"], ignored = face_span_of(wall, _prims_by_id)
         wall["face_span_ignored_hatch_lines"] = ignored
         _ignored_hatch_lines += ignored
-    openings = [{"id": f"{'D' if o['kind'] == 'door' else 'O'}{index:03d}",
-                 "kind": o["kind"], "host": o.get("host"), "axis_coordinate_mm": o.get("axis_coordinate_mm"),
-                 "host_type": o.get("host_type"), "station_mm": o.get("station_mm"),
-                 "axis_point": o.get("axis_point"), "lateral_mm": o.get("lateral_mm"),
-                 "clear_width_mm": o.get("clear_width_mm"),
-                 "inside_wall": o.get("inside_wall", False),
-                 "width": o["width"], "height": 2100.0 if o["kind"] == "door" else 1200.0,
-                 "sill": 0.0 if o["kind"] == "door" else 900.0,
-                 "center": o["center"], "layer": o["layer"], "symbol": o.get("symbol"),
-                 "gap_between": o.get("gap_between"),
-                 # What cuts this opening. The gap measured in the wall lines is the opening
-                 # itself; a symbol with no gap in front of it is not a cut and is named so
-                 # rather than counted as a hole nobody can find in the drawing.
-                 "cut_by": "gap" if o.get("gap_between") else "no_gap",
-                 "opening_source": o.get("source"),
-                 "prims": o.get("prims") or [], "certainty": "observed",
-                 # The leaves that fill this opening, by the same index the leaves carry: a
-                 # leaf is counted inside its opening, not as a symbol loose on the page.
-                 # A leaf is the symbol that fills the opening: the symbols the opening was
-                 # read from, then the loose leaves attached to it by index. Naming only the
-                 # loose ones said "1 opening, 0 leaves" while the same drawing counted two
-                 # leaves beside it - one drawing, two answers.
-                 "leaves": list(o.get("leaves") or []) + [f"L{position:03d}" for position, leaf in
-                            enumerate(plan.get("opening_leaves") or [], start=1)
-                            if leaf.get("opening_index") == index],
-                 "source": {"layer": o["layer"], "symbol": o.get("symbol")}}
-                for index, o in enumerate(plan["openings"], start=1)]
+    # One builder made each opening in `plan.py`, and this list is that record with its id
+    # added: every field the record was created with travels, none is re-picked from a list. The
+    # record used to be built a second time here, field by field, and the fields this list did
+    # not know about were dropped while a height it did not read was written in their place
+    # (2,100 mm for a door, 1,200 for a window, sill 0 and 900) - a door 2,100 mm tall on a
+    # drawing that states no door height at all. A field a reader has not measured is `None` and
+    # says so by name in its `_source`; nothing is filled in here.
+    openings = []
+    for index, o in enumerate(plan["openings"], start=1):
+        record = dict(o)
+        record["id"] = f"{'D' if o['kind'] == 'door' else 'O'}{index:03d}"
+        # The leaves that fill this opening, by the same index the leaves carry: a leaf is
+        # counted inside its opening, not as a symbol loose on the page. The opening's own
+        # leaves came with the record; these are the loose ones attached to it by index.
+        record["leaves"] = list(o.get("leaves") or []) + [
+            f"L{position:03d}" for position, leaf in
+            enumerate(plan.get("opening_leaves") or [], start=1)
+            if leaf.get("opening_index") == index]
+        openings.append(record)
     columns = [{"id": f"C{index:03d}", "center": c["center"],
                 "hatch_prims": c.get("hatch_prims") or [],
                 "width": c["width"], "depth": c["depth"], "height": wall_height,

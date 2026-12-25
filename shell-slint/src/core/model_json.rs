@@ -189,9 +189,12 @@ pub fn parse(v: &Value) -> Result<Model, String> {
                 // and is not a substitute: an opening with no station is counted, not moved.
                 station_mm: o.get("station_mm").and_then(|x| x.as_f64()).map(|v| v as f32),
                 host_type: s(o, "host_type"),
-                width: f(o, "width", 900.0),
-                height: f(o, "height", 2100.0),
-                sill: f(o, "sill", 0.0),
+                // Absent, not defaulted. A width nobody measured is not 900 mm and a height
+                // nobody read is not 2,100: the reader writes `null` and the name of the fact it
+                // did not read, and the shell carries it as absent.
+                width: o.get("width").and_then(|x| x.as_f64()).map(|v| v as f32),
+                height: o.get("height").and_then(|x| x.as_f64()).map(|v| v as f32),
+                sill: o.get("sill").and_then(|x| x.as_f64()).map(|v| v as f32),
                 // Only if the file states it. A defaulted [0,0] would be a point at the drawing's
                 // origin pretending to be the opening's own position.
                 center: o.get("center").and_then(|x| x.as_array()).filter(|a| a.len() >= 2).map(|a| {

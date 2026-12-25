@@ -610,7 +610,8 @@ impl Controller {
             // is. A door read as "layer: a_bu_door_s" and nothing else is a row, not a profile -
             // and a door the reader could not put in a wall says so here instead of leaving the
             // host blank, because a blank host reads as "no host needed".
-            ("الفتحة", &["width", "العرض", "clear_width_mm", "height", "الارتفاع", "sill",
+            ("الفتحة", &["width", "العرض", "width_source", "height", "الارتفاع",
+                        "height_source", "sill", "sill_source", "leaf_mm", "leaf_source",
                         "host", "host_type", "cut_by", "opening_source", "station_mm",
                         "lateral_mm", "inside_wall", "gap_between", "symbol", "leaves",
                         "النوع"]),
@@ -663,6 +664,13 @@ impl Controller {
             sections_drawn += 1;
             for (k, v) in fields {
                 let (name, value) = engineer_text(k, v);
+                // The opening's width is the clear width between its two jambs: on a door it is
+                // «العرض الصافي», and «العرض» alone is a wall's own measurement.
+                let name = if title == "الفتحة" && k.eq_ignore_ascii_case("width") {
+                    "العرض الصافي".to_string()
+                } else {
+                    name
+                };
                 // One label, one row. The same fact written under two keys - `layer` and
                 // «الطبقة» - was drawn twice on the door's profile, and a duplicated label
                 // reads as two facts about the element.
@@ -1140,7 +1148,16 @@ fn engineer_text(key: &str, value: &str) -> (String, String) {
         "bbox" => "الحدود",
         // The opening's own fields: a door's profile is its width, height, sill, host and what
         // kind of opening it is - not the reader's key names in English.
-        "clear_width_mm" => "العرض الصافي",
+        // A width and the name of the measurement it came from are two facts, and the second is
+        // what says whether the first is a gap between two walls, the distance between two
+        // reveals, or a symbol's own drawn extent.
+        "width_source" => "مصدر العرض",
+        "height_source" => "مصدر الارتفاع",
+        "sill_source" => "مصدر منسوب العتبة",
+        // The leaf is the door that hangs in the opening, and its radius is the second number
+        // about the same opening - never the opening's own width under another word.
+        "leaf_mm" => "عرض المصراع",
+        "leaf_source" => "مصدر عرض المصراع",
         "sill" => "منسوب العتبة",
         "host" => "الحيطة المضيفة",
         "host_type" => "نوع المضيف",
@@ -1160,7 +1177,12 @@ fn engineer_text(key: &str, value: &str) -> (String, String) {
         .split_whitespace()
         .filter_map(|t| t.parse::<f32>().ok())
         .collect();
-    let out = if (key == "axis" || key == "path" || key == "bbox" || key == "face_left" || key == "face_right") && nums.len() >= 4 {
+    // A number the drawing does not state is said as unread, by name - never left as a dash
+    // that reads like a field nobody filled in, and never replaced by a default.
+    let unread = matches!(key, "height" | "sill" | "leaf_mm" | "width") && value.trim() == "—";
+    let out = if unread {
+        "مش مقروء من الرسمة".to_string()
+    } else if (key == "axis" || key == "path" || key == "bbox" || key == "face_left" || key == "face_right") && nums.len() >= 4 {
         // Each axis with its own name, and each number isolated left-to-right. A pair in
         // parentheses on an Arabic line is reordered by bidi: the payload said
         // `-29700 -21000` and the screen said (-21.00, -29.70) - the number read wrong while
@@ -1201,6 +1223,20 @@ fn engineer_text(key: &str, value: &str) -> (String, String) {
         match value.trim() {
             "no_gap" => "الحيطة اللي شايلاها مالها فتحة في وشها".to_string(),
             "gap" => "مقصوصة في الحيطة".to_string(),
+            "" => "—".to_string(),
+            other => other.to_string(),
+        }
+    } else if key.ends_with("_source") {
+        // The name of a measurement, in the words the drawing is read by. A width from a gap is
+        // not a width from two reveals, and a width nobody measured is not a width at all.
+        match value.trim() {
+            "gap" => "الفتحة بين حياطين: الحيطة وقفت وبدأت تاني".to_string(),
+            "jambs" => "بين العضادتين: المسافة بين الضلعين اللي بيقطعوا الحيطة".to_string(),
+            "symbol_extent" => "امتداد الرمز نفسه (مفيش حيطة تتقاس جوّاها)".to_string(),
+            "jamb_pair_not_found" => "فشل قياس: العضادتين مش مرسومتين".to_string(),
+            "unstated" => "مش مقروء من الرسمة".to_string(),
+            "arc_radius" => "نصف قطر قوس المصراع".to_string(),
+            "no_arc" => "مفيش قوس مرسوم للمصراع".to_string(),
             "" => "—".to_string(),
             other => other.to_string(),
         }
