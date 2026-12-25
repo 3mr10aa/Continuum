@@ -417,7 +417,15 @@ impl PageState {
     }
 
     pub fn fit_plan(&mut self) {
-        let Some((min, max)) = self.sheet.as_ref().map(|s| s.draw_box) else { return };
+        // The sheet's paper when the reader measured one, otherwise everything drawable.
+        // Fitting on `draw_box` with a stray primitive in it shrinks the building to a corner.
+        let Some((min, max)) = self
+            .sheet
+            .as_ref()
+            .map(|s| s.paper_box.unwrap_or(s.draw_box))
+        else {
+            return;
+        };
         self.view2d.fit_box(min, max);
     }
 

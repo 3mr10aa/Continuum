@@ -73,6 +73,11 @@ pub struct Sheet {
     pub draw_box: ([f32; 2], [f32; 2]),
     /// The box of the model's own geometry, kept so a fit can tell the two apart.
     pub model_box: ([f32; 2], [f32; 2]),
+    /// The paper this drawing is printed on, in millimetres, when the reader measured it.
+    /// The plan is fitted to this, not to `draw_box`: a drawing with a stray primitive a
+    /// hundred metres away has a draw box that puts the building in a corner of the window
+    /// (25 December: 151,426 mm against the old screen's 857.82 mm for the same sheet).
+    pub paper_box: Option<([f32; 2], [f32; 2])>,
     /// Elements the reader could not name, kept whole for the profile's unknown list.
     pub unknown: Vec<Value>,
 }
@@ -254,6 +259,21 @@ impl Sheet {
         let model_box = box_of_scene(&scene);
         let ink_box = box_of(&ink);
         let draw_box = union(model_box, ink_box);
+        // The sheet's own paper, when the answer carries it. The reader states it per layout
+        // under `sheets.sheets[]`; the page fits the plan to it and leaves `draw_box` for
+        // drawing, so nothing on the sheet is dropped and the building fills the window.
+        let paper_box = v
+            .get("sheets")
+            .and_then(|s| s.get("sheets"))
+            .and_then(|list| list.as_array())
+            .and_then(|list| list.iter().find_map(|sheet| {
+                let b = sheet.get("paper_box_mm")?.as_array()?;
+                if b.len() != 4 {
+                    return None;
+                }
+                let n = |i: usize| b.get(i).and_then(|x| x.as_f64()).map(|x| x as f32);
+                Some(([n(0)?, n(1)?], [n(2)?, n(3)?]))
+            }));
 
         Ok(Sheet {
             name: text_of(v, "name", "نموذج"),
@@ -275,6 +295,7 @@ impl Sheet {
             verify_errors,
             verify_warnings,
             draw_box,
+            paper_box,
             model_box,
             unknown,
         })
