@@ -433,6 +433,10 @@ def _merge(bodies):
             target["a"] = min(target["a"], body["a"])
             target["b"] = max(target["b"], body["b"])
             target["off"] = (target["off"] + body["off"]) / 2.0
+            # The absorbed body's faces are this wall's faces now. Leaving them behind made a
+            # merged wall's face span shorter than the wall itself (W026: 13,300 long, 8,400 of
+            # faces) and left the primitives it was read from counted on no body at all.
+            target["faces"] = list(target.get("faces") or ()) + list(body.get("faces") or ())
             changed = True
         bodies = kept
     bodies = [b for b in bodies if b["b"] - b["a"] >= MIN_WALL]
