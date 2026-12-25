@@ -389,6 +389,20 @@ impl Core {
         }
         let scene = geom::build_scene(&model);
         if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+            let mut lo = [f32::INFINITY, f32::INFINITY];
+            let mut hi = [f32::NEG_INFINITY, f32::NEG_INFINITY];
+            for sh in &self.plan {
+                for q in &sh.points {
+                    lo[0] = lo[0].min(q[0]); lo[1] = lo[1].min(q[1]);
+                    hi[0] = hi[0].max(q[0]); hi[1] = hi[1].max(q[1]);
+                }
+            }
+            eprintln!(
+                "plan-shapes page=old count={} first=({:.1},{:.1}) bbox=({:.1},{:.1})..({:.1},{:.1})",
+                self.plan.len(),
+                self.plan.first().and_then(|s| s.points.first()).map(|q| q[0]).unwrap_or(0.0),
+                self.plan.first().and_then(|s| s.points.first()).map(|q| q[1]).unwrap_or(0.0),
+                lo[0], lo[1], hi[0], hi[1]);
             let first = model
                 .elements
                 .iter()

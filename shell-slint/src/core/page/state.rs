@@ -533,6 +533,20 @@ impl PageState {
     /// numbers a frame is drawn with, so a frame and a click cannot disagree about them.
     pub fn plan_args<'a>(&'a self, shapes: &'a [PlanShape], ink: &'a [SheetShape]) -> PlanArgs<'a> {
         if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+            let mut lo = [f32::INFINITY, f32::INFINITY];
+            let mut hi = [f32::NEG_INFINITY, f32::NEG_INFINITY];
+            for sh in shapes {
+                for q in &sh.points {
+                    lo[0] = lo[0].min(q[0]); lo[1] = lo[1].min(q[1]);
+                    hi[0] = hi[0].max(q[0]); hi[1] = hi[1].max(q[1]);
+                }
+            }
+            eprintln!(
+                "plan-shapes page=new count={} first=({:.1},{:.1}) bbox=({:.1},{:.1})..({:.1},{:.1})",
+                shapes.len(),
+                shapes.first().and_then(|s| s.points.first()).map(|q| q[0]).unwrap_or(0.0),
+                shapes.first().and_then(|s| s.points.first()).map(|q| q[1]).unwrap_or(0.0),
+                lo[0], lo[1], hi[0], hi[1]);
             // The four numbers that decide where every word on the sheet lands. The page and
             // the old screen are compared on these, not on how the frame looks: the words are
             // the same count in both, so only the transform can put them on top of each other.
