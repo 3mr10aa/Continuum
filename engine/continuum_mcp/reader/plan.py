@@ -4306,18 +4306,23 @@ def _recognise(drawing, wall_height: float | None = None) -> dict:
                 continue
             (x1, y1), (x2, y2) = start, end
             slack = (wall.get("thickness") or 0.0) / 2.0 + 25.0
+            # An opening is the gap between two walls, so its centre is inside no wall's span by
+            # construction: requiring the span to contain the centre finds nothing, ever. The
+            # host is the wall on the same line whose end meets the opening's edge - within the
+            # opening's own width of its centre.
+            reach = (opening.get("width") or 0.0) + 1.0
             if abs(y1 - y2) < 1.0:
                 if abs(centre[1] - y1) > slack:
                     continue
                 a, b = min(x1, x2), max(x1, x2)
-                if a - 1.0 <= centre[0] <= b + 1.0:
+                if a - reach <= centre[0] <= b + reach:
                     found = wall
                     break
             elif abs(x1 - x2) < 1.0:
                 if abs(centre[0] - x1) > slack:
                     continue
                 a, b = min(y1, y2), max(y1, y2)
-                if a - 1.0 <= centre[1] <= b + 1.0:
+                if a - reach <= centre[1] <= b + reach:
                     found = wall
                     break
         if found is not None:
