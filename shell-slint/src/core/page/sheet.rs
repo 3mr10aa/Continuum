@@ -478,6 +478,43 @@ impl Sheet {
                 Some(([n(0)?, n(1)?], [n(2)?, n(3)?]))
             }));
 
+        // The page itself, copied from the old screen (`src/lib.rs:10855-10876`): one
+        // rectangle from the sheet's own `frame_box_mm`, rank 0, `id == "paper"`. The renderer
+        // finds the white veil and the sheet's edge by that id (`raster.rs:653`), so without
+        // this shape the paper is in the list and never on the screen - which is what the frame
+        // of 25 December showed: 498 paper primitives, and not one pixel of sheet.
+        if let Some(list) = v
+            .get("sheets")
+            .and_then(|s| s.get("sheets"))
+            .and_then(|x| x.as_array())
+        {
+            let want = if sheet_name.is_empty() { None } else { Some(sheet_name) };
+            let pick = list
+                .iter()
+                .find(|s| want.is_some() && s.get("layout").and_then(|x| x.as_str()) == want)
+                .or_else(|| list.first());
+            if let Some(pb) = pick
+                .and_then(|s| s.get("frame_box_mm"))
+                .and_then(|x| x.as_array())
+            {
+                let g = |i: usize| pb.get(i).and_then(|x| x.as_f64()).unwrap_or(0.0) as f32;
+                let (x0, y0, x1, y1) = (g(0), g(1), g(2), g(3));
+                if x1 > x0 && y1 > y0 {
+                    ink.push(SheetShape {
+                        pts: vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]],
+                        color: [0.85, 0.85, 0.85],
+                        weight: 0.25,
+                        closed: true,
+                        rank: 0,
+                        label: String::new(),
+                        height: 0.0,
+                        layer: "paper".to_string(),
+                        id: "paper".to_string(),
+                        space: "paper".to_string(),
+                    });
+                }
+            }
+        }
         Ok(Sheet {
             name: text_of(v, "name", "نموذج"),
             path: text_of(v, "path", ""),
