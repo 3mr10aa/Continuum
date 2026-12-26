@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-26T13:51Z",
+ "generated_at": "2026-12-26T13:53Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -1295,8 +1295,8 @@
   },
   {
    "path": "engine/continuum_mcp/http_api.py",
-   "bytes": 241108,
-   "sha256": "7f304412f3bd2941d0e9d6da7fc97e5173878f72ff43e2241beae8a1af441113",
+   "bytes": 243554,
+   "sha256": "86247cbe366c2763a1ce3b3026a7e9c741f480420fe9fff943561407e0d5df78",
    "state": "unclassified"
   },
   {
@@ -3403,6 +3403,12 @@
    "path": "engine/tests/test_local_dirs.py",
    "bytes": 9331,
    "sha256": "39f1d530cb55717ff36299c0dfa751947a7a7fab51725e54cadf3f8e0a968cfd",
+   "state": "unclassified"
+  },
+  {
+   "path": "engine/tests/test_local_fallback.py",
+   "bytes": 1620,
+   "sha256": "2d04c8a6f8d43a0c3aff401c3ec2b8b7680f75108877702bfeaf70c41a10dbcc",
    "state": "unclassified"
   },
   {
@@ -10310,6 +10316,7 @@
   "engine/tests/test_keyless.py",
   "engine/tests/test_local_agent.py",
   "engine/tests/test_local_dirs.py",
+  "engine/tests/test_local_fallback.py",
   "engine/tests/test_local_review.py",
   "engine/tests/test_local_runtime.py",
   "engine/tests/test_local_runtime_libredwg.py",

@@ -837,6 +837,24 @@ def offline_local_model(app, picture: bool) -> dict | None:
             "why": "the machine has no network, so the local model answers"}
 
 
+def local_can_answer(app, tried) -> bool:
+    """The machine's own model is on disk, ready, and not tried yet in this turn.
+
+    Asked where the keyless chain has run out: a model that is here and has not been asked is a
+    better answer than a sentence telling the person to go and set one up.
+    """
+    local = getattr(app, "local_runtime", None)
+    if local is None:
+        return False
+    model = str(getattr(local, "model_id", "") or "")
+    if not model or model in (tried or set()):
+        return False
+    try:
+        return bool(local.artifacts_ready())
+    except Exception:  # noqa: BLE001 - a runtime that cannot say is not ready
+        return False
+
+
 
 # True while local steps have been taken with no network and no provider has answered since.
 # It is what turns the next provider answer into the `resumed_at` line of the review record.
@@ -2826,6 +2844,7 @@ class ApiServer:
                 # names all of them: "the model did not answer" is true and useless, and
                 # "change the model" is advice that does not help when every provider refused.
                 failed_rows: list[str] = []
+                tried_local = False
                 for _attempt in range(ROLLOVER_ATTEMPTS):   # first try, then down the chain
                     app.run_log.append({"event": "model_attempt", "attempt": _attempt + 1,
                                         "of": min(ROLLOVER_ATTEMPTS, 1 + len(fallbacks)),
@@ -3501,6 +3520,26 @@ class ApiServer:
                             code = "local_starting"
                             said = ("الموديل المحلي لسه بيقوم على الجهاز (تحميل الموديل بياخد دقيقة تقريبًا). "
                                     "استنى شوية وابعت تاني.")
+                        elif model.get("keyless") and not tried_local and local_can_answer(app, tried_ids):
+                            # The keyless chain has nothing that answers, and the machine's own
+                            # model is here and has not been tried: answer from it rather than
+                            # telling the person to go and set a model up. Amr's ask is an engine
+                            # that walks the models that work by itself, and a chain that ends on
+                            # "no provider without a key answered" while the local model sits
+                            # ready is the walk stopping one step early (measured on the CI build
+                            # of 26 December: the local model answered 6 characters in one step
+                            # and the chat link failed with keyless_none in another).
+                            tried_local = True
+                            local_entry = {"provider": LOCAL_PROVIDER_ID,
+                                           "model": str(getattr(app.local_runtime, "model_id", "") or ""),
+                                           "base_url": "", "auto": True, "keyless": True,
+                                           "tier": "local", "why_code": "local_fallback",
+                                           "why": "the keyless chain answered nothing and the machine's own model is here"}
+                            app.run_log.append({"event": "model_rollover_local_fallback",
+                                                "model": local_entry["model"],
+                                                "after": model.get("model", "")})
+                            model = local_entry
+                            continue
                         elif model.get("keyless"):
                             # The keyless chain is what a fresh install talks to, and when it
                             # answers nothing the person can do something specific: set a model.
