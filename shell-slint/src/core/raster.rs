@@ -1183,10 +1183,18 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
             let (x0, y0) = (cx0 as f32 / ss as f32, cy0 as f32 / ss as f32);
             let (x1, y1) = (cx1 as f32 / ss as f32, cy1 as f32 / ss as f32);
             labels.into_iter().filter(|l| {
-                let half_w = l.w * 0.5;
-                let half_h = l.size * 0.5;
-                l.x + half_w >= x0 && l.x - half_w <= x1
-                    && l.y + half_h >= y0 && l.y - half_h <= y1
+                // The box the surface draws, not an estimate of it. The surface puts the words
+                // in a box 2.6 w wide starting half a w left of the point, with its top eight
+                // pixels above the point by 0.8 of the text size (lib.rs, `for lab in
+                // root.core-labels`). This filter used to test a box half a w either side of
+                // the point: narrower than the words on the right and taller than them on the
+                // left, so a word that is on the paper could be dropped and a word past the
+                // edge could be kept, and both read as "the drawing went past the paper".
+                let left = l.x - l.w * 0.5;
+                let right = left + l.w * 2.6;
+                let top = l.y - 8.0 - l.size * 0.8;
+                let bottom = top + l.size * 1.2;
+                right >= x0 && left <= x1 && bottom >= y0 && top <= y1
             }).collect::<Vec<Label>>()
         }
         None => labels,

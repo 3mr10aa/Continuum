@@ -477,7 +477,24 @@ impl Core {
         // A wall of no thickness is a line, and saying "4 walls" over four lines is a name that
         // promises a body the drawing does not have. Same rule as a wall read as a column.
         let lines_n = model.walls.iter().filter(|w| w.thickness <= 0.0).count();
-        let solid_walls = model.walls.len() + curved_n - lines_n;
+        // A wall is a body, and the page draws it in pieces: one wall's two faces and its two
+        // ends carry that wall's own id (geom.rs), so counting shapes counts pieces - a header
+        // reading "8 حيوط" over a drawing of four walls is a number nobody can find on the page.
+        // Counting the ids counts walls, and it counts the ones the page actually drew.
+        let mut drawn_wall_ids: Vec<&str> = Vec::new();
+        for s in self.plan.iter() {
+            if matches!(s.kind, geom::PlanKind::Wall) && !drawn_wall_ids.contains(&s.id.as_str()) {
+                drawn_wall_ids.push(s.id.as_str());
+            }
+        }
+        // A wall of no thickness is drawn as a line and named as a line below, never as a wall.
+        let thin: Vec<&str> = model
+            .walls
+            .iter()
+            .filter(|w| w.thickness <= 0.0)
+            .map(|w| w.id.as_str())
+            .collect();
+        let solid_walls = drawn_wall_ids.iter().filter(|id| !thin.contains(id)).count();
         // What the page draws, not what the file holds: 73 of 109 openings reach the plan and
         // the other 36 are named on the counters. A header saying "109" over a drawing with 73
         // doors in it sends the reader looking for 36 doors that are not there.
@@ -535,7 +552,10 @@ impl Core {
         // reason, because that count is what keeps the header honest about the file and the page.
         let mut parts: Vec<String> = Vec::new();
         if solid_walls > 0 {
-            parts.push(format!("{} حائط في الموديل{}", solid_walls,
+            // The set is named: what the open level's page draws, counted by wall and not by
+            // piece. "في الموديل" was a name for a different set - everything the file holds,
+            // on every storey - printed over a page that draws one level.
+            parts.push(format!("{} حيوط المستوى المفتوح{}", solid_walls,
                 if curved_n > 0 { format!(" (منهم {curved_n} قوس)") } else { String::new() }));
         }
         match lines_n {

@@ -2354,6 +2354,30 @@ jobs:
       - name: Voice goes into the payload - the English model, the detector and the runner
         run: |
           $ErrorActionPreference = 'Stop'
+          # A download that fails once must not take the payload with it. On 26 December
+          # raw.githubusercontent.com answered 503 "Backend.max_conn reached" on the eleven-second
+          # clip, this step went red, every step after it was skipped - including the one that
+          # writes package\llama - and the four steps that did run said "the payload carries no
+          # llama-server.exe" about a folder this step never reached. So each fetch is tried four
+          # times, the attempts are printed, and the last failure names the URL and the status.
+          function Save-WithRetry {
+            param([string]$Uri, [string]$OutFile, [hashtable]$Headers = @{})
+            $last = $null
+            foreach ($n in 1..4) {
+              try {
+                Invoke-WebRequest -UseBasicParsing -Uri $Uri -OutFile $OutFile -Headers $Headers
+                if ($n -gt 1) { Write-Host ("fetch {0} succeeded on attempt {1}" -f $Uri, $n) }
+                return
+              } catch {
+                $last = $_
+                $code = ''
+                if ($_.Exception.Response) { $code = ' (HTTP ' + [int]$_.Exception.Response.StatusCode + ')' }
+                Write-Host ("fetch {0} attempt {1} of 4 failed{2}: {3}" -f $Uri, $n, $code, $_.Exception.Message)
+                if ($n -lt 4) { Start-Sleep -Seconds (5 * $n) }
+              }
+            }
+            throw ("could not fetch {0} after 4 attempts: {1}" -f $Uri, $last.Exception.Message)
+          }
           # Amr's instruction, in his words: put it inside the app and let the whole package
           # come down in one go. Three engines travel now and every byte is pinned by hash:
           # whisper.cpp and its tiny.en for English, the multilingual tiny as the detector, and
@@ -2418,7 +2442,7 @@ jobs:
             $asset = $rel.assets | Where-Object { $_.name -eq $m.src } | Select-Object -First 1
             if (-not $asset) { throw "the voice bundle release has no $($m.src)" }
             $dst = Join-Path 'package/models' $m.file
-            Invoke-WebRequest -Uri $asset.url -Headers @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/octet-stream' } -OutFile $dst -UseBasicParsing
+            Save-WithRetry -Uri $asset.url -OutFile $dst -Headers @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/octet-stream' }
             $got = (Get-Item $dst).Length
             if ($got -ne $m.bytes) { throw "$($m.src) is $got bytes, pinned $($m.bytes)" }
             $h = (Get-FileHash $dst -Algorithm SHA256).Hash.ToLower()
@@ -2432,7 +2456,7 @@ jobs:
           # The clip the English check uses: eleven seconds of JFK, the one whisper.cpp ships.
           $clip = Join-Path $env:RUNNER_TEMP 'jfk.wav'
           if (-not (Test-Path $clip)) {
-            Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/ggml-org/whisper.cpp/master/samples/jfk.wav' -OutFile $clip
+            Save-WithRetry -Uri 'https://raw.githubusercontent.com/ggml-org/whisper.cpp/master/samples/jfk.wav' -OutFile $clip
           }
           $vsize = [math]::Round((Get-ChildItem $voice -File | Measure-Object Length -Sum).Sum / 1MB, 1)
           $msize = [math]::Round((Get-ChildItem 'package/models' -File | Measure-Object Length -Sum).Sum / 1MB, 1)
@@ -2445,6 +2469,30 @@ jobs:
       - name: Metro goes into the payload - the Arabic engine, its runtime, its model and the vocab
         run: |
           $ErrorActionPreference = 'Stop'
+          # A download that fails once must not take the payload with it. On 26 December
+          # raw.githubusercontent.com answered 503 "Backend.max_conn reached" on the eleven-second
+          # clip, this step went red, every step after it was skipped - including the one that
+          # writes package\llama - and the four steps that did run said "the payload carries no
+          # llama-server.exe" about a folder this step never reached. So each fetch is tried four
+          # times, the attempts are printed, and the last failure names the URL and the status.
+          function Save-WithRetry {
+            param([string]$Uri, [string]$OutFile, [hashtable]$Headers = @{})
+            $last = $null
+            foreach ($n in 1..4) {
+              try {
+                Invoke-WebRequest -UseBasicParsing -Uri $Uri -OutFile $OutFile -Headers $Headers
+                if ($n -gt 1) { Write-Host ("fetch {0} succeeded on attempt {1}" -f $Uri, $n) }
+                return
+              } catch {
+                $last = $_
+                $code = ''
+                if ($_.Exception.Response) { $code = ' (HTTP ' + [int]$_.Exception.Response.StatusCode + ')' }
+                Write-Host ("fetch {0} attempt {1} of 4 failed{2}: {3}" -f $Uri, $n, $code, $_.Exception.Message)
+                if ($n -lt 4) { Start-Sleep -Seconds (5 * $n) }
+              }
+            }
+            throw ("could not fetch {0} after 4 attempts: {1}" -f $Uri, $last.Exception.Message)
+          }
           # The Arabic engine. Its weights are 172 MB and are not in the repository: they come
           # from the voice bundle release by hash, and a byte that differs is a failed build.
           $metro = 'package/voice/metro'
@@ -2477,7 +2525,7 @@ jobs:
             $asset = $rel.assets | Where-Object { $_.name -eq $m.src } | Select-Object -First 1
             if (-not $asset) { throw "the voice bundle release has no $($m.src)" }
             $dst = Join-Path $metro $m.file
-            Invoke-WebRequest -Uri $asset.url -Headers @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/octet-stream' } -OutFile $dst -UseBasicParsing
+            Save-WithRetry -Uri $asset.url -OutFile $dst -Headers @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/octet-stream' }
             $got = (Get-Item $dst).Length
             if ($got -ne $m.bytes) { throw "$($m.src) is $got bytes, pinned $($m.bytes)" }
             $h = (Get-FileHash $dst -Algorithm SHA256).Hash.ToLower()
@@ -2867,6 +2915,7 @@ jobs:
           Write-Host "Inno Setup $v"
 
       - name: llama.cpp goes into the payload - the server, its DLLs and nothing else
+        id: llama_payload
         # Amr is on an offline laptop with Qwen3-1.7B already on disk, and the app still ended in
         # "model call error": nothing in the tree shipped a llama-server, so the engine tried to
         # download b13269 and could not. The runtime now travels inside the installer, at the
@@ -6115,7 +6164,7 @@ jobs:
         # The picture is the shell drawing the engine's own words, not a live upload: a runner
         # has no mouse. The upload half is the API assertion above it; the picture half is the
         # screen. Both are said as what they are, in the lines this step prints.
-        if: ${{ always() && inputs.chain }}
+        if: ${{ always() && inputs.chain && steps.llama_payload.outcome == 'success' }}
         run: |
           $ErrorActionPreference = 'Stop'
           $app = (Resolve-Path 'package').Path
@@ -6147,7 +6196,16 @@ jobs:
           New-Item -ItemType Directory -Force -Path $models | Out-Null
           Copy-Item $weights (Join-Path $models 'Qwen3-0.6B-Q4_K_M.gguf') -Force
           $server = Join-Path $app 'llama\b13269\llama-server.exe'
-          if (-not (Test-Path $server)) { throw 'ATTACHMENT FAILED at the runtime link: the payload carries no llama-server.exe' }
+          if (-not (Test-Path $server)) {
+            $payloadRoot   = Join-Path $app 'llama\b13269'
+            $installedRoot = Join-Path (Join-Path $env:LOCALAPPDATA 'Continuum') 'llama\b13269'
+            throw ("ATTACHMENT FAILED at the runtime link: the payload carries no llama-server.exe" +
+              "`n  looked in:     $payloadRoot  (exists: $(Test-Path $payloadRoot))" +
+              "`n  installed copy: $installedRoot  (exists: $(Test-Path $installedRoot))" +
+              "`n  the payload's llama folder is written by 'llama.cpp goes into the payload' and" +
+              " 'The Vulkan llama.cpp build goes in beside the CPU one'. When either of those was" +
+              " skipped, this step is reporting that skip, not a missing file")
+          }
           $env:CONTINUUM_LOCAL_MODELS_DIR     = $models
           $env:CONTINUUM_LOCAL_LLAMA_BINARY   = $server
           $env:CONTINUUM_LOCAL_MODEL          = 'qwen3-0.6b-q4_k_m'
@@ -6387,7 +6445,7 @@ jobs:
         #   * CONTINUUM_LOCAL_LLAMA_DIR points at a folder that does not exist, so the engine's own
         #     lookup finds nothing; only the named payload path can supply a binary.
         #   * The running process's own path is read back and compared with the payload's binary.
-        if: ${{ always() && (inputs.chain || inputs.publish) }}
+        if: ${{ always() && (inputs.chain || inputs.publish) && steps.llama_payload.outcome == 'success' }}
         run: |
           $ErrorActionPreference = 'Stop'
           $app    = (Resolve-Path 'package').Path
@@ -6407,7 +6465,16 @@ jobs:
           if ($got -ne $sha) { throw "the weights hash to $got, and the manifest pins $sha" }
           Copy-Item $cached $weights -Force
           $server = Join-Path $app 'llama\b13269\llama-server.exe'
-          if (-not (Test-Path $server)) { throw 'OFFLINE FAILED at the runtime link: the payload carries no llama-server.exe' }
+          if (-not (Test-Path $server)) {
+            $payloadRoot   = Join-Path $app 'llama\b13269'
+            $installedRoot = Join-Path (Join-Path $env:LOCALAPPDATA 'Continuum') 'llama\b13269'
+            throw ("OFFLINE FAILED at the runtime link: the payload carries no llama-server.exe" +
+              "`n  looked in:     $payloadRoot  (exists: $(Test-Path $payloadRoot))" +
+              "`n  installed copy: $installedRoot  (exists: $(Test-Path $installedRoot))" +
+              "`n  the payload's llama folder is written by 'llama.cpp goes into the payload' and" +
+              " 'The Vulkan llama.cpp build goes in beside the CPU one'. When either of those was" +
+              " skipped, this step is reporting that skip, not a missing file")
+          }
           $absent = Join-Path $env:RUNNER_TEMP 'no-llama-here'
           Remove-Item $absent -Recurse -Force -ErrorAction SilentlyContinue
           $env:CONTINUUM_DATA_DIR             = $data
@@ -6507,7 +6574,7 @@ jobs:
         #
         # This step proves nothing about a model choosing a tool. That is the next step's job, and
         # the next step is skipped when the engine has no tier for this model.
-        if: ${{ always() && inputs.chain }}
+        if: ${{ always() && inputs.chain && steps.llama_payload.outcome == 'success' }}
         run: |
           $ErrorActionPreference = 'Stop'
           $app    = (Resolve-Path 'package').Path
@@ -6566,7 +6633,16 @@ jobs:
           if ($got -ne $sha) { throw "the weights for $choice_model hash to $got, and the manifest pins $sha" }
           Copy-Item $cached $weights -Force
           $server = Join-Path $app 'llama\b13269\llama-server.exe'
-          if (-not (Test-Path $server)) { throw 'TOOLCHOICE FAILED at the runtime link: the payload carries no llama-server.exe' }
+          if (-not (Test-Path $server)) {
+            $payloadRoot   = Join-Path $app 'llama\b13269'
+            $installedRoot = Join-Path (Join-Path $env:LOCALAPPDATA 'Continuum') 'llama\b13269'
+            throw ("TOOLCHOICE FAILED at the runtime link: the payload carries no llama-server.exe" +
+              "`n  looked in:     $payloadRoot  (exists: $(Test-Path $payloadRoot))" +
+              "`n  installed copy: $installedRoot  (exists: $(Test-Path $installedRoot))" +
+              "`n  the payload's llama folder is written by 'llama.cpp goes into the payload' and" +
+              " 'The Vulkan llama.cpp build goes in beside the CPU one'. When either of those was" +
+              " skipped, this step is reporting that skip, not a missing file")
+          }
           # The footprint at the context the app would run, not at the arms harness's 4096. The
           # ceiling is about the machine Amr uses, which is Windows, so the number that decides it
           # has to be measured here at the context the engine starts its own server with. One
@@ -6663,14 +6739,23 @@ jobs:
         #
         # If the model cannot choose reliably, this step says so with its payload attached. That
         # is a finding about the model, not a reason to loosen the assertion.
-        if: ${{ always() && inputs.chain && steps.route.outputs.serves == 'true' }}
+        if: ${{ always() && inputs.chain && steps.route.outputs.serves == 'true' && steps.llama_payload.outcome == 'success' }}
         run: |
           $ErrorActionPreference = 'Stop'
           $app    = (Resolve-Path 'package').Path
           $data   = Join-Path $env:RUNNER_TEMP 'choice-data'
           $models = Join-Path $data 'models'
           $server = Join-Path $app 'llama\b13269\llama-server.exe'
-          if (-not (Test-Path $server)) { throw 'TOOLCHOICE FAILED at the runtime link: the payload carries no llama-server.exe' }
+          if (-not (Test-Path $server)) {
+            $payloadRoot   = Join-Path $app 'llama\b13269'
+            $installedRoot = Join-Path (Join-Path $env:LOCALAPPDATA 'Continuum') 'llama\b13269'
+            throw ("TOOLCHOICE FAILED at the runtime link: the payload carries no llama-server.exe" +
+              "`n  looked in:     $payloadRoot  (exists: $(Test-Path $payloadRoot))" +
+              "`n  installed copy: $installedRoot  (exists: $(Test-Path $installedRoot))" +
+              "`n  the payload's llama folder is written by 'llama.cpp goes into the payload' and" +
+              " 'The Vulkan llama.cpp build goes in beside the CPU one'. When either of those was" +
+              " skipped, this step is reporting that skip, not a missing file")
+          }
           $weights = (Get-ChildItem -Path $models -Filter '*.gguf' -ErrorAction SilentlyContinue | Select-Object -First 1)
           if (-not $weights) { throw 'TOOLCHOICE FAILED at the weights link: the step before this one left no weights on disk' }
           $choice_model = "${{ inputs.toolchoice_model }}"
@@ -6836,6 +6921,27 @@ jobs:
           # error, not warn: an evidence step that is green with no evidence is the same defect as
           # a green tick on a test that never ran. The installer upload uses error for this reason.
           if-no-files-found: error
+
+      - name: What out/ holds, before anything asks for it
+        # The upload below asks for nine patterns and reports the ones it cannot find. On 26
+        # December it said "No files were found with the provided path: out/keys-*.png" and left
+        # the reader to guess whether a frame was missing or the whole chain behind it was
+        # skipped. This prints the folder, its size and its files first, so the upload's message
+        # is read as what it is.
+        if: ${{ always() && (startsWith(github.ref, 'refs/tags/') || inputs.publish || inputs.artifact) }}
+        shell: pwsh
+        run: |
+          if (-not (Test-Path 'out')) {
+            Write-Host "out/ does not exist: nothing in this run reached the step that writes it"
+            "out/ does not exist in this run" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            return
+          }
+          $files = @(Get-ChildItem 'out' -File -ErrorAction SilentlyContinue)
+          $mb = [math]::Round((($files | Measure-Object Length -Sum).Sum) / 1MB, 1)
+          Write-Host ("out/ holds {0} file(s), {1} MB" -f $files.Count, $mb)
+          foreach ($f in $files) { Write-Host ("  {0}  {1} bytes" -f $f.Name, $f.Length) }
+          ("out/ holds {0} file(s), {1} MB: {2}" -f $files.Count, $mb, (($files | ForEach-Object { $_.Name }) -join ', ')) |
+            Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       - name: Upload the installer and the feed
         if: ${{ always() && (startsWith(github.ref, 'refs/tags/') || inputs.publish || inputs.artifact) }}

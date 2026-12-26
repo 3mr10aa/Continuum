@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-26T19:12Z",
+ "generated_at": "2026-12-26T19:44Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -257,8 +257,8 @@
   },
   {
    "path": ".github/workflows/build-windows.yml",
-   "bytes": 503495,
-   "sha256": "ec8f4283732417e1bc77480a383265d1140b9815327a9fd520240cd4ca834d3e",
+   "bytes": 510610,
+   "sha256": "3c1e6afb0cc3b72d17b60aa45176ec3d8454dc6d3ffaea9528d0605b1b7a6c43",
    "state": "unclassified"
   },
   {
@@ -8651,8 +8651,8 @@
   },
   {
    "path": "shell-slint/src/core/mod.rs",
-   "bytes": 92396,
-   "sha256": "dc722edf63b1891712fe48d6a82018c845238453d2628174086d084c43ac61f3",
+   "bytes": 93628,
+   "sha256": "d2b1949275c4665e68c26774611f3131388d64e533e4fe5fb2b8026c21cdf76a",
    "state": "unclassified"
   },
   {
@@ -8771,8 +8771,8 @@
   },
   {
    "path": "shell-slint/src/core/raster.rs",
-   "bytes": 81126,
-   "sha256": "9bd47f576d423b38df02e87f87536f1bcf26d251193f55e662fd61ab1725215d",
+   "bytes": 81835,
+   "sha256": "755925e744211e66d552a0ce81dca0174d42d788a948db20a807bd265b31fdca",
    "state": "unclassified"
   },
   {
