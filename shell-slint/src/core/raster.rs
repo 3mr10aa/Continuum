@@ -55,6 +55,10 @@ struct Buf {
     use_depth: bool,
     /// Samples per pixel each way. The buffer is this much wider than the window.
     ss: usize,
+    /// The box every primitive is kept inside, in supersampled pixels. The plan's paper is
+    /// the page: a line the file parks outside the sheet is not drawn on the screen, because
+    /// the screen is the sheet. None means no paper was stated and the canvas is the bound.
+    clip: Option<[i64; 4]>,
 }
 
 #[inline]
@@ -86,6 +90,7 @@ impl Buf {
             depth: if use_depth { vec![f32::INFINITY; w * h] } else { Vec::new() },
             use_depth,
             ss: ss.max(1),
+            clip: None,
         }
     }
 
@@ -96,10 +101,19 @@ impl Buf {
         if area.abs() < 1e-9 {
             return;
         }
-        let minx = a[0].min(b[0]).min(c[0]).floor().max(0.0) as i64;
-        let maxx = a[0].max(b[0]).max(c[0]).ceil().min(self.w as f32 - 1.0) as i64;
-        let miny = a[1].min(b[1]).min(c[1]).floor().max(0.0) as i64;
-        let maxy = a[1].max(b[1]).max(c[1]).ceil().min(self.h as f32 - 1.0) as i64;
+        let (mut minx, mut maxx) = (a[0].min(b[0]).min(c[0]).floor().max(0.0) as i64,
+                                    a[0].max(b[0]).max(c[0]).ceil().min(self.w as f32 - 1.0) as i64);
+        let (mut miny, mut maxy) = (a[1].min(b[1]).min(c[1]).floor().max(0.0) as i64,
+                                    a[1].max(b[1]).max(c[1]).ceil().min(self.h as f32 - 1.0) as i64);
+        // The paper, when the file states one, is the page: nothing is drawn past its edge.
+        // Without this a line parked far outside the sheet was drawn wherever the view put
+        // it, and the drawing went outside the paper the moment the view left the sheet.
+        if let Some([cx0, cy0, cx1, cy1]) = self.clip {
+            minx = minx.max(cx0);
+            miny = miny.max(cy0);
+            maxx = maxx.min(cx1);
+            maxy = maxy.min(cy1);
+        }
         if minx > maxx || miny > maxy {
             return;
         }
@@ -362,6 +376,33 @@ impl View2 {
         ]
     }
 
+    /// The model-space box the frame covers, from the same four numbers `to()` uses.
+    /// A shape outside it cannot reach a pixel, so it is never transformed: a sheet with
+    /// 26,988 primitives has most of them outside the view at any zoom, and every one of
+    /// them was turned into a fresh Vec and walked pixel by pixel for nothing.
+    fn model_box(&self) -> [f32; 4] {
+        let s = self.s.max(1e-9);
+        let cx = self.cx - self.pan[0] / s;
+        let cy = self.cy + self.pan[1] / s;
+        let hx = (self.w * 0.5) / s;
+        let hy = (self.h * 0.5) / s;
+        [cx - hx, cy - hy, cx + hx, cy + hy]
+    }
+
+    /// Whether every point of a shape lies on one side of the frame's box.
+    fn outside(&self, pts: &[[f32; 2]], pad: f32) -> bool {
+        if pts.is_empty() {
+            return true;
+        }
+        let [x0, y0, x1, y1] = self.model_box();
+        let (mut ax, mut ay, mut bx, mut by) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+        for p in pts {
+            ax = ax.min(p[0]); ay = ay.min(p[1]);
+            bx = bx.max(p[0]); by = by.max(p[1]);
+        }
+        bx < x0 - pad || ax > x1 + pad || by < y0 - pad || ay > y1 + pad
+    }
+
     fn from(&self, x: f32, y: f32) -> [f32; 2] {
         [
             (x - self.w / 2.0 - self.pan[0]) / self.s + self.cx,
@@ -422,6 +463,7 @@ fn draw_sheet(
     // drawn counter counts shapes; this counts where they went.
     let (mut scr_n, mut sx0, mut sy0, mut sx1, mut sy1) = (0usize, f32::MAX, f32::MAX, f32::MIN, f32::MIN);
     let mut clipped_shapes = 0usize;
+    let mut culled = 0usize;
     for s in args.sheet.iter().filter(|s| s.rank >= from_rank && s.rank <= to_rank) {
         seen += 1;
         // Two spaces, two scales, two views. A sheet is not part of the model: a 2,438 mm sheet
@@ -430,6 +472,12 @@ fn draw_sheet(
         // drawn here - and they are counted and named, never quietly dropped.
         if s.space == "paper" {
             paper_skipped += 1;
+            continue;
+        }
+        // A shape the frame cannot reach is not drawn, and it is counted: "fewer primitives
+        // than the file holds" is then a number with a reason beside it.
+        if s.pts.len() > 1 && v.outside(&s.pts, 4.0 / v.s.max(1e-9)) {
+            culled += 1;
             continue;
         }
         if s.pts.len() == 1 {
@@ -675,6 +723,8 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
             }
             // The corners are the app's own box radius, taken from the component it uses
             // everywhere else - not a number invented here.
+            // Everything drawn from here on is kept inside the sheet's own box.
+            buf.clip = Some([x0 as i64, y0 as i64, x1 as i64, y1 as i64]);
             const RADIUS_PX: f32 = 12.0;
             let r = RADIUS_PX * ss as f32;
             for y in y0..y1 {
@@ -1624,6 +1674,29 @@ mod depth_tests {
         let px = buf.px[buf.w + 1];
         assert!(px[3] > 0, "the wall behind a zero-alpha box was not drawn at all: {px:?}");
         assert!(px[1] > 0, "the pixel carries no green from the wall behind the box: {px:?}");
+    }
+
+
+    /// The paper is the page: a primitive outside the sheet's box is not drawn.
+    ///
+    /// A file parks a line far outside the sheet, and the plan drew it wherever the view put
+    /// it - so the drawing stood outside the paper the moment the view left the sheet. The
+    /// sheet's own pixel box is the bound now, and this is the proof: one line inside it, one
+    /// line past its right edge, and only the first one leaves ink.
+    #[test]
+    fn a_primitive_outside_the_paper_is_not_drawn() {
+        let mut buf = Buf::new(20, 20, false, 1);
+        buf.clip = Some([2, 2, 9, 17]);
+        let inside = [4.0, 4.0, 0.0];
+        let inside_end = [8.0, 4.0, 0.0];
+        buf.line(inside, inside_end, [0.0, 1.0, 0.0], 1.0, 1.0);
+        let outside = [14.0, 14.0, 0.0];
+        let outside_end = [18.0, 14.0, 0.0];
+        buf.line(outside, outside_end, [1.0, 0.0, 0.0], 1.0, 1.0);
+        let ink = |x: usize, y: usize| buf.px[y * buf.w + x][3];
+        assert!(ink(4, 4) > 0, "the line inside the paper was not drawn");
+        assert_eq!(ink(16, 14), 0, "the line outside the paper left ink at (16,14)");
+        assert_eq!(ink(18, 14), 0, "the line outside the paper left ink at (18,14)");
     }
 
     /// And a quad with alpha still fills and still writes depth, so the rule above did not turn
