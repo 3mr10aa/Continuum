@@ -3602,7 +3602,7 @@ slint::slint! {
             // palette docked the column is wider than the canvas, and a slider left on the
             // column's edge floats in empty space with nothing it belongs to.
             if !root.core-profile && !root.core-clock : Rectangle {
-                x: root.is-rtl ? root.col-x + root.col-w - 176px - 26px : root.col-x + 176px + 8px;
+                x: root.is-rtl ? root.col-x + root.col-w - 26px : root.col-x + 8px;
                 y: parent.height / 2 - 80px;
                 width: 18px; height: 160px;
                 background: transparent;
@@ -3827,8 +3827,8 @@ slint::slint! {
             // press on the line walks to the next. One text node, not six: the compiler has
             // one gigabyte of memory here and a row of elements it generates for each one.
             if root.core-has-model && !root.core-profile && !root.core-clock && root.core-sheet-line != "" : Rectangle {
-                x: !root.is-rtl ? root.col-x + 176px : root.col-x;
-                y: parent.height - 34px; width: root.col-w - 176px; height: 26px;
+                x: root.col-x;
+                y: parent.height - 34px; width: root.col-w; height: 26px;
                 background: root.fill-rest; border-radius: 8px;
                 border-width: 1px; border-color: root.hairline;
                 Text {
@@ -3841,9 +3841,15 @@ slint::slint! {
             }
             // The drawing: the buffer the rasteriser filled, at the size it was given.
             if root.core-has-model && !root.core-clock : core-canvas := Rectangle {
-                x: !root.is-rtl ? root.col-x + 176px : root.col-x;
+                // The drawing is the page, not a column inside it. It used to start 176 px into
+                // the column and stop 176 px short of its end - an inset left from a rail that
+                // is not there any more - so a 920 px column drew a 744 px sheet and the table
+                // under it was wider than the drawing it describes. Main's rule of 26 December:
+                // the card does not decide the drawing's width. Both take the column, the
+                // drawing first and the card under it, and the drawing is never the narrower.
+                x: root.col-x;
                 y: 100px;
-                width: root.col-w - 176px;
+                width: root.col-w;
                 // The drawing keeps the page's whole width; the table takes its height from the
                 // bottom, so the drawing is never squeezed sideways to make room for numbers.
                 height: parent.height - 124px - root.table-split - (root.core-profile ? 10px : 0px);
@@ -7953,6 +7959,64 @@ fn prefs_path() -> std::path::PathBuf {
     std::path::PathBuf::from(std::env::var("PROTO_PREFS").unwrap_or_default())
 }
 
+/// The measurements a person stated about a drawing, one record per project, beside the prefs.
+///
+/// Not in the prefs, because "clear local data" removes the prefs and a height a person measured
+/// off a section is their work, not a setting: clearing the settings must not silently take the
+/// number and leave every wall unbuilt again. The key is the drawing's canonical path - two
+/// spellings of one file are one project, and two files are two.
+fn projects_path() -> std::path::PathBuf {
+    prefs_path().with_file_name("projects.json")
+}
+
+fn project_key(path: &str) -> String {
+    std::fs::canonicalize(path)
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|_| path.to_string())
+}
+
+fn projects_json() -> serde_json::Value {
+    std::fs::read_to_string(projects_path())
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_else(|| serde_json::json!({}))
+}
+
+/// The height stated for this drawing, if any. `None` is an absence, not a zero.
+fn project_storey_height(path: &str) -> Option<f32> {
+    projects_json()
+        .get(project_key(path))?
+        .get("storey_height_mm")?
+        .as_f64()
+        .map(|mm| mm as f32)
+        .filter(|mm| *mm > 1.0)
+}
+
+/// Keep the height, or clear it when `mm` is `None`. Written whole and renamed into place: a
+/// half-written store is a project that lost its measurement.
+fn project_set_storey_height(path: &str, mm: Option<f32>) {
+    let key = project_key(path);
+    let mut store = projects_json();
+    if !store.is_object() {
+        store = serde_json::json!({});
+    }
+    match mm.filter(|h| *h > 1.0) {
+        Some(h) => {
+            store[&key] = serde_json::json!({ "storey_height_mm": h });
+        }
+        None => {
+            if let Some(obj) = store.as_object_mut() {
+                obj.remove(&key);
+            }
+        }
+    }
+    let path_out = projects_path();
+    let tmp = format!("{}.tmp", path_out.to_string_lossy());
+    if std::fs::write(&tmp, serde_json::to_string_pretty(&store).unwrap_or_default()).is_ok() {
+        let _ = std::fs::rename(&tmp, &path_out);
+    }
+}
+
 /// The folder this shell writes one report into per arena turn, beside the prefs.
 fn reports_dir() -> std::path::PathBuf {
     prefs_path().with_file_name("reports")
@@ -10041,7 +10105,7 @@ fn core_open(ui: slint::Weak<AppWindow>, st: std::sync::Arc<std::sync::Mutex<cor
         let ui_now = ui.clone();
         let st_now = st.clone();
         let _ = slint::invoke_from_event_loop(move || {
-            core_show_answer(ui_now, st_now, answer, std::time::Instant::now());
+            core_show_answer(ui_now, st_now, answer, std::time::Instant::now(), Some(path.clone()));
         });
         return;
     }
@@ -10055,7 +10119,7 @@ fn core_open(ui: slint::Weak<AppWindow>, st: std::sync::Arc<std::sync::Mutex<cor
         let route = format!("/v1/geometry?path={}", query_escape(&path));
         let answer = http_with_timeout("GET", &route, None, 120);
         let _ = slint::invoke_from_event_loop(move || {
-            core_show_answer(ui, st, answer, started);
+            core_show_answer(ui, st, answer, started, Some(path.clone()));
         });
     });
 }
@@ -10406,6 +10470,7 @@ fn core_show_answer(
     st: std::sync::Arc<std::sync::Mutex<core::Core>>,
     answer: Result<(u16, Option<serde_json::Value>), String>,
     started: std::time::Instant,
+    drawing: Option<String>,
 ) {
             let Some(ui) = ui.upgrade() else { return };
             let mut c = lock_core(&st);
@@ -10593,6 +10658,20 @@ fn core_show_answer(
                         match c.page_runtime.open(&v, &sheet_name) {
                             Ok(()) => {
                                 println!("page: sheet {sheet_name:?} taken by the page");
+                                // The height a person stated for this drawing, if they stated
+                                // one: applied before the first frame is drawn, so the walls
+                                // stand on the opening frame instead of waiting for a second
+                                // visit. A drawing that states its own height keeps it - the
+                                // store only fills an absence.
+                                if let Some(p) = drawing.as_deref() {
+                                    if let Some(mm) = project_storey_height(p) {
+                                        if c.page_runtime.page.set_storey_height(Some(mm)) {
+                                            println!(
+                                                "page: storey height {mm:.1} mm from the project's own store"
+                                            );
+                                        }
+                                    }
+                                }
                                 #[cfg(feature = "frames")]
                                 if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
                                     // Moment 1: the page that took the sheet, by address, with the
@@ -12109,7 +12188,7 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
             };
             // The same reading, drawn again on another sheet: no second read of the file.
             if let Some(v) = answer {
-                core_show_answer(ui.as_weak(), st.clone(), Ok((200, Some(v))), std::time::Instant::now());
+                core_show_answer(ui.as_weak(), st.clone(), Ok((200, Some(v))), std::time::Instant::now(), None);
             }
         });
     }
@@ -21300,5 +21379,142 @@ mod clipboard_round_trip {
             CloseClipboard();
             assert_eq!(got, said, "the clipboard holds something else");
         }
+    }
+}
+
+#[cfg(test)]
+mod project_height_tests {
+    //! The storey height a person states, and the three things it must do.
+    //!
+    //! The drawing on 26-3 states no height, so nothing stands up and the page says so. A person
+    //! can state one, once, and it belongs to that drawing: it is kept beside the project, it
+    //! applies to every wall at once, and clearing it puts the page back where it was. These
+    //! tests are the three claims, and each one is the whole way round - store, reopen, look.
+
+    use super::*;
+    use crate::core::page::PageState;
+
+    /// One process, one PROTO_PREFS: the store is a file path read from the environment, so two
+    /// tests writing it at once would be one test reading another's project.
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// A plan with a wall on each of two levels and no height anywhere: the state 26-3 is in.
+    fn plan() -> serde_json::Value {
+        serde_json::json!({"model": {
+            "schema": "canonical-bim/1",
+            "units": "mm",
+            "levels": [
+                {"id": "L1", "name": "Ground", "elevation": 0.0},
+                {"id": "L2", "name": "First", "elevation": 4000.0}
+            ],
+            "walls": [
+                {"id": "W1", "level": "L1", "start": [0.0, 0.0], "end": [12000.0, 0.0],
+                 "thickness": 200.0, "face_left": [], "face_right": []},
+                {"id": "W2", "level": "L1", "start": [12000.0, 0.0], "end": [12000.0, 8000.0],
+                 "thickness": 200.0, "face_left": [], "face_right": []}
+            ]
+        }})
+    }
+
+    fn page_at(answer: &serde_json::Value) -> PageState {
+        let mut page = PageState::default();
+        page.open(answer, "").expect("the plan opens");
+        page
+    }
+
+    fn waiting(page: &PageState) -> usize {
+        page.walls_waiting_for_a_height()
+    }
+
+    fn built(page: &PageState) -> usize {
+        page.sheet.as_ref().map(|s| s.scene.wall_heights.len()).unwrap_or(0)
+    }
+
+    fn prefs_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("continuum-height-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a place to keep the store");
+        std::env::set_var("PROTO_PREFS", dir.join("prefs.json"));
+        dir
+    }
+
+    /// The drawing as a file on disk, so the store has a project to key on.
+    fn drawing_file(dir: &std::path::Path, name: &str) -> String {
+        let path = dir.join(name);
+        std::fs::write(&path, "0\nSECTION\nEOF\n").expect("a drawing on disk");
+        path.to_string_lossy().to_string()
+    }
+
+    #[test]
+    fn a_stated_height_is_kept_with_the_project_and_builds_the_walls_when_it_is_opened_again() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = prefs_dir("persist");
+        let path = drawing_file(&dir, "26-3.dxf");
+        let answer = plan();
+
+        // Before: the drawing states no height, so no wall stands and the page names the state.
+        let page = page_at(&answer);
+        assert_eq!(built(&page), 0, "a wall was built from a height nobody stated");
+        assert_eq!(waiting(&page), 2, "the two walls waiting are not both named");
+
+        // The person states one, and it is kept beside the project.
+        project_set_storey_height(&path, Some(3000.0));
+        assert_eq!(project_storey_height(&path), Some(3000.0), "the number was not kept");
+
+        // Closed and opened again: the page comes back with the walls standing.
+        let mut again = page_at(&answer);
+        let kept = project_storey_height(&path).expect("the store lost the number");
+        assert!(again.set_storey_height(Some(kept)), "the page did not take the stored height");
+        assert_eq!(built(&again), 2, "the walls did not stand on the reopened page");
+        assert_eq!(waiting(&again), 0, "the page still says a height is missing");
+        for (id, base, top, _, _) in &again.sheet.as_ref().unwrap().scene.wall_heights {
+            assert!((top - base - 3000.0).abs() < 0.5, "wall {id} is {} mm tall", top - base);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn clearing_the_number_puts_the_page_back_where_it_was() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = prefs_dir("clear");
+        let path = drawing_file(&dir, "26-3.dxf");
+        let answer = plan();
+
+        project_set_storey_height(&path, Some(3000.0));
+        let mut page = page_at(&answer);
+        page.set_storey_height(project_storey_height(&path));
+        assert_eq!(built(&page), 2, "the height did not apply");
+
+        // Cleared: the number is gone from the store, and the page says the height is missing
+        // again rather than keeping a body built from a number nobody states any more.
+        project_set_storey_height(&path, None);
+        assert_eq!(project_storey_height(&path), None, "the number survived the clear");
+        assert!(page.set_storey_height(project_storey_height(&path)), "the page did not take the clear");
+        assert_eq!(built(&page), 0, "a body survived the clear");
+        assert_eq!(waiting(&page), 2, "the page does not say the height is missing again");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_height_stated_for_one_drawing_is_not_the_height_of_another() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = prefs_dir("two");
+        let first = drawing_file(&dir, "26-3.dxf");
+        let second = drawing_file(&dir, "26-4.dxf");
+
+        project_set_storey_height(&first, Some(3000.0));
+        assert_eq!(project_storey_height(&first), Some(3000.0));
+        assert_eq!(project_storey_height(&second), None,
+                   "a height measured on one drawing was handed to another");
+
+        // The second drawing keeps its own number, and the first one keeps its own.
+        project_set_storey_height(&second, Some(4200.0));
+        assert_eq!(project_storey_height(&first), Some(3000.0), "the first project's number moved");
+        assert_eq!(project_storey_height(&second), Some(4200.0));
+
+        // One spelling of a path and another are one project, not two.
+        let same = format!("{}/./26-3.dxf", dir.to_string_lossy());
+        assert_eq!(project_storey_height(&same), Some(3000.0), "two spellings of one file became two projects");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

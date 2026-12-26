@@ -380,6 +380,36 @@ impl PageState {
     }
 
     /// Open a section, or close it when it is the one already open.
+    /// The storey height a person states for this project, applied to every wall at once.
+    ///
+    /// The number is theirs and the page keeps it in the project's own store, not in the
+    /// settings: "clear local data" removes the settings, and a measurement a person typed about
+    /// a drawing is not a setting. `None` clears it and the page goes back to saying the drawing
+    /// states no height.
+    pub fn set_storey_height(&mut self, mm: Option<f32>) -> bool {
+        let Some(sheet) = self.sheet.as_mut() else { return false };
+        sheet.set_storey_height(mm)
+    }
+
+    /// What the page needs before it can build a body: the walls it refused for want of a height.
+    ///
+    /// The scene names the state once and puts the number of walls it covers in `element` - one
+    /// line for a hundred walls, not a hundred lines. So the count is that number, and a line
+    /// that cannot be read counts as the one wall it at least is.
+    pub fn walls_waiting_for_a_height(&self) -> usize {
+        self.sheet
+            .as_ref()
+            .map(|s| {
+                s.scene
+                    .refusals
+                    .iter()
+                    .filter(|r| r.code == "storey_height_not_declared")
+                    .map(|r| r.element.trim().parse::<usize>().unwrap_or(1))
+                    .sum()
+            })
+            .unwrap_or(0)
+    }
+
     pub fn open_section(&mut self, section: Section) -> bool {
         if self.section == Some(section) {
             self.section = None;

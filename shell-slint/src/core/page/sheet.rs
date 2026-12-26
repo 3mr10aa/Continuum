@@ -133,6 +133,23 @@ pub struct Sheet {
 }
 
 impl Sheet {
+    /// The height a person states for the storey, and the bodies that follow from it.
+    ///
+    /// The drawing states no storey height on 26-3, so nothing is built and the page says so.
+    /// The number a person types is theirs, not the drawing's: it is kept beside the project, it
+    /// is applied to every wall at once, and clearing it puts the page back where it was. The
+    /// bodies are rebuilt from the same model the page already holds - no second reading of the
+    /// file, and no second number to disagree with the first.
+    pub fn set_storey_height(&mut self, mm: Option<f32>) -> bool {
+        let next = mm.filter(|h| *h > 1.0);
+        if self.model.storey_height == next {
+            return false;
+        }
+        self.model.storey_height = next;
+        self.scene = geom::build_scene(&self.model);
+        true
+    }
+
     /// One answer -> one drawable drawing, or the reason there is none.
     ///
     /// Two envelopes reach this function and both are real: the geometry route's answer
