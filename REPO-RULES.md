@@ -55,3 +55,17 @@ copies are kept outside the tracked tree, ignored by git.
 
 The correction is recorded here so the next agent starts from the rule rather
 than from the mistake.
+
+## A test that goes red is evidence, not decoration
+
+A commit that removes a test has to say why in its message. If the reason is that the condition
+the test measured no longer holds - the design moved under it, the rule it encoded was replaced
+on purpose - then the condition is updated in the same commit and the file stays. Deleting the
+file because it is red is not a fix: it takes away the only thing that was reporting the
+problem, and the next person reads a green tree.
+
+This is not hypothetical. On 2026-12-26 six reader test files (304 lines) were dropped inside a
+merge, and one of them was the only place that named the ledger's bucket arithmetic. The
+manifest was the last record that still listed three of them, and regenerating it would have
+absorbed the loss silently. Restored in the commit that follows, with the one stale condition
+updated against `44afa30a`.

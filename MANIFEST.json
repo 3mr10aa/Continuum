@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-26T10:58Z",
+ "generated_at": "2026-12-26T11:02Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -389,8 +389,8 @@
   },
   {
    "path": "REPO-RULES.md",
-   "bytes": 2578,
-   "sha256": "cd3eaddb7b22744db9f275c168d873321b5c000260059b96410063dfa7c69a74",
+   "bytes": 3458,
+   "sha256": "546f6971bba020ca0e4d3862185202996be8c8be114d3a4a06c8d4d4ca7da72a",
    "state": "unclassified"
   },
   {
@@ -2182,6 +2182,12 @@
    "state": "unclassified"
   },
   {
+   "path": "engine/continuum_mcp/reader/tests/data/README.md",
+   "bytes": 1035,
+   "sha256": "732b272b708825ca4201419a4253b138fe2deada3f8a30d29c601028f9a7d59c",
+   "state": "unclassified"
+  },
+  {
    "path": "engine/continuum_mcp/reader/tests/data/glued-cells.dxf",
    "bytes": 57342,
    "sha256": "56f1ddd80e40bcac8ae3af46d1e39276b124114fa300f5ef51d6f0ff2db0ae41",
@@ -2242,15 +2248,33 @@
    "state": "unclassified"
   },
   {
+   "path": "engine/continuum_mcp/reader/tests/test_ledger_buckets_partition.py",
+   "bytes": 5316,
+   "sha256": "bdfeb444ad234e871102346245443b06bf1bade268ef9f0f4288124bd9ff8478",
+   "state": "unclassified"
+  },
+  {
    "path": "engine/continuum_mcp/reader/tests/test_model_walls_counted_once.py",
    "bytes": 2153,
    "sha256": "bfef0992bee2eb2205790e6b14261b50caaf95914411eb793a0c2c4d6eb4f3aa",
    "state": "unclassified"
   },
   {
+   "path": "engine/continuum_mcp/reader/tests/test_one_id_names_one_body.py",
+   "bytes": 2953,
+   "sha256": "b581021a9d7903ebb18cde96e15fe064f50a3b823367d5915d8d5173def287c0",
+   "state": "unclassified"
+  },
+  {
    "path": "engine/continuum_mcp/reader/tests/test_opening_accounting.py",
    "bytes": 4418,
    "sha256": "56873da3a666b293a074b923392931ed2890991bc3809a5d3047b9baa6c89b9f",
+   "state": "unclassified"
+  },
+  {
+   "path": "engine/continuum_mcp/reader/tests/test_opening_record_one_builder.py",
+   "bytes": 2725,
+   "sha256": "6f9bbdc27dbd278ae1d444f36177c0ed2cc86ef93c186ddbfbf4b348b76a2aef",
    "state": "unclassified"
   },
   {
@@ -2314,6 +2338,12 @@
    "state": "unclassified"
   },
   {
+   "path": "engine/continuum_mcp/reader/tests/test_solid_no_invented_opening_height.py",
+   "bytes": 1561,
+   "sha256": "dfd7f87c9bb68005c3e3560ad2280977bbb18a95ad3611c7fd6b6729e791f10f",
+   "state": "unclassified"
+  },
+  {
    "path": "engine/continuum_mcp/reader/tests/test_thickness_band.py",
    "bytes": 4341,
    "sha256": "73479211a7923871d0dad6aff5d1e843675f2f7181a9daf51db18de9cd8d8d3e",
@@ -2341,6 +2371,12 @@
    "path": "engine/continuum_mcp/reader/tests/test_units_inferred.py",
    "bytes": 5757,
    "sha256": "f3269ab74bbb809cc3ae8843fc9bffd1fb7c65bfa3276a403ab626f446e4e144",
+   "state": "unclassified"
+  },
+  {
+   "path": "engine/continuum_mcp/reader/tests/test_wall_handles_are_the_files.py",
+   "bytes": 1721,
+   "sha256": "762d85fa1d05e94297d9eca910faeafc329abb382c632c9af99d20913359d618",
    "state": "unclassified"
   },
   {
@@ -10058,6 +10094,7 @@
   "engine/continuum_mcp/reader/tests/__init__.py",
   "engine/continuum_mcp/reader/tests/conftest.py",
   "engine/continuum_mcp/reader/tests/corpus.py",
+  "engine/continuum_mcp/reader/tests/data/README.md",
   "engine/continuum_mcp/reader/tests/data/glued-cells.dxf",
   "engine/continuum_mcp/reader/tests/data/museum-1-ascii.xz",
   "engine/continuum_mcp/reader/tests/data/museum-walls-sample.dxf",
@@ -10068,8 +10105,11 @@
   "engine/continuum_mcp/reader/tests/test_holdout.py",
   "engine/continuum_mcp/reader/tests/test_ifc_units.py",
   "engine/continuum_mcp/reader/tests/test_ledger_buckets.py",
+  "engine/continuum_mcp/reader/tests/test_ledger_buckets_partition.py",
   "engine/continuum_mcp/reader/tests/test_model_walls_counted_once.py",
+  "engine/continuum_mcp/reader/tests/test_one_id_names_one_body.py",
   "engine/continuum_mcp/reader/tests/test_opening_accounting.py",
+  "engine/continuum_mcp/reader/tests/test_opening_record_one_builder.py",
   "engine/continuum_mcp/reader/tests/test_opening_station.py",
   "engine/continuum_mcp/reader/tests/test_pier_test.py",
   "engine/continuum_mcp/reader/tests/test_plot_scale.py",
@@ -10080,11 +10120,13 @@
   "engine/continuum_mcp/reader/tests/test_room_area.py",
   "engine/continuum_mcp/reader/tests/test_scale_written_as_two_numbers.py",
   "engine/continuum_mcp/reader/tests/test_sheets.py",
+  "engine/continuum_mcp/reader/tests/test_solid_no_invented_opening_height.py",
   "engine/continuum_mcp/reader/tests/test_thickness_band.py",
   "engine/continuum_mcp/reader/tests/test_too_large.py",
   "engine/continuum_mcp/reader/tests/test_two_entries_agree.py",
   "engine/continuum_mcp/reader/tests/test_units_declared.py",
   "engine/continuum_mcp/reader/tests/test_units_inferred.py",
+  "engine/continuum_mcp/reader/tests/test_wall_handles_are_the_files.py",
   "engine/continuum_mcp/reader/tests/test_wall_lengths_add_up.py",
   "engine/continuum_mcp/reader/tests/test_wall_span.py",
   "engine/continuum_mcp/reader/tests/test_zero_is_named.py",
