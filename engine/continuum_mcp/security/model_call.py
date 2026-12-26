@@ -5,7 +5,7 @@ header, and never returned, logged or echoed. The run log gets the model name, t
 latency, the token counts and the HTTP status - never the key.
 """
 from __future__ import annotations
-import json, time
+import json, re, time
 from urllib.parse import urlsplit
 
 
@@ -143,6 +143,26 @@ STREAM_RETRY_BACKOFF = (0.4, 0.9)
 LOCAL_PROVIDER = "continuum-local"
 LOCAL_ATTEMPTS = 6
 LOCAL_RETRY_BACKOFF = (5.0, 10.0, 20.0, 30.0, 45.0)
+
+
+# What a refusal was about, in one word the surface can translate. The status says most of
+# it; a 400 needs the provider's own words, because that is where "not a chat model" and
+# "context too long" differ.
+_NOT_A_CHAT = re.compile(
+    r"(?i)(not a chat|chat model|does not support chat|unsupported model|model_not_found|"
+    r"does not exist|no such model|invalid model|unknown model|decommissioned)")
+
+
+def _refusal_kind(status: int, said: str) -> str:
+    if status in (401, 403):
+        return "key_rejected"
+    if status == 429:
+        return "rate_limited"
+    if status == 400 and _NOT_A_CHAT.search(said or ""):
+        return "not_a_chat_model"
+    if 400 <= status < 500:
+        return "bad_request"
+    return "provider_error"
 
 
 class ModelCallError(RuntimeError):
@@ -287,7 +307,11 @@ class ModelCaller:
                         if not said:
                             said = str(body.get("message") or body.get("raw") or "")
                     said = " ".join(said.split())[:300]
-                    error = f"HTTP {status}: {said}" if said else f"HTTP {status}"
+                    # Three faults wore one sentence: a dead key, a model that is not a chat
+                    # model, and a request the provider would not take. The surface says which
+                    # by this word, so the card can say it in Arabic instead of showing HTTP.
+                    kind = _refusal_kind(status, said)
+                    error = f"{kind}: HTTP {status}: {said}" if said else f"{kind}: HTTP {status}"
         except Exception as exc:
             # The class alone said nothing: a timeout, a DNS failure and a body that would not
             # parse all read as one generic sentence. The exception's own text is kept, and only

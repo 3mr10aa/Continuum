@@ -106,6 +106,21 @@ class BodyShapeTests(unittest.TestCase):
         self.assertIn("the read timed out", str(caught.exception))
         self.assertNotIn("Bearer", str(caught.exception))
 
+    def test_a_dead_key_and_a_wrong_model_are_different_words(self):
+        """Three faults wore one sentence on the card: a key, a model, a request."""
+        with self.assertRaises(ModelCallError) as key:
+            self._call(401, {"error": {"message": "Invalid API Key"}})
+        self.assertIn("key_rejected", str(key.exception))
+        with self.assertRaises(ModelCallError) as model:
+            self._call(400, {"error": {"message": "The model `x` is not a chat model"}})
+        self.assertIn("not_a_chat_model", str(model.exception))
+        with self.assertRaises(ModelCallError) as bad:
+            self._call(400, {"error": {"message": "context length exceeded"}})
+        self.assertIn("bad_request", str(bad.exception))
+        with self.assertRaises(ModelCallError) as limited:
+            self._call(429, {"error": {"message": "rate limit"}})
+        self.assertIn("rate_limited", str(limited.exception))
+
     def test_a_refusal_with_no_words_is_still_the_code(self):
         with self.assertRaises(ModelCallError) as caught:
             self._call(400, {})
