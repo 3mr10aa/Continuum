@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-26T20:05Z",
+ "generated_at": "2026-12-26T20:08Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -3347,8 +3347,8 @@
   },
   {
    "path": "engine/tests/test_header_names_its_sets.py",
-   "bytes": 2034,
-   "sha256": "b8da9b24bb5986af105187b6f3ba10649468b51b8b70caf35f0c8f40c4312767",
+   "bytes": 2308,
+   "sha256": "691d0b991acbd8f498f1686b2a674a455337b93a89710e89c43f6039b9d06f0b",
    "state": "unclassified"
   },
   {
@@ -8651,8 +8651,8 @@
   },
   {
    "path": "shell-slint/src/core/mod.rs",
-   "bytes": 93628,
-   "sha256": "d2b1949275c4665e68c26774611f3131388d64e533e4fe5fb2b8026c21cdf76a",
+   "bytes": 96500,
+   "sha256": "5644238234a2a8cfaf50879ba44138da20abfa4b5572a577a573c5f015316bdf",
    "state": "unclassified"
   },
   {

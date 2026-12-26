@@ -17,14 +17,16 @@ def test_the_wall_count_says_it_is_the_model_s():
     # are two format strings now, and each one still names the set it counts.
     #
     # The wall count's set changed on 26 December, and the name changed with it: the header used
-    # to say "في الموديل" over a number that counted pieces - one wall is four shapes on the page
-    # (two faces, two ends, one id) - and it now counts the distinct ids the page drew for the
-    # open level. A name for every wall in the file, on every storey, was a name for a set the
-    # page does not show.
+    # to say "في الموديل" over a number that counted pieces. One wall reaches the page as more
+    # than one shape, and how many is not a constant: one for a solid wall, k + 1 for a wall with
+    # k openings cut out of it, two rings for a curved one. Every piece carries the wall's own id,
+    # so the count is by id now, over the shapes the page drew for the open level. A name for
+    # every wall in the file, on every storey, was a name for a set the page does not show.
+    # The number itself is pinned in Rust, by `wall_count_tests` in mod.rs, not here.
     assert '"{} حيوط المستوى المفتوح{}"' in text, (
         "the header prints a wall count without saying which set it counts")
-    assert "drawn_wall_ids" in text, (
-        "the wall count no longer counts the ids the page drew, so it counts pieces again")
+    assert "drawn_wall_count(&self.plan, &model.walls)" in text, (
+        "the header no longer counts the ids the page drew, so it counts pieces again")
     assert '"{drawn_openings} من {} فتحة في الموديل"' in text, (
         "the header prints an opening count without saying it is the model's own")
 

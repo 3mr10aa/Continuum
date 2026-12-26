@@ -157,6 +157,31 @@ pub struct Core {
     pub def_kind: String,
 }
 
+/// How many walls the page draws, counted by wall and not by piece.
+///
+/// One wall reaches the plan as more than one shape, and the number of pieces is not a
+/// constant: a solid wall is one shape, a wall with k openings cut out of it is k + 1, and a
+/// curved wall is two rings. Every one of those pieces carries the wall's own id, so counting
+/// shapes counts pieces - a header reading "6" over a drawing of three walls is a number
+/// nobody can find on the page. Counting the ids counts walls.
+///
+/// A wall of no thickness is drawn as a line and named as a line on the same line of the
+/// header, so it is not a wall here either.
+fn drawn_wall_count(plan: &[geom::PlanShape], walls: &[geom::Wall]) -> usize {
+    let mut ids: Vec<&str> = Vec::new();
+    for s in plan.iter() {
+        if matches!(s.kind, geom::PlanKind::Wall) && !ids.contains(&s.id.as_str()) {
+            ids.push(s.id.as_str());
+        }
+    }
+    let thin: Vec<&str> = walls
+        .iter()
+        .filter(|w| w.thickness <= 0.0)
+        .map(|w| w.id.as_str())
+        .collect();
+    ids.iter().filter(|id| !thin.contains(id)).count()
+}
+
 impl Core {
     /// A sentence that explains the numbers rather than being one of them. It goes on the
     /// reason line, under the counters, where a long explanation cannot push a number off the
@@ -477,24 +502,11 @@ impl Core {
         // A wall of no thickness is a line, and saying "4 walls" over four lines is a name that
         // promises a body the drawing does not have. Same rule as a wall read as a column.
         let lines_n = model.walls.iter().filter(|w| w.thickness <= 0.0).count();
-        // A wall is a body, and the page draws it in pieces: one wall's two faces and its two
-        // ends carry that wall's own id (geom.rs), so counting shapes counts pieces - a header
-        // reading "8 حيوط" over a drawing of four walls is a number nobody can find on the page.
-        // Counting the ids counts walls, and it counts the ones the page actually drew.
-        let mut drawn_wall_ids: Vec<&str> = Vec::new();
-        for s in self.plan.iter() {
-            if matches!(s.kind, geom::PlanKind::Wall) && !drawn_wall_ids.contains(&s.id.as_str()) {
-                drawn_wall_ids.push(s.id.as_str());
-            }
-        }
-        // A wall of no thickness is drawn as a line and named as a line below, never as a wall.
-        let thin: Vec<&str> = model
-            .walls
-            .iter()
-            .filter(|w| w.thickness <= 0.0)
-            .map(|w| w.id.as_str())
-            .collect();
-        let solid_walls = drawn_wall_ids.iter().filter(|id| !thin.contains(id)).count();
+        // A wall is a body, and the page draws it in pieces whose number depends on the wall:
+        // one shape for a solid wall, k + 1 for a wall with k openings cut out of it, two rings
+        // for a curved one. Every piece carries the wall's own id, so counting shapes counts
+        // pieces. `drawn_wall_count` counts the ids the page drew, and it is tested by number.
+        let solid_walls = drawn_wall_count(&self.plan, &model.walls);
         // What the page draws, not what the file holds: 73 of 109 openings reach the plan and
         // the other 36 are named on the counters. A header saying "109" over a drawing with 73
         // doors in it sends the reader looking for 36 doors that are not there.
@@ -2038,5 +2050,66 @@ mod tests {
         assert_eq!(order[fifteen + 1], "قراءة خطة", "the day's reads follow its heading");
         assert_eq!(order.len(), 3 + 4, "three headings and four reads");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod wall_count_tests {
+    use super::*;
+    use crate::core::geom::{PlanKind, PlanShape, Wall};
+
+    fn piece(kind: PlanKind, id: &str) -> PlanShape {
+        PlanShape {
+            kind,
+            points: vec![[0.0, 0.0], [1000.0, 0.0], [1000.0, 200.0], [0.0, 200.0]],
+            closed: true,
+            id: id.to_string(),
+            label: String::new(),
+            step: 0.0,
+        }
+    }
+
+    fn wall(id: &str, thickness: f32) -> Wall {
+        Wall {
+            id: id.to_string(),
+            level: "L1".to_string(),
+            start: [0.0, 0.0],
+            end: [1000.0, 0.0],
+            thickness,
+            height: Some(3000.0),
+        }
+    }
+
+    /// Three walls, six shapes. The page draws W001 once (solid), W002 three times (two
+    /// openings cut out of it) and W003 twice (a curved wall's two rings). The header says
+    /// three; the count of shapes says six, and that is the number this test exists to keep
+    /// off the screen.
+    #[test]
+    fn three_walls_are_three_and_not_the_six_pieces_they_are_drawn_as() {
+        let plan = vec![
+            piece(PlanKind::Wall, "W001"),
+            piece(PlanKind::Wall, "W002"),
+            piece(PlanKind::Wall, "W002"),
+            piece(PlanKind::Wall, "W002"),
+            piece(PlanKind::Wall, "W003"),
+            piece(PlanKind::Wall, "W003"),
+            // A room and a column are not walls and must not be counted as any.
+            piece(PlanKind::Room, "R001"),
+            piece(PlanKind::Column, "C001"),
+        ];
+        let walls = vec![wall("W001", 200.0), wall("W002", 200.0), wall("W003", 400.0)];
+
+        let pieces = plan.iter().filter(|s| matches!(s.kind, PlanKind::Wall)).count();
+        assert_eq!(pieces, 6, "the fixture is meant to draw six wall pieces");
+        assert_eq!(drawn_wall_count(&plan, &walls), 3);
+    }
+
+    /// A wall of no thickness is drawn as a line and named as a line in the header, so it is
+    /// not counted as a wall even though the page drew a shape for it.
+    #[test]
+    fn a_wall_of_no_thickness_is_a_line_and_not_a_wall() {
+        let plan = vec![piece(PlanKind::Wall, "W001"), piece(PlanKind::Wall, "W009")];
+        let walls = vec![wall("W001", 200.0), wall("W009", 0.0)];
+        assert_eq!(drawn_wall_count(&plan, &walls), 1);
     }
 }
