@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-26T13:53Z",
+ "generated_at": "2026-12-26T14:12Z",
  "root": "continuum",
  "excludes": [
   "MANIFEST.json",
@@ -11,7 +11,7 @@
   "native/*/obj/",
   "native/revit-appbundle/Contents/*.dll"
  ],
- "total_bytes": 43251175,
+ "total_bytes": 43258453,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -310,6 +310,11 @@
    "sha256": "df4d22bbcc8c54de276c2751b19a4c6159e527e6f15c5feb91830e08d9e9e65d"
   },
   {
+   "path": ".github/scripts/walls_gate.py",
+   "bytes": 3517,
+   "sha256": "8b6467e870b825f32a55ba9a58919ee11972e1a48d8c429bd0bf265fcee36677"
+  },
+  {
    "path": ".github/workflows/arena-frame.yml",
    "bytes": 7422,
    "sha256": "2b2f23f3b961c391065b00715da254bb5c0a0d441a3616ac893df42413f6600d"
@@ -321,8 +326,8 @@
   },
   {
    "path": ".github/workflows/build-windows.yml",
-   "bytes": 493909,
-   "sha256": "b8f2be3729110a6c2cd68d7c351f1e8062ba33febc727870a10946b99145e3c4"
+   "bytes": 497670,
+   "sha256": "929f049e4b389622c8f5b556c605a6068d6d3e8c51ab120905cb08c2488be91a"
   },
   {
    "path": ".github/workflows/engine-tests.yml",

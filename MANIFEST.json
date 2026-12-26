@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-26T13:53Z",
+ "generated_at": "2026-12-26T14:12Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -232,6 +232,12 @@
    "state": "unclassified"
   },
   {
+   "path": ".github/scripts/walls_gate.py",
+   "bytes": 3517,
+   "sha256": "8b6467e870b825f32a55ba9a58919ee11972e1a48d8c429bd0bf265fcee36677",
+   "state": "unclassified"
+  },
+  {
    "path": ".github/workflows/arena-frame.yml",
    "bytes": 7422,
    "sha256": "2b2f23f3b961c391065b00715da254bb5c0a0d441a3616ac893df42413f6600d",
@@ -245,8 +251,8 @@
   },
   {
    "path": ".github/workflows/build-windows.yml",
-   "bytes": 493909,
-   "sha256": "b8f2be3729110a6c2cd68d7c351f1e8062ba33febc727870a10946b99145e3c4",
+   "bytes": 497670,
+   "sha256": "929f049e4b389622c8f5b556c605a6068d6d3e8c51ab120905cb08c2488be91a",
    "state": "unclassified"
   },
   {
@@ -9787,6 +9793,7 @@
   ".github/scripts/update-path-proof.ps1",
   ".github/scripts/update_prompt_shot.py",
   ".github/scripts/vulkan_backend_probe.py",
+  ".github/scripts/walls_gate.py",
   ".github/workflows/arena-frame.yml",
   ".github/workflows/build-exe.yml",
   ".github/workflows/build-windows.yml",

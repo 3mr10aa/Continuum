@@ -5290,6 +5290,28 @@ jobs:
             $left = Get-ChildItem $runtimeDir -File -ErrorAction SilentlyContinue
             if ($left) { throw ('the engine fetched a runtime into ' + $runtimeDir + ': ' + ($left.Name -join ', ')) }
           }
+          # The same six drawing prompts the tool-choice step asks of the shipped model, asked
+          # here of the 1.7B that just answered. Printed, never gated: a bigger model that cannot
+          # choose a tool is a finding for the report, and a step that threw on it would hide
+          # every step after it. Nothing in this block can fail the build.
+          try {
+            $tools = Join-Path $env:RUNNER_TEMP 'tools-1_7b.json'
+            & (Join-Path $dir 'py\python.exe') -c "import json,sys; from continuum_mcp.agent.chat_tools import chat_registry, tool_specs; sys.stdout.write(json.dumps(tool_specs(chat_registry()), ensure_ascii=False))" | Out-File -FilePath $tools -Encoding utf8NoBOM
+            $manifest = Get-Content ci/drawings/manifest.json -Raw | ConvertFrom-Json
+            $case = $manifest.cases | Where-Object { $_.acad_version -eq 'R14' } | Select-Object -First 1
+            $drawing = Join-Path $env:RUNNER_TEMP $case.file
+            if (-not (Test-Path $drawing)) {
+              curl.exe -sSL -o $drawing ($manifest.sources.'libredwg-test-data'.base + $case.file)
+            }
+            $info = ((Invoke-WebRequest -Uri "$($s.endpoint)/v1/local" -Headers $headers -UseBasicParsing -TimeoutSec 10).Content | ConvertFrom-Json).local
+            if (-not $info.base_url) {
+              Write-Host ("1.7B draws: the engine names no local server, so the six draws were not measured (state '" + $info.state + "')")
+            } else {
+              Write-Host ("1.7B draws: asking " + $info.model + " at " + $info.base_url + " the same six drawing prompts - printed, not gated")
+              & (Join-Path $dir 'py\python.exe') .github/scripts/model_choice.py --base-url $info.base_url --model $info.model --tools $tools --drawing $drawing --tool-choice auto
+              Write-Host ("1.7B draws: exit " + $LASTEXITCODE + " - printed as a finding; this block does not fail the build")
+            }
+          } catch { Write-Host ("1.7B draws: not measured - " + $_.Exception.Message) }
           Stop-Process -Id $engine.Id -Force -ErrorAction SilentlyContinue
           Get-Process llama-server -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
           "upgrade: the local model answered from the upgraded install's own llama-server, with downloads off and nothing fetched - provider $($done.provider), $($text.Length) characters" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
@@ -5856,6 +5878,27 @@ jobs:
             $rows.Count, $drawn.Count, $frames.Count, $env:CONTINUUM_VERSION, ($drawnNames -join ', '))
           Write-Host $verdict
           $verdict | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+      - name: GATE - a walled plan comes back with walls
+        # The gate above photographs a table. A table has no walls, so that gate can pass while
+        # the reader counts nothing at all: on 26 December the page route went green on
+        # example_2000.dwg and answered with no walls for a drawing that has them. The table case
+        # stays as it is - it proves a file is read - and this case proves the reader counts
+        # walls: ci/drawings/synthetic-plan-187.dxf, made by ci/drawings/make_synthetic_plan.py,
+        # 187 walls, 109 openings, no rooms. The count is read from the same call the page makes,
+        # and the failure names the file, the number and the case that cannot answer it.
+        if: always()
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $app = (Resolve-Path 'package').Path
+          $py  = Join-Path $app 'py\python.exe'
+          $plan = 'ci/drawings/synthetic-plan-187.dxf'
+          if (-not (Test-Path $plan)) { throw "the walled plan $plan is not in this repository, so the wall check has no file to read" }
+          & $py .github/scripts/walls_gate.py --dxf $plan --payload (Join-Path $app 'py') --min-walls 1
+          if ($LASTEXITCODE -ne 0) {
+            throw ("WALLS GATE FAILED for build " + $env:CONTINUUM_VERSION + ": " + $plan + " is a walled plan (187 walls, 109 openings, no rooms, made by ci/drawings/make_synthetic_plan.py) and the reader did not return walls for it. example_2000.dwg is the table case and cannot answer this question.")
+          }
+          "walls: the walled plan came back with walls on the same call the page makes - the counts are in the line above" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       - name: Frames in the log as base64
         # Artifacts can be refused (quota hit, 24 December) and the log cannot: the frame is printed here.
