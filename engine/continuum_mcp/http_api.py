@@ -2827,9 +2827,25 @@ class ApiServer:
                     if entry.get("tier") == "local":
                         ready_entry = prepare_local(app, entry)
                         if not ready_entry:
+                            # The runtime's own words, not a generic sentence: on 26 December a
+                            # turn ended in `keyless_none` - "no provider without a key answered" -
+                            # while the real reason was that the local model could not be started,
+                            # and nothing in the stream or the log said so.
+                            note = ""
+                            runtime = getattr(app, "local_runtime", None)
+                            try:
+                                local_status = runtime.status() if runtime is not None else {}
+                                if isinstance(local_status, dict):
+                                    note = str(local_status.get("note") or local_status.get("error") or "")
+                            except Exception:  # noqa: BLE001 - a runtime that cannot say says nothing
+                                note = ""
+                            reason = note or "the local model could not be started for this turn"
                             app.run_log.append({"event": "model_rollover_local_skipped",
                                                 "model": entry.get("model", ""),
-                                                "reason": "the local model could not be started for this turn"})
+                                                "reason": reason})
+                            emit("notice", {"skipped": entry.get("model", ""),
+                                            "provider": LOCAL_PROVIDER_ID,
+                                            "reason": reason})
                             continue
                         prepared_fallbacks.append(ready_entry)
                     else:

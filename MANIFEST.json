@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-26T14:12Z",
+ "generated_at": "2026-12-26T14:41Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -53,8 +53,8 @@
   },
   {
    "path": ".github/scripts/chain_proof.py",
-   "bytes": 26805,
-   "sha256": "55f397614be6b82c0f84da9a9491cad7e27f5c404912be982a3efd2cc1fc1b71",
+   "bytes": 29607,
+   "sha256": "34c726cc1dadb44d32a8a6dd7aa9e0a1708ae0a8f6344ce3e5198db56ea6558a",
    "state": "unclassified"
   },
   {
@@ -203,8 +203,8 @@
   },
   {
    "path": ".github/scripts/stub_model.py",
-   "bytes": 8237,
-   "sha256": "d018a87cf577a7877a981bb27687510bc0f4071aed753fc9feb737b62d98754b",
+   "bytes": 10195,
+   "sha256": "52482b9b9b50dc817057a98dcf400140ae0b1dfc1d28bf6581fbf26cd583c1ec",
    "state": "unclassified"
   },
   {
@@ -521,8 +521,8 @@
   },
   {
    "path": "ci/drawings/manifest.json",
-   "bytes": 12374,
-   "sha256": "bd9289b868721852b98134ccc1efc78a9eac484062728e8cfc737d38fb043a79",
+   "bytes": 12680,
+   "sha256": "437977bf847d2cf0d4e8babb1190ffbfd096ac1663544861c3aa8e4b4fc2de0b",
    "state": "unclassified"
   },
   {
@@ -1301,8 +1301,8 @@
   },
   {
    "path": "engine/continuum_mcp/http_api.py",
-   "bytes": 243554,
-   "sha256": "86247cbe366c2763a1ce3b3026a7e9c741f480420fe9fff943561407e0d5df78",
+   "bytes": 244754,
+   "sha256": "7c613fb119eee426284e7cdadbcbcc5b40413e225450a86e7c3b28f6460aa7f4",
    "state": "unclassified"
   },
   {

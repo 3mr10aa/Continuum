@@ -154,6 +154,7 @@
     "tool"
    ],
    "why": "a plan with walls, doors and glazing on A-WALL, A-DOOR and A-GLAZ: the drawing the unified route builds elements with footprints from, and the same plan the Core frames show drawn. It is not asked of the chain: dwg.inspect on a DXF goes to the Revit route and refuses with NO_SESSION without Revit installed, which is a fact about that route and not about the reader, and the chain is about opening a DWG from a message",
+   "units_unknown_ok": "this fixture states no unit at all: it carries no $MEASUREMENT, no $INSUNITS and no $EXTMIN/$EXTMAX, so the app's unit_unknown=true is the honest answer rather than a guess. The frame is judged on its ink and its shape count, and the unit it was drawn in stays unknown on purpose",
    "chain": false
   },
   {

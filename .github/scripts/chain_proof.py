@@ -31,6 +31,7 @@ import re
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -165,6 +166,47 @@ def token_counts(events):
     return found
 
 
+CHAIN_STEPS = ("notice", "status", "model_attempt", "model_fallback",
+               "model_rollover_skipped", "model_rollover_local_fallback", "model_rollover_capped")
+
+
+def chain_steps(events):
+    """Which row was tried, which was skipped, and why - the chain's own account of the turn."""
+    out = []
+    for event in events:
+        name = str(event.get("event") or "")
+        if name in CHAIN_STEPS or event.get("fell_back_from") or event.get("trying"):
+            out.append(event)
+    return out
+
+
+def stub_said(asked):
+    """What the stub model chose, and the message it read that path from.
+
+    A reply about the wrong file has two possible authors - the engine put another file in front
+    of the model, or the model picked another file out of what it was shown - and this line says
+    which, from the stub's own record rather than from a reading of the reply.
+    """
+    path = os.environ.get("STUB_RECORD", "")
+    if not path or not os.path.exists(path):
+        return " (the stub kept no record of what it was shown)"
+    rows = []
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            for line in handle:
+                line = line.strip()
+                if line:
+                    rows.append(json.loads(line))
+    except Exception as error:  # noqa: BLE001 - the reason is the answer
+        return f" (the stub's record could not be read: {type(error).__name__}: {error})"
+    chosen = [row for row in rows if row.get("path")]
+    if not chosen:
+        return " (the stub was shown no path at all)"
+    last = chosen[-1]
+    return (f" | the stub chose {last.get('path')!r} from the {last.get('role') or 'unknown'} message "
+            f"and was asked about {asked!r}")
+
+
 def refusal(events):
     for event in events:
         if event.get("event") == "error":
@@ -214,8 +256,13 @@ def free_port():
 
 
 def start_stub():
-    """A loopback model, so the message has something to answer it. Returns (process, base_url)."""
+    """A loopback model, so the message has something to answer it. Returns (process, base_url).
+
+    The stub records every request to `STUB_RECORD`, so a reply that names the wrong file can be
+    explained from the message the model was shown instead of guessed at afterwards.
+    """
     stub = os.path.join(os.path.dirname(os.path.abspath(__file__)), "stub_model.py")
+    os.environ.setdefault("STUB_RECORD", os.path.join(tempfile.gettempdir(), "stub-model-record.jsonl"))
     port = free_port()
     process = subprocess.Popen([sys.executable, "-u", stub, "--port", str(port)],
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=True)
@@ -274,10 +321,19 @@ def run(session, drawing, model_base, model_name):
         raise Link(f"chat link: POST /v1/chat answered {status}: {json.dumps(raw)[:500]}")
     if not events:
         raise Link(f"chat link: POST /v1/chat answered {status} with no events at all: {raw[:400]!r}")
+    # Every row the chain tried and why each one stopped, before any assertion can throw: a turn
+    # that ended in `keyless_none` said nothing about which provider was skipped, which was tried
+    # and what each one answered, so the one fact worth having was the one the proof dropped.
+    for event in chain_steps(events):
+        print(f"  chain    {json.dumps(event, ensure_ascii=False)[:600]}")
     broken = refusal(events)
     if broken is not None:
+        steps = chain_steps(events)
+        said = ("; the chain's own steps: " + " | ".join(json.dumps(step, ensure_ascii=False)[:200]
+                                                        for step in steps)) if steps else \
+               " and the stream carried no step of the chain at all, so no row said why"
         raise Link(f"chat link: the engine answered the message with an error event: "
-                   f"{json.dumps(broken)[:400]}")
+                   f"{json.dumps(broken)[:400]}{said}")
     if not any(e.get("event") == "done" for e in events):
         raise Link("chat link: the stream ended without a done event, so no reply was produced. "
                    f"Events seen: {sorted({str(e.get('event')) for e in events})}")
@@ -427,8 +483,8 @@ def run(session, drawing, model_base, model_name):
         raise Link("answer link: the reply carried no text")
     said = text.replace(",", "")
     if str(elements_n) not in said and name not in text:
-        raise Link(f"answer link: the reply neither names {name} nor the {elements_n} elements it "
-                   f"read: {text[:300]}")
+        raise Link(f"answer link: asked about {name}, and the reply neither names it nor the "
+                   f"{elements_n} elements it read: {text[:300]}{stub_said(name)}")
     print(f"  answer   ok    {text.strip().splitlines()[0][:160]}")
 
     # 5. the page route on the same file, through the same reader

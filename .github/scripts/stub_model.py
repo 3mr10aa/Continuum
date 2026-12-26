@@ -17,6 +17,7 @@ rather than a cheerful sentence about a drawing nobody read.
 """
 import argparse
 import json
+import os
 import re
 import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -31,15 +32,40 @@ CALL = {"name": "dwg.inspect", "arguments": None}
 
 
 def named_path(messages):
-    for message in messages:
-        text = message.get("content")
-        if isinstance(text, list):
-            text = " ".join(str(part.get("text", "")) for part in text if isinstance(part, dict))
-        if message.get("role") in ("user", "system") and isinstance(text, str):
-            found = PATH.search(text)
-            if found:
-                return found.group(0)
-    return ""
+    """The drawing the request is about, and the role of the message it was read from.
+
+    The person's own message is asked first, and the system prompt only after it: on 26 December
+    this returned the first match in message order, the system prompt is the first message, and a
+    proof that asked about example_r14.dwg was answered about example_r13.dwg - the file the
+    engine had left in its system prompt from the turn before. The reply named the wrong file
+    because this function chose the wrong message, and nothing in the log said which.
+    """
+    for role in ("user", "system"):
+        for message in messages:
+            if message.get("role") != role:
+                continue
+            text = message.get("content")
+            if isinstance(text, list):
+                text = " ".join(str(part.get("text", "")) for part in text if isinstance(part, dict))
+            if isinstance(text, str):
+                found = PATH.search(text)
+                if found:
+                    return found.group(0), role
+    return "", ""
+
+
+RECORD = os.environ.get("STUB_RECORD", "")
+
+
+def record(entry):
+    """One line per request, so a proof can say afterwards what the model was actually shown."""
+    if not RECORD:
+        return
+    try:
+        with open(RECORD, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    except Exception:  # noqa: BLE001 - a record that cannot be written is not an answer
+        pass
 
 
 def tool_text(message):
@@ -66,9 +92,16 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         length = int(self.headers.get("Content-Length") or 0)
+        raw = self.rfile.read(length) or b"{}"
+        # Every request this stub receives, and every answer it gives, is recorded: on 26
+        # December the engine's log carried "POST /v1/chat/completions -> 400 Bad Request" and
+        # nothing said which server answered it or what was sent, so the one fact needed was the
+        # one nobody kept.
+        record({"request": self.path, "bytes": len(raw), "body": raw[:400].decode("utf-8", "replace")})
         try:
-            body = json.loads(self.rfile.read(length) or b"{}")
-        except Exception:
+            body = json.loads(raw)
+        except Exception as error:  # noqa: BLE001 - the record above carries the body
+            record({"rejected": type(error).__name__, "body": raw[:400].decode("utf-8", "replace")})
             body = {}
         messages = body.get("messages") or []
         if "--echo" in sys.argv:
@@ -83,7 +116,9 @@ class Handler(BaseHTTPRequestHandler):
                                      "message": {"role": "assistant", "content": said}}]})
             return
         results = [m for m in messages if m.get("role") == "tool"]
-        path = named_path(messages)
+        path, path_role = named_path(messages)
+        record({"path": path, "role": path_role,
+                "said": " ".join(str(m.get("content"))[:200] for m in messages if m.get("role") == "user")[:400]})
         if not results:
             name = str(CALL.get("name") or "dwg.inspect")
             arguments = CALL.get("arguments")
@@ -139,6 +174,7 @@ class Handler(BaseHTTPRequestHandler):
         else:
             answer = f"the tool answered without a status: {text[:200]}"
         print(f"stub: {answer}", flush=True)
+        record({"answered": answer[:400], "path": path, "role": path_role})
         self.reply({"id": "stub-2", "object": "chat.completion", "model": "stub",
                     "choices": [{"index": 0, "finish_reason": "stop",
                                  "message": {"role": "assistant", "content": answer}}]})
