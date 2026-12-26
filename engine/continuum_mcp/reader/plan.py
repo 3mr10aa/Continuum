@@ -3908,6 +3908,81 @@ def openings_with_no_wall(openings):
                        "handles": o.get("prim_handles") or []} for o in loose]}
 
 
+def _reference_check(drawing, walls):
+    """The walls against the drawing's own linework, both directions, with the tolerance named.
+
+    Two questions, because they fail differently: coverage asks how much drawn line has a wall
+    beside it (ink with no wall), and precision asks how many wall faces have a drawn line beside
+    them (a wall with no ink). One number alone tells half the story, so both are printed with the
+    tolerance they were measured at - and the tolerance moves, so a number without its tolerance is
+    not a number.
+
+    The reference is the drawing's own linework on the wall layers, not the wall-building rule:
+    what is under test is the pairing, so the lines it pairs are the yardstick.
+    """
+    import os
+
+    tolerance = float(os.environ.get("CONTINUUM_REFERENCE_TOLERANCE_MM", 50.0))
+    layers = {wall.get("layer") for wall in walls if wall.get("layer")}
+    segments = []
+    for prim in getattr(drawing, "prims", ()):
+        if (prim.get("layer") or "") not in layers:
+            continue
+        # Model space only: the sheet carries the same layers as a legend, and a legend's line has
+        # no wall beside it on purpose. Counting it made coverage a fraction of a set that was a
+        # third sheet.
+        if (prim.get("space") or "model") != "model":
+            continue
+        pts = prim.get("pts") or []
+        if prim.get("type") in ("line", "poly") and len(pts) >= 2:
+            segments.extend(zip(pts, pts[1:]))
+
+    def point_to_segment(point, a, b):
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        length = dx * dx + dy * dy
+        t = 0.0 if length == 0 else max(0.0, min(1.0, ((point[0] - a[0]) * dx
+                                                      + (point[1] - a[1]) * dy) / length))
+        return math.hypot(point[0] - (a[0] + dx * t), point[1] - (a[1] + dy * t))
+
+    faces = []
+    for wall in walls:
+        (x1, y1), (x2, y2) = wall["start"], wall["end"]
+        half = (wall.get("thickness") or 0.0) / 2.0
+        length = math.hypot(x2 - x1, y2 - y1) or 1.0
+        nx, ny = -(y2 - y1) / length, (x2 - x1) / length
+        faces.append(((x1 + nx * half, y1 + ny * half), (x2 + nx * half, y2 + ny * half)))
+        faces.append(((x1 - nx * half, y1 - ny * half), (x2 - nx * half, y2 - ny * half)))
+
+    covered = 0
+    for a, b in segments:
+        middle = ((a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0)
+        if any(point_to_segment(middle, f0, f1) <= tolerance for f0, f1 in faces):
+            covered += 1
+
+    precise = 0
+    for a, b in faces:
+        worst = 0.0
+        for step in range(11):
+            point = (a[0] + (b[0] - a[0]) * step / 10.0, a[1] + (b[1] - a[1]) * step / 10.0)
+            worst = max(worst, min(point_to_segment(point, s0, s1) for s0, s1 in segments))
+        if worst <= tolerance:
+            precise += 1
+
+    return {
+        "tolerance_mm": tolerance,
+        "tolerance_source": ("CONTINUUM_REFERENCE_TOLERANCE_MM"
+                             if os.environ.get("CONTINUUM_REFERENCE_TOLERANCE_MM") else "default"),
+        "coverage": {"drawn_segments": len(segments), "with_a_wall_face": covered,
+                     "percent": round(100.0 * covered / len(segments), 1) if segments else None,
+                     "question": "how much drawn line has a wall beside it"},
+        "precision": {"walls": len(walls), "within_tolerance": precise,
+                      "faces_within_tolerance": precise, "faces": len(faces),
+                      "question": "how many wall faces have a drawn line beside them"},
+        "note": ("both numbers are quoted with tolerance_mm; a number without its tolerance is "
+                 "not a number"),
+    }
+
+
 def recognise(drawing, wall_height: float | None = None) -> dict:
     """A plan Drawing -> the model the page draws and the numbers it prints.
 
@@ -5019,6 +5094,7 @@ def _recognise(drawing, wall_height: float | None = None) -> dict:
     # only on the file, not on the number, is a number a reader has to take on trust: the unit was
     # declared by the header and written by the converter, and each of these was measured off the
     # drawing's own geometry in millimetres.
+    counts["reference_check"] = _reference_check(drawing, walls)
     counts["measurement"] = {
         "unit": "mm",
         "unit_source": ("the file's declared $INSUNITS, applied once in the DXF walk; see "
