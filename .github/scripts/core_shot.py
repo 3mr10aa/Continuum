@@ -296,7 +296,10 @@ def main() -> int:
     # that was asked for has a hash. Both are written beside the frame, and a frame whose app
     # applied a different file is not that file's frame: it is a picture of whatever the app had
     # open, which is how two different drawings came to have one picture between them.
-    if drawing:
+    # The baseline is a drawing with nothing in it, and the app applies a file only when the page
+    # holds one: no line is printed for it, and that is the baseline being the baseline. It is
+    # excluded here for the reason it exists - it is not a claim about a file.
+    if drawing and not baseline_mode:
         want = os.path.basename(drawing)
         if not applied:
             raise Failure(
@@ -322,6 +325,9 @@ def main() -> int:
         with open(os.path.join(outdir, f"core-{view}-source.txt"), "w", encoding="utf-8") as handle:
             handle.write(f"file={want}\nsha256={digest}\napplied={applied}\n")
         print(f"frame source: {want} sha256 {digest} applied {applied}")
+    elif baseline_mode:
+        print("frame source: none - the baseline is a drawing with nothing in it, and the app "
+              "applies a file only when the page holds one")
     print("counters:", counters or "none printed by the app")
     print("plan:", plan or "none printed by the app")
     print("units:", units or "none printed by the app")
