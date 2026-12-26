@@ -47,6 +47,32 @@ MINIMAL_TOOLS = [
 ]
 
 
+def props(base_url, timeout=15.0):
+    """What the server says its own context is, in its own numbers.
+
+    `n_ctx` is the context it was started with, `n_ctx_train` the model's own maximum, and
+    `total_slots` how many requests share it. Reading the number beats inferring it from a
+    request that happened to be refused: a refusal says "too long", and this says how long is
+    allowed.
+    """
+    import httpx
+    url = base_url.rstrip("/").rstrip("/v1") + "/props"
+    try:
+        with httpx.Client(timeout=httpx.Timeout(timeout)) as client:
+            answer = client.get(url)
+        data = answer.json() if answer.status_code < 400 else {}
+    except Exception as error:  # noqa: BLE001 - the reason is the answer
+        print(f"props: {url} did not answer: {type(error).__name__}: {error}")
+        return {}
+    keep = {key: data.get(key) for key in ("n_ctx", "n_ctx_train", "total_slots", "model_path")
+            if key in data}
+    default = data.get("default_generation_settings") or {}
+    if isinstance(default, dict) and "n_ctx" in default and "n_ctx" not in keep:
+        keep["n_ctx"] = default["n_ctx"]
+    print(f"props: {url} -> {json.dumps(keep, ensure_ascii=False)}")
+    return keep
+
+
 def ask(url, payload, timeout):
     """One request, and what came back. Returns (status, body)."""
     import httpx
@@ -90,6 +116,7 @@ def main() -> int:
     ap.add_argument("--payload", default="", help="the payload's python folder, put first on sys.path")
     ap.add_argument("--no-tools", action="store_true", help="send it without the tool list")
     ap.add_argument("--timeout", type=float, default=120.0)
+    ap.add_argument("--props", action="store_true", help="print the server's own context numbers")
     ap.add_argument("--variants", action="store_true",
                     help="ask the same request with one thing changed at a time: tool_choice, a "
                          "minimal tool schema, and no tools at all")
@@ -120,6 +147,10 @@ def main() -> int:
     print(f"probe: model={args.model} tools={len(tools)} "
           f"tools_chars={len(json.dumps(tools))} payload_chars={len(json.dumps(payload))} "
           f"stream={payload.get('stream')} tool_choice={payload.get('tool_choice')}")
+
+    if args.props:
+        props(args.base_url)
+        return 0
 
     if args.variants:
         # One table, so the cause is the column that differs. Printed in full: the body of each
