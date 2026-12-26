@@ -12105,8 +12105,13 @@ fn core_show_answer(
                             let plot_scale = inner.get("plot_scale").cloned().unwrap_or(serde_json::Value::Null);
                             println!("gate layouts: layouts={:.700} sheet_index={:.400} paper_scale_mm={} plot_scale={}",
                                      layouts.to_string(), sidx.to_string(), paper_scale, plot_scale);
-                            println!("gate units: units_detail={} scale_mm={} units=\"{}\"",
-                                     detail, scale.map(num).unwrap_or_else(|| "(not stated)".to_string()), unit_name);
+                            // The object is the decision; the fields after it are the same
+                            // decision said in words, so a person reading a log does not have
+                            // to parse JSON to see it. The gate reads the object, not these.
+                            println!("gate units: units_detail={} scale_mm={} units=\"{}\" unit_unknown={} applied_mm={}",
+                                     detail, scale.map(num).unwrap_or_else(|| "(not stated)".to_string()), unit_name,
+                                     unit_unknown.map(|b| b.to_string()).unwrap_or_else(|| "(not stated)".to_string()),
+                                     applied_mm.map(num).unwrap_or_else(|| "(not stated)".to_string()));
                         }
     // The sheet's own furniture, from the sheet's own fields: the frame at the box the file
     // states, a title block inside it, and the scale in the sheet's own words. A paper with no

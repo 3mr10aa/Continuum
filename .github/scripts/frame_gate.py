@@ -191,13 +191,24 @@ def units_established(line):
     if not line:
         return False, "the app printed no units line for this frame"
     if units_unknown_stated(line) is None:
-        # No fallback to the scale: a line that stopped carrying the field is a line that
-        # stopped answering the question, and a gate that reads the next field along would be
-        # certifying a smaller claim than it prints. A version that drops the field is a
-        # version that is missing something, and the failure here is the signal, not a fault.
-        return False, "units not established (the app printed no unit_unknown field)"
-    found = re.search(r"scale_to_mm=(\(not stated\)|[^\s]+)", line)
-    scale = found.group(1) if found else ""
+        # Two different failures, said apart. A line with no `units_detail` at all is an app that
+        # said nothing about the unit; a line whose object is there but has no `unit_unknown` is
+        # an app that stopped answering this question while still answering others. Neither is
+        # read as the next field along: a gate that certifies a smaller claim than it prints is
+        # the gate that let a 58.5 metre sheet through as 58.5 millimetres.
+        if units_detail_of(line) is None:
+            return False, "units not established (the app printed no units_detail for this frame)"
+        return False, "units not established (the app did not say whether the unit is unknown)"
+    detail = units_detail_of(line) or {}
+    scale = ""
+    for name in ("scale_to_mm", "applied_mm"):
+        value = detail.get(name)
+        if isinstance(value, (int, float)):
+            scale = repr(float(value))
+            break
+    if not scale:
+        found = re.search(r"(?:scale_to_mm|scale_mm)=(\(not stated\)|[^\s]+)", line)
+        scale = found.group(1) if found else ""
     if not scale or scale.startswith("(not"):
         return False, f"units not established (scale_to_mm {scale or 'missing'})"
     try:
@@ -211,12 +222,38 @@ def units_established(line):
     return True, ""
 
 
+def units_detail_of(line):
+    """The reader's own decision, as the JSON the app prints beside its scale.
+
+    The app states what it decided in `units_detail` - one object, its own names - and prints it
+    on the units line. Reading it as text was reading the shape of the sentence rather than the
+    value: on 26 December the field was there, inside the object, and the gate failed the frame
+    for not finding the word.
+    """
+    found = re.search(r"units_detail=(\{.*?\})\s+scale_mm=", line or "")
+    if not found:
+        return None
+    try:
+        detail = json.loads(found.group(1))
+    except Exception:  # noqa: BLE001 - a line that will not parse says nothing, and says so
+        return None
+    return detail if isinstance(detail, dict) else None
+
+
 def units_unknown_stated(line):
     """What the app itself says about the unit: 'true', 'false', '(not stated)', or None.
 
-    Read as the field it is, never inferred from a missing scale. A line that does not carry
-    the field says nothing, and silence is not a no.
+    Read as the field it is, never inferred from a missing scale. The field lives inside
+    `units_detail` now, so the object is read first and the bare field is only a fallback for a
+    line written before that object existed. A line that carries neither says nothing, and
+    silence is not a no.
     """
+    detail = units_detail_of(line)
+    if detail is not None:
+        value = detail.get("unit_unknown")
+        if isinstance(value, bool):
+            return "true" if value else "false"
+        return None
     found = re.search(r"unit_unknown=(\(not stated\)|true|false)", line or "")
     return found.group(1) if found else None
 
