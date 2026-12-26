@@ -5015,6 +5015,24 @@ def _recognise(drawing, wall_height: float | None = None) -> dict:
                 "3,100 mm it is not one door; a double door is two leaves, and it is named as "
                 "one rather than called impossible. Every one of these stays in the count and "
                 "is named by its handles"}
+    # Every quantity names where it was measured from and in what unit. A number whose source is
+    # only on the file, not on the number, is a number a reader has to take on trust: the unit was
+    # declared by the header and written by the converter, and each of these was measured off the
+    # drawing's own geometry in millimetres.
+    counts["measurement"] = {
+        "unit": "mm",
+        "unit_source": ("the file's declared $INSUNITS, applied once in the DXF walk; see "
+                        "meta.unit for what was declared and what was applied"),
+        "quantities": {
+            "walls": "the face pairs in the drawing's own linework",
+            "facade_walls": "the paired faces along the envelope, one strip per pair",
+            "plates": "the closed loop of each plate",
+            "columns": "each column block's own extent at its insertion point",
+            "openings": ("the gap between two wall bodies, or the symbol's own extent inside a "
+                         "wall; each opening carries its own measured_from"),
+            "fill_area": "the shoelace of the hatch's own loops, in the file's units squared",
+            "dimension_value": "group 42 of the DIMENSION record, which is the drawing's own number",
+        }}
     counts["openings_on_no_wall"] = openings_with_no_wall(openings)
     # The facade, as the drawing draws it: panels with a pitch, an extent from the first panel to
     # the last, and the windows between them. A facade measured by its panels is 256,720 mm on
