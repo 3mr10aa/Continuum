@@ -41,6 +41,40 @@ MESSAGES = [
 ]
 
 
+MINIMAL_TOOLS = [
+    {"type": "function", "function": {"name": "dwg_inspect",
+                                      "parameters": {"type": "object", "properties": {}}}},
+]
+
+
+def ask(url, payload, timeout):
+    """One request, and what came back. Returns (status, body)."""
+    import httpx
+    try:
+        with httpx.Client(timeout=httpx.Timeout(timeout)) as client:
+            with client.stream("POST", url, json=payload) as response:
+                return response.status_code, (response.read() or b"")[:2000].decode("utf-8", "replace")
+    except Exception as error:  # noqa: BLE001 - the reason is the answer
+        return None, f"{type(error).__name__}: {error}"
+
+
+def variants(model, sampling):
+    """The same request with one thing changed at a time, so the refusal names its cause.
+
+    A refusal that survives every variant is not about the schema: it is the server refusing
+    tools at all for this model. A refusal that disappears when a keyword goes is the keyword.
+    """
+    base = {"model": model, "messages": MESSAGES, "stream": True, **sampling}
+    out = []
+    out.append(("tools, tool_choice auto", dict(base, tools=TOOLS, tool_choice="auto")))
+    out.append(("tools, tool_choice required", dict(base, tools=TOOLS, tool_choice="required")))
+    out.append(("tools, tool_choice none", dict(base, tools=TOOLS, tool_choice="none")))
+    out.append(("minimal tools (name and empty parameters), tool_choice auto",
+                dict(base, tools=MINIMAL_TOOLS, tool_choice="auto")))
+    out.append(("no tools", dict(base)))
+    return out
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--base-url", required=True, help="the model server's /v1 address")
@@ -48,6 +82,9 @@ def main() -> int:
     ap.add_argument("--payload", default="", help="the payload's python folder, put first on sys.path")
     ap.add_argument("--no-tools", action="store_true", help="send it without the tool list")
     ap.add_argument("--timeout", type=float, default=120.0)
+    ap.add_argument("--variants", action="store_true",
+                    help="ask the same request with one thing changed at a time: tool_choice, a "
+                         "minimal tool schema, and no tools at all")
     args = ap.parse_args()
 
     if args.payload:
@@ -76,14 +113,25 @@ def main() -> int:
           f"tools_chars={len(json.dumps(tools))} payload_chars={len(json.dumps(payload))} "
           f"stream={payload.get('stream')} tool_choice={payload.get('tool_choice')}")
 
-    import httpx
-    try:
-        with httpx.Client(timeout=httpx.Timeout(args.timeout)) as client:
-            with client.stream("POST", url, json=payload) as response:
-                status = response.status_code
-                body = (response.read() or b"")[:2000].decode("utf-8", "replace")
-    except Exception as error:  # noqa: BLE001 - the reason is the answer
-        print(f"probe: the server did not answer: {type(error).__name__}: {error}")
+    if args.variants:
+        # One table, so the cause is the column that differs. Printed in full: the body of each
+        # refusal is the server's own words about what it would not accept.
+        worst = 0
+        for label, body_in in variants(args.model, sampling):
+            status, body = ask(url, body_in, args.timeout)
+            worst = max(worst, 1 if (status is None or status >= 400) else 0)
+            print(f"variant: {label}: status {status}, payload_chars {len(json.dumps(body_in))}")
+            print(f"  body: {body[:600]!r}")
+        if worst:
+            print("PROBE FAILED: at least one variant was refused - the rows above say which "
+                  "one, and the column that changes between them is the cause.")
+            return 1
+        print("PROBE PASSED: every variant was accepted.")
+        return 0
+
+    status, body = ask(url, payload, args.timeout)
+    if status is None:
+        print(f"probe: the server did not answer: {body}")
         return 1
 
     print(f"probe: status {status}")

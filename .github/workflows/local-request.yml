@@ -77,18 +77,13 @@ jobs:
           tail -40 "$RUNNER_TEMP/llama-server.log"
           exit 1
 
-      - name: The engine's request, with tools
+      - name: The engine's request, one thing changed at a time
+        # tool_choice auto, required and none; a minimal tool schema with no description; and no
+        # tools at all. The column that differs between the refusals and the answer is the cause:
+        # a keyword in the schema, the tool list itself, or the template behind it.
         run: |
           python .github/scripts/local_request_probe.py \
-            --base-url http://127.0.0.1:8080/v1 --model qwen3-0.6b-q4_k_m --payload engine
-        continue-on-error: true
-
-      - name: The same request, without tools
-        # Both halves of the question: a refusal with tools and an answer without them names the
-        # tool list as the cause, and two refusals point somewhere else entirely.
-        run: |
-          python .github/scripts/local_request_probe.py \
-            --base-url http://127.0.0.1:8080/v1 --model qwen3-0.6b-q4_k_m --payload engine --no-tools
+            --base-url http://127.0.0.1:8080/v1 --model qwen3-0.6b-q4_k_m --payload engine --variants
         continue-on-error: true
 
       - name: The server's own log
