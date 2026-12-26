@@ -176,6 +176,17 @@ impl Sheet {
             ));
         }
 
+        // The floor's own outline, and the numbers that decide whether it can be drawn: the
+        // ring, its area, how many walls lie on it. Printed before anything is filled, because
+        // a slab that covers a courtyard is worse than no slab and the numbers say which.
+        if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+            match geom::floor_envelope(&model) {
+                Ok(e) => eprintln!(
+                    "envelope: ring={} area_m2={:.1} walls_on_it={} of {} curved_on_it={}",
+                    e.ring.len(), e.area_m2, e.walls_on_it, model.walls.len(), e.curved_on_it),
+                Err(r) => eprintln!("envelope: refused {} — {}", r.code, r.why),
+            }
+        }
         let scene = geom::build_scene(&model);
         if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
             // Which key the model came from, how many elements it holds, and where the scene

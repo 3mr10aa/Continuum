@@ -3697,7 +3697,7 @@ slint::slint! {
             // both call the same flag. It sits at the reading edge under the model's name,
             // and it is only shown in the solid view, because in the plan it would change
             // nothing and a control that does nothing is worse than no control.
-            if root.core-3d && root.core-has-model && !root.core-profile && !root.core-clock : Rectangle {
+            if root.core-has-model && !root.core-profile && !root.core-clock : Rectangle {
                 // The reading edge, which is the right in English and the right in
                 // Arabic too: the model's name sits there, and the level strip below it.
                 x: root.lang == "en" ? root.col-x : root.col-x + root.col-w - 96px;
@@ -8803,6 +8803,8 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
     ui.set_core_note_detail(c.note_detail.clone().into());
     ui.set_core_3d(c.mode_3d);
     ui.set_core_solid(c.solid);
+    // The page draws the same answer the button shows.
+    c.page_runtime.page.solid = c.solid;
     c.page_runtime.page.reveal_layers = c.details;
     ui.set_core_details(c.details);
     ui.set_core_layers_hidden(!c.mode_3d && c.page_runtime.page.all_ink_hidden());
@@ -12424,7 +12426,11 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
             match flag.as_str() {
                 "solid" => {
                     c.solid = !c.solid;
+                    // One flag, both views: the solid is filled or it is edges, and the plan is
+                    // the same question about the same elements. Two flags would let the button
+                    // say one thing and the drawing do another.
                     c.page_runtime.page.view3d.solid = c.solid;
+                    c.page_runtime.page.solid = c.solid;
                 },
                 "details" => c.details = !c.details,
                 // The table is what a person opens when they want the numbers, and it is closed

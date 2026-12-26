@@ -2726,6 +2726,144 @@ fn quad(start: [f32; 2], _end: [f32; 2], ux: f32, uy: f32, nx: f32, ny: f32, t0:
 
 // -------------------------------------------------------------------- tests
 
+/// The floor's own outline, from the walls that carry it.
+///
+/// Amr's decision of 12 December: a blue slab at every level and the roof. The file states slab
+/// *edges* - twenty of them, open - and three closed rooms, and neither is the floor. The floor
+/// is what the walls enclose, so it is derived from them, and derived is what it is called.
+///
+/// The hull of the wall ends is the candidate outline. It is only accepted when every edge of it
+/// lies along a wall: a hull edge with no wall under it is the hull closing a notch the building
+/// does not have, and a slab that covers a courtyard is worse than no slab at all. When the
+/// outline cannot be trusted the caller gets the reason and the numbers, and draws nothing.
+pub struct Envelope {
+    /// The outline, counter-clockwise, in model millimetres.
+    pub ring: Vec<[f32; 2]>,
+    /// Its area, from the shoelace sum: the number that says whether the shape is the floor.
+    pub area_m2: f32,
+    /// The walls that lie on the outline.
+    pub walls_on_it: usize,
+    pub curved_on_it: usize,
+}
+
+pub struct EnvelopeRefusal {
+    pub code: &'static str,
+    pub why: String,
+}
+
+fn turn(o: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
+    (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+}
+
+fn hull(points: &[[f32; 2]]) -> Vec<[f32; 2]> {
+    let mut p: Vec<[f32; 2]> = points.to_vec();
+    p.sort_by(|a, b| a[0].partial_cmp(&b[0]).unwrap_or(std::cmp::Ordering::Equal)
+        .then(a[1].partial_cmp(&b[1]).unwrap_or(std::cmp::Ordering::Equal)));
+    p.dedup_by(|a, b| (a[0] - b[0]).abs() < 1.0 && (a[1] - b[1]).abs() < 1.0);
+    if p.len() < 3 { return p; }
+    let mut lower: Vec<[f32; 2]> = Vec::new();
+    for &q in &p {
+        while lower.len() >= 2 && turn(lower[lower.len() - 2], lower[lower.len() - 1], q) <= 0.0 {
+            lower.pop();
+        }
+        lower.push(q);
+    }
+    let mut upper: Vec<[f32; 2]> = Vec::new();
+    for &q in p.iter().rev() {
+        while upper.len() >= 2 && turn(upper[upper.len() - 2], upper[upper.len() - 1], q) <= 0.0 {
+            upper.pop();
+        }
+        upper.push(q);
+    }
+    lower.pop();
+    upper.pop();
+    lower.extend(upper);
+    lower
+}
+
+/// How much of the segment `a..b` is covered by walls, as a fraction of its length.
+fn covered(a: [f32; 2], b: [f32; 2], walls: &[Wall], tolerance: f32) -> f32 {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let len = (dx * dx + dy * dy).sqrt();
+    if len < 1.0 { return 1.0; }
+    let mut spans: Vec<(f32, f32)> = Vec::new();
+    for w in walls {
+        // Only a wall that runs along this edge can cover any of it: the distance of both its
+        // ends from the line is the test, and it is a distance, not a direction.
+        let dist = |p: [f32; 2]| ((p[0] - a[0]) * dy - (p[1] - a[1]) * dx).abs() / len;
+        if dist(w.start) > tolerance || dist(w.end) > tolerance { continue; }
+        let t = |p: [f32; 2]| ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (len * len);
+        let (t0, t1) = (t(w.start).min(t(w.end)), t(w.start).max(t(w.end)));
+        let (t0, t1) = (t0.max(0.0), t1.min(1.0));
+        if t1 > t0 { spans.push((t0, t1)); }
+    }
+    if spans.is_empty() { return 0.0; }
+    spans.sort_by(|x, y| x.0.partial_cmp(&y.0).unwrap_or(std::cmp::Ordering::Equal));
+    let mut covered_len = 0.0;
+    let (mut lo, mut hi) = spans[0];
+    for &(s0, s1) in &spans[1..] {
+        if s0 > hi {
+            covered_len += hi - lo;
+            lo = s0; hi = s1;
+        } else {
+            hi = hi.max(s1);
+        }
+    }
+    covered_len += hi - lo;
+    (covered_len / len).min(1.0)
+}
+
+/// The floor the walls enclose, or the reason there is none.
+pub fn floor_envelope(m: &Model) -> Result<Envelope, EnvelopeRefusal> {
+    if m.walls.is_empty() {
+        return Err(EnvelopeRefusal { code: "envelope_no_walls", why: "the model states no walls".into() });
+    }
+    let mut points: Vec<[f32; 2]> = Vec::with_capacity(m.walls.len() * 2);
+    for w in &m.walls { points.push(w.start); points.push(w.end); }
+    let ring = hull(&points);
+    if ring.len() < 3 {
+        return Err(EnvelopeRefusal {
+            code: "envelope_not_closed",
+            why: format!("{} wall ends do not make a ring", points.len()),
+        });
+    }
+    // Every edge of the candidate outline must have a wall under it. A hull edge with nothing
+    // under it is the hull drawing a straight line across a notch the building does not have.
+    let tolerance = 1.0;
+    let mut weakest = (1.0f32, 0usize);
+    for i in 0..ring.len() {
+        let a = ring[i];
+        let b = ring[(i + 1) % ring.len()];
+        let c = covered(a, b, &m.walls, tolerance);
+        if c < weakest.0 { weakest = (c, i); }
+    }
+    if weakest.0 < 0.90 {
+        let a = ring[weakest.1];
+        let b = ring[(weakest.1 + 1) % ring.len()];
+        let gap = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt();
+        return Err(EnvelopeRefusal {
+            code: "envelope_not_closed",
+            why: format!(
+                "edge {} of {} runs from ({:.0},{:.0}) to ({:.0},{:.0}), {:.0} mm long, and only {:.0}% of it has a wall under it",
+                weakest.1 + 1, ring.len(), a[0], a[1], b[0], b[1], gap, weakest.0 * 100.0),
+        });
+    }
+    let mut twice = 0.0f32;
+    for i in 0..ring.len() {
+        let a = ring[i];
+        let b = ring[(i + 1) % ring.len()];
+        twice += a[0] * b[1] - b[0] * a[1];
+    }
+    let area_m2 = (twice / 2.0).abs() / 1_000_000.0;
+    let walls_on_it = m.walls.iter().filter(|w| {
+        ring.iter().enumerate().any(|(i, a)| {
+            let b = ring[(i + 1) % ring.len()];
+            covered(*a, b, std::slice::from_ref(w), tolerance) > 0.5
+        })
+    }).count();
+    Ok(Envelope { ring, area_m2, walls_on_it, curved_on_it: m.curved_walls.len() })
+}
+
 #[cfg(test)]
 mod tests {
 
