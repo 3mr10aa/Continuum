@@ -2564,12 +2564,27 @@ def _opening(**fields):
 #: The words a height is written in on a drawing, and the same for a sill. A plan has no z, so
 #: the only height this reader can know is one the drawing states in words; anything else stays
 #: `None` with `unstated` beside it.
+#: A height is only a height when the drawing says so: the word for it, or the name of the thing
+#: it belongs to. A bare number is a number about something else - "granite 300 x 600 x 20" is a
+#: slab, and reading its first figure as a door height put twelve doors at 600, 700 and 1,500 mm
+#: on one drawing and labelled each one with the slab's own words as its source.
 _HEIGHT_TEXT = (
     re.compile(r"\bH\s*[=:]\s*(\d{3,4})\b", re.I),
-    re.compile(r"(\d{3,4})\s*(?:mm|مم)\b", re.I),
-    re.compile(r"(\d)\.(\d{1,2})\s*m\b", re.I),
-    re.compile(r"\d{3,4}\s*[x×]\s*(\d{3,4})", re.I),
+    re.compile(r"\bheight\s*[=:]?\s*(\d{3,4})\b", re.I),
+    re.compile(r"ارتفاع\s*(?:الباب|الشباك|الفتحة|الباب/الشباك)?\s*[=:]?\s*(\d{3,4})"),
 )
+#: A number beside the name of the thing it measures is that thing's number, in words that say
+#: the unit and nothing else: "door 900 mm", "شباك 1200 مم".
+_HEIGHT_NAMED = (
+    re.compile(r"(?:\bbab\b|باب|\bdoor\b|شباك|\bwindow\b|فتحة|\bopening\b)\D{0,12}?(\d{3,4})\s*(?:mm|مم)\b", re.I),
+    re.compile(r"(\d{3,4})\s*(?:mm|مم)\b\s*(?:\bbab\b|باب|\bdoor\b|شباك|\bwindow\b)", re.I),
+    re.compile(r"(\d)\.(\d{1,2})\s*m\b", re.I),
+)
+#: A text that names a material is a specification for that material, whatever numbers it
+#: carries. Twelve doors on one drawing were given the height of a granite slab because the slab's
+#: own dimensions were read as an opening's.
+_MATERIAL_WORDS = ("رخام", "جرانيت", "سيراميك", "بلاط", "بورسلين", "حجر",
+                   "granite", "marble", "ceramic", "porcelain", "tile", "stone")
 #: The same for a sill, which is stated in its own words or not at all.
 _SILL_TEXT = (
     re.compile(r"\bS\s*[=:]\s*(\d{1,4})\b", re.I),
@@ -2725,8 +2740,12 @@ def _opening_heights(openings, texts):
             if across > 1500.0:
                 continue
             words = text.get("text") or ""
+            # A material's specification is not an opening's height, whatever the numbers in it.
+            if any(word in words.lower() for word in _MATERIAL_WORDS):
+                continue
             if opening.get("height") is None:
-                for pattern in _HEIGHT_TEXT:
+                patterns = _HEIGHT_TEXT
+                for pattern in patterns:
                     match = pattern.search(words)
                     if match:
                         groups = [g for g in match.groups() if g]
@@ -2735,6 +2754,18 @@ def _opening_heights(openings, texts):
                         opening["height"] = round(value, 1)
                         opening["height_source"] = f"text {text.get('id')}: {words.strip()}"
                         break
+                else:
+                    # Nothing said "height". A number that stands beside the name of the opening
+                    # and its unit is still that opening's number.
+                    for pattern in _HEIGHT_NAMED:
+                        match = pattern.search(words)
+                        if match:
+                            groups = [g for g in match.groups() if g]
+                            value = (float(groups[0]) + float("0." + groups[1])) * 1000.0 \
+                                if len(groups) == 2 and len(groups[0]) == 1 else float(groups[-1])
+                            opening["height"] = round(value, 1)
+                            opening["height_source"] = f"text {text.get('id')}: {words.strip()}"
+                            break
             if opening.get("sill") is None:
                 for pattern in _SILL_TEXT:
                     match = pattern.search(words)

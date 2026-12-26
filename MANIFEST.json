@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-26T11:19Z",
+ "generated_at": "2026-12-26T11:23Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -2141,14 +2141,14 @@
   },
   {
    "path": "engine/continuum_mcp/reader/model.py",
-   "bytes": 120323,
-   "sha256": "60c95ba3ee5d7a27146e93b1f69c9fcce677fa5f2c96ac8b2bfd4c52c5533905",
+   "bytes": 120458,
+   "sha256": "f9ab210329ddf7145bde8e651b6b680d157dd7f269ec668dfe41d6d8826b6c1c",
    "state": "unclassified"
   },
   {
    "path": "engine/continuum_mcp/reader/plan.py",
-   "bytes": 305993,
-   "sha256": "44014d8d3c3946f0157417b37abfbe36364b25c955d2b59f3cfbb6bba1bf7262",
+   "bytes": 308279,
+   "sha256": "f91e03cf468978a1a95b8a686594d969a4c725f05bb5e7d9efebe0fbea2f7755",
    "state": "unclassified"
   },
   {
@@ -2215,6 +2215,12 @@
    "path": "engine/continuum_mcp/reader/tests/lattice.py",
    "bytes": 1557,
    "sha256": "bf952a98f2baa31e7490e87b57423cdfed253cf54ee1706f7c42ad610605c78e",
+   "state": "unclassified"
+  },
+  {
+   "path": "engine/continuum_mcp/reader/tests/test_a_height_is_only_a_height.py",
+   "bytes": 2114,
+   "sha256": "afe738a64666f3a7b396450918eb822bc9bdf499957ebcce2963a1c61a2c2049",
    "state": "unclassified"
   },
   {
@@ -10100,6 +10106,7 @@
   "engine/continuum_mcp/reader/tests/data/museum-walls-sample.dxf",
   "engine/continuum_mcp/reader/tests/data/room-no-openings.dxf",
   "engine/continuum_mcp/reader/tests/lattice.py",
+  "engine/continuum_mcp/reader/tests/test_a_height_is_only_a_height.py",
   "engine/continuum_mcp/reader/tests/test_converter_lookup.py",
   "engine/continuum_mcp/reader/tests/test_coverage_split.py",
   "engine/continuum_mcp/reader/tests/test_holdout.py",

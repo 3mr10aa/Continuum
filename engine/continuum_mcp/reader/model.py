@@ -1213,7 +1213,9 @@ def build_model(path, wall_height: float | None = None, svg_path: str | None = N
                     for w in other["walls"]]
                 plan["openings"] = [
                     {"id": o["id"], "kind": o["kind"], "host": o.get("host"), "axis_coordinate_mm": o.get("axis_coordinate_mm"),
-                     "width": o["width"], "height": o.get("height", 2100.0), "sill": o.get("sill", 0.0),
+                     "width": o["width"], "height": o.get("height"),
+                     "height_source": o.get("height_source") or "unstated",
+                     "sill": o.get("sill"), "sill_source": o.get("sill_source") or "unstated",
                      "level": "L1", "layer": o.get("layer", ""),
                      # The page marks an opening at the point it was drawn at; an opening read
                      # without one is placed at the middle of the wall it sits in.
