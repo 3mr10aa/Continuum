@@ -1684,7 +1684,10 @@ slint::slint! {
         property <length> gap: 12px;
         // Everything above the drawing: the title at 12, the control row at 58..90, and the
         // sentence under them at 94 plus its own measured height.
-        property <length> head-h: 94px + root.core-reason-h;
+        // One row: the drawing's name, its level, its scale and its unit. The counters and the
+        // sentence that explains them are a report, and a report on the stage is a paragraph
+        // printed across the drawing - 3,507 lit pixels in a 23 px band over the plan.
+        property <length> head-h: 44px;
         property <length> col-x: root.edge + root.rail-w + root.gap + root.pal-w;
         // The columns add up to the window. The right panel starts at x = width - 400 (measured
         // on the running window: the boundary is at 1200 of 1600), and the 224 was the left
@@ -3551,6 +3554,7 @@ slint::slint! {
                 // bidi reorders it into "25T10:56:49Z-12-2026" - a date nobody wrote. The
                 // isolation marks keep it left-to-right as one run, so the line reads as the
                 // time it is. This is a display fix; the value itself was always correct.
+                visible: false;
                 text: (root.lang == "en" ? "last sync  " : "آخر مزامنة  ") + (root.core-sync == "" ? "—" : "\u{2066}" + root.core-sync + "\u{2069}");
                 color: root.dim; font-size: 10.5px; horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
             }
@@ -3573,6 +3577,7 @@ slint::slint! {
                 // own 40 px on the leading edge.
                 x: root.is-rtl ? root.col-x : root.col-x + 40px;
                 y: 40px; width: root.col-w - 40px; height: 30px;
+                visible: false;
                 text: root.core-demo
                     ? (root.lang == "en" ? "demo project · demonstration data, not from an engine and not a measurement" : "مشروع تجريبي · بيانات للعرض، مش من محرك ومش قياس")
                     : root.core-status;
@@ -3588,8 +3593,8 @@ slint::slint! {
             // the reason starts at 94 and everything under it moves by its own height.
             Text {
                 x: root.col-x; y: 94px; width: root.col-w; height: root.core-reason-h;
+                visible: false;
                 text: root.core-status-reason;
-                visible: root.core-status-reason != "";
                 color: #ffffff8c; font-size: 9.5px; vertical-alignment: top;
                 horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap; overflow: clip;
             }
@@ -8829,7 +8834,18 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
     }
     ui.set_core_has_model(c.loaded);
     ui.set_core_demo(c.demo);
-    ui.set_core_name(c.name.clone().into());
+    // The sheet the drawing states is what the drawing is called; the file it arrived in is a
+    // name on a transfer, not a name on a drawing. Both are kept - the file's own name is in the
+    // record - and the stage carries the one a person reading the plan would recognise.
+    let stage_name: String = {
+        let sheet_name = c.page_runtime.page.drawing_name();
+        if sheet_name.trim().is_empty() || sheet_name == "نموذج" {
+            c.name.clone()
+        } else {
+            sheet_name
+        }
+    };
+    ui.set_core_name(stage_name.into());
     // The strip names the tree that made the frame. The commit is read from git at build
     // time (build.rs) and baked into the binary, so a picture can be traced to its code
     // without a console or a debug build. `+dirty` says the tree had uncommitted changes.
