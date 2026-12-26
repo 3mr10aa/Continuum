@@ -149,13 +149,24 @@ class StartupProbeTests(unittest.TestCase):
         try:
             app = ApiApp(providers_path=PROVIDERS, key_store=keys, run_log=log,
                          permissions=gate, panel=None, model_caller=None)
-            for _ in range(50):
-                if app.keyless_probe:
+            # The probe answers on its own thread and writes its line to the run log after it
+            # sets the count, so waiting for the count alone waits for half the work. On a
+            # loaded runner a one-second budget ran out between the two and the test failed
+            # with an empty list - which says nothing about the probe and everything about the
+            # machine. Wait for the line itself, and give it ten seconds to arrive.
+            def read_rows():
+                return [json.loads(line) for f in (root / "runlog").glob("*.jsonl")
+                        for line in f.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+            deadline = time.time() + 10.0
+            rows = []
+            while time.time() < deadline:
+                rows = read_rows()
+                if app.keyless_probe and any(r.get("event") == "keyless_probe" for r in rows):
                     break
                 time.sleep(0.02)
             # Read the log before the temp folder goes: the line is the point of the test.
-            rows = [json.loads(line) for f in (root / "runlog").glob("*.jsonl")
-                    for line in f.read_text(encoding="utf-8").splitlines() if line.strip()]
+            rows = read_rows()
         finally:
             keyless.answering = real
             os.environ["CONTINUUM_NO_KEYLESS_PROBE"] = "1"
