@@ -1055,8 +1055,17 @@ def _from_dxf(path: Path) -> Drawing:
             # out, every primitive without excluding anything, and how far the furthest stray
             # reaches. A drawing with a 7 km line is 173 m and also 7 km, and a report that says
             # only one of the two hides the other.
-            "span_m": (round(max(extent_of_the_drawing) / 1000.0, 2)
-                       if extent_of_the_drawing else None),
+            "span_m": (round(max(extent_of_the_drawing or extent_from_geometry) / 1000.0, 2)
+                       if (extent_of_the_drawing or extent_from_geometry) else None),
+            # Where the drawing's size came from: its own header's box, or - when the file states
+            # no box - every primitive, because without a box there is nothing to call a stray.
+            "span_source": ("the header's box, strays outside it left out"
+                            if extent_of_the_drawing else
+                            (("the file states a box and no primitive is inside it, so every "
+                              "primitive is used and the box measures nothing")
+                             if extent_from_header else
+                             ("every primitive: the file states no box to measure strays against"
+                              if extent_from_geometry else None))),
             "span_all_primitives_m": (round(max(extent_from_geometry) / 1000.0, 2)
                                       if extent_from_geometry else None),
             "stray_reach_m": _stray_reach_m, "strays": (extent_outliers or {}).get("count"),
