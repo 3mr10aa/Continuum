@@ -5045,14 +5045,11 @@ def _recognise(drawing, wall_height: float | None = None) -> dict:
         _rung = {"measured": "observed", "derived": "derived",
                  "inferred": "inferred"}.get(_o.get("certainty") or "", "derived")
         _opening_rungs[_rung] = _opening_rungs.get(_rung, 0) + 1
-    _levels_inferred = sum(1 for _l in (counts.get("levels") or [])
-                           if (_l.get("name_source") or "") == "sheet_title")
     _unit_rung = "observed" if (drawing.meta or {}).get("unit", {}).get("declared") else "inferred"
     counts["certainty"] = {
         "ladder": list(_LADDER),
         "walls": {"derived": len(walls)},
         "openings": _opening_rungs,
-        "levels": {"inferred": _levels_inferred},
         "unit": {_unit_rung: 1},
         "approved": 0,
         "rule": ("a rung is set where the reading happened; nothing is promoted automatically, "

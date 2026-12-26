@@ -33,10 +33,21 @@ def test_each_number_sits_on_the_rung_the_reading_put_it_on(certainty):
     assert certainty["walls"] == {"derived": 220}
     # Openings: 83 gaps the walls state, 26 read through their symbols.
     assert certainty["openings"] == {"observed": 83, "derived": 26}
-    # The level's name comes off the sheet's title, so it is inferred and says so.
-    assert certainty["levels"] == {"inferred": 1}
+    # The level's rung lives on the level, where the name was decided: the sheet's title is
+    # inferred, and the plan cannot see it, so a rung in the counts would be one entry point
+    # computing what the other cannot.
+    assert "levels" not in certainty
     # The unit is declared by the file, so it is observed.
     assert certainty["unit"] == {"observed": 1}
+
+
+def test_the_levels_name_is_inferred_because_it_came_off_the_sheet(drawing_path):
+    from continuum_mcp.reader.model import build_model
+
+    levels = build_model(str(drawing_path))["levels"]
+    assert len(levels) == 1
+    assert levels[0]["name_source"] == "sheet_title"
+    assert levels[0]["certainty"] == "inferred"
 
 
 def test_the_rungs_add_up_to_the_numbers_they_describe(certainty):

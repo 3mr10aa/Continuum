@@ -1514,11 +1514,7 @@ def build_model(path, wall_height: float | None = None, svg_path: str | None = N
                                     if prim.get("layer")})
     heights = _heights(texts)
     _level_name, _level_source = _level_from_the_drawing(drawing, texts)
-    # The level's rung, set where its name was decided, in the ladder the plan built. A name read
-    # off the sheet's title is inferred: the sheet says "Level 4" and the building was not
-    # consulted. Nothing is promoted on its own, and approved stays a person's act.
-    counts.setdefault("certainty", {})["levels"] = (
-        {"inferred": 1} if _level_source == "sheet_title" else {"observed": 1})
+
     model = {
         "schema": SCHEMA,
         "units": "mm",
@@ -1530,7 +1526,12 @@ def build_model(path, wall_height: float | None = None, svg_path: str | None = N
         # The level's rung, set where the name was decided: a name read off the sheet's title is
         # inferred - the sheet says "Level 4" and the building was not consulted - and a name the
         # file states on a level layer is observed. Nothing is promoted on its own.
+        # The level's own rung, set where its name was decided. A name read off the sheet's title
+        # is inferred: the sheet says "Level 4" and the building was not consulted. It lives on
+        # the level rather than in the counts because the plan cannot see the title, and a rung
+        # the two entry points would compute differently is a disagreement, not a level.
         "levels": [{"id": "L1", "name": _level_name, "name_source": _level_source,
+                    "certainty": ("inferred" if _level_source == "sheet_title" else "observed"),
                     "elevation": 0.0}],
         # The elevations the drawing itself states, and the storeys they add up to. The single
         # hard-coded level above is what a page can switch to; these are what the file says.
