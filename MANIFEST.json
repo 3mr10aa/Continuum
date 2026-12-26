@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-26T17:33Z",
+ "generated_at": "2026-12-26T18:31Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -1313,8 +1313,8 @@
   },
   {
    "path": "engine/continuum_mcp/http_api.py",
-   "bytes": 249609,
-   "sha256": "41939b1f0a65d2156e128b3da0be345c26284a59010111e6e0863e259209ab8c",
+   "bytes": 249645,
+   "sha256": "6734cb3e556eab27871072ed9d8ff77d60f4105378b287414b79a759c00afa62",
    "state": "unclassified"
   },
   {
@@ -2440,6 +2440,12 @@
    "state": "unclassified"
   },
   {
+   "path": "engine/continuum_mcp/security/capability.py",
+   "bytes": 3998,
+   "sha256": "0b10e87627453a46e2a908bd645b513db25f0bb7e2cbd65359d8e2b3d3c8b561",
+   "state": "unclassified"
+  },
+  {
    "path": "engine/continuum_mcp/security/clarify.py",
    "bytes": 1736,
    "sha256": "46110c2de06a744f72d2a92f0eb149202217ac7c67599fd222f67e5bec45a118",
@@ -2459,14 +2465,14 @@
   },
   {
    "path": "engine/continuum_mcp/security/keystore.py",
-   "bytes": 7331,
-   "sha256": "a2f35b710ff2f16e70909c869a896e71867a88348b173b492017a46922c878b2",
+   "bytes": 7702,
+   "sha256": "71e61841736fdbe5e248ab927bc8abbfca569c685600f5c83565a092e467e95a",
    "state": "unclassified"
   },
   {
    "path": "engine/continuum_mcp/security/model_call.py",
-   "bytes": 32077,
-   "sha256": "6432d43037fcef7aa208b274ca7a05de329488da4db1fc2e0e02aca9501260d6",
+   "bytes": 35139,
+   "sha256": "670a090b7fc9c97b48895c7fbf00e28e8073e76f43f5badad2eeac9c50ca4bfc",
    "state": "unclassified"
   },
   {
@@ -2483,8 +2489,8 @@
   },
   {
    "path": "engine/continuum_mcp/security/redaction.py",
-   "bytes": 1865,
-   "sha256": "52b4b15d0cdeec36821a2c4923c38ff3be9e0ddaed6d00c709ad809d28c66d96",
+   "bytes": 2120,
+   "sha256": "68f3d8a80076f328abe541afbd3e57dc307a119da526e3c27f9ca423fa356daf",
    "state": "unclassified"
   },
   {
@@ -2525,8 +2531,8 @@
   },
   {
    "path": "engine/continuum_mcp/utcp.py",
-   "bytes": 4876,
-   "sha256": "302309c7e1b831e987bb4c2c5f3cc15a251191b52f2f494261dceccb8a8432d1",
+   "bytes": 7631,
+   "sha256": "731600ce17f0c0a522e1eeeb5b4bcf763c2a1c3dcc2d91a6ce30994dcd0331a8",
    "state": "unclassified"
   },
   {
@@ -3461,14 +3467,20 @@
   },
   {
    "path": "engine/tests/test_model_call_body_shapes.py",
-   "bytes": 6542,
-   "sha256": "61b8e378531f4c9636f34e1757dc59c93e43c2fc5adf16674a0ee6ad816af93a",
+   "bytes": 11059,
+   "sha256": "5fee83d7a858c02202fedfc0ec8dc54f901cd4358fa751795e70bcc35b247570",
    "state": "unclassified"
   },
   {
    "path": "engine/tests/test_model_candidates.py",
    "bytes": 1953,
    "sha256": "6fabe5fe0e3f1fc2923aa8f1d04f001b25d56d45adc6686acbcc2fea305818db",
+   "state": "unclassified"
+  },
+  {
+   "path": "engine/tests/test_model_capability.py",
+   "bytes": 2887,
+   "sha256": "a15d487df836dd57e330a6283e771905605af33bd61eb47643230fe9b8c59778",
    "state": "unclassified"
   },
   {
@@ -3619,6 +3631,12 @@
    "path": "engine/tests/test_reader_cache_key.py",
    "bytes": 2710,
    "sha256": "3bd69d82d3587620ed1c586a7d0b0f58e6ccae5424b511945c183f8c36453582",
+   "state": "unclassified"
+  },
+  {
+   "path": "engine/tests/test_redact_provider_words.py",
+   "bytes": 3201,
+   "sha256": "50f4773daf278ed7e38a2f5931fc5bcbda76d189019b428424526ac9a68fd856",
    "state": "unclassified"
   },
   {
@@ -3775,6 +3793,12 @@
    "path": "engine/tests/test_utcp.py",
    "bytes": 4481,
    "sha256": "0b6e2b06e6b0f05264e0b24cf3e8aef4160a6827a66229f800913dab5dc999e6",
+   "state": "unclassified"
+  },
+  {
+   "path": "engine/tests/test_utcp_requires.py",
+   "bytes": 1733,
+   "sha256": "c213347e2b2ed6683c5ee5ee51c35cdfecc1847b892979d5c525b6f174515414",
    "state": "unclassified"
   },
   {
@@ -8699,14 +8723,14 @@
   },
   {
    "path": "shell-slint/src/core/page/state.rs",
-   "bytes": 61440,
-   "sha256": "f6c5ba09d2ff4d872f857cda787e23ce5523ecafc676eaf816531bd57d9b51a2",
+   "bytes": 61475,
+   "sha256": "317fec6e4ea9df8b69d6bf266a072fb7053faf257fd2f947b68b89ac0701b50b",
    "state": "unclassified"
   },
   {
    "path": "shell-slint/src/core/page/view2d.rs",
-   "bytes": 12435,
-   "sha256": "49b610d76496bfce3ea163f4543b8fea647419ece53a285b00b593ca2719a7bb",
+   "bytes": 16355,
+   "sha256": "e104c7f34069c4453f54dc4d00aa63b46e4e04be63590cff138ef2c8ff4d999a",
    "state": "unclassified"
   },
   {
@@ -8717,8 +8741,8 @@
   },
   {
    "path": "shell-slint/src/core/raster.rs",
-   "bytes": 76462,
-   "sha256": "48f36de381d6bbf87e2b62c604d4e352eeb1949e5370408ca2d2336e002cd0f1",
+   "bytes": 81126,
+   "sha256": "9bd47f576d423b38df02e87f87536f1bcf26d251193f55e662fd61ab1725215d",
    "state": "unclassified"
   },
   {
@@ -10185,6 +10209,7 @@
   "engine/continuum_mcp/reader/tests/test_zero_is_named.py",
   "engine/continuum_mcp/routing.py",
   "engine/continuum_mcp/security/__init__.py",
+  "engine/continuum_mcp/security/capability.py",
   "engine/continuum_mcp/security/clarify.py",
   "engine/continuum_mcp/security/idempotency.py",
   "engine/continuum_mcp/security/keystate.py",
@@ -10357,6 +10382,7 @@
   "engine/tests/test_manifest_needs_a_flag.py",
   "engine/tests/test_model_call_body_shapes.py",
   "engine/tests/test_model_candidates.py",
+  "engine/tests/test_model_capability.py",
   "engine/tests/test_model_health_lock.py",
   "engine/tests/test_model_rollover.py",
   "engine/tests/test_module_behaviour_inventory.py",
@@ -10382,6 +10408,7 @@
   "engine/tests/test_raw_reference.py",
   "engine/tests/test_read_paths_do_not_write.py",
   "engine/tests/test_reader_cache_key.py",
+  "engine/tests/test_redact_provider_words.py",
   "engine/tests/test_refusals_name_a_cause.py",
   "engine/tests/test_registry_single_build.py",
   "engine/tests/test_repeated_span_cut.py",
@@ -10408,6 +10435,7 @@
   "engine/tests/test_undeclared_unit.py",
   "engine/tests/test_units_numbers_are_plausible.py",
   "engine/tests/test_utcp.py",
+  "engine/tests/test_utcp_requires.py",
   "engine/tests/test_vendored_rvt.py",
   "engine/tests/test_version_guard_skips.py",
   "engine/tests/test_voice_stream.py",
