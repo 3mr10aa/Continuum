@@ -12,6 +12,7 @@ Nothing here decides whether the page is right. It produces the picture so the l
 spacing and the Arabic can be read from it.
 """
 import ctypes
+import hashlib
 import json
 import os
 import subprocess
@@ -269,11 +270,14 @@ def main() -> int:
     counters = ""
     plan = ""
     units = ""
+    applied = ""
     with open(os.path.join(outdir, "app.log"), "r", encoding="utf-8", errors="replace") as handle:
         for line in handle:
             print("app:", line.rstrip())
             if line.strip().startswith("gate counters:"):
                 counters = line.strip()
+            elif line.strip().startswith("app: page: applied"):
+                applied = line.strip()
             elif line.strip().startswith("gate plan:"):
                 plan = line.strip()
             elif line.strip().startswith("gate units:"):
@@ -287,6 +291,27 @@ def main() -> int:
         handle.write(plan + "\n")
     with open(os.path.join(outdir, f"core-{view}-units.txt"), "w", encoding="utf-8") as handle:
         handle.write(units + "\n")
+    # A frame is a claim that this file was drawn, and until now nothing tied the picture to the
+    # file. The app says which file it applied - `app: page: applied "<name>"` - and the file
+    # that was asked for has a hash. Both are written beside the frame, and a frame whose app
+    # applied a different file is not that file's frame: it is a picture of whatever the app had
+    # open, which is how two different drawings came to have one picture between them.
+    if drawing:
+        want = os.path.basename(drawing)
+        stem = os.path.splitext(want)[0]
+        if not applied:
+            raise Failure(
+                f"the app never said which file it applied, and {want} was asked for; a frame "
+                f"without that line cannot be tied to a file")
+        if stem not in applied:
+            raise Failure(
+                f"the app applied {applied!r} and {want} was asked for - this frame belongs to "
+                f"another file")
+        with open(drawing, "rb") as handle:
+            digest = hashlib.sha256(handle.read()).hexdigest()
+        with open(os.path.join(outdir, f"core-{view}-source.txt"), "w", encoding="utf-8") as handle:
+            handle.write(f"file={want}\nsha256={digest}\napplied={applied}\n")
+        print(f"frame source: {want} sha256 {digest} applied {applied}")
     print("counters:", counters or "none printed by the app")
     print("plan:", plan or "none printed by the app")
     print("units:", units or "none printed by the app")

@@ -24,6 +24,8 @@ WINDOW = "core-plan-window.png"
 COUNTERS = "core-plan-counters.txt"
 PLAN = "core-plan-plan.txt"
 UNITS = "core-plan-units.txt"
+#: The file the app says it applied, with the hash of the file that was asked for.
+SOURCE = "core-plan-source.txt"
 
 
 class Failure(Exception):
@@ -162,10 +164,19 @@ def main():
         # copied for two files, and the only way to tell is to print the source beside the
         # frame. On 26 December gate-2013 and gate-2018 came out byte-identical from files whose
         # sha256 differ, and nothing in the log said which file each picture belonged to.
+        # The app's own account of what it applied, from the process that drew this frame, and
+        # the hash of the file that was asked for. The manifest's hash alone says what the file
+        # should have been; this says what the app drew, and core_shot refuses to hand back a
+        # frame whose app applied a different file.
+        applied_line = ""
+        source_file = newest(args.runner_temp, SOURCE, started)
+        if source_file:
+            applied_line = read(source_file).strip()
         source_sha = case.get("sha256") or "unstated"
         with open(os.path.join(args.out, name + ".source"), "w", encoding="utf-8") as handle:
-            handle.write(f"file={leaf}\nsha256={source_sha}\n")
-        print(f"gate frame: {name} {os.path.getsize(path)} bytes source {leaf} sha256 {source_sha}")
+            handle.write(f"file={leaf}\nsha256={source_sha}\n{applied_line}\n")
+        print(f"gate frame: {name} {os.path.getsize(path)} bytes source {leaf} sha256 {source_sha} "
+              f"applied {applied_line.replace(chr(10), ' ') if applied_line else 'unstated'}")
         # The counters the app printed for this same frame, from the same process. The gate
         # refuses a frame without them instead of reading the picture as an empty drawing.
         sidecar(args.out, name, ".counters", newest(args.runner_temp, COUNTERS, started),
