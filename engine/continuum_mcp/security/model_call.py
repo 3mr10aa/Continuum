@@ -396,12 +396,28 @@ class ModelCaller:
                                                         "status": status, "detail": detail,
                                                         "retried_without": "stream_options"})
                                     continue
+                            # The body, the shape of the request, and the model that was asked:
+                            # "HTTP 400" alone says a server refused and nothing about what it
+                            # refused. On 26 December a 400 from the local server ended a whole
+                            # turn as `keyless_none` - "no provider without a key answered" -
+                            # and the one line that would have named the cause was never read.
+                            try:
+                                refusal = (response.read() or b"")[:800].decode("utf-8", "replace")
+                            except Exception:  # noqa: BLE001 - an unreadable body is still a refusal
+                                refusal = ""
                             self.runlog.append({"event": "model_call", "answered": False,
                                                 "provider": provider, "model": model,
                                                 "purpose": purpose, "status": status,
-                                                "error": f"HTTP {status}", "reply_chars": 0})
-                            raise ModelCallError(f"{provider}/{model} failed: HTTP {status}",
-                                                 status=status, provider=provider, model=model)
+                                                "error": f"HTTP {status}",
+                                                "refusal": refusal,
+                                                "tools_offered": len(tools or []),
+                                                "tools_chars": len(json.dumps(tools or [])),
+                                                "payload_chars": len(json.dumps(payload)),
+                                                "reply_chars": 0})
+                            raise ModelCallError(
+                                f"{provider}/{model} failed: HTTP {status}"
+                                + (f": {refusal[:400]}" if refusal else " and the server sent no body"),
+                                status=status, provider=provider, model=model)
                         ctype = (response.headers.get("content-type") or "").lower()
                         if "event-stream" not in ctype:
                             # A provider that answers with one JSON body does not stream. Read it as a

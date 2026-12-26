@@ -6682,6 +6682,11 @@ jobs:
               throw "TOOLCHOICE FAILED for build ${build}: the lines above are the model's own answers, and they are the finding."
             }
           }
+          # A measurement that stops the step is a gate in disguise. The branch above says this
+          # model is measured rather than gated, and the runner still ends the step with the last
+          # native command's exit code - so a 0.6B that calls nothing turned the step red anyway
+          # and drowned the real failure next to it. Printed, then cleared.
+          $global:LASTEXITCODE = 0
           # The selftest belongs to the auto run: with tool_choice required the plain prompt is
           # supposed to call something, so it could not tell a broken checker from a working one.
           if ($mode -eq 'auto') {

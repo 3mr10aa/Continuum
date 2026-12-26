@@ -167,7 +167,8 @@ def token_counts(events):
 
 
 CHAIN_STEPS = ("notice", "status", "model_attempt", "model_fallback",
-               "model_rollover_skipped", "model_rollover_local_fallback", "model_rollover_capped")
+               "model_rollover_skipped", "model_rollover_local_fallback", "model_rollover_capped",
+               "model_call_failed")
 
 
 def chain_steps(events):

@@ -3520,6 +3520,14 @@ class ApiServer:
                         # reader who wants it can find it, and never to the conversation. He saw
                         # `ModelCallError: pollinations/openai stream failed: ConnectError` as if
                         # it were an answer.
+                        # The failure itself, on the wire, before any sentence is chosen for
+                        # the person: a refused local call ended a whole turn as `keyless_none`
+                        # and the reason it was refused - the server's own 400 body - existed
+                        # only in a run log nobody reads from CI.
+                        emit("log", {"event": "model_call_failed",
+                                     "provider": model.get("provider", ""),
+                                     "model": model.get("model", ""),
+                                     "reason": f"{type(exc).__name__}: {exc}"[:800]})
                         from . import netcheck
                         if not netcheck.online():
                             code = "no_network"
