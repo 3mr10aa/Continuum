@@ -969,13 +969,24 @@ def _from_dxf(path: Path) -> Drawing:
     # The extents were taken with the declared unit before the unit was resolved. When the
     # resolution disagrees with the declaration they are recomputed here, once, with the factor
     # that is actually applied - a box measured with the wrong factor is the 4.4 km rebar table.
+    _stray_reach_m = None
     if units.get("applied_mm") and _emin and _emax:
         _f = float(units["applied_mm"])
         extent_from_header = [round((_emax[0] - _emin[0]) * _f, 1),
                               round((_emax[1] - _emin[1]) * _f, 1)]
         _cx, _cy = (_emin[0] + _emax[0]) / 2.0 * _f, (_emin[1] + _emax[1]) / 2.0 * _f
-        _hw = max((_emax[0] - _emin[0]) * _f, 1e-9)
-        _hh = max((_emax[1] - _emin[1]) * _f, 1e-9)
+        # Half the header's width, because the test is a distance from its centre: passing the
+        # whole width made the box twice as wide as the drawing's own header said it was.
+        _hw = max((_emax[0] - _emin[0]) * _f / 2.0, 1e-9)
+        _hh = max((_emax[1] - _emin[1]) * _f / 2.0, 1e-9)
+        def _far_d(_p, _cx, _cy, _hw_, _hh_):
+            _pts = _p.get("pts") or []
+            if not _pts:
+                return 0.0
+            _qx = max(abs(q[0] - _cx) for q in _pts)
+            _qy = max(abs(q[1] - _cy) for q in _pts)
+            return round((max(0.0, _qx - _hw_) ** 2 + max(0.0, _qy - _hh_) ** 2) ** 0.5, 1)
+
         _far, _in = [], []
         for _prim in prims:
             _pts = _prim.get("pts") or []
@@ -983,19 +994,28 @@ def _from_dxf(path: Path) -> Drawing:
                 continue
             _px = sum(_p[0] for _p in _pts) / len(_pts)
             _py = sum(_p[1] for _p in _pts) / len(_pts)
-            if abs(_px - _cx) > _hw or abs(_py - _cy) > _hh:
+            # Any point outside the box is a stray, not only a primitive whose centre is: a line
+            # that reaches 7 km is not part of a 173 m drawing, and calling it part of one because
+            # its centre happened to land inside made the drawing's size depend on where a line
+            # started.
+            outside = any(abs(q[0] - _cx) > _hw or abs(q[1] - _cy) > _hh for q in _pts)
+            if outside:
                 _far.append(_prim)
             else:
                 _in.append(_prim)
         extent_outliers = {
             "count": len(_far), "of_primitives": len(prims),
-            "rule": "a primitive whose centre lies outside the header's own box, in the unit the "
-                    "reading resolved",
-            "furthest": [{"handle": p.get("handle") or "",
-                          "distance_from_header_centre": round(
-                              (((sum(q[0] for q in (p.get("pts") or [(0, 0)])) / max(len(p.get("pts") or [1]), 1)) - _cx) ** 2
-                               + ((sum(q[1] for q in (p.get("pts") or [(0, 0)])) / max(len(p.get("pts") or [1]), 1)) - _cy) ** 2) ** 0.5, 1)}
-                         for p in _far[:5]]}
+            "rule": ("a primitive with any point outside the header's own box, in the unit the "
+                     "reading resolved"),
+            # Each stray is named by handle, type and layer, and its distance is measured from
+            # the box's edge rather than its centre: "how far outside the drawing" is a question
+            # about the drawing's edge, and 9,471 mm past the centre of a 151 m box is not 9,471 m
+            # outside it.
+            "furthest": [{"handle": p.get("handle") or "", "type": p.get("type"),
+                          "layer": p.get("layer"),
+                          "distance_from_header_centre": _far_d(p, _cx, _cy, 0.0, 0.0),
+                          "distance_outside_header_box": _far_d(p, _cx, _cy, _hw, _hh)}
+                         for p in sorted(_far, key=lambda p: -_far_d(p, _cx, _cy, _hw, _hh))[:5]]}
         if _in:
             _xs = [_p[0] for _prim in _in for _p in (_prim.get("pts") or [])]
             _ys = [_p[1] for _prim in _in for _p in (_prim.get("pts") or [])]
@@ -1003,11 +1023,23 @@ def _from_dxf(path: Path) -> Drawing:
                 extent_of_the_drawing = [round(max(_xs) - min(_xs), 1),
                                          round(max(_ys) - min(_ys), 1)]
         extent_region_from["drawing"] = (
-            f"the bounding box of the {len(_in)} primitives whose centre is inside the header's "
-            f"box, in the resolved unit; {len(_far)} outside it are named in extent_outliers")
+            f"the bounding box of the {len(_in)} primitives with no point outside the header's "
+            f"box, in the resolved unit; {len(_far)} that reach outside it are named in "
+            f"extent_outliers")
+        _stray_reach_m = (round(max((entry["distance_outside_header_box"]
+                                     for entry in extent_outliers["furthest"]), default=0.0)
+                                / 1000.0, 3) if extent_outliers and extent_outliers["furthest"]
+                          else 0.0)
         extent_region_from["recomputed_with"] = (
             f"factor {units['applied_mm']:g} (the one applied), not the declared {declared:g}")
 
+    # The primitives' box is measured here, after the unit has been applied, because measuring
+    # it where the file was parsed gave the box in the file's declared unit and the field name
+    # said millimetres: Column.dwg's box read 7,401,297 "mm" and was 7,401,297 inches.
+    _gxs = [q[0] for _prim in prims for q in (_prim.get("pts") or ())]
+    _gys = [q[1] for _prim in prims for q in (_prim.get("pts") or ())]
+    if _gxs and _gys:
+        extent_from_geometry = [round(max(_gxs) - min(_gxs), 1), round(max(_gys) - min(_gys), 1)]
     meta = {"suffix": path.suffix.lower(), "insunits": read["insunits"],
             "declared_unit": declared_unit, "bbox_in_declared_unit": bbox_in_declared_unit,
             "extent_from_header": extent_from_header, "extent_from_geometry": extent_from_geometry,
@@ -1019,8 +1051,15 @@ def _from_dxf(path: Path) -> Drawing:
             "extent_of_primitives_mm": extent_from_geometry,
             "extent_of_the_drawing_mm": extent_of_the_drawing,
             # One reference number, in metres, for anything that quotes the drawing's size.
+            # Three sizes, because any two of them alone would lie: the drawing's box with strays
+            # out, every primitive without excluding anything, and how far the furthest stray
+            # reaches. A drawing with a 7 km line is 173 m and also 7 km, and a report that says
+            # only one of the two hides the other.
             "span_m": (round(max(extent_of_the_drawing) / 1000.0, 2)
                        if extent_of_the_drawing else None),
+            "span_all_primitives_m": (round(max(extent_from_geometry) / 1000.0, 2)
+                                      if extent_from_geometry else None),
+            "stray_reach_m": _stray_reach_m, "strays": (extent_outliers or {}).get("count"),
             "extmin_units": _emin, "extmax_units": _emax,
             "identity": _identity,
             "extent_disagreement": extent_disagreement,
