@@ -1478,6 +1478,24 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
                 changed = True
         if not changed:
             break
+    # A HATCH's own record carries no layout name (410) in this file, so every one of 26-3's 280
+    # fills said it belonged to no sheet while the boundary primitive it emitted knew the sheet it
+    # was drawn on: sheet A01 has six fills and read none. The fill takes the place of its own
+    # boundary - the same chain, not a second rule.
+    prim_place = {}
+    for prim in expander.out:
+        handle = (prim.get("handle") or "").strip().upper()
+        if handle and prim.get("layout"):
+            prim_place[handle] = (prim["layout"], prim.get("space") or "model")
+    for region in expander.hatch_regions:
+        if region.get("layout"):
+            continue
+        for handle in ((region.get("boundary_handles") or [])
+                       + (region.get("line_handles") or [])):
+            place = prim_place.get(handle.strip().upper())
+            if place:
+                region["layout"], region["space"] = place
+                break
     by_layout = {}
     for prim in paper_viewports:
         by_layout.setdefault(prim.get("layout") or "", []).append({
