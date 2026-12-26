@@ -1008,8 +1008,72 @@ def _geometry_source(drawing) -> dict:
         "direct": len(prims) - from_blocks,
         "model_space_from_blocks": model_from_blocks,
         "model_space_direct": model_direct,
+        "blocks": _block_partition(drawing, from_blocks),
         "question": "where the linework these numbers read lives: model space or block definitions",
     }
+
+
+def _block_partition(drawing, from_blocks: int) -> dict:
+    """Why there are no block parts, when there are none, and how many were never opened.
+
+    "Nothing came out of a block" has two causes that look identical in a count: the file carries
+    no block definition, or it carries them and the reading never expanded them. The first is a
+    fact about the drawing, the second is a hole in the reader, and a survey that reports both as
+    zero asks the user to build on a number nobody can interpret. So the file's own block names
+    are counted, the names the reading placed are counted, and the difference is named.
+    """
+    from .drawing import UNNAMED_RECORDS, block_names_in_file, entity_type_census
+
+    found = block_names_in_file(drawing.path)
+    definitions = found["definitions"]
+    placed = [name for name in (drawing.meta.get("blocks_placed") or ())
+              if not name.startswith("*")]
+    census = entity_type_census(drawing.path) or {}
+    inserts = census.get("INSERT", 0)
+    unnamed = census.get(UNNAMED_RECORDS, 0)
+    named = None if definitions is None else [n for n in definitions if not n.startswith("*")]
+    # A name the reader placed and the section does not name is a disagreement between the two
+    # readings, not something to round away: it is listed, and the count below stays the file's.
+    placed_not_named = [n for n in placed if named is not None and n not in set(named)]
+    unopened = None if named is None else [n for n in named if n not in set(placed)]
+    common = {
+        "blocks_in_file": None if named is None else len(named),
+        "blocks_expanded": len(placed),
+        "inserts_in_file": inserts,
+        "primitives_from_blocks": from_blocks,
+    }
+    common["blocks_not_expanded"] = None
+    common["blocks_placed_not_named"] = placed_not_named
+    if named is None:
+        return {**common, "partition": "census_unreadable",
+                "reason": (f"the file's block definitions could not be named ({found['reason']}), "
+                           "so 'the file carries no blocks' cannot be told from 'the blocks were "
+                           "not read'")}
+    if unnamed:
+        common["blocks_in_file"] = None
+        return {**common, "partition": "census_unreadable",
+                "reason": (f"{unnamed} record names could not be read as names, so the file's "
+                           "block count is not a number that can be trusted")}
+    listed = unopened[:20]
+    common["blocks_not_expanded"] = {"count": len(unopened), "listed": len(listed),
+                                     "names": listed,
+                                     "note": ("names beyond the first 20 are counted and not "
+                                              "listed; the count is the whole set")}
+    if from_blocks:
+        return {**common, "partition": "expanded",
+                "reason": (f"{from_blocks} primitives were read out of {len(placed)} block "
+                           "definition(s) the file places")}
+    if not named:
+        return {**common, "partition": "no_blocks",
+                "reason": "the file defines no block at all"}
+    if unopened and inserts:
+        return {**common, "partition": "placed_but_not_expanded",
+                "reason": (f"the file defines {len(named)} block(s) and places {inserts} INSERT "
+                           f"record(s), and the reading expanded none of the {len(unopened)} "
+                           "definition(s) - a hole in the reader, not a fact about the drawing")}
+    return {**common, "partition": "defined_not_placed",
+            "reason": (f"the file defines {len(named)} block(s) and places none of them; "
+                       f"{len(unopened)} definition(s) are never drawn")}
 
 
 def build_model(path, wall_height: float | None = None, svg_path: str | None = None,

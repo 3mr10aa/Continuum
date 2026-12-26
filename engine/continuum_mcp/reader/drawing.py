@@ -339,6 +339,61 @@ def unused_block_records(path: Path, placed) -> dict:
             unused[kind] = unused.get(kind, 0) + count
     return unused
 
+
+def block_names_in_file(path: Path) -> dict:
+    """Every block definition the file carries, by name, whether or not anything places it.
+
+    `unused_block_records` can only speak about definitions it can see, and a file the reader
+    could not expand has none placed to compare against, so "0 primitives came out of a block"
+    reads the same for a drawing with no blocks and for a drawing whose blocks were never opened.
+    This pass names the definitions themselves, so the two cases can be told apart and the second
+    one can be reported as a hole rather than counted as a zero.
+    """
+    names: list[str] = []
+    section, after_section, previous, awaiting_name = None, 0, "", False
+    try:
+        raw = Path(path).read_bytes()
+    except OSError as error:
+        return {"definitions": None, "reason": f"the file could not be read: {error}"}
+    if raw.startswith(b"AutoCAD Binary DXF"):
+        from ..programs.unified.dxf_reader import binary_to_ascii
+        try:
+            text = binary_to_ascii(raw).splitlines()
+        except Exception as error:      # noqa: BLE001 - the reason travels, not the traceback
+            return {"definitions": None,
+                    "reason": f"the binary DXF could not be decoded: {type(error).__name__}"}
+    else:
+        # The reader decodes with the file's declared codepage, so a block name read here has to
+        # be decoded the same way or the two lists disagree on names that are the same name.
+        from ..programs.unified.dxf_reader import _decode
+        try:
+            text = _decode(raw).splitlines()
+        except Exception as error:      # noqa: BLE001 - the reason travels
+            return {"definitions": None,
+                    "reason": f"the file's text could not be decoded: {type(error).__name__}"}
+    for line in text:
+        value = line.strip()
+        if after_section == 1:
+            after_section = 2
+        elif after_section == 2:
+            section = value.upper()
+            after_section = 0
+        elif previous == "0" and value:
+            name = value.upper()
+            if name == "SECTION":
+                after_section = 1
+            elif section == "BLOCKS":
+                if name == "BLOCK":
+                    awaiting_name = True
+                elif name == "ENDBLK":
+                    awaiting_name = False
+        elif awaiting_name and previous == "2" and section == "BLOCKS":
+            if value:
+                names.append(value)
+            awaiting_name = False
+        previous = value
+    return {"definitions": names, "reason": None}
+
 def _roles_for(names) -> dict:
     return {name: {"role": layer_role(name)} for name in names}
 

@@ -63,3 +63,43 @@ def test_direct_linework_says_model_space():
     assert source["source"] == "model_space"
     assert source["from_block_definitions"] == 0
     assert source["model_space_direct"] == 4
+
+
+def test_an_unreadable_census_is_not_called_no_blocks():
+    """'Nothing came out of a block' has two causes and the count cannot tell them apart.
+
+    A file with no block reference is a fact about the drawing. A file whose blocks were not
+    expanded is a hole in the reader. museum-1-binary is the second case and its census cannot be
+    read at all, so it is reported as unreadable - never as a drawing that carries no blocks.
+    """
+    from continuum_mcp.reader.model import build_model
+
+    binary = Path("/downloads/museum-1-binary-457d2bd8.dxf")
+    if not binary.exists():
+        pytest.skip("museum-1-binary not present")
+    model = build_model(str(binary))
+    blocks = model["geometry_source"]["blocks"]
+    assert blocks["partition"] == "census_unreadable"
+    assert blocks["partition"] != "no_blocks"
+    # An unreadable file gets null, not a zero that would read as "this drawing has no blocks".
+    assert blocks["blocks_in_file"] is None
+    assert blocks["blocks_expanded"] == 0
+    assert blocks["primitives_from_blocks"] == 0
+    # Whichever way the file defeats the count, the reason says the count is not to be trusted.
+    assert ("cannot be told" in blocks["reason"]
+            or "could not be read as names" in blocks["reason"])
+
+
+def test_a_file_that_places_blocks_says_it_expanded_them():
+    from continuum_mcp.reader.model import build_model
+
+    model = build_model(str(DRAWING))
+    blocks = model["geometry_source"]["blocks"]
+    assert blocks["partition"] == "expanded"
+    assert blocks["inserts_in_file"] == 1549
+    assert blocks["primitives_from_blocks"] == model["geometry_source"]["from_block_definitions"]
+    # The two counts Main asked for, both present and both numbers.
+    assert blocks["blocks_in_file"] == 18
+    assert blocks["blocks_expanded"] == 19
+    # And the one place the two readings disagree is named, not rounded away.
+    assert blocks["blocks_placed_not_named"] == ["pb-gr-raster100"]
