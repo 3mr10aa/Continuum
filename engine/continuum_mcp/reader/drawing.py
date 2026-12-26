@@ -1084,6 +1084,30 @@ def _from_dxf(path: Path) -> Drawing:
     _wall_lines = sum(max(len(p.get("pts") or ()) - 1, 0) for p in prims
                       if p.get("type") in ("line", "poly")
                       and _re_span.search("WALL|WAND|MURO|PAROI", p.get("layer") or "", _re_span.I))
+    # Two scales in one file, said by name: a detail block inserted at a different scale, or a
+    # title block in one unit and the plan in another. The percentile box holds the scale most of
+    # the drawing is at; a furthest point a hundred times beyond it is geometry at another scale.
+    _mixed_scale = None
+    if _robust and _robust.get("box_mm") and max(_robust["box_mm"]) > 0:
+        _ratio = _robust["max_point_mm"] / max(_robust["box_mm"])
+        if _ratio >= 100.0:
+            _mixed_scale = {
+                "ratio": round(_ratio, 1), "box_mm": _robust["box_mm"],
+                "furthest_point_mm": _robust["max_point_mm"], "points": _robust["points"],
+                "points_outside": _robust["points_outside"],
+                "statement": (f"the file holds geometry at two scales: the drawing's box is "
+                              f"{max(_robust['box_mm']):,.1f} mm and its furthest point is "
+                              f"{_robust['max_point_mm']:,.1f} mm, {_ratio:,.0f} times further; "
+                              f"a block inserted at another scale or a title block in another "
+                              f"unit, not a stray")}
+    # Strays named in their own field, with how far out they are: the guard decides on the box,
+    # and a single stray must not decide the fate of a drawing whose box is a building.
+    _strays_outside_box = None
+    if _robust:
+        _strays_outside_box = {
+            "count": _robust["points_outside"], "of_points": _robust["points"],
+            "furthest_mm": round(_robust["max_point_mm"] - max(_robust["box_mm"]), 1),
+            "rule": "points outside the 1st to 99th percentile box, in millimetres"}
     _extent_from_the_header = extent_of_the_drawing is not None
     if extent_of_the_drawing is None and _robust is not None:
         extent_of_the_drawing = _robust["box_mm"]
@@ -1123,6 +1147,8 @@ def _from_dxf(path: Path) -> Drawing:
                         if (extent_of_the_drawing or extent_from_geometry) else None)),
             # Not a number and not silence: the reason, and the box that produced it.
             "unit_unresolved": _unit_unresolved,
+            "mixed_scale": _mixed_scale,
+            "strays_outside_box": _strays_outside_box,
             # Which box the size came from, so a percentile box is never read as the file's own.
             "extent_method": ({"method": "the header's box, strays outside it left out"}
                               if _extent_from_the_header else
