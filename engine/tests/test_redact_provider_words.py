@@ -63,3 +63,15 @@ def test_a_key_loaded_in_a_new_process_is_known_by_value():
         assert store.load("groq") == "plainvalue-not-matching-any-pattern"
         assert "plainvalue-not-matching-any-pattern" not in redact(
             "echo: plainvalue-not-matching-any-pattern")
+
+
+def test_no_line_in_the_api_carries_an_exception_without_redaction():
+    """One test instead of thirty: any line that carries an exception's text must redact it.
+
+    Written by content, not by line number, so a site added tomorrow is covered the moment it
+    is written - the count of sites is not the point, the rule is.
+    """
+    source = (ROOT / "continuum_mcp" / "http_api.py").read_text(encoding="utf-8")
+    bare = [(n, line.strip()) for n, line in enumerate(source.splitlines(), 1)
+            if ("{exc}" in line or "str(exc)" in line) and "redact(" not in line]
+    assert bare == [], f"{len(bare)} line(s) carry an exception with no redaction: {bare[:5]}"

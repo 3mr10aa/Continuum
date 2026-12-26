@@ -146,19 +146,31 @@ LOCAL_RETRY_BACKOFF = (5.0, 10.0, 20.0, 30.0, 45.0)
 
 
 # What a refusal was about, in one word the surface can translate. The status says most of
-# it; a 400 needs the provider's own words, because that is where "not a chat model" and
-# "context too long" differ.
-_NOT_A_CHAT = re.compile(
-    r"(?i)(not a chat|chat model|does not support chat|unsupported model|model_not_found|"
-    r"does not exist|no such model|invalid model|unknown model|decommissioned)")
+# it; the text needs normalising first, because providers write "model_not_found",
+# "Model not found" and "model not found." for the same thing.
+#
+# The order matters. A message that is too long is the first thing checked: it arrives as a
+# 400 that mentions the model, and reading it as "not a chat model" would take a working model
+# out of the arena and tell the user to change models when the answer is to shorten the message.
+_TOO_LONG = ("context", "too long", "length", "maximum tokens", "max tokens", "token limit",
+             "exceeds the available")
+_NOT_CHAT = ("not a chat", "unsupported model", "does not exist", "not found", "decommission")
+
+
+def _normalise(said: str) -> str:
+    text = (said or "").lower().replace("_", " ").replace("-", " ")
+    return " ".join(text.split())
 
 
 def _refusal_kind(status: int, said: str) -> str:
+    text = _normalise(said)
     if status in (401, 403):
         return "key_rejected"
     if status == 429:
         return "rate_limited"
-    if status == 400 and _NOT_A_CHAT.search(said or ""):
+    if any(word in text for word in _TOO_LONG):
+        return "context_too_long"
+    if status in (400, 404) and any(word in text for word in _NOT_CHAT):
         return "not_a_chat_model"
     if 400 <= status < 500:
         return "bad_request"

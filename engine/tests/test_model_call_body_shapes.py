@@ -115,7 +115,7 @@ class BodyShapeTests(unittest.TestCase):
             self._call(400, {"error": {"message": "The model `x` is not a chat model"}})
         self.assertIn("not_a_chat_model", str(model.exception))
         with self.assertRaises(ModelCallError) as bad:
-            self._call(400, {"error": {"message": "context length exceeded"}})
+            self._call(400, {"error": {"message": "bad payload"}})
         self.assertIn("bad_request", str(bad.exception))
         with self.assertRaises(ModelCallError) as limited:
             self._call(429, {"error": {"message": "rate limit"}})
@@ -216,3 +216,32 @@ class AToolTurnGetsRoomForTheCallTests(unittest.TestCase):
         """Every caller that offers tools gets the larger cap, not only the chat route."""
         self.assertEqual(sampling_for([])["max_tokens"], 512)
         self.assertEqual(sampling_for([], [{"type": "function", "function": {"name": "x"}}])["max_tokens"], 4096)
+
+
+class RefusalKindTests(unittest.TestCase):
+    """The word a refusal starts with, one per fault. A wrong one costs a working model."""
+
+    def kind(self, status, said):
+        from continuum_mcp.security.model_call import _refusal_kind
+        return _refusal_kind(status, said)
+
+    def test_a_message_that_is_too_long_is_not_a_wrong_model(self):
+        # This one used to read as not_a_chat_model, and it would have taken a working model
+        # out of the arena while the real answer was "shorten the message".
+        self.assertEqual(self.kind(400, "invalid model input: context too long"), "context_too_long")
+        self.assertEqual(self.kind(400, "context length exceeded"), "context_too_long")
+        self.assertEqual(self.kind(400, "request exceeds the available context size"), "context_too_long")
+
+    def test_the_same_meaning_written_two_ways_is_one_kind(self):
+        self.assertEqual(self.kind(400, "model_not_found"), self.kind(404, "Model not found"))
+        self.assertEqual(self.kind(400, "model_not_found"), "not_a_chat_model")
+
+    def test_a_missing_model_on_404_is_the_model_not_the_request(self):
+        self.assertEqual(self.kind(404, "model not found"), "not_a_chat_model")
+
+    def test_the_other_three_are_their_own_words(self):
+        self.assertEqual(self.kind(401, "Invalid API Key"), "key_rejected")
+        self.assertEqual(self.kind(403, "forbidden"), "key_rejected")
+        self.assertEqual(self.kind(429, "slow down"), "rate_limited")
+        self.assertEqual(self.kind(400, "bad payload"), "bad_request")
+        self.assertEqual(self.kind(500, "boom"), "provider_error")
