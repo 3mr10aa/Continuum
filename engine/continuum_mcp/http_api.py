@@ -64,7 +64,7 @@ def _remember_run(app, record: dict, messages: list, session_id: str = "") -> No
             session_id=session_id)
     except Exception as exc:  # noqa: BLE001 - a run is not lost because its memory is
         app.run_log.append({"event": "run_not_remembered",
-                            "error": f"{type(exc).__name__}: {exc}"})
+                            "error": redact(f"{type(exc).__name__}: {exc}")})
 
 
 def _note_instructions(app, blocks: list, session_id: str, memory_chars: int = 0) -> None:
@@ -82,7 +82,7 @@ def _note_instructions(app, blocks: list, session_id: str, memory_chars: int = 0
         app.collector.record("instructions", payload, session_id=session_id)
     except Exception as exc:  # noqa: BLE001 - the record is not worth the turn
         app.run_log.append({"event": "instructions_not_recorded",
-                            "error": f"{type(exc).__name__}: {exc}"})
+                            "error": redact(f"{type(exc).__name__}: {exc}")})
 
 
 
@@ -146,21 +146,15 @@ def repeated_span_cut(text: str, unit_min: int = 24, repeats: int = 3) -> int | 
 
 
 def _redact(text: str, secret: str = "", limit: int = 240) -> str:
-    """One line of a provider's own words with no credential in it, ever.
+    """One line of a provider's own words, cut to `limit`, with the module's redaction applied.
 
-    Two ways a key could leak through this door: the provider echoing the key back in its
-    error body, and a body that quotes an Authorization header. The stored key is removed by
-    value, and anything shaped like a bearer token is removed by pattern, so a key this engine
-    never stored cannot ride out either.
+    This used to carry its own copy of the patterns, and the copy fell behind: `gsk_` went
+    through it untouched while `security/redaction.py` had known it for weeks. There is one
+    set of patterns, in that module, and this is only the limit and the single line.
     """
-    import re as _re
-    line = " ".join(str(text or "").split())
-    if secret and len(secret) >= 6:
-        line = line.replace(secret, "***")
-    line = _re.sub(r"(?i)\b(bearer\s+)[A-Za-z0-9._\-]{8,}", r"\1***", line)
-    line = _re.sub(r"(?i)\b(sk|pk|rk|api|key|gsk|xai|hf|r8|pplx|or)[-_][A-Za-z0-9_\-]{12,}", r"\1-***", line)
-    line = _re.sub(r"AIza[0-9A-Za-z_\-]{20,}", "AIza***", line)
-    return line[:limit]
+    if secret and len(secret) >= 8:
+        text = str(text or "").replace(secret, "[REDACTED]")
+    return " ".join(redact(text).split())[:limit]
 
 
 def default_providers_path() -> Path:
@@ -782,7 +776,7 @@ def _record_model(app, provider: str, model: str, ok: bool, status=None) -> None
         # the next attempt will walk into the same model again and nobody would know why.
         try:
             app.run_log.append({"event": "model_health_write_failed", "provider": provider,
-                                "model": model, "error": f"{type(exc).__name__}: {exc}"})
+                                "model": model, "error": redact(f"{type(exc).__name__}: {exc}")})
         except Exception:  # noqa: BLE001 - the log is the report; failing to report is not fatal
             pass
 
@@ -992,7 +986,7 @@ def hub_decision(app, question: str, *, budget: float | None = None) -> dict:
     try:
         hits = index.search(question)
     except HubError as exc:
-        return {"state": "error", "attached": [], "note": "", "error": str(exc)}
+        return {"state": "error", "attached": [], "note": "", "error": redact(str(exc))}
     if not hits:
         return {"state": "no_match", "attached": [],
                 "note": "The knowledge hub was searched and has no match for this question. If the "
@@ -1073,7 +1067,7 @@ class ApiApp:
             counts = keyless.answering()
         except Exception as exc:  # a probe that breaks is a fact about the probe, written down
             self.keyless_probe = {"answered": 0, "asked": 0,
-                                  "error": f"{type(exc).__name__}: {exc}"}
+                                  "error": redact(f"{type(exc).__name__}: {exc}")}
             self.run_log.append({"event": "keyless_probe", **self.keyless_probe})
             return
         answered, asked, good, why = counts
@@ -1670,11 +1664,11 @@ class ApiServer:
                         # neither `done` nor `error` - a chat that waits forever. One error
                         # event, in the shape the turn's own failures use, and then out.
                         app.run_log.append({"event": "stream_ended_with_an_error_event",
-                                            "error": f"{type(exc).__name__}: {exc}"})
+                                            "error": redact(f"{type(exc).__name__}: {exc}")})
                         try:
                             payload = {"event": "error", "code": "provider_error",
                                        "message": "الموديل ما ردّش. جرّب تاني، أو غيّر الموديل من زر «تلقائي».",
-                                       "detail": f"{type(exc).__name__}: {exc}"}
+                                       "detail": redact(f"{type(exc).__name__}: {exc}")}
                             self.wfile.write(("data: " + json.dumps(payload, ensure_ascii=False)
                                               + "\n\n").encode("utf-8"))
                             self.wfile.flush()
@@ -1686,24 +1680,24 @@ class ApiServer:
             def _error(self, exc):
                 for cls, (code, name) in CODES.items():
                     if isinstance(exc, cls):
-                        self._fail(code, name, str(exc))
+                        self._fail(code, name, redact(str(exc)))
                         return
                 if isinstance(exc, RequestTooLarge):
-                    self._fail(413, "request_too_large", str(exc))
+                    self._fail(413, "request_too_large", redact(str(exc)))
                     return
                 if isinstance(exc, PanelSizeError):
                     # Its own type, not a phrase inside the message: the code used to be picked by
                     # searching the text for "between one and ten models", so any honest rewording
                     # of the refusal silently became a generic bad_request.
-                    self._fail(400, "bad_panel_size", str(exc))
+                    self._fail(400, "bad_panel_size", redact(str(exc)))
                     return
                 if isinstance(exc, ValueError):
-                    self._fail(400, "bad_request", str(exc))
+                    self._fail(400, "bad_request", redact(str(exc)))
                     return
-                if isinstance(exc, RuntimeError) and "awaiting approval" in str(exc):
-                    self._fail(409, "run_not_awaiting_approval", str(exc))
+                if isinstance(exc, RuntimeError) and "awaiting approval" in redact(str(exc)):
+                    self._fail(409, "run_not_awaiting_approval", redact(str(exc)))
                     return
-                self._fail(500, "provider_error", f"{type(exc).__name__}: {exc}")
+                self._fail(500, "provider_error", redact(f"{type(exc).__name__}: {exc}"))
 
             def _get(self):
                 parts, query = self._route(), parse_qs(urlsplit(self.path).query)
@@ -1977,9 +1971,9 @@ class ApiServer:
                     try:
                         status = runtime.select(wanted)
                     except KeyError as exc:
-                        return self._fail(400, "unknown_local_model", str(exc).strip('"'))
+                        return self._fail(400, "unknown_local_model", redact(str(exc)).strip('"'))
                     except RuntimeError as exc:
-                        return self._fail(409, "local_model_busy", str(exc))
+                        return self._fail(409, "local_model_busy", redact(str(exc)))
                     write_choice(runtime.models_dir, wanted)
                     return self._send(200, {"ok": True, "local": status})
                 if rest == ["chat"]:
@@ -2040,7 +2034,7 @@ class ApiServer:
                         # A refusal is a 403 with the reason, never a 500: the person is
                         # being told what to say, not shown a broken server.
                         return self._fail(403, "approval_required",
-                                          str(exc).replace("ApprovalRequired: ", ""))
+                                          redact(str(exc)).replace("ApprovalRequired: ", ""))
                     # The chat the sentence was typed in is context, not a permission flag: it is
                     # what "for this chat" resolves against. Without it a sentence naming one chat
                     # resolved to no scope at all, and this route wrote the project-wide grant.
@@ -2249,7 +2243,7 @@ class ApiServer:
                         record = app.panel.approve_by_person(rest[1], surface="http",
                                                              chat_id=(body.get("chat_id") or None))
                     except RuntimeError as exc:
-                        return self._fail(409, "run_not_awaiting_approval", str(exc))
+                        return self._fail(409, "run_not_awaiting_approval", redact(str(exc)))
                     return self._send(200, {"ok": True, "run": _run_view(record)})
                 return self._fail(404, "not_found", "Unknown path.")
 
@@ -2578,7 +2572,7 @@ class ApiServer:
                     memory_block = chat_memory.render(memory_turns, answers=False)
                 except Exception as exc:  # noqa: BLE001 - memory is never worth a turn
                     app.run_log.append({"event": "memory_unreadable",
-                                        "error": f"{type(exc).__name__}: {exc}"})
+                                        "error": redact(f"{type(exc).__name__}: {exc}")})
                 # The chat route now carries the identity the MCP routes always had: what this
                 # application is, what Core is, what the registry can do, how to write, what the
                 # earlier turns did, and what a turn leaves behind. A local model gets the
@@ -2656,7 +2650,7 @@ class ApiServer:
                     except OSError as exc:
                         # Broken pipe, aborted, reset: the client is gone, whatever the
                         # errno says. Nothing this stream writes next can land.
-                        raise ClientGone(str(exc)) from exc
+                        raise ClientGone(redact(str(exc))) from exc
 
                 if not body.get("session_id"):
                     # Silent absence cost a shell its per-chat automation and history without a word.
@@ -3460,7 +3454,7 @@ class ApiServer:
                                 said=model.get("why", "")), session_id=session_id)
                         except Exception as exc:  # noqa: BLE001 - the answer is already written
                             app.run_log.append({"event": "turn_not_remembered",
-                                                "error": f"{type(exc).__name__}: {exc}"})
+                                                "error": redact(f"{type(exc).__name__}: {exc}")})
                         if (str(text or "").strip() and surface is not None
                                 and (tool_call_from_text(text)
                                      or tool_call_from_name(text, surface.names()))):
@@ -3501,7 +3495,7 @@ class ApiServer:
                                             "provider": model.get("provider", ""),
                                             "model": model.get("model", ""),
                                             "chars_delivered": len(text),
-                                            "reason": str(exc)[:120]})
+                                            "reason": redact(str(exc))[:120]})
                         break
                     except PermissionDenied as exc:
                         emit("error", {"code": "permission_denied", "message": _redact(str(exc))})
@@ -3649,9 +3643,9 @@ class ApiServer:
                             code = "provider_error"
                             said = "الموديل ما ردّش. جرّب تاني، أو غيّر الموديل من زر «تلقائي»."
                         app.run_log.append({"event": "model_call_failed", "code": code,
-                                            "error": f"{type(exc).__name__}: {exc}"})
+                                            "error": redact(f"{type(exc).__name__}: {exc}")})
                         emit("error", {"code": code, "message": said,
-                                       "detail": f"{type(exc).__name__}: {exc}"})
+                                       "detail": redact(f"{type(exc).__name__}: {exc}")})
                         break
 
         return Handler
