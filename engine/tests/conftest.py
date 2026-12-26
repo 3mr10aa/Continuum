@@ -20,6 +20,15 @@ ROOT = Path(__file__).resolve().parents[1]
 import os
 os.environ.setdefault("CONTINUUM_NO_KEYLESS_PROBE", "1")
 
+# The package lives inside `engine/`. CI runs the suite from `engine/`, where that is on the path
+# by accident of the working directory; a person running `pytest engine/tests/...` from the
+# repository root gets `ModuleNotFoundError: No module named 'continuum_mcp'` for every test in
+# this folder, which reads like broken tests rather than a broken path. It goes on the path here,
+# once, before anything imports it.
+ENGINE = Path(__file__).resolve().parents[1]
+if str(ENGINE) not in sys.path:
+    sys.path.insert(0, str(ENGINE))
+
 
 @pytest.fixture(scope="session", autouse=True)
 def imported_package_lives_in_this_tree():
