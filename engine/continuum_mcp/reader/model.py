@@ -992,8 +992,10 @@ def _geometry_source(drawing) -> dict:
       36 read + 8 refused by the reader's size limit.
     - the university Drive account (amr65918@engmet.edu.eg; the default account holds no DWG):
       392 files over 372 folders -> 277 distinct by sha256 (86 duplicate groups) ->
-      178 read + 99 refused by size -> of the 178, 163 mixed and 15 model_space,
-      30 carry half or more of their model-space geometry through blocks and one reaches 99.5%.
+      178 read + 99 refused by size -> of the 178, 163 mixed and 15 model_space, and 30 carry
+      half or more of their model-space geometry through blocks. The denominator is model-space
+      geometry, not all geometry: 41 of the 178 also carry paper space, and counting the sheet in
+      gives 29 rather than 30, with none at 99% (the one at 99.5% is model space only).
 
     "Refused by size" is not a fact about the drawing: the reader loads the whole file into memory
     (measured 382 MB peak on a 9 MB DXF, 500 MB on 23 MB), so a converted DXF over 12 MB is
