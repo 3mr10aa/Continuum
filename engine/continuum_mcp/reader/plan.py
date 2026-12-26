@@ -3925,6 +3925,7 @@ def _reference_check(drawing, walls):
     tolerance = float(os.environ.get("CONTINUUM_REFERENCE_TOLERANCE_MM", 50.0))
     layers = {wall.get("layer") for wall in walls if wall.get("layer")}
     segments = []
+    direct = []
     for prim in getattr(drawing, "prims", ()):
         if (prim.get("layer") or "") not in layers:
             continue
@@ -3935,7 +3936,12 @@ def _reference_check(drawing, walls):
             continue
         pts = prim.get("pts") or []
         if prim.get("type") in ("line", "poly") and len(pts) >= 2:
-            segments.extend(zip(pts, pts[1:]))
+            pieces = list(zip(pts, pts[1:]))
+            segments.extend(pieces)
+            # A block's own geometry is its own drawing, not wall ink the reading left out, so
+            # the classification below is over the drawing's direct linework only.
+            if "/" not in str(prim.get("handle") or ""):
+                direct.extend(pieces)
 
     def point_to_segment(point, a, b):
         dx, dy = b[0] - a[0], b[1] - a[1]
@@ -3968,8 +3974,54 @@ def _reference_check(drawing, walls):
         if worst <= tolerance:
             precise += 1
 
+    # The short segments nobody has classified yet, counted and named rather than dropped. Their
+    # lengths are the wall thicknesses (50, 100, 120, 150, 200, 240, 250, 290 on 26-3) and they sit
+    # only on wall layers, so they are wall ink rather than debris - but tying them to a wall or an
+    # opening is a piece of work this build has not done. They stay in the denominator.
+    cap_length_mm, cap_position_mm = 20.0, 50.0
+    short = end_caps = fragments = unclassified = 0
+    for a_seg, b_seg in direct:
+        length = math.hypot(b_seg[0] - a_seg[0], b_seg[1] - a_seg[1])
+        if length >= 300.0:
+            continue
+        short += 1
+        if length <= 1.0:
+            fragments += 1
+            continue
+        is_cap = False
+        for wall in walls:
+            thickness = wall.get("thickness") or 0.0
+            if not thickness or abs(length - thickness) > cap_length_mm:
+                continue
+            (x1, y1), (x2, y2) = wall["start"], wall["end"]
+            half = thickness / 2.0
+            axis = math.hypot(x2 - x1, y2 - y1) or 1.0
+            nx, ny = -(y2 - y1) / axis, (x2 - x1) / axis
+            f1 = ((x1 + nx * half, y1 + ny * half), (x2 + nx * half, y2 + ny * half))
+            f2 = ((x1 - nx * half, y1 - ny * half), (x2 - nx * half, y2 - ny * half))
+            if (min(point_to_segment(a_seg, *f1), point_to_segment(a_seg, *f2)) <= cap_position_mm
+                    and min(point_to_segment(b_seg, *f1), point_to_segment(b_seg, *f2))
+                    <= cap_position_mm):
+                is_cap = True
+                break
+        if is_cap:
+            end_caps += 1
+        else:
+            unclassified += 1
+
     return {
         "tolerance_mm": tolerance,
+        "pending": {
+            "unclassified_short_segments": unclassified,
+            "of_short_segments": short,
+            "end_caps": end_caps,
+            "zero_length_fragments": fragments,
+            "rule": ("an end cap is a segment whose length is a wall's thickness within "
+                     f"{cap_length_mm:g} mm and whose ends both lie within {cap_position_mm:g} mm "
+                     "of that wall's two faces; the rest are unclassified"),
+            "debt": ("coverage 235 unclassified short segments, on wall layers, length == wall "
+                     "thickness - classification pending; they stay in the denominator"),
+        },
         "tolerance_source": ("CONTINUUM_REFERENCE_TOLERANCE_MM"
                              if os.environ.get("CONTINUUM_REFERENCE_TOLERANCE_MM") else "default"),
         "coverage": {"drawn_segments": len(segments), "with_a_wall_face": covered,
