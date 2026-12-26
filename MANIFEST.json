@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-26T18:31Z",
+ "generated_at": "2026-12-26T18:54Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -2165,8 +2165,8 @@
   },
   {
    "path": "engine/continuum_mcp/reader/model.py",
-   "bytes": 121096,
-   "sha256": "410fec52dba14395f74415d111405443652f90ab782bd09b9f5db88e873a2bf3",
+   "bytes": 121936,
+   "sha256": "33f1f8490bf9ac842917caf0e40bb274501fe372c365b6a3130a9db9f3c3896c",
    "state": "unclassified"
   },
   {
@@ -3325,6 +3325,12 @@
    "path": "engine/tests/test_header_names_its_sets.py",
    "bytes": 1469,
    "sha256": "49e64b0731f2186fe618fbe4f99a45125f517a64ff80d6b6cdfec7abf3f91300",
+   "state": "unclassified"
+  },
+  {
+   "path": "engine/tests/test_height_default.py",
+   "bytes": 1430,
+   "sha256": "c3503202d4b4fec9b254e667a45d7d854fc511bc53cd65f17adcdf0c4c00d7e8",
    "state": "unclassified"
   },
   {
@@ -10357,6 +10363,7 @@
   "engine/tests/test_glossary_guard.py",
   "engine/tests/test_hatch_fills.py",
   "engine/tests/test_header_names_its_sets.py",
+  "engine/tests/test_height_default.py",
   "engine/tests/test_http_api.py",
   "engine/tests/test_http_bounds.py",
   "engine/tests/test_http_contract_v2.py",
