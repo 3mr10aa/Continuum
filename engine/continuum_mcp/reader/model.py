@@ -982,7 +982,23 @@ def _stair_levels(stair, annotations):
 
 
 def _geometry_source(drawing) -> dict:
-    """Where the primitives came from: model space or paper, direct or inside a block."""
+    """Where the primitives came from: model space or paper, direct or inside a block.
+
+    Two surveys were counted with this function, and every number from them is quoted with its
+    denominator, because the same data gives two different-looking figures on two denominators
+    (12 of 36 distinct drawings is 22 of 74 file rows):
+
+    - files on this machine: 98 DWG files -> 44 distinct by sha256 (27 duplicate groups) ->
+      36 read + 8 refused by the reader's size limit.
+    - the university Drive account (amr65918@engmet.edu.eg; the default account holds no DWG):
+      392 files over 372 folders -> 277 distinct by sha256 (86 duplicate groups) ->
+      178 read + 99 refused by size -> of the 178, 163 mixed and 15 model_space,
+      30 carry half or more of their model-space geometry through blocks and one reaches 99.5%.
+
+    "Refused by size" is not a fact about the drawing: the reader loads the whole file into memory
+    (measured 382 MB peak on a 9 MB DXF, 500 MB on 23 MB), so a converted DXF over 12 MB is
+    refused rather than read.
+    """
     prims = drawing.prims
 
     def from_a_block(prim):
