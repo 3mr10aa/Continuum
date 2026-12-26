@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-26T18:58Z",
+ "generated_at": "2026-12-26T19:00Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -257,8 +257,8 @@
   },
   {
    "path": ".github/workflows/build-windows.yml",
-   "bytes": 501479,
-   "sha256": "3f5352f95c0e1fb6cb9cb210f9344b1b53410756e7c70f437ef241c4f7cb126d",
+   "bytes": 503495,
+   "sha256": "ec8f4283732417e1bc77480a383265d1140b9815327a9fd520240cd4ca834d3e",
    "state": "unclassified"
   },
   {
@@ -553,6 +553,12 @@
    "path": "ci/dwg-roundtrip.ps1",
    "bytes": 2967,
    "sha256": "dcc336c8e344586a727cbd8634bc0224638f8318a558a61f3644db173b846174",
+   "state": "unclassified"
+  },
+  {
+   "path": "ci/dwg-sample-ids.json",
+   "bytes": 1657,
+   "sha256": "46e736b85ff402d7a50b46d754546aa62a7cec028858e25639fa55ffcc17f759",
    "state": "unclassified"
   },
   {
@@ -9913,6 +9919,7 @@
   "ci/drawings/manifest.local.example.json",
   "ci/drawings/synthetic-plan-187.dxf",
   "ci/dwg-roundtrip.ps1",
+  "ci/dwg-sample-ids.json",
   "ci/dwg-sample.py",
   "ci/dwg_roundtrip.py",
   "ci/install-engine-deps.sh",

@@ -1,0 +1,56 @@
+{
+ "note": "Ten of the user's DWGs, named by id only: the files are not in this repository. The build downloads them at run time from a folder shared with anyone who has the link, checks each one's size, reads it with the payload's own dwg2dxf, and deletes it. A download that fails is 'not measured', never a row that claims an answer. The ten are the smallest with a distinct name prefix, so ten different drawings are read rather than ten sheets of one.",
+ "source_folder": "1iAG3IVnT_DrWyqCJD0RVPgmImuiKl4Sf",
+ "files": [
+  {
+   "name": "Cross_Section.dwg",
+   "id": "1-1-dMrOauxfNTuZ9NbqxlsyteLwjUSZx",
+   "bytes": 127867
+  },
+  {
+   "name": "Datenauszug_Stadtgrundkarte_315500_5681500.dwg",
+   "id": "1Bmuih5822iGMvga8q9dDtPoZKc8H96Jf",
+   "bytes": 139417
+  },
+  {
+   "name": "footing_plan.dwg",
+   "id": "1btn4zMbUxlZ7OMw9Ndhr26jrzYSWSyNo",
+   "bytes": 155941
+  },
+  {
+   "name": "column_placement.dwg",
+   "id": "15zEBlNLAbQlF7fJTRYp9WoDC1c7zxPnp",
+   "bytes": 194234
+  },
+  {
+   "name": "beam_drawing.dwg",
+   "id": "1AbKUT6aw14_9h-i4AysS8lv8zH3-4rcl",
+   "bytes": 234049
+  },
+  {
+   "name": "SONSBEEK-Dak_Sparingen.dwg",
+   "id": "12wU2mTU7MY34csicsbcj9wStpRtmkEDA",
+   "bytes": 237294
+  },
+  {
+   "name": "SONSBEEK-Fund._Rio_MV_Hwa.dwg",
+   "id": "1hfKUAmVdmf2Z_LL3E4aiztMoP6FWS-B3",
+   "bytes": 275042
+  },
+  {
+   "name": "SONSBEEK-V3_Rio_MV_Hwa.dwg",
+   "id": "1QOcU_-Je7V-o_FgOFrBXX1HxaqQqv0_M",
+   "bytes": 288641
+  },
+  {
+   "name": "Overall_Plan.dwg",
+   "id": "1Flv1_6M7Gp7gfedAcOVxinl-C6fBTcBj",
+   "bytes": 302233
+  },
+  {
+   "name": "SONSBEEK-V2_Rio_MV_Hwa.dwg",
+   "id": "1AzEUbK1ih_hP2T9stDt9d42935UfzCVT",
+   "bytes": 338122
+  }
+ ]
+}

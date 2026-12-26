@@ -5794,22 +5794,56 @@ jobs:
           # ships in this payload. One row per file: 2D yes/no, 3D yes/no, and the reason. A
           # format that fails on every file is the first line of the report, so the rows are
           # written even when every one of them refuses.
-          $sample = 'ci/drawings/dwg-sample'
-          if (Test-Path $sample) {
-            $files = @(Get-ChildItem -Path $sample -Recurse -File)
-            Write-Host ("dwg sample: {0} file(s) under {1}" -f $files.Count, $sample)
-            $samplePy = Join-Path $app 'py\python.exe'
-            & $samplePy 'ci/dwg-sample.py' --dir $sample --out 'dwg-sample.json' 2>&1 | ForEach-Object { Write-Host $_ }
-            if ($LASTEXITCODE -ne 0) { throw "the DWG sample could not be read (exit $LASTEXITCODE); the line above names the file" }
-            if (Test-Path 'dwg-sample.json') {
-              $rows = @((Get-Content 'dwg-sample.json' -Raw | ConvertFrom-Json).rows)
-              foreach ($r in $rows) {
-                "dwg sample: {0} plan={1} solid={2} height={3} {4}" -f $r.file, $r.plan, $r.solid, $r.height_source, $r.reason |
-                  Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          # The user's own drawings, read by the reader the app uses, with the converter that
+          # ships in this payload. The files are not in this repository: they are downloaded
+          # from a folder shared with anyone who has the link, checked against their size,
+          # read, and deleted. One row per file - 2D yes/no, 3D yes/no, the reason - and a
+          # download that fails is "not measured", never a row that claims an answer.
+          $sampleIds = 'ci/dwg-sample-ids.json'
+          $sampleDir = Join-Path $env:RUNNER_TEMP 'dwg-sample'
+          if (Test-Path $sampleIds) {
+            New-Item -ItemType Directory -Force -Path $sampleDir | Out-Null
+            $spec = Get-Content $sampleIds -Raw | ConvertFrom-Json
+            $got = 0
+            $missing = @()
+            foreach ($f in $spec.files) {
+              $dest = Join-Path $sampleDir $f.name
+              try {
+                Invoke-WebRequest -Uri ("https://drive.google.com/uc?export=download&id=" + $f.id) -OutFile $dest -UseBasicParsing -TimeoutSec 120
+              } catch {
+                $missing += ("{0}: download failed ({1})" -f $f.name, $_.Exception.Message)
+                continue
               }
+              $have = (Get-Item $dest).Length
+              if ($have -ne $f.bytes) {
+                $missing += ("{0}: {1} bytes, the id says {2}" -f $f.name, $have, $f.bytes)
+                Remove-Item $dest -Force
+                continue
+              }
+              $got += 1
             }
+            Write-Host ("dwg sample: {0} of {1} downloaded" -f $got, $spec.files.Count)
+            foreach ($m in $missing) { Write-Host ("dwg sample: not measured - " + $m) }
+            foreach ($m in $missing) { "dwg sample: not measured - $m" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
+            if ($got -gt 0) {
+              $samplePy = Join-Path $app 'py\python.exe'
+              $rowsOut = Join-Path $env:RUNNER_TEMP 'dwg-sample.json'
+              & $samplePy 'ci/dwg-sample.py' --dir $sampleDir --out $rowsOut 2>&1 | ForEach-Object { Write-Host $_ }
+              if ($LASTEXITCODE -ne 0) { throw "the DWG sample could not be read (exit $LASTEXITCODE); the line above names the file" }
+              if (Test-Path $rowsOut) {
+                $rows = @((Get-Content $rowsOut -Raw | ConvertFrom-Json).rows)
+                foreach ($r in $rows) {
+                  "dwg sample: {0} plan={1} solid={2} height={3} {4}" -f $r.file, $r.plan, $r.solid, $r.height_source, $r.reason |
+                    Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+                }
+              }
+            } else {
+              Write-Host "dwg sample: nothing was downloaded, so nothing is claimed about the DWG format"
+            }
+            # Nothing of the user's stays on the runner: not in the workspace, not in an artefact.
+            Remove-Item -Recurse -Force $sampleDir -ErrorAction SilentlyContinue
           } else {
-            Write-Host "dwg sample: no $sample in this tree, so no row is written and nothing is claimed"
+            Write-Host "dwg sample: no $sampleIds in this tree, so no row is written and nothing is claimed"
           }
 
           # The engine, because the page route is the engine's route and not a local read.
