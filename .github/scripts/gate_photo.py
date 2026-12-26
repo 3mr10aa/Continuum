@@ -153,7 +153,15 @@ def main():
         path = os.path.join(args.out, name)
         shutil.copyfile(shot, path)
         frames.append(path)
-        print(f"gate frame: {name} {os.path.getsize(path)} bytes")
+        # The frame says which file it came from, by the hash the manifest pins. Two frames with
+        # one md5 and two source hashes is either the same geometry saved twice or one frame
+        # copied for two files, and the only way to tell is to print the source beside the
+        # frame. On 26 December gate-2013 and gate-2018 came out byte-identical from files whose
+        # sha256 differ, and nothing in the log said which file each picture belonged to.
+        source_sha = case.get("sha256") or "unstated"
+        with open(os.path.join(args.out, name + ".source"), "w", encoding="utf-8") as handle:
+            handle.write(f"file={leaf}\nsha256={source_sha}\n")
+        print(f"gate frame: {name} {os.path.getsize(path)} bytes source {leaf} sha256 {source_sha}")
         # The counters the app printed for this same frame, from the same process. The gate
         # refuses a frame without them instead of reading the picture as an empty drawing.
         sidecar(args.out, name, ".counters", newest(args.runner_temp, COUNTERS, started),

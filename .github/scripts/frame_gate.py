@@ -499,7 +499,7 @@ def main():
                 reasons.append(f"frame shows no drawing (coverage {coverage * 100:.2f}% under "
                                f"{MIN_COVERAGE * 100:.1f}%)")
             if shapes < MIN_SHAPES:
-                reasons.append(f"frame shows no drawing (shapes {shapes} under {MIN_SHAPES})")
+                reasons.append(f"frame shows no drawing (ink_regions {shapes} under {MIN_SHAPES})")
             if any_walls:
                 # No case, no claim: the coverage and shape floors above are the whole rule, and
                 # the counters are printed beside the verdict for the person reading it.
@@ -518,7 +518,11 @@ def main():
                 if total > 0 and shapes < MIN_SHAPES:
                     reasons.append(f"the counters say {total} and the frame shows {shapes} shape(s)")
 
-        print(f"  frame {path}: coverage {coverage * 100:.2f}%, shapes {shapes}, "
+        # `ink_regions`, not `shapes`: the app's own line prints `shapes=0` for a drawing whose
+        # model has no shapes, and this number is the connected regions of ink that differ from
+        # the empty canvas. Two different things were printed under one word on the same screen,
+        # and a reader comparing them sees a contradiction that is not there.
+        print(f"  frame {path}: coverage {coverage * 100:.2f}%, ink_regions {shapes}, "
               f"counters={counters_shown} -> "
               f"{'PASS' if not reasons else 'FAIL: ' + '; '.join(reasons)}")
         failed.extend(f"{path}: {reason}" for reason in reasons)
