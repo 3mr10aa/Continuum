@@ -1174,6 +1174,23 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
                   text_counts.1, text_counts.0, text_counts.0 + text_counts.1);
     }
 
+    // The words are not drawn into the buffer - they go to the surface as labels - so the
+    // clip in `tri()` never saw them. A word inside the view and outside the sheet was still
+    // written, which is the other half of "the drawing went past the paper's edge". The same
+    // box, one intersection, and a word with no intersection is not added.
+    let labels = match buf.clip {
+        Some([cx0, cy0, cx1, cy1]) => {
+            let (x0, y0) = (cx0 as f32 / ss as f32, cy0 as f32 / ss as f32);
+            let (x1, y1) = (cx1 as f32 / ss as f32, cy1 as f32 / ss as f32);
+            labels.into_iter().filter(|l| {
+                let half_w = l.w * 0.5;
+                let half_h = l.size * 0.5;
+                l.x + half_w >= x0 && l.x - half_w <= x1
+                    && l.y + half_h >= y0 && l.y - half_h <= y1
+            }).collect::<Vec<Label>>()
+        }
+        None => labels,
+    };
     (buf.finish(width, height), labels, hidden, text_counts.0, text_counts.1)
 }
 

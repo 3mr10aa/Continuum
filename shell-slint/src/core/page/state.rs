@@ -363,6 +363,7 @@ impl PageState {
         let (w, h) = (w.max(1.0), h.max(1.0));
         let changed = (self.view.0 - w).abs() > 0.5 || (self.view.1 - h).abs() > 0.5;
         self.view = (w, h);
+        self.view2d.view = [w, h];
         if changed && self.sheet.is_some() && (self.view2d.zoom - 1.0).abs() < 1e-4 {
             self.fit_plan();
         }

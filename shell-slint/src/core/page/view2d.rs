@@ -36,6 +36,9 @@ pub struct View2D {
     pub extents: [f32; 2],
     /// The span used when the extents say nothing.
     pub span: f32,
+    /// The window's own size in pixels, so the camera can be kept inside what is fitted
+    /// without the caller passing it on every wheel notch and every drag step.
+    pub view: [f32; 2],
     /// The margin the fitted thing gets inside the window: a model gets 0.86 so it is not
     /// edge to edge, a sheet gets 0.99 because the paper is the page.
     pub margin: f32,
@@ -51,6 +54,7 @@ impl Default for View2D {
             center: [0.0, 0.0],
             extents: [1.0, 1.0],
             span: 1.0,
+            view: [0.0, 0.0],
             margin: 0.86,
             stack: Vec::new(),
             redo: Vec::new(),
@@ -171,6 +175,48 @@ impl View2D {
         let s = self.scale(w, h);
         self.pan[0] += (after[0] - before[0]) * s;
         self.pan[1] += (before[1] - after[1]) * s;
+        // The window's size, so a drag can be kept inside the fitted box. The zoom itself is
+        // not clamped: the point under the cursor keeps its place, which is the one rule a
+        // wheel has to hold. The drag is where the sheet left the window, and that is where
+        // the bound belongs.
+        self.view = [w, h];
+    }
+
+    /// Keep the view inside what is fitted.
+    ///
+    /// The pan was unbounded, so the sheet could be dragged off the window and the drawing
+    /// read on an empty field with no paper under it. The fitted box is the bound: the view
+    /// slides inside it and stops at its edge, and a view wider than the box is centred
+    /// rather than pinned to one side. Nothing here changes the zoom.
+    pub fn clamp_to_fit(&mut self) {
+        let (w, h) = (self.view[0], self.view[1]);
+        if w <= 0.0 || h <= 0.0 {
+            return;
+        }
+        let s = self.scale(w, h);
+        if !s.is_finite() || s <= 0.0 {
+            return;
+        }
+        let half_x = (w * 0.5) / s;
+        let half_y = (h * 0.5) / s;
+        let (x0, x1) = (self.center[0] - self.extents[0] * 0.5, self.center[0] + self.extents[0] * 0.5);
+        let (y0, y1) = (self.center[1] - self.extents[1] * 0.5, self.center[1] + self.extents[1] * 0.5);
+        // pan[0] moves the drawing right, so the view's centre moves left: the two signs are
+        // opposite, and the bounds are written from the view's centre, not from the drawing.
+        if x1 - x0 <= 2.0 * half_x {
+            self.pan[0] = 0.0;
+        } else {
+            let lo = (self.center[0] - (x1 - half_x)) * s;
+            let hi = (self.center[0] - (x0 + half_x)) * s;
+            self.pan[0] = self.pan[0].clamp(lo, hi);
+        }
+        if y1 - y0 <= 2.0 * half_y {
+            self.pan[1] = 0.0;
+        } else {
+            let lo = (y0 + half_y - self.center[1]) * s;
+            let hi = (y1 - half_y - self.center[1]) * s;
+            self.pan[1] = self.pan[1].clamp(lo, hi);
+        }
     }
 
     /// The wheel, at the middle of the window.
@@ -181,6 +227,7 @@ impl View2D {
     pub fn pan_by(&mut self, dx: f32, dy: f32) {
         self.pan[0] += dx;
         self.pan[1] += dy;
+        self.clamp_to_fit();
     }
 
     /// Fit the box the person dragged a window round.
@@ -346,5 +393,45 @@ mod tests {
         v.zoom_window([10.0, 10.0], [10.2, 10.2]);
         assert_eq!(v.extents, [10000.0, 6000.0]);
         assert!(!v.can_back());
+    }
+
+    /// The view cannot be dragged off what is fitted: the sheet stays under the window.
+    ///
+    /// The pan was unbounded, so a drag took the paper off the screen and the drawing was
+    /// read on an empty field. The bound is the fitted box, and a view wider than the box is
+    /// centred rather than pinned to one side.
+    #[test]
+    fn the_view_cannot_be_dragged_off_the_fitted_box() {
+        let mut v = View2D::default();
+        v.center = [0.0, 0.0];
+        v.extents = [100.0, 100.0];
+        v.span = 100.0;
+        v.zoom = 4.0;
+        v.view = [800.0, 600.0];
+        v.pan = [1.0e6, -1.0e6];
+        v.clamp_to_fit();
+        let s = v.scale(800.0, 600.0);
+        let half_x = 400.0 / s;
+        let half_y = 300.0 / s;
+        let vx = v.center[0] - v.pan[0] / s;
+        let vy = v.center[1] + v.pan[1] / s;
+        assert!(vx + half_x <= 50.0 + 1e-2, "the view's right edge passed the box: {vx} + {half_x}");
+        assert!(vx - half_x >= -50.0 - 1e-2, "the view's left edge passed the box: {vx} - {half_x}");
+        assert!(vy + half_y <= 50.0 + 1e-2, "the view's top edge passed the box: {vy} + {half_y}");
+        assert!(vy - half_y >= -50.0 - 1e-2, "the view's bottom edge passed the box: {vy} - {half_y}");
+    }
+
+    /// And a view wider than the box is centred, not pushed to one edge.
+    #[test]
+    fn a_view_wider_than_the_box_is_centred() {
+        let mut v = View2D::default();
+        v.center = [0.0, 0.0];
+        v.extents = [10.0, 10.0];
+        v.span = 10.0;
+        v.zoom = 0.5;
+        v.view = [800.0, 600.0];
+        v.pan = [900.0, -900.0];
+        v.clamp_to_fit();
+        assert_eq!(v.pan, [0.0, 0.0]);
     }
 }
