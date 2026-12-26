@@ -1281,6 +1281,31 @@ pub struct Quad {
     pub dist: f32,
 }
 
+/// Whether a quad takes part in the picture at all.
+///
+/// A zero-alpha quad is geometry the model keeps and the picture never shows - the level's own
+/// box is pushed that way, with no owner. It must not fill, and it must not write depth either:
+/// the fill used to paint nothing and still write depth, so an invisible box the height of a
+/// storey hid every wall behind it and nothing appeared in their place. The outline pass had
+/// already learned this on its own, which is why the wide band Amr saw was gone while the
+/// occlusion was not: one path was fixed and the other draws the same thing.
+fn draws_face(q: &Quad) -> bool {
+    q.alpha > 0.0
+}
+
+/// The faces, in painter's order, with the zero-alpha ones left out of both the colour and the
+/// depth buffer.
+fn fill_faces(buf: &mut Buf, qs: &[Quad], face_alpha: f32) {
+    for q in qs {
+        if !draws_face(q) {
+            continue;
+        }
+        let rgb = shade(q.rgb, q.normal);
+        buf.tri(q.pts[0], q.pts[1], q.pts[2], rgb, face_alpha * q.alpha, true);
+        buf.tri(q.pts[0], q.pts[2], q.pts[3], rgb, face_alpha * q.alpha, true);
+    }
+}
+
 fn quads(args: &SolidArgs, m: &[[f32; 4]; 4], w: f32, h: f32) -> Vec<Quad> {
     let scene = args.scene;
     let mut out: Vec<Quad> = Vec::new();
@@ -1395,11 +1420,7 @@ pub fn solid_frame(width: u32, height: u32, args: &SolidArgs) -> Frame {
     } else {
         0.085
     };
-    for q in &qs {
-        let rgb = shade(q.rgb, q.normal);
-        buf.tri(q.pts[0], q.pts[1], q.pts[2], rgb, face_alpha * q.alpha, true);
-        buf.tri(q.pts[0], q.pts[2], q.pts[3], rgb, face_alpha * q.alpha, true);
-    }
+    fill_faces(&mut buf, &qs, face_alpha);
 
     // Every quad's own outline, once: two quads that share an edge would otherwise
     // draw it twice, and a triangulation diagonal is not an edge at all.
@@ -1435,7 +1456,7 @@ pub fn solid_frame(width: u32, height: u32, args: &SolidArgs) -> Frame {
         // alpha 0.0 and no owner, so it takes part in the model and never in the picture. Its
         // edges were still being drawn - four lines around the whole storey, the wide band Amr
         // saw over the plan - because the fill skipped zero alpha and the outline did not.
-        if q.alpha <= 0.0 {
+        if !draws_face(q) {
             continue;
         }
         let c = edge_colour(q.rgb);
@@ -1569,5 +1590,51 @@ mod fit_tests {
         let (inside, worst) = corners_inside([-29_410.0, 29_362.0]);
         println!("FITBOX centre=cluster inside={inside} worst={worst:.1}px");
         assert!(!inside, "the defect has to be measurable: {worst:.1} px outside is inside");
+    }
+}
+
+#[cfg(test)]
+mod depth_tests {
+    use super::*;
+
+    fn quad(z: f32, alpha: f32, rgb: [f32; 3]) -> Quad {
+        Quad {
+            pts: [[0.0, 0.0, z], [2.0, 0.0, z], [2.0, 2.0, z], [0.0, 2.0, z]],
+            normal: [0.0, 0.0, 1.0],
+            rgb,
+            alpha,
+            owner: String::new(),
+            face: 0,
+            dist: z,
+        }
+    }
+
+    /// A zero-alpha quad must not write depth.
+    ///
+    /// The level's own box is pushed with `alpha 0.0` and no owner: the picture must not show
+    /// it, and it must not hide what is behind it either. It used to do the second - the fill
+    /// painted nothing and wrote depth anyway - so a whole storey of walls behind the box
+    /// disappeared and nothing appeared in their place. Measured on 26-3's solid.
+    #[test]
+    fn a_zero_alpha_quad_does_not_hide_what_is_behind_it() {
+        let mut buf = Buf::new(4, 4, true, 1);
+        let invisible_box = quad(1.0, 0.0, [1.0, 0.0, 0.0]);
+        let wall_behind = quad(5.0, 1.0, [0.0, 1.0, 0.0]);
+        fill_faces(&mut buf, &[invisible_box, wall_behind], 1.0);
+        let px = buf.px[buf.w + 1];
+        assert!(px[3] > 0, "the wall behind a zero-alpha box was not drawn at all: {px:?}");
+        assert!(px[1] > 0, "the pixel carries no green from the wall behind the box: {px:?}");
+    }
+
+    /// And a quad with alpha still fills and still writes depth, so the rule above did not turn
+    /// the solid into a wireframe.
+    #[test]
+    fn a_visible_quad_still_writes_depth() {
+        let mut buf = Buf::new(4, 4, true, 1);
+        let near = quad(1.0, 1.0, [0.0, 1.0, 0.0]);
+        let far = quad(5.0, 1.0, [1.0, 0.0, 0.0]);
+        fill_faces(&mut buf, &[near, far], 1.0);
+        let px = buf.px[buf.w + 1];
+        assert!(px[1] > 0 && px[0] == 0, "the near face did not win the depth test: {px:?}");
     }
 }

@@ -1446,7 +1446,7 @@ ce29763cf1729863c11ef55ad625d439aacf8ccb33fd5b89f1540d096c198192  shell-slint/sr
 f6c5ba09d2ff4d872f857cda787e23ce5523ecafc676eaf816531bd57d9b51a2  shell-slint/src/core/page/state.rs
 49b610d76496bfce3ea163f4543b8fea647419ece53a285b00b593ca2719a7bb  shell-slint/src/core/page/view2d.rs
 e8b798789dcf16c3ed597515ba5ee8a3d7a280f7167dabbc90729fcf93f817ce  shell-slint/src/core/page/view3d.rs
-e0c6fc3b5a899536cb37487d70300830e6f78753113749c6b1a184c4075c43ee  shell-slint/src/core/raster.rs
+48f36de381d6bbf87e2b62c604d4e352eeb1949e5370408ca2d2336e002cd0f1  shell-slint/src/core/raster.rs
 70acf187ec7ff270f752e28f6a8cc3bad341f2fba73fa36b3d94adc132d2f503  shell-slint/src/core/tools.rs
 8039ff7aedac4024f7277ade65c8a884606ca47fbef1e1814132694a64ff20be  shell-slint/src/files.rs
 405323b7518ac42dd69a28ed117ad53d27adddbfba6f95104af0df796fc96b36  shell-slint/src/lib.rs
