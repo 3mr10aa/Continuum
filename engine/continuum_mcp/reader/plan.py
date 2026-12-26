@@ -2754,6 +2754,37 @@ def _nearest_wall_mm(symbol, walls):
     return best if best is not None else 0.0
 
 
+def _clear_widths(openings):
+    """Every opening states its clear width, or says why it has none.
+
+    The clear width is the passage a person walks through, and it travels with the rule that read
+    it. A gap between two wall bodies IS that passage: the walls' own faces bound it and nothing
+    else is drawn in it. A symbol inside a wall states its own extent and no more, so that is all
+    it says. A symbol with no wall states no opening, and a width invented for it would be a
+    number with nothing behind it - so it stays null and says why.
+
+    The gap openings never reached `_attach_hosts`, so every one of 26-3's 109 openings carried
+    `clear_width_mm: null` beside a width the file states: an absent value written as a measured
+    one, and a door with no width for a quantities table to count.
+    """
+    for opening in openings:
+        if opening.get("clear_width_mm") is not None:
+            opening.setdefault("clear_width_source", opening.get("measured_from"))
+            continue
+        source = opening.get("source") or opening.get("opening_source")
+        if source in ("gap_between_walls", "symbol_in_wall"):
+            opening["clear_width_mm"] = round(opening.get("width") or 0.0, 1)
+            opening["clear_width_source"] = (
+                "the gap between the two wall bodies" if source == "gap_between_walls"
+                else "the symbol's own extent, inside a wall")
+        else:
+            opening["clear_width_mm"] = None
+            opening["clear_width_source"] = (
+                "none: a symbol with no wall states no opening for a clear width to be the width "
+                "of, and the symbol's own extent is not a passage through anything")
+    return openings
+
+
 def _attach_hosts(walls, openings):
     """Which wall each opening is cut into, and where along it.
 
@@ -2825,6 +2856,7 @@ def _attach_hosts(walls, openings):
         opening["clear_width_mm"] = round(span if span > 1.0 else (opening.get("width") or 0.0), 1)
         opening["measured_from"] = "symbol extent on the axis"
         opening["inside_wall"] = abs(lateral) <= (wall.get("thickness") or 0.0) / 2.0 + TOL
+    _clear_widths(openings)
     return openings
 
 
@@ -4261,7 +4293,8 @@ def _recognise(drawing, wall_height: float | None = None) -> dict:
             # it is counted, and it is not an opening. Counting it as one made the opening count
             # larger than the drawing's own while every door drawn as a symbol went uncounted.
             voids = [o for o in gap_openings if (o.get("kind") or "opening") == "opening"]
-            openings = [o for o in gap_openings if (o.get("kind") or "opening") != "opening"]
+            openings = _clear_widths([o for o in gap_openings
+                                      if (o.get("kind") or "opening") != "opening"])
         elif walls or axis_walls:
             # A wall drawn as one line still hosts its doors: the wall is there, only its
             # thickness is not. The symbol is an opening in that wall line.
@@ -4922,6 +4955,27 @@ def _recognise(drawing, wall_height: float | None = None) -> dict:
     counts["openings_on_walls"] = {"count": sum(1 for o in openings
                                                 if o.get("host_type") == "wall" and o.get("host")),
                                    "width_mm": round(_through, 1)}
+    # A clear width outside what a door is says so: four of 26-3's gap openings read 200 mm and
+    # two read 3,060 mm, and a total that swallowed them would be a passage nobody can walk
+    # through counted as a door. They stay in the count and are named here, with their handles.
+    _narrow, _wide = [], []
+    for o in openings:
+        width = o.get("clear_width_mm")
+        if width is None:
+            continue
+        if width < 600.0:
+            _narrow.append({"gap_between": o.get("gap_between"), "host": o.get("host"),
+                            "source": o.get("source"), "clear_width_mm": width,
+                            "handles": o.get("prim_handles") or []})
+        elif width > 3000.0:
+            _wide.append({"gap_between": o.get("gap_between"), "host": o.get("host"),
+                          "source": o.get("source"), "clear_width_mm": width,
+                          "handles": o.get("prim_handles") or []})
+    counts["clear_width_outside_a_door"] = {
+        "narrower_than_600_mm": _narrow, "wider_than_3000_mm": _wide,
+        "count": len(_narrow) + len(_wide),
+        "rule": "a clear width under 600 mm or over 3,000 mm is not a door a person walks "
+                "through, and these are kept in the count and named rather than dropped"}
     counts["openings_on_no_wall"] = {
         "count": sum(1 for o in openings if not o.get("host")),
         "width_mm": round(sum(o.get("width") or 0.0 for o in openings if not o.get("host")), 1)}

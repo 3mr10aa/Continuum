@@ -1214,6 +1214,9 @@ def build_model(path, wall_height: float | None = None, svg_path: str | None = N
                  "host_type": o.get("host_type"), "station_mm": o.get("station_mm"),
                  "axis_point": o.get("axis_point"), "lateral_mm": o.get("lateral_mm"),
                  "clear_width_mm": o.get("clear_width_mm"),
+                 # Which rule read the clear width, or why there is none. A width without its
+                 # rule is a number a table cannot check.
+                 "clear_width_source": o.get("clear_width_source"),
                  "inside_wall": o.get("inside_wall", False),
                  "width": o["width"], "height": 2100.0 if o["kind"] == "door" else 1200.0,
                  "sill": 0.0 if o["kind"] == "door" else 900.0,
