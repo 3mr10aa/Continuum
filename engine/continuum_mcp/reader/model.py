@@ -981,6 +981,37 @@ def _stair_levels(stair, annotations):
                             f"{STAIR_LEVEL_REACH_MM:g} mm of this flight")}
 
 
+def _geometry_source(drawing) -> dict:
+    """Where the primitives came from: model space or paper, direct or inside a block."""
+    prims = drawing.prims
+
+    def from_a_block(prim):
+        # The reader gives a primitive read out of a block definition the handle of its insert,
+        # a slash, then its own handle, so the origin is on the primitive and not inferred.
+        return "/" in str(prim.get("handle") or "")
+
+    in_model = [p for p in prims if (p.get("space") or "model") != "paper"]
+    from_blocks = sum(1 for p in prims if from_a_block(p))
+    model_from_blocks = sum(1 for p in in_model if from_a_block(p))
+    model_direct = len(in_model) - model_from_blocks
+    if model_from_blocks and not model_direct:
+        source = "block_definitions"
+    elif model_from_blocks:
+        source = "mixed"
+    else:
+        source = "model_space"
+    return {
+        "source": source,
+        "model_space_entities": len(in_model),
+        "paper_space_entities": len(prims) - len(in_model),
+        "from_block_definitions": from_blocks,
+        "direct": len(prims) - from_blocks,
+        "model_space_from_blocks": model_from_blocks,
+        "model_space_direct": model_direct,
+        "question": "where the linework these numbers read lives: model space or block definitions",
+    }
+
+
 def build_model(path, wall_height: float | None = None, svg_path: str | None = None,
                 pdf_scale: float | None = None, keep: bool = False,
                 svg3d_path: str | None = None):
@@ -1543,6 +1574,11 @@ def build_model(path, wall_height: float | None = None, svg_path: str | None = N
         "storeys": plan.get("storeys") or [],
         "storeys_on_paper": plan.get("storeys_on_paper") or [],
         "walls": walls,
+        # Where the linework these numbers read actually lives. A file can carry its plan inside
+        # block definitions and place it with inserts, and a reader that counts the placed geometry
+        # without saying so makes a block-borne plan look like model-space linework. Both counts
+        # are declared so the number is read with its provenance rather than after it.
+        "geometry_source": _geometry_source(drawing),
         # A body shorter than twice its own thickness is a pier, not a wall, and it leaves the
         # wall count. Leaving is not disappearing: the walls taken out are carried here by id and
         # geometry, because a body removed from a count without a name is the same defect as a
