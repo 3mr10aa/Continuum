@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-26T10:50Z",
+ "generated_at": "2026-12-26T10:58Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -725,8 +725,8 @@
   },
   {
    "path": "docs/manifest-changes.md",
-   "bytes": 15049,
-   "sha256": "95857ddfae0a4592d246af71b1f45de5c88ec9848387ca319b8206938b51f525",
+   "bytes": 16150,
+   "sha256": "c85c1f9fb2d47e85c70acdbe5c3232e2b300f80f69a6cfa941e1bc0fdadfd05f",
    "state": "unclassified"
   },
   {
