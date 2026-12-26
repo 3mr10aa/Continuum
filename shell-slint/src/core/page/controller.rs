@@ -662,21 +662,52 @@ impl Controller {
         // are not one number, and a total nobody summed in code is how two people added the same
         // column wrong in the same hour. `solid` is the ink, `through` is the wall.
         let iso = super::state::PageState::isolated;
+        let mut totals: Option<(f32, f32)> = None;
         for (name, walls, solid, through, openings, opening_len) in sheet.model.wall_lengths.iter() {
+            // The total the rows are added up to, summed by the reader, printed as its own row:
+            // the line below says the total includes all three, and a sentence that points at a
+            // number nobody drew is a sentence pointing at nothing.
+            if name == "totals" {
+                totals = Some((*solid, *through));
+                continue;
+            }
             if *walls == 0 {
                 continue;
             }
+            // A facade's glazing is not its openings: the 32 panels are 87,680 mm, and the bands
+            // between them are another 27,760 mm of the same glass. "32 openings . 115,440" paired
+            // a count of panels with a length that covers 36 bays.
+            let bays = sheet.model.facade_glazed_bays;
+            let b = if name == "curved" {
+                format!("خلال الفتحات {} مم · مفيش صلب: القوس طول واحد", iso(*through as usize))
+            } else if name == "facade" && bays > 0.5 {
+                format!(
+                    "صلب {} مم · خلال الفتحات {} مم · {} شباك {} مم · بيّات من غير شباك {} مم",
+                    iso(*solid as usize), iso(*through as usize), iso(*openings),
+                    iso((*opening_len - bays) as usize), iso(bays as usize)
+                )
+            } else {
+                format!(
+                    "صلب {} مم · خلال الفتحات {} مم · {} فتحة {} مم",
+                    iso(*solid as usize), iso(*through as usize), iso(*openings), iso(*opening_len as usize)
+                )
+            };
             out.push(crate::core::Row {
                 kind: 0,
                 a: format!("{} · {}", name, iso(*walls)),
-                b: if name == "curved" {
-                    format!("خلال الفتحات {} مم · مفيش صلب: القوس طول واحد", iso(*through as usize))
-                } else {
-                    format!(
-                        "صلب {} مم · خلال الفتحات {} مم · {} فتحة {} مم",
-                        iso(*solid as usize), iso(*through as usize), iso(*openings), iso(*opening_len as usize)
-                    )
-                },
+                b,
+                c: String::new(),
+                tint: 9,
+            });
+        }
+        if let Some((solid, through)) = totals {
+            out.push(crate::core::Row {
+                kind: 0,
+                a: "المجموع".to_string(),
+                b: format!(
+                    "صلب {} مم · خلال الفتحات {} مم · التلاتة مع بعض، والمنحنية مرة واحدة",
+                    iso(solid as usize), iso(through as usize)
+                ),
                 c: String::new(),
                 tint: 9,
             });

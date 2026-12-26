@@ -145,6 +145,12 @@ pub fn parse(v: &Value) -> Result<Model, String> {
             ));
         }
         m.wall_lengths.sort_by(|a, b| a.0.cmp(&b.0));
+        m.facade_glazed_bays = v
+            .get("wall_lengths")
+            .and_then(|w| w.get("facade"))
+            .and_then(|f| f.get("glazed_bays_without_a_panel"))
+            .and_then(|x| x.as_f64())
+            .unwrap_or(0.0) as f32;
     }
     m.storey_height = v
         .get("storey_height_mm")

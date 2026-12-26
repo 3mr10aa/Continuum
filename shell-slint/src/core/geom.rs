@@ -309,6 +309,10 @@ pub struct Model {
     /// (walls, solid, through openings, openings, opening length) per row. Kept as the numbers
     /// the engine printed, so the page repeats them instead of adding its own.
     pub wall_lengths: Vec<(String, usize, f32, f32, usize, f32)>,
+    /// The facade's glazing that carries no panel: the bands between the panels, measured by the
+    /// reader. Its own number, because a facade row that pairs "32 openings" with a length that
+    /// covers 36 bays is two numbers from two counts wearing one name.
+    pub facade_glazed_bays: f32,
     /// How the reader represents an opening: inside the wall or as a gap between two walls.
     pub openings_are: String,
     pub walls: Vec<Wall>,
