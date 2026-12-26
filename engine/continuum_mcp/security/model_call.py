@@ -289,7 +289,11 @@ class ModelCaller:
                     said = " ".join(said.split())[:300]
                     error = f"HTTP {status}: {said}" if said else f"HTTP {status}"
         except Exception as exc:
-            error = f"{type(exc).__name__}"
+            # The class alone said nothing: a timeout, a DNS failure and a body that would not
+            # parse all read as one generic sentence. The exception's own text is kept, and only
+            # its text - never the request or its headers, which carry the key.
+            said = " ".join(str(exc).split())[:300]
+            error = f"{type(exc).__name__}: {said}" if said else f"{type(exc).__name__}"
         latency_ms = round((time.time() - started) * 1000)
         # A body that is not an object is not a reply. Some gateways answer a refusal with a JSON
         # *list* (Gemini's free-tier 403 is one), and `(body or {}).get` raised AttributeError, so

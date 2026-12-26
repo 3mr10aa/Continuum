@@ -84,6 +84,28 @@ class BodyShapeTests(unittest.TestCase):
         self.assertEqual(caught.exception.status, 400)
         self.assertIn("model is not a chat model", str(caught.exception))
 
+    def test_a_connection_failure_keeps_the_exceptions_own_text(self):
+        """A timeout and a DNS failure used to read as one class name and nothing else."""
+        class Refuses:
+            def __init__(self, *_a, **_kw):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_exc):
+                return False
+
+            def post(self, *_a, **_kw):
+                raise TimeoutError("the read timed out after 5.0s")
+
+        with patch("httpx.Client", Refuses):
+            with self.assertRaises(ModelCallError) as caught:
+                self.caller.call(provider="gemini", base_url="http://x/v1", model="m",
+                                 messages=[{"role": "user", "content": "hi"}], purpose="t")
+        self.assertIn("the read timed out", str(caught.exception))
+        self.assertNotIn("Bearer", str(caught.exception))
+
     def test_a_refusal_with_no_words_is_still_the_code(self):
         with self.assertRaises(ModelCallError) as caught:
             self._call(400, {})
