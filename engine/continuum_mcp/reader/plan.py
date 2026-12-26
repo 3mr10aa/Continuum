@@ -3959,6 +3959,7 @@ def _reference_check(drawing, walls):
         faces.append(((x1 + nx * half, y1 + ny * half), (x2 + nx * half, y2 + ny * half)))
         faces.append(((x1 - nx * half, y1 - ny * half), (x2 - nx * half, y2 - ny * half)))
 
+    direct_set = set(direct)
     covered = 0
     for a, b in segments:
         middle = ((a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0)
@@ -3980,6 +3981,7 @@ def _reference_check(drawing, walls):
     # opening is a piece of work this build has not done. They stay in the denominator.
     cap_length_mm, cap_position_mm = 20.0, 50.0
     short = end_caps = fragments = unclassified = 0
+    excluded_direct = set()
     for a_seg, b_seg in direct:
         length = math.hypot(b_seg[0] - a_seg[0], b_seg[1] - a_seg[1])
         if length >= 300.0:
@@ -3987,6 +3989,7 @@ def _reference_check(drawing, walls):
         short += 1
         if length <= 1.0:
             fragments += 1
+            excluded_direct.add((a_seg, b_seg))
             continue
         is_cap = False
         for wall in walls:
@@ -4006,6 +4009,7 @@ def _reference_check(drawing, walls):
                 break
         if is_cap:
             end_caps += 1
+            excluded_direct.add((a_seg, b_seg))
         else:
             unclassified += 1
 
@@ -4024,7 +4028,10 @@ def _reference_check(drawing, walls):
         },
         "tolerance_source": ("CONTINUUM_REFERENCE_TOLERANCE_MM"
                              if os.environ.get("CONTINUUM_REFERENCE_TOLERANCE_MM") else "default"),
-        "coverage": {"drawn_segments": len(segments), "with_a_wall_face": covered,
+        "report": _report_coverage(segments, direct_set, excluded_direct, faces, tolerance,
+                                   end_caps, fragments),
+        "coverage": {"raw": True, "for_reporting": False,
+                     "drawn_segments": len(segments), "with_a_wall_face": covered,
                      "percent": round(100.0 * covered / len(segments), 1) if segments else None,
                      "question": "how much drawn line has a wall beside it"},
         "precision": {"walls": len(walls), "within_tolerance": precise,
@@ -4032,6 +4039,45 @@ def _reference_check(drawing, walls):
                       "question": "how many wall faces have a drawn line beside them"},
         "note": ("both numbers are quoted with tolerance_mm; a number without its tolerance is "
                  "not a number"),
+    }
+
+
+def _report_coverage(segments, direct_set, excluded_direct, faces, tolerance,
+                     end_caps, fragments):
+    """The one number a report quotes, and the raw count it is derived from.
+
+    Two numbers describe coverage on 26-3 and they are not interchangeable: 401/1,285 is every
+    segment the drawing draws, 371/906 is the same drawing with the segments nobody has classified
+    taken out of the denominator (end caps, zero-length fragments, and a facade stand's own block
+    geometry). Quoting the raw count beside the derived one is how one gets read as the other, so
+    the derived one is named here as the report's, with its subtraction written out, and the raw
+    count carries `for_reporting: False`.
+    """
+    def on_a_face(a, b):
+        middle = ((a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0)
+        return any(_point_to_segment(middle, f0, f1) <= tolerance for f0, f1 in faces)
+
+    excluded = [(a, b) for a, b in segments
+                if (a, b) not in direct_set or (a, b) in excluded_direct]
+    block_parts = sum(1 for seg in segments if seg not in direct_set)
+    covered_all = sum(1 for a, b in segments if on_a_face(a, b))
+    covered_excluded = sum(1 for a, b in excluded if on_a_face(a, b))
+    denominator = len(segments) - len(excluded)
+    covered = covered_all - covered_excluded
+    percent = round(100.0 * covered / denominator, 1) if denominator else None
+    return {
+        "headline": f"coverage {percent}% on {denominator} segments (tolerance {tolerance:g} mm)",
+        "covered": covered,
+        "denominator": denominator,
+        "percent": percent,
+        "tolerance_mm": tolerance,
+        "excluded": {"end_caps": end_caps,
+                     "zero_length_fragments": fragments,
+                     "block_parts": block_parts,
+                     "total": len(excluded)},
+        "derivation": (f"{covered_all} - {covered_excluded} covered among the excluded = {covered}; "
+                       f"{len(segments)} - {len(excluded)} excluded = {denominator}"),
+        "question": "the number a report quotes; the raw count under `coverage` is not for reporting",
     }
 
 

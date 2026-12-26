@@ -53,3 +53,28 @@ def test_the_number_moves_with_the_tolerance(drawing_path, monkeypatch):
     assert (loose["coverage"]["with_a_wall_face"],
             loose["precision"]["within_tolerance"]) != (
                 tight["coverage"]["with_a_wall_face"], tight["precision"]["within_tolerance"])
+
+
+def test_the_reported_number_is_not_the_raw_one(drawing_path, monkeypatch):
+    """Two coverage numbers on one drawing, each named, and only one of them for reporting.
+
+    401/1,285 is every segment the file draws. 371/906 is the same drawing with the segments
+    nobody has classified taken out of the denominator. Quoted side by side without their names
+    they read as one measurement disagreeing with itself, so the payload names the reported one,
+    shows the subtraction that produced it, and marks the raw count as not for reporting.
+    """
+    check = _check(drawing_path, tolerance=50, monkeypatch=monkeypatch)
+    report = check["report"]
+    raw = check["coverage"]
+
+    assert report["headline"] == "coverage 40.9% on 906 segments (tolerance 50 mm)"
+    assert (report["covered"], report["denominator"], report["percent"]) == (371, 906, 40.9)
+    assert report["excluded"] == {"end_caps": 69, "zero_length_fragments": 13,
+                                  "block_parts": 297, "total": 379}
+    # The relations hold, so the reported number is the raw one minus a named subtraction.
+    assert report["denominator"] + report["excluded"]["total"] == raw["drawn_segments"]
+    assert report["covered"] + 30 == raw["with_a_wall_face"]
+    assert raw["for_reporting"] is False and raw["raw"] is True
+    assert "not for reporting" in report["question"]
+    # And the reported number is not the raw one written twice.
+    assert report["percent"] != raw["percent"]
