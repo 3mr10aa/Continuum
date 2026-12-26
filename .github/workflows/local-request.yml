@@ -1,0 +1,102 @@
+name: local request probe
+
+# One question, on a machine that costs a minute: does the local model server accept the request
+# the engine sends it? A 400 from llama-server ended a whole turn as `keyless_none` on 26
+# December, and the answer needed a Windows runner and twenty minutes to read. It does not: the
+# same binary runs on Linux, and the request is built by the engine's own sampler.
+#
+# This is a probe, not a gate. It answers "what did the server say" and nothing else.
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - 'ci/**'
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: The pieces the engine's own sampler needs
+        run: |
+          python -m pip install --quiet httpx
+          python -c "import httpx; print('httpx', httpx.__version__)"
+
+      - name: llama-server, the build the payload ships
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/llama"
+          curl -sSL -o "$RUNNER_TEMP/llama.tar.gz" \
+            https://github.com/ggml-org/llama.cpp/releases/download/b13269/llama-b13269-bin-ubuntu-x64.tar.gz
+          tar -xzf "$RUNNER_TEMP/llama.tar.gz" -C "$RUNNER_TEMP/llama" --strip-components=1
+          ls "$RUNNER_TEMP/llama" | head -20
+          test -x "$RUNNER_TEMP/llama/llama-server"
+          echo "LLAMA_SERVER=$RUNNER_TEMP/llama/llama-server" >> "$GITHUB_ENV"
+
+      - name: The weights the shipped model uses
+        uses: actions/cache@v4
+        with:
+          path: ~/qwen/Qwen3-0.6B-Q4_K_M.gguf
+          key: qwen3-0.6b-q4-k-m-396705472
+
+      - name: Fetch the weights if the cache is cold
+        run: |
+          set -euo pipefail
+          mkdir -p ~/qwen
+          if [ ! -f ~/qwen/Qwen3-0.6B-Q4_K_M.gguf ]; then
+            curl -sSL -o ~/qwen/Qwen3-0.6B-Q4_K_M.gguf \
+              https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_K_M.gguf
+          fi
+          ls -l ~/qwen/Qwen3-0.6B-Q4_K_M.gguf
+
+      - name: Start the server with the engine's own flags
+        run: |
+          set -euo pipefail
+          export LD_LIBRARY_PATH="$(dirname "$LLAMA_SERVER")"
+          "$LLAMA_SERVER" -m ~/qwen/Qwen3-0.6B-Q4_K_M.gguf -c 2048 -t 4 -ngl 0 \
+            --host 127.0.0.1 --port 8080 --jinja --no-webui -np 1 -a qwen3-0.6b-q4_k_m \
+            -n 512 --temp 0 --chat-template-kwargs '{"enable_thinking": false}' \
+            > "$RUNNER_TEMP/llama-server.log" 2>&1 &
+          echo "LLAMA_PID=$!" >> "$GITHUB_ENV"
+          for i in $(seq 1 120); do
+            if curl -sS -o /dev/null http://127.0.0.1:8080/v1/models; then
+              echo "the server answered /v1/models after ${i}s"
+              curl -sS http://127.0.0.1:8080/v1/models | head -c 400; echo
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "the server never answered /v1/models"
+          tail -40 "$RUNNER_TEMP/llama-server.log"
+          exit 1
+
+      - name: The engine's request, with tools
+        run: |
+          python .github/scripts/local_request_probe.py \
+            --base-url http://127.0.0.1:8080/v1 --model qwen3-0.6b-q4_k_m --payload engine
+        continue-on-error: true
+
+      - name: The same request, without tools
+        # Both halves of the question: a refusal with tools and an answer without them names the
+        # tool list as the cause, and two refusals point somewhere else entirely.
+        run: |
+          python .github/scripts/local_request_probe.py \
+            --base-url http://127.0.0.1:8080/v1 --model qwen3-0.6b-q4_k_m --payload engine --no-tools
+        continue-on-error: true
+
+      - name: The server's own log
+        if: always()
+        run: |
+          echo "---- llama-server log (last 120 lines) ----"
+          tail -120 "$RUNNER_TEMP/llama-server.log" || true
+
+      - name: Stop the server
+        if: always()
+        run: kill "$LLAMA_PID" 2>/dev/null || true

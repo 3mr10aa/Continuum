@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-26T15:28Z",
+ "generated_at": "2026-12-26T15:30Z",
  "root": "continuum",
  "excludes": [
   "MANIFEST.json",
@@ -11,7 +11,7 @@
   "native/*/obj/",
   "native/revit-appbundle/Contents/*.dll"
  ],
- "total_bytes": 43273440,
+ "total_bytes": 43282470,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -240,6 +240,11 @@
    "sha256": "d7a2de6c7e54e532019589ba54b28441b0a76779f90d6048bab33e43d037c873"
   },
   {
+   "path": ".github/scripts/local_request_probe.py",
+   "bytes": 4546,
+   "sha256": "809add068adcad651f8e3ad5f3cc9fd239dca2f5391265910faa7f0d9b7c52c8"
+  },
+  {
    "path": ".github/scripts/model_choice.py",
    "bytes": 16655,
    "sha256": "7463f90fd3bfc1e82a8d26d08ca60492fdcac6d9b879213842c57051fb8f3009"
@@ -343,6 +348,11 @@
    "path": ".github/workflows/licence-gate.yml",
    "bytes": 715,
    "sha256": "091f651491a9d73cb443f7de2b91762d79fb72a3935476335b6a433311b2eebd"
+  },
+  {
+   "path": ".github/workflows/local-request.yml",
+   "bytes": 4013,
+   "sha256": "a1813f38a2e089b72ed1e2e91ddf2293480595b38f2a0f5b66b7b9dc9d4dc81e"
   },
   {
    "path": ".github/workflows/portable-zip.yml",
@@ -2161,8 +2171,8 @@
   },
   {
    "path": "engine/continuum_mcp/security/model_call.py",
-   "bytes": 31606,
-   "sha256": "09980662c0bab8354382b51bd731114bbaf62436115b94bafd332d61c4f7730e"
+   "bytes": 32077,
+   "sha256": "6432d43037fcef7aa208b274ca7a05de329488da4db1fc2e0e02aca9501260d6"
   },
   {
    "path": "engine/continuum_mcp/security/permission.py",

@@ -414,8 +414,13 @@ class ModelCaller:
                                                 "tools_chars": len(json.dumps(tools or [])),
                                                 "payload_chars": len(json.dumps(payload)),
                                                 "reply_chars": 0})
+                            # The numbers travel in the message, not only in the run log: the
+                            # stream event a proof prints carries this sentence and nothing else,
+                            # and "why did the chain stop" has to be readable from the proof.
                             raise ModelCallError(
-                                f"{provider}/{model} failed: HTTP {status}"
+                                f"{provider}/{model} failed: HTTP {status} "
+                                f"(tools {len(tools or [])}, tools_chars {len(json.dumps(tools or []))}, "
+                                f"payload_chars {len(json.dumps(payload))})"
                                 + (f": {refusal[:400]}" if refusal else " and the server sent no body"),
                                 status=status, provider=provider, model=model)
                         ctype = (response.headers.get("content-type") or "").lower()
