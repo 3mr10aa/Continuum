@@ -3963,7 +3963,7 @@ def _reference_check(drawing, walls):
                 # denominator at zero - ten drawings with walls and no coverage. It is used as a
                 # fallback only when there is no direct ink at all, and it is marked when used.
                 _block_handle = str(prim.get("handle") or "")
-                block_ink["segments"].extend(pieces)
+                block_ink["segments"].extend((a, b, prim.get("layer") or "") for a, b in pieces)
                 block_ink["layers"][prim.get("layer") or ""] = (
                     block_ink["layers"].get(prim.get("layer") or "", 0) + len(pieces))
                 block_ink["blocks"].add(_block_handle.split("/", 1)[0])
@@ -4102,23 +4102,48 @@ def _report_coverage(segments, direct_set, excluded_direct, faces, tolerance,
     ink_from_blocks = False
     ink_from_blocks_layers = None
     ink_from_blocks_count = None
+    not_measured_pattern = False
+    import re as _re
+    _pattern = _re.compile(r"PATT|PATTERN|HATCH", _re.I)
     if not denominator and block_ink and block_ink.get("segments"):
         # Every drawn line on a wall layer came out of a block, so the direct ink is empty and the
         # subtraction above took the whole set out. The block geometry is the ink in that case -
         # the drawing draws each wall once inside a block and inserts it - and it is used only
         # here, when there is nothing direct to use, so a drawing with direct ink is untouched.
-        block_segments = list(block_ink["segments"])
-        denominator = len(block_segments)
-        covered = sum(1 for a, b in block_segments if on_a_face(a, b))
-        ink_from_blocks = True
+        all_block = list(block_ink["segments"])
+        # A pattern layer's lines are the drawing's hatching, not its walls: measuring coverage
+        # against them gave sample-electrical 1.7% on 872 segments, which reads as "this file is
+        # bad" when it means "this file draws no wall on the layer we called a wall layer".
+        pattern_segments = [seg for seg in all_block if _pattern.search(seg[2] or "")]
+        wall_segments = [seg for seg in all_block if not _pattern.search(seg[2] or "")]
         ink_from_blocks_layers = dict(block_ink.get("layers") or {})
         ink_from_blocks_count = len(block_ink.get("blocks") or ())
+        pattern_only = bool(pattern_segments) and not wall_segments
+        if pattern_only:
+            # Not a number: the ink the fallback found is hatching. Said by name, so a reader can
+            # tell it from "nobody measured this".
+            block_ink = None
+            denominator = 0
+            not_measured_pattern = True
+        else:
+            not_measured_pattern = False
+            block_segments = wall_segments if pattern_segments else all_block
+            denominator = len(block_segments)
+            covered = sum(1 for a, b, _l in block_segments if on_a_face(a, b))
+            ink_from_blocks = True
+            ink_from_blocks_count = ink_from_blocks_count
+            if pattern_segments:
+                ink_from_blocks_layers = {"wall": ink_from_blocks_layers,
+                                          "pattern_segments_ignored": len(pattern_segments)}
     percent = round(100.0 * covered / denominator, 1) if denominator else None
     not_measured = None
     if not denominator:
         # A named reason, not a blank: "no line on a wall layer" is a fact about the file, and a
         # reader can tell it from "nobody measured this".
-        not_measured = ("no linework on the wall layers at all: the walls were paired from "
+        not_measured = ("block_ink_is_pattern_only: every line the fallback found on the wall "
+                        "layers comes from a pattern layer, so there is no wall ink to measure"
+                        if not_measured_pattern else
+                        "no linework on the wall layers at all: the walls were paired from "
                         "geometry that carries no line to compare against")
     return {
         "headline": (f"coverage {percent}% on {denominator} segments (tolerance {tolerance:g} mm)"
@@ -4130,7 +4155,10 @@ def _report_coverage(segments, direct_set, excluded_direct, faces, tolerance,
         "tolerance_mm": tolerance,
         # A number measured off block ink is not the same number as one measured off direct
         # lines, and a reader has to be able to tell them apart in the same column.
-        "coverage_source": "blocks" if ink_from_blocks else "direct",
+        "coverage_source": ("blocks_mixed" if (ink_from_blocks and not_measured_pattern is False
+                                               and isinstance(ink_from_blocks_layers, dict)
+                                               and "pattern_segments_ignored" in ink_from_blocks_layers)
+                            else ("blocks" if ink_from_blocks else "direct")),
         "ink_from_blocks": ink_from_blocks,
         "ink_from_blocks_layers": ink_from_blocks_layers,
         "ink_from_blocks_blocks": ink_from_blocks_count,

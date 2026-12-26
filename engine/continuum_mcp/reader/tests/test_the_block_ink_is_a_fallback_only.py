@@ -44,3 +44,38 @@ def test_a_drawing_with_direct_ink_is_untouched(drawing_path):
     assert report["percent"] == pytest.approx(40.9, abs=0.1)
     assert report["ink_from_blocks"] is False
     assert report["coverage_source"] == "direct"
+
+
+@pytest.mark.needs_drawing("sample-electrical")
+def test_pattern_ink_is_not_coverage(drawing_path):
+    """A block's lines on a pattern layer are hatching, not walls.
+
+    The fallback took 872 segments from one block on A-WALL-PATT and reported 1.7% coverage, which
+    reads as "this file is bad" when it means "this file draws no wall where we looked for one".
+    A number that says the first while meaning the second is worse than no number.
+    """
+    from continuum_mcp.reader import open_drawing
+    from continuum_mcp.reader.plan import _reference_check, recognise
+
+    drawing = open_drawing(str(drawing_path))
+    walls = recognise(drawing).get("walls") or []
+    report = _reference_check(drawing, walls)["report"]
+    assert report["percent"] is None
+    assert "block_ink_is_pattern_only" in report["not_measured"]
+    assert report["ink_from_blocks"] is False
+
+
+@pytest.mark.needs_drawing("hotel-room")
+def test_a_sentinel_box_is_no_box(drawing_path):
+    """`-2e+20` is the format saying "no extent", and it is not a box of that size.
+
+    Read as a box it made the drawing report "the file states a box and no primitive is inside
+    it": true of the sentinel, false of the file.
+    """
+    from continuum_mcp.reader import open_drawing
+
+    meta = open_drawing(str(drawing_path)).meta
+    assert meta["extmin_units"] is None and meta["extmax_units"] is None
+    assert meta["header_box"].startswith("none (sentinel")
+    assert "states no box" in (meta["span_source"] or "")
+    assert meta["span_m"] is not None

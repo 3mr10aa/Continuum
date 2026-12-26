@@ -735,7 +735,21 @@ def _from_dxf(path: Path) -> Drawing:
     # Two extents, because they answer two questions. The header's is the drawing's size; the
     # primitives' is where the expanded blocks ended up. They are reported side by side and a
     # large disagreement is said out loud rather than averaged into one number.
-    _emin, _emax = read.get("extmin"), read.get("extmax")
+    # `-2e+20` (and `1e20`) is the format's way of saying there is no extent, not a box: read as a
+    # box it made a drawing report "the file states a box and no primitive is inside it", which is
+    # true of the sentinel and false of the file.
+    _SENTINEL = 1e20
+    _raw_min, _raw_max = read.get("extmin"), read.get("extmax")
+    _sentinel_seen = None
+    if _raw_min and _raw_max and all(v is not None for v in list(_raw_min) + list(_raw_max)):
+        for _v in list(_raw_min) + list(_raw_max):
+            if abs(float(_v)) >= _SENTINEL:
+                _sentinel_seen = _v
+                break
+    if _sentinel_seen is not None:
+        _emin = _emax = None
+    else:
+        _emin, _emax = _raw_min, _raw_max
     extent_from_header = ([round(_emax[0] - _emin[0], 1), round(_emax[1] - _emin[1], 1)]
                           if _emin and _emax and None not in list(_emin) + list(_emax) else None)
     extent_from_geometry = [_w, _h]
@@ -1070,6 +1084,9 @@ def _from_dxf(path: Path) -> Drawing:
                                       if extent_from_geometry else None),
             "stray_reach_m": _stray_reach_m, "strays": (extent_outliers or {}).get("count"),
             "extmin_units": _emin, "extmax_units": _emax,
+            # Named, not a number: a reader has to be able to tell "no box" from "a box of 0".
+            "header_box": ("none (sentinel %g)" % _sentinel_seen if _sentinel_seen is not None
+                           else ("stated" if _emin and _emax else "none (the file states no extent)")),
             "identity": _identity,
             "extent_disagreement": extent_disagreement,
             "plausibility": plausibility,
