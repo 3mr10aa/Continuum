@@ -1213,7 +1213,7 @@ def build_model(path, wall_height: float | None = None, svg_path: str | None = N
                 plan["walls"] = [
                     {"id": w["id"], "level": "L1", "start": tuple(w["start"]), "end": tuple(w["end"]),
                      "thickness": w["thickness"], "height": wall_height,
-                      "height_source": _height_source(wall_height), "layer": w["layer"],
+                      "height_source": height_source, "layer": w["layer"],
                      "form": "straight", "path": [tuple(w["start"]), tuple(w["end"])],
                      "length": math.hypot(w["end"][0] - w["start"][0], w["end"][1] - w["start"][1]),
                      "source": {"layer": w["layer"], "form": "straight"}}
@@ -1236,11 +1236,21 @@ def build_model(path, wall_height: float | None = None, svg_path: str | None = N
                     f"programs/autodesk/tools/model.py: the page's own recogniser found none in this file")
     verdict = classify(drawing, plan)
 
+    # The height a 3D body needs, decided once the plan is known and before any element is
+    # built. A file that states one is read from the file. A plan with walls and no stated
+    # height is still a building: refusing it left a drawing that opens in 2D and not in 3D,
+    # which is the one thing the user refuses. 3000 mm is used and it is *said*: the source
+    # travels on every element, and the page prints it and lets it be changed.
+    declared_height = wall_height is not None
+    if not declared_height and plan.get("walls"):
+        wall_height = DEFAULT_WALL_HEIGHT_MM
+    height_source = ("declared" if declared_height
+                     else ("default" if plan.get("walls") else "none"))
     walls = [{"id": w["id"], "level": "L1", "start": w["start"], "end": w["end"],
               "axis": w.get("axis"), "face_left": w.get("face_left"),
               "face_right": w.get("face_right"),
               "thickness": w["thickness"], "height": wall_height,
-                      "height_source": _height_source(wall_height), "layer": w["layer"],
+                      "height_source": height_source, "layer": w["layer"],
               "form": w["form"], "path": w.get("path") or [w["start"], w["end"]],
               "length": w.get("length") or math.hypot(w["end"][0] - w["start"][0],
                                                       w["end"][1] - w["start"][1]),
@@ -1267,7 +1277,7 @@ def build_model(path, wall_height: float | None = None, svg_path: str | None = N
               "axis": w.get("axis"), "face_left": w.get("face_left"),
               "face_right": w.get("face_right"),
               "thickness": w["thickness"], "height": wall_height,
-                      "height_source": _height_source(wall_height), "layer": w["layer"],
+                      "height_source": height_source, "layer": w["layer"],
               "form": w.get("form"), "path": w.get("path") or [w["start"], w["end"]],
               "length": w.get("length") or math.hypot(w["end"][0] - w["start"][0],
                                                       w["end"][1] - w["start"][1]),
@@ -1419,7 +1429,7 @@ def build_model(path, wall_height: float | None = None, svg_path: str | None = N
                 for index, o in enumerate(plan["openings"], start=1)]
     columns = [{"id": f"C{index:03d}", "level": "L1", "center": c["center"],
                 "width": c["width"], "depth": c["depth"], "height": wall_height,
-                      "height_source": _height_source(wall_height),
+                      "height_source": height_source,
                 "block": c["block"], "layer": c["layer"], "prims": c.get("prims") or [],
                "certainty": "observed"}
                for index, c in enumerate(plan["columns"], start=1)]
@@ -1441,7 +1451,7 @@ def build_model(path, wall_height: float | None = None, svg_path: str | None = N
                "layer": p["layer"]} for p in plan.get("plates") or []]
     facades = [{"id": f["id"], "level": "L1", "start": f["start"], "end": f["end"],
                 "thickness": f["thickness"], "height": wall_height,
-                      "height_source": _height_source(wall_height),
+                      "height_source": height_source,
                 "length": f.get("length"), "layer": f["layer"], "form": f.get("form"),
                 "layers": f.get("layers") or [], "prims": f.get("prims") or [],
                 "certainty": "observed",
@@ -1874,7 +1884,7 @@ def build_model(path, wall_height: float | None = None, svg_path: str | None = N
         # consumer as if it had been measured. None says "not read"; `declared` says a
         # person passed one in.
         "wall_height": wall_height,
-        "wall_height_source": _height_source(wall_height),
+        "wall_height_source": height_source,
         # Two units, two fields: the model's and the sheet's. A number that does not say which
         # one it is in cannot be checked, and the sheet is not drawn in the model's unit.
         "scale_mm": drawing.meta.get("scale_mm"),
@@ -2011,6 +2021,11 @@ def _wall_that_contains(opening, walls, tolerance_mm=600.0, slack_mm=0.5):
         if lo - slack_mm <= along - half and along + half <= hi + slack_mm:
             return wall["id"]
     return None
+
+
+# The height used when a drawing states none. It is a default and it is named as one: the
+# element carries `height_source: "default"` and the page says so and lets it be changed.
+DEFAULT_WALL_HEIGHT_MM = 3000.0
 
 
 def _height_source(wall_height):
