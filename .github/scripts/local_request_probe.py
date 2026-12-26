@@ -70,6 +70,20 @@ def props(base_url, timeout=15.0):
     if isinstance(default, dict) and "n_ctx" in default and "n_ctx" not in keep:
         keep["n_ctx"] = default["n_ctx"]
     print(f"props: {url} -> {json.dumps(keep, ensure_ascii=False)}")
+    # The other half of the question: a context the machine could not afford is a smaller one.
+    # n_ctx beside the memory the runner has is two numbers a reader can act on; n_ctx alone is
+    # a number that says nothing about why it is that size.
+    memory = {}
+    try:
+        with open("/proc/meminfo", "r", encoding="utf-8") as handle:
+            for line in handle:
+                name, _, rest = line.partition(":")
+                if name in ("MemTotal", "MemAvailable"):
+                    memory[name] = int(rest.strip().split()[0]) // 1024
+    except Exception:  # noqa: BLE001 - a machine that cannot say is not a reason to fail
+        memory = {}
+    if memory:
+        print(f"props: ram_total_mib={memory.get('MemTotal')} ram_available_mib={memory.get('MemAvailable')}")
     return keep
 
 

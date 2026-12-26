@@ -6655,6 +6655,11 @@ jobs:
             throw ("TOOLCHOICE FAILED at the model link: the engine names no local server for " + $choice_model + " (state '" + $local.state + "', error '" + $local.error + "', note '" + $local.note + "'). The route check said the engine pins this model, so a missing server here is the failure, not a skip.")
           }
           Write-Host ("model: " + $local.model + " served at " + $local.base_url)
+          # The context these answers were measured at, beside the answers. A model question
+          # judged on a context nobody printed is a verdict that cannot say whether the model or
+          # the machine was too small - and the ladder picks a smaller context when memory is
+          # short, so the two are not the same question.
+          Write-Host ("model context: n_ctx=" + $local.context + " state=" + $local.state)
           Write-Host ("tool choice: model $choice_model, tool_choice $mode")
           $extra = @()
           if ("${{ inputs.toolchoice_thinking }}" -eq 'true') { $extra += @('--thinking', 'on', '--dump-request') }

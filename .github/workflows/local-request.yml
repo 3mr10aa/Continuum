@@ -84,6 +84,42 @@ jobs:
           python .github/scripts/local_request_probe.py \
             --base-url http://127.0.0.1:8080/v1 --model qwen3-0.6b-q4_k_m --props
 
+      - name: What each context size costs on this machine
+        # The manifest's number is a ceiling chosen once, not a measurement of what a drawing
+        # question needs. This measures the same weights at three sizes and prints, for each,
+        # the peak resident memory and the seconds to load - the two numbers the manifest
+        # records beside every model. A context the machine cannot afford shows up here as a
+        # refused start or a peak that leaves no room, not as a mystery 400 later.
+        run: |
+          set -uo pipefail
+          export LD_LIBRARY_PATH="$(dirname "$LLAMA_SERVER")"
+          for ctx in 2048 4096 8192; do
+            log="$RUNNER_TEMP/llama-ctx-$ctx.log"
+            started=$(date +%s.%N)
+            "$LLAMA_SERVER" -m ~/qwen/Qwen3-0.6B-Q4_K_M.gguf -c "$ctx" -t 4 -ngl 0 \
+              --host 127.0.0.1 --port 8081 --jinja --no-webui -np 1 -a qwen3-0.6b-q4_k_m \
+              -n 512 --temp 0 --chat-template-kwargs '{"enable_thinking": false}' > "$log" 2>&1 &
+            pid=$!
+            ready=""
+            for i in $(seq 1 120); do
+              if curl -sS -o /dev/null http://127.0.0.1:8081/props 2>/dev/null; then ready="$i"; break; fi
+              if ! kill -0 "$pid" 2>/dev/null; then break; fi
+              sleep 1
+            done
+            if [ -z "$ready" ]; then
+              echo "context $ctx: the server did not start - $(tail -3 "$log" | tr '\n' ' ')"
+              wait "$pid" 2>/dev/null || true
+              continue
+            fi
+            hwm=$(awk '/VmHWM/ {print int($2/1024)}' /proc/$pid/status 2>/dev/null)
+            elapsed=$(echo "$(date +%s.%N) - $started" | bc)
+            served=$(curl -sS http://127.0.0.1:8081/props | python -c "import json,sys; d=json.load(sys.stdin); print(d.get('n_ctx'))" 2>/dev/null)
+            echo "context $ctx: n_ctx=$served load_seconds=$elapsed peak_rss_mib=$hwm"
+            kill "$pid" 2>/dev/null || true
+            wait "$pid" 2>/dev/null || true
+            sleep 1
+          done
+
       - name: The engine's request, one thing changed at a time
         # tool_choice auto, required and none; a minimal tool schema with no description; and no
         # tools at all. The column that differs between the refusals and the answer is the cause:
