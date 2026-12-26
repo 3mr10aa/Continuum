@@ -12,6 +12,7 @@ What it photographs, exactly as before:
 and for each frame the three sidecars the app printed for it: .counters, .plan, .units.
 """
 import argparse
+import hashlib
 import json
 import os
 import shutil
@@ -138,6 +139,9 @@ def main():
           f"with nothing open, counters: {empty_line}, units: {empty_units_line}")
 
     frames = []
+    # The md5 of every frame this run has written, so a second frame with the same bytes is
+    # compared with the first instead of passing quietly.
+    seen = {}
     for case in drawn:
         leaf = os.path.basename(case["file"])
         print(f"photographing {case.get('acad_version')}: {leaf}")
@@ -175,6 +179,28 @@ def main():
         # which numbers, next to the frame it applies to.
         sidecar(args.out, name, ".units", newest(args.runner_temp, UNITS, started),
                 "units", "none printed by the app")
+
+        # Two files, one picture. The frame is a claim that this file was drawn; when two frames
+        # come out byte-identical, either the two files hold the same drawing (libredwg's
+        # example_20xx family is one drawing saved in several versions) or one of them was never
+        # drawn. The two are told apart by what the reader decoded, which is in the counters
+        # sidecar: same bytes and the same counts is the first, and the log says so; same bytes
+        # and different counts is a frame that belongs to another file, and that is a failure.
+        digest = hashlib.md5(open(path, "rb").read()).hexdigest()
+        counters_line = read(os.path.join(args.out, os.path.splitext(name)[0] + ".counters"))
+        earlier = seen.get(digest)
+        if earlier is not None:
+            other, other_sha, other_counters = earlier
+            if source_sha != other_sha and counters_line != other_counters:
+                raise Failure(
+                    f"GATE FAILED: {name} and {other} are the same bytes, but the files differ "
+                    f"({source_sha[:12]} and {other_sha[:12]}) and the reader decoded different "
+                    f"things from them ({counters_line!r} and {other_counters!r}) - one of these "
+                    f"frames belongs to the other file")
+            print(f"gate frame: {name} is the same picture as {other} "
+                  f"({'the same counts' if counters_line == other_counters else 'no counts to compare'}"
+                  f"; {source_sha[:12]} and {other_sha[:12]} are two files holding one drawing)")
+        seen[digest] = (name, source_sha, counters_line)
         summary(f"gate: {case.get('acad_version')} {leaf} drawn and photographed, {name}")
 
     with open(os.path.join(args.runner_temp, "gate-frames.txt"), "w", encoding="utf-8") as handle:
