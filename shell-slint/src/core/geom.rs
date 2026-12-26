@@ -313,6 +313,10 @@ pub struct Model {
     /// reader. Its own number, because a facade row that pairs "32 openings" with a length that
     /// covers 36 bays is two numbers from two counts wearing one name.
     pub facade_glazed_bays: f32,
+    /// The openings the file states that no wall carries. The interior row counts the doors a
+    /// wall hosts, and 66 of 77 without a word about the other 11 reads as a count that does not
+    /// add up; the reason is a fact about the drawing, so it is carried and printed beside it.
+    pub openings_without_a_host: usize,
     /// How the reader represents an opening: inside the wall or as a gap between two walls.
     pub openings_are: String,
     pub walls: Vec<Wall>,

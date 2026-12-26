@@ -145,6 +145,11 @@ pub fn parse(v: &Value) -> Result<Model, String> {
             ));
         }
         m.wall_lengths.sort_by(|a, b| a.0.cmp(&b.0));
+        m.openings_without_a_host = v
+            .get("wall_lengths")
+            .and_then(|w| w.get("openings_without_a_host"))
+            .and_then(|x| x.as_u64())
+            .unwrap_or(0) as usize;
         m.facade_glazed_bays = v
             .get("wall_lengths")
             .and_then(|w| w.get("facade"))

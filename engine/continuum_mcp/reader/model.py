@@ -1086,6 +1086,14 @@ def _wall_lengths(walls, openings, facades=None):
     # them: on 25 December two people added the same column in their heads in the same hour and
     # both got it wrong. A total that is typed is a defect waiting to happen; this one is summed.
     out["openings_are"] = "inside_the_wall"
+    # Every opening the file states, and the ones no wall carries. A row that counts 66 of 77
+    # doors and says nothing about the other 11 reads as a count that does not add up; the
+    # reason is a fact about the drawing, so it is counted here and printed beside the number.
+    wall_ids = {w.get("id") for w in (walls or ())}
+    unhosted = [o for o in (openings or ())
+                if not o.get("host") or o.get("host") not in wall_ids]
+    out["openings_total"] = len(openings or ())
+    out["openings_without_a_host"] = len(unhosted)
     out["totals"] = {
         "solid": round(out["interior"]["solid"] + out["facade"]["solid"]
                        + out["curved"]["through_openings"], 1),

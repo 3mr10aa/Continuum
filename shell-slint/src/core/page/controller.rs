@@ -687,6 +687,16 @@ impl Controller {
                     iso(*solid as usize), iso(*through as usize), iso(*openings),
                     iso((*opening_len - bays) as usize), iso(bays as usize)
                 )
+            } else if name == "interior" && sheet.model.openings_without_a_host > 0 {
+                // A count of 66 where the file states 77 doors is not a count that does not add
+                // up: 11 doors are drawn with no wall carrying them, and the reader does not put
+                // a width into a wall that is not there. The number stays the count of what was
+                // measured, and the reason sits beside it instead of being left to be guessed.
+                format!(
+                    "صلب {} مم · خلال الفتحات {} مم · {} فتحة {} مم · {} فتحة بلا مضيف مش محسوبة",
+                    iso(*solid as usize), iso(*through as usize), iso(*openings),
+                    iso(*opening_len as usize), iso(sheet.model.openings_without_a_host)
+                )
             } else {
                 format!(
                     "صلب {} مم · خلال الفتحات {} مم · {} فتحة {} مم",
