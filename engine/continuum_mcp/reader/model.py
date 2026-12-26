@@ -1351,8 +1351,18 @@ def build_model(path, wall_height: float | None = None, svg_path: str | None = N
                  "axis_point": o.get("axis_point"), "lateral_mm": o.get("lateral_mm"),
                  "clear_width_mm": o.get("clear_width_mm"),
                  "inside_wall": o.get("inside_wall", False),
-                 "width": o["width"], "height": 2100.0 if o["kind"] == "door" else 1200.0,
-                 "sill": 0.0 if o["kind"] == "door" else 900.0,
+                 # A plan has no z. A height the drawing does not state is `None` with
+                 # `unstated` beside it - never 2,100 mm for a door and 1,200 for a window,
+                 # which is a number this reader would have written itself and then reported
+                 # as if the drawing had said it.
+                 "width": o["width"], "width_source": o.get("width_source"),
+                 "leaf_mm": o.get("leaf_mm"), "leaf_source": o.get("leaf_source"),
+                 "height": o.get("height"), "height_source": o.get("height_source"),
+                 "sill": o.get("sill"), "sill_source": o.get("sill_source"),
+                 "offset": o.get("offset"),
+                 "measured_from": o.get("measured_from"),
+                 "nearest_wall_mm": o.get("nearest_wall_mm"),
+                 "symbol_shape": o.get("symbol_shape"),
                  "center": o["center"], "layer": o["layer"], "symbol": o.get("symbol"),
                  "gap_between": o.get("gap_between"),
                  # The two walls a gap-opening is cut between, and its station measured on the

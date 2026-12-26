@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-26T11:09Z",
+ "generated_at": "2026-12-26T11:19Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -2141,14 +2141,14 @@
   },
   {
    "path": "engine/continuum_mcp/reader/model.py",
-   "bytes": 119614,
-   "sha256": "a2f4b8d96ac425f1eac1ac1b1d4fc8fa6c43575ef013240abb629f3f93052293",
+   "bytes": 120323,
+   "sha256": "60c95ba3ee5d7a27146e93b1f69c9fcce677fa5f2c96ac8b2bfd4c52c5533905",
    "state": "unclassified"
   },
   {
    "path": "engine/continuum_mcp/reader/plan.py",
-   "bytes": 291720,
-   "sha256": "1ed5804f3a9c4e411fe8667d77549595685610ea26a47edf9a5694b0f26be6ad",
+   "bytes": 305993,
+   "sha256": "44014d8d3c3946f0157417b37abfbe36364b25c955d2b59f3cfbb6bba1bf7262",
    "state": "unclassified"
   },
   {
