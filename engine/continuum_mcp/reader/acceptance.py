@@ -9,9 +9,41 @@ whose numbers include a zero standing in for an unstated value.
 """
 from .model import zeroes_without_a_source
 
-PROVISIONAL_OPENINGS = (
-    "PROVISIONAL: the door-leaf reading is unconfirmed - a leaf arc may be counted as a second "
-    "opening - so this count is not yet a measurement")
+# The openings are measured, not provisional: there is no path in this tree that turns a door
+# leaf's arc into an opening - a symbol whose id was already claimed is dropped before the opening
+# count sees it - so a warning about a doubled door would be a warning about a risk that is not
+# here. The count is a count.
+
+
+def _deviation(reference):
+    """The deviation and the coverage, and whether the deviation is inside its tolerance.
+
+    A number beside a tolerance is read as "close enough" until someone compares them. When the
+    furthest wall face is 140 mm from the nearest drawn line and the tolerance is 50 mm, that is
+    an exceedance and the row says so in words, not only in two numbers a reader has to subtract.
+    """
+    hausdorff = reference.get("hausdorff") or {}
+    coverage = reference.get("report") or {}
+    raw = reference.get("coverage") or {}
+    mm = hausdorff.get("mm")
+    tolerance = hausdorff.get("tolerance_mm")
+    exceeded = None if mm is None or tolerance is None else mm > tolerance
+    return {
+        "hausdorff_mm": mm,
+        "tolerance_mm": tolerance,
+        "exceeded": exceeded,
+        "over_by_mm": (round(mm - tolerance, 1) if exceeded else 0.0) if exceeded is not None else None,
+        "statement": (None if exceeded is None else
+                      (f"EXCEEDS the tolerance: a wall face sits {mm:g} mm from the nearest drawn "
+                       f"line against a {tolerance:g} mm tolerance, {mm - tolerance:g} mm over"
+                       if exceeded else
+                       f"within the {tolerance:g} mm tolerance ({mm:g} mm at worst)")),
+        "coverage": coverage.get("headline"),
+        "coverage_raw": {"covered": raw.get("with_a_wall_face"),
+                         "drawn_segments": raw.get("drawn_segments"),
+                         "for_reporting": False},
+        "note": "the deviation and the coverage, each with its tolerance",
+    }
 
 
 def _quantity(counts, key, provisional=False):
@@ -49,19 +81,11 @@ def acceptance_row(model, budget=None):
             "plates": _quantity(counts, "plates"),
             "columns": _quantity(counts, "columns"),
             "walls": _quantity(counts, "walls"),
-            "openings": _quantity(counts, "openings", provisional=True),
+            "openings": _quantity(counts, "openings"),
             "unit": "count",
             "note": "null means not read; zero means read and found to be none",
         },
-        "deviation": {
-            "hausdorff_mm": (reference.get("hausdorff") or {}).get("mm"),
-            "tolerance_mm": (reference.get("hausdorff") or {}).get("tolerance_mm"),
-            "coverage": (reference.get("report") or {}).get("headline"),
-            "coverage_raw": {"covered": (reference.get("coverage") or {}).get("with_a_wall_face"),
-                             "drawn_segments": (reference.get("coverage") or {}).get("drawn_segments"),
-                             "for_reporting": False},
-            "note": "the deviation and the coverage, each with its tolerance",
-        },
+        "deviation": _deviation(reference),
         "budget": (budget or (model.get("meta") or {}).get("memory_budget") or {}).get("summary"),
     }
     # The guard is wired here, where the report is built: a row carrying a zero for an unstated
@@ -70,7 +94,6 @@ def acceptance_row(model, budget=None):
     unstated_zeroes = zeroes_without_a_source(model)
     row["unstated_zeroes"] = unstated_zeroes
     row["debt"] = list(model.get("debt") or []) + [
-        "openings: the door-leaf reading is unconfirmed, so every openings count is provisional",
         "clear width: the openings with no named wall carry null and a reason, and enter the "
         "quantities table as their own column rather than as a zero",
     ]
@@ -104,10 +127,12 @@ def render(rows):
         q = row["quantities"]
         out.append("   quantities   " + " · ".join(
             f"{key} {q[key]['value'] if q[key]['value'] is not None else 'null'}"
-            for key in ("plates", "columns", "walls", "openings")) + "  (openings PROVISIONAL)")
+            for key in ("plates", "columns", "walls", "openings")))
         d = row["deviation"]
         out.append(f"   deviation    Hausdorff {d['hausdorff_mm']} mm (tolerance {d['tolerance_mm']})"
                    f" · coverage {d['coverage']}")
+        if d.get("statement"):
+            out.append(f"                {d['statement']}")
         out.append(f"   budget       {row['budget']}")
         if row["unstated_zeroes"]:
             out.append(f"   REFUSED      {len(row['unstated_zeroes'])} zero(es) standing in for an "

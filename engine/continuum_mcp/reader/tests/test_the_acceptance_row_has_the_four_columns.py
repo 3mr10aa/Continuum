@@ -29,15 +29,20 @@ def test_the_four_columns_are_in_one_row(row):
     assert row["quantities"]["plates"]["value"] == 20
 
 
-def test_the_openings_are_named_provisional_in_the_row_itself(row):
+def test_the_openings_are_a_count_not_a_provisional(row):
+    """No path in this tree turns a door leaf into a second opening, so the count is a count."""
     openings = row["quantities"]["openings"]
-    assert openings["value"] is not None
-    assert "PROVISIONAL" in openings["status"]
+    assert openings["value"] == 109
+    assert "status" not in openings or "PROVISIONAL" not in str(openings.get("status"))
 
 
 def test_the_deviation_is_per_file_and_carries_its_tolerance(row):
     assert row["deviation"]["hausdorff_mm"] is not None
     assert row["deviation"]["tolerance_mm"] == 50.0
+    # 140 mm against a 50 mm tolerance is an exceedance, said in words and in the arithmetic.
+    assert row["deviation"]["exceeded"] is True
+    assert row["deviation"]["over_by_mm"] == row["deviation"]["hausdorff_mm"] - 50.0
+    assert "EXCEEDS" in row["deviation"]["statement"]
     assert "tolerance 50 mm" in row["deviation"]["coverage"]
     assert row["deviation"]["coverage_raw"]["for_reporting"] is False
 
@@ -63,5 +68,5 @@ def test_the_render_puts_each_number_with_its_basis(row):
     text = render([row])
     assert "MEASUREMENT" in text and "extent" in text and "quantities" in text
     assert "Hausdorff" in text and "tolerance" in text
-    assert "PROVISIONAL" in text
+    assert "PROVISIONAL" not in text
     assert "budget:" in text

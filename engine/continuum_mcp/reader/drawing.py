@@ -694,6 +694,11 @@ def _from_dxf(path: Path) -> Drawing:
         "geometry": (f"the bounding box of {len(prims)} primitives as expanded, in millimetres")}
     extent_outliers = None
     extent_of_the_drawing = None
+    # The unit test reads the drawing, not the coordinate space it was placed in: one stray axis
+    # marker 9.4 km away made a 131 x 151 m building look like a 9.5 km one, and the unit verdict
+    # was being taken on that box. The inliers are used when the header gives a box; without a
+    # header there is nothing to call an outlier and every primitive counts.
+    prims_for_units = prims
     if extent_from_header and _emin and _emax:
         # The header is in the file's declared unit and the primitives are in millimetres, so
         # the box is converted before anything is compared with it: comparing two units put
@@ -723,6 +728,7 @@ def _from_dxf(path: Path) -> Drawing:
         # big the drawing is. One stray primitive 9.4 km from the header's centre made the first
         # one 9.4 km across on a 131 x 151 m building, and it was printed as the building's size.
         _in = [_p for _p in prims if (_p.get("handle") or "") not in _far_handles]
+        prims_for_units = _in
         if _in:
             _xs = [_p[0] for _prim in _in for _p in (_prim.get("pts") or [])]
             _ys = [_p[1] for _prim in _in for _p in (_prim.get("pts") or [])]
@@ -748,7 +754,13 @@ def _from_dxf(path: Path) -> Drawing:
     # converted cannot be told from one that has not by looking at it, which is why the
     # conversion happens here and nowhere else.
     declared = float(read.get("scale_mm") or 1.0)
-    unit_read = _implied_unit_mm(prims, layers, declared)
+    unit_read = _implied_unit_mm(prims_for_units, layers, declared)
+    if extent_outliers:
+        unit_read["extent_used"] = {
+            "primitives": len(prims_for_units), "of": len(prims),
+            "excluded": extent_outliers["count"],
+            "rule": ("the unit test measures the drawing's own box: primitives outside the "
+                     "header's box are excluded by name in extent_outliers")}
     implied = unit_read.get("chosen")
     units = {"declared_mm": declared, "applied_mm": declared, "source": "file_header",
              "derived_from_walls": False, "unresolved": False,
