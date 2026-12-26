@@ -158,7 +158,8 @@ def _redact(text: str, secret: str = "", limit: int = 240) -> str:
     if secret and len(secret) >= 6:
         line = line.replace(secret, "***")
     line = _re.sub(r"(?i)\b(bearer\s+)[A-Za-z0-9._\-]{8,}", r"\1***", line)
-    line = _re.sub(r"\b(sk|pk|rk|api|key)[-_][A-Za-z0-9_\-]{12,}", r"\1-***", line)
+    line = _re.sub(r"(?i)\b(sk|pk|rk|api|key|gsk|xai|hf|r8|pplx|or)[-_][A-Za-z0-9_\-]{12,}", r"\1-***", line)
+    line = _re.sub(r"AIza[0-9A-Za-z_\-]{20,}", "AIza***", line)
     return line[:limit]
 
 
@@ -2324,7 +2325,7 @@ class ApiServer:
                     # The person stopped waiting: the stream closing is the cancel.
                     return
                 except Exception as exc:  # noqa: BLE001
-                    emit("done", {"error": str(exc)})
+                    emit("done", {"error": _redact(str(exc))})
                     return
 
             def _chat(self):
@@ -3503,7 +3504,7 @@ class ApiServer:
                                             "reason": str(exc)[:120]})
                         break
                     except PermissionDenied as exc:
-                        emit("error", {"code": "permission_denied", "message": str(exc)})
+                        emit("error", {"code": "permission_denied", "message": _redact(str(exc))})
                         break
                     except Exception as exc:
                         _row_provider = str(model.get("provider") or model.get("model") or "")
@@ -3568,13 +3569,13 @@ class ApiServer:
                                             "fell_back_to": nxt.get("model", ""),
                                             "provider": nxt.get("provider", ""),
                                             "attempt": _attempt + 1,
-                                            "reason": f"{type(exc).__name__}: {exc}"})
+                                            "reason": _redact(f"{type(exc).__name__}: {exc}")})
                             app.run_log.append({"event": "model_fallback",
                                                 "attempt": _attempt + 1,
                                                 "from": model.get("model", ""),
                                                 "to": nxt.get("model", ""),
                                                 "provider": nxt.get("provider", ""),
-                                                "failed_with": f"{type(exc).__name__}: {exc}"[:200]})
+                                                "failed_with": _redact(f"{type(exc).__name__}: {exc}", limit=200)})
                             model = nxt
                             if str(nxt.get("provider") or "") == LOCAL_PROVIDER_ID:
                                 # The tool budget is measured against the context the local
@@ -3599,7 +3600,7 @@ class ApiServer:
                         emit("log", {"event": "model_call_failed",
                                      "provider": model.get("provider", ""),
                                      "model": model.get("model", ""),
-                                     "reason": f"{type(exc).__name__}: {exc}"[:800]})
+                                     "reason": _redact(f"{type(exc).__name__}: {exc}", limit=300)})
                         from . import netcheck
                         if not netcheck.online():
                             code = "no_network"
