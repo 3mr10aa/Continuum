@@ -24,7 +24,8 @@ def test_the_four_columns_are_in_one_row(row):
     assert row["measurement"]["declared_input_unit"] == "m"
     assert row["measurement"]["factor_to_mm"] == 1000.0
     assert row["measurement"]["resolution"].startswith("resolved")
-    assert row["extent"]["of_primitives"] and row["extent"]["of_the_drawing"]
+    assert row["extent"]["of_primitives_mm"] and row["extent"]["of_the_drawing_mm"]
+    assert row["extent"]["span_m"] == pytest.approx(151.43, abs=0.1)
     assert row["quantities"]["walls"]["value"] == 220
     assert row["quantities"]["columns"]["value"] == 99
     assert row["quantities"]["plates"]["value"] == 20

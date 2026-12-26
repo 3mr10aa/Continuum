@@ -48,7 +48,7 @@ def test_the_header_and_the_primitives_are_compared_in_one_unit(drawing_path):
     assert outliers["of_primitives"] == 11029
     # The one that is outside is 9.4 km away, and it is named.
     assert outliers["furthest"][0]["handle"] == "BD7D1"
-    assert max(meta["extent_of_the_drawing"]) < 200_000.0
+    assert max(meta["extent_of_the_drawing_mm"]) < 200_000.0
 
 
 @pytest.mark.needs_drawing("26-3")

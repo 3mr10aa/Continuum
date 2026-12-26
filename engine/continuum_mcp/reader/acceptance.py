@@ -75,8 +75,9 @@ def acceptance_row(model, budget=None):
             "note": "the unit the drawing was measured in, and where it came from",
         },
         "extent": {
-            "of_primitives": (model.get("meta") or {}).get("extent_of_primitives"),
-            "of_the_drawing": (model.get("meta") or {}).get("extent_of_the_drawing"),
+            "of_primitives_mm": (model.get("meta") or {}).get("extent_of_primitives_mm"),
+            "of_the_drawing_mm": (model.get("meta") or {}).get("extent_of_the_drawing_mm"),
+            "span_m": (model.get("meta") or {}).get("span_m"),
             "region_from": geometry,
             "note": "what the drawing covers, and what region it was cut from",
         },
@@ -127,7 +128,8 @@ def render(rows):
                    f" · {m['resolution']}"
                    + (f" · paper unit assumed {m['assumed']}" if m.get("assumed") else ""))
         e = row["extent"]
-        out.append(f"   extent       primitives {e['of_primitives']} · drawing {e['of_the_drawing']}"
+        out.append(f"   extent       primitives {e['of_primitives_mm']} mm · drawing "
+                   f"{e['of_the_drawing_mm']} mm · span {e['span_m']} m"
                    f" · region_from {e['region_from']}")
         q = row["quantities"]
         out.append("   quantities   " + " · ".join(

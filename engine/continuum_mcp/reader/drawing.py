@@ -493,6 +493,55 @@ def _geometry_unit_candidates(prims):
                        f"({', '.join(fitting)}): the file does not say which")}
 
 
+def _unit_from_dimensions(prims):
+    """A unit chosen from the drawing's own sizes, before any wall exists.
+
+    The wall test cannot run first: walls are built in the resolved unit, so a resolver that needs
+    walls is a circle, and the circle closes by silently falling back to the declared unit - which
+    is how a rebar table in inches was reported as 4.4 km of building. Sizes are there from the
+    first primitive: a drawing's median line is a few hundred millimetres at most, and the same
+    line read in the wrong unit is metres or microns.
+    """
+    # The size of a primitive, not the length of one of its edges: a table's cell is a rectangle
+    # whose longest side is the cell, and the drawing's sizes are what is being judged.
+    lengths = []
+    for prim in prims:
+        pts = prim.get("pts") or ()
+        if len(pts) < 2:
+            continue
+        xs = [p[0] for p in pts]
+        ys = [p[1] for p in pts]
+        size = max(max(xs) - min(xs), max(ys) - min(ys))
+        if size > 0:
+            lengths.append(size)
+    if not lengths:
+        return {"chosen": None, "reason": "no measurable line in the drawing", "evidence": {}}
+    lengths.sort()
+    def pct(fraction):
+        return lengths[min(len(lengths) - 1, int(fraction * len(lengths)))]
+    median_units, p90_units = pct(0.5), pct(0.9)
+    table = {}
+    for factor, name in ((1.0, "mm"), (10.0, "cm"), (25.4, "inch"), (304.8, "ft"), (1000.0, "m")):
+        median_mm = median_units * factor
+        p90_mm = p90_units * factor
+        # A drawn line is between a few millimetres and a few hundred metres; the median of a
+        # drawing's linework is under three metres in every real plan seen here.
+        plausible = 5.0 <= median_mm <= 3000.0 and p90_mm <= 500000.0
+        table[name] = {"factor": factor, "median_mm": round(median_mm, 2),
+                       "p90_mm": round(p90_mm, 1), "plausible": plausible}
+    qualifying = [(name, row) for name, row in table.items() if row["plausible"]]
+    if not qualifying:
+        return {"chosen": None, "reason": "no unit makes the drawing's line sizes plausible",
+                "evidence": table}
+    # The middle of the band wins ties: a line of a few hundred millimetres is a plan detail.
+    qualifying.sort(key=lambda item: (abs(item[1]["median_mm"] - 300.0), -item[1]["median_mm"]))
+    name, row = qualifying[0]
+    return {"chosen": row["factor"], "unit": name, "evidence": table,
+            "reason": (f"the drawing's median line is {row['median_mm']:g} mm in {name} "
+                       f"(90th percentile {row['p90_mm']:g} mm), and that is the only reading of "
+                       f"its sizes that is a drawing")}
+
+
 def _implied_unit_mm(prims, layers, declared):
     """The unit the walls themselves measure, and the runner-up it beat.
 
@@ -777,6 +826,17 @@ def _from_dxf(path: Path) -> Drawing:
             "rule": ("the unit test measures the drawing's own box: primitives outside the "
                      "header's box are excluded by name in extent_outliers")}
     implied = unit_read.get("chosen")
+    # The circle: the wall test needs walls, and walls are built in the resolved unit. When it
+    # finds nothing, the drawing's sizes decide - they exist before any wall does - and the walls
+    # confirm or contradict afterwards.
+    dimension_read = None
+    if implied is None:
+        dimension_read = _unit_from_dimensions(prims_for_units)
+        if dimension_read.get("chosen") is not None:
+            implied = dimension_read["chosen"]
+            unit_read["chosen"] = implied
+            unit_read["reason"] = dimension_read["reason"]
+            unit_read["dimension_evidence"] = dimension_read["evidence"]
     units = {"declared_mm": declared, "applied_mm": declared, "source": "file_header",
              "derived_from_walls": False, "unresolved": False,
              "chosen": implied, "runner_up": unit_read.get("runner_up"),
@@ -787,7 +847,12 @@ def _from_dxf(path: Path) -> Drawing:
              "chosen_thickness_mm": unit_read.get("chosen_thickness_mm"),
              "runner_up_walls": unit_read.get("runner_up_walls"),
              "runner_up_thickness_mm": unit_read.get("runner_up_thickness_mm"),
-             "evidence": unit_read.get("evidence") or {}}
+             "evidence": unit_read.get("evidence") or {},
+             "resolution_evidence": (
+                 "walls" if unit_read.get("chosen_walls") and not dimension_read else
+                 ("dimensions" if dimension_read else "declared")),
+             "dimension_evidence": unit_read.get("dimension_evidence"),
+             "confirmed_by_walls": bool(unit_read.get("chosen_walls"))}
     # The header keeps its say: a declared unit the walls confirm is the file's unit, and no
     # geometry reading outranks it. The geometry only decides when the header's unit does not
     # make walls at all.
@@ -890,15 +955,58 @@ def _from_dxf(path: Path) -> Drawing:
             _denominator = float(_scale_text.split(":", 1)[1])
         except ValueError:
             _denominator = None
+    # The extents were taken with the declared unit before the unit was resolved. When the
+    # resolution disagrees with the declaration they are recomputed here, once, with the factor
+    # that is actually applied - a box measured with the wrong factor is the 4.4 km rebar table.
+    if units.get("applied_mm") and _emin and _emax and units["applied_mm"] != declared:
+        _f = float(units["applied_mm"])
+        extent_from_header = [round((_emax[0] - _emin[0]) * _f, 1),
+                              round((_emax[1] - _emin[1]) * _f, 1)]
+        _cx, _cy = (_emin[0] + _emax[0]) / 2.0 * _f, (_emin[1] + _emax[1]) / 2.0 * _f
+        _hw = max((_emax[0] - _emin[0]) * _f, 1e-9)
+        _hh = max((_emax[1] - _emin[1]) * _f, 1e-9)
+        _far, _in = [], []
+        for _prim in prims:
+            _pts = _prim.get("pts") or []
+            if not _pts:
+                continue
+            _px = sum(_p[0] for _p in _pts) / len(_pts)
+            _py = sum(_p[1] for _p in _pts) / len(_pts)
+            if abs(_px - _cx) > _hw or abs(_py - _cy) > _hh:
+                _far.append(_prim)
+            else:
+                _in.append(_prim)
+        extent_outliers = {
+            "count": len(_far), "of_primitives": len(prims),
+            "rule": "a primitive whose centre lies outside the header's own box, in the unit the "
+                    "reading resolved",
+            "furthest": [{"handle": p.get("handle") or ""} for p in _far[:5]]}
+        if _in:
+            _xs = [_p[0] for _prim in _in for _p in (_prim.get("pts") or [])]
+            _ys = [_p[1] for _prim in _in for _p in (_prim.get("pts") or [])]
+            if _xs and _ys:
+                extent_of_the_drawing = [round(max(_xs) - min(_xs), 1),
+                                         round(max(_ys) - min(_ys), 1)]
+        extent_region_from["drawing"] = (
+            f"the bounding box of the {len(_in)} primitives whose centre is inside the header's "
+            f"box, in the resolved unit; {len(_far)} outside it are named in extent_outliers")
+        extent_region_from["recomputed_with"] = (
+            f"factor {units['applied_mm']} (resolved), not the declared {declared}")
+
     meta = {"suffix": path.suffix.lower(), "insunits": read["insunits"],
             "declared_unit": declared_unit, "bbox_in_declared_unit": bbox_in_declared_unit,
             "extent_from_header": extent_from_header, "extent_from_geometry": extent_from_geometry,
             "extent_region_from": extent_region_from, "extent_outliers": extent_outliers,
             # The primitives' box and the drawing's box, as two numbers with two names: 9.4 km
             # and 131 x 151 m are both true and they answer different questions.
-            "extent_of_primitives": extent_from_geometry,
-            "extent_of_the_drawing": extent_of_the_drawing,
-            "extmin": _emin, "extmax": _emax,
+            # The unit is in the name: a field called `extent_of_primitives` was read as metres by
+            # one consumer and as millimetres by another, and both were reading the same number.
+            "extent_of_primitives_mm": extent_from_geometry,
+            "extent_of_the_drawing_mm": extent_of_the_drawing,
+            # One reference number, in metres, for anything that quotes the drawing's size.
+            "span_m": (round(max(extent_of_the_drawing) / 1000.0, 2)
+                       if extent_of_the_drawing else None),
+            "extmin_units": _emin, "extmax_units": _emax,
             "identity": _identity,
             "extent_disagreement": extent_disagreement,
             "plausibility": plausibility,
@@ -925,6 +1033,8 @@ def _from_dxf(path: Path) -> Drawing:
                     f"unresolved: {units.get('choice_reason') or 'no unit makes walls'}; the "
                     f"declared unit was applied (factor {units['applied_mm']})"),
                 "resolution_source": units.get("source"),
+                "resolution_evidence": units.get("resolution_evidence"),
+                "confirmed_by_walls": units.get("confirmed_by_walls"),
             },
             # Which unit was applied and where it came from: header, walls, or a conflict.
             "units_detail": units,

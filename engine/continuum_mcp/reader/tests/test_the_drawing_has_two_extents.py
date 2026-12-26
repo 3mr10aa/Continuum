@@ -23,8 +23,8 @@ def meta(drawing_path):
 
 
 def test_the_drawing_and_its_primitives_have_different_extents(meta):
-    drawing = meta["extent_of_the_drawing"]
-    primitives = meta["extent_of_primitives"]
+    drawing = meta["extent_of_the_drawing_mm"]
+    primitives = meta["extent_of_primitives_mm"]
     # 131.8 x 151.4 m, which is what the header states in metres.
     assert drawing[0] == pytest.approx(131780.3, abs=1.0)
     assert drawing[1] == pytest.approx(151426.2, abs=1.0)
