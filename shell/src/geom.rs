@@ -129,6 +129,26 @@ pub struct ElementRec {
 }
 
 #[derive(Debug, Clone, Default)]
+/// One element the reader found outside its type's range: which field missed, by how much, the
+/// range it missed, and the type it looks like instead. Carried so the two trees describe the
+/// same record; nothing in this crate reads it.
+#[derive(Debug, Clone, Default)]
+pub struct RangeRow {
+    pub id: String,
+    pub suggested: String,
+    pub fields: Vec<(String, f32, f32, f32)>,
+}
+
+/// How many elements of one type the reader found, and how many of them are inside the type's
+/// range. Carried so the two trees describe the same record; nothing in this crate reads it.
+#[derive(Debug, Clone, Default)]
+pub struct RangeCount {
+    pub kind_en: String,
+    pub count: usize,
+    pub in_range: usize,
+    pub out_of_range: usize,
+}
+
 pub struct Model {
     pub elements: Vec<ElementRec>,
     pub schema: String,
@@ -144,6 +164,26 @@ pub struct Model {
     /// Records the file calls walls that do not meet the minimum a wall has to meet. Carried so
     /// the two trees describe the same record; nothing in this crate reads it.
     pub walls_unqualified: Vec<(String, String)>,
+    /// Which kind of drawing the file states it is, and the sentence behind that reading.
+    /// Carried so the two trees describe the same record; nothing in this crate reads it.
+    pub drawing_kind: String,
+    pub drawing_kind_reason: String,
+    /// The glazed area of the facade, in square metres.
+    pub facade_glazed_bays: f32,
+    /// The file's own level marks: the name, its height, its kind and its number.
+    pub level_marks: Vec<(String, f32, String, String)>,
+    /// What the file says its openings are, in its own words.
+    pub openings_are: String,
+    /// How many openings the file places with no wall to host them.
+    pub openings_without_a_host: usize,
+    /// The reader's own table of elements outside their type's range, and the count per type.
+    pub range_rows: Vec<RangeRow>,
+    pub ranges: Vec<RangeCount>,
+    /// The storey height the file states, when it states one. `None` is the file not saying,
+    /// which is not the same as zero and is never filled in with a number somebody picked.
+    pub storey_height: Option<f32>,
+    /// Each wall's length and thickness as the file gives them, with its level.
+    pub wall_lengths: Vec<(String, usize, f32, f32, usize, f32)>,
 }
 
 impl Model {
@@ -178,6 +218,9 @@ pub struct Scene {
     pub indices: Vec<u32>,
     pub bbox_min: [f32; 3],
     pub bbox_max: [f32; 3],
+    /// Each wall's height as the solid draws it, with the level and the wall it belongs to.
+    /// Carried so the two trees describe the same record; nothing in this crate reads it.
+    pub wall_heights: Vec<(String, f32, f32, String, String)>,
 }
 
 impl Scene {
