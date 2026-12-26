@@ -832,6 +832,17 @@ def _from_dxf(path: Path) -> Drawing:
     dimension_read = None
     if implied is None:
         dimension_read = _unit_from_dimensions(prims_for_units)
+        # A declaration the drawing's own sizes agree with is not overruled by a rule looking for
+        # a rescuer: the sizes are consulted to test the declaration, and only to replace it when
+        # it fails. Overruling it turned a 4.4 m column layout declared in millimetres into 119 m.
+        declared_row = (dimension_read.get("evidence") or {}).get(_unit_name(declared)) or {}
+        if declared_row.get("plausible"):
+            dimension_read = {**dimension_read, "chosen": declared,
+                              "reason": (f"the file declares {_unit_name(declared)} and the "
+                                         f"drawing's median size is "
+                                         f"{declared_row.get('median_mm'):g} mm in it, which is a "
+                                         f"drawing"),
+                              "kept_declaration": True}
         if dimension_read.get("chosen") is not None:
             implied = dimension_read["chosen"]
             unit_read["chosen"] = implied
@@ -958,7 +969,7 @@ def _from_dxf(path: Path) -> Drawing:
     # The extents were taken with the declared unit before the unit was resolved. When the
     # resolution disagrees with the declaration they are recomputed here, once, with the factor
     # that is actually applied - a box measured with the wrong factor is the 4.4 km rebar table.
-    if units.get("applied_mm") and _emin and _emax and units["applied_mm"] != declared:
+    if units.get("applied_mm") and _emin and _emax:
         _f = float(units["applied_mm"])
         extent_from_header = [round((_emax[0] - _emin[0]) * _f, 1),
                               round((_emax[1] - _emin[1]) * _f, 1)]
@@ -980,7 +991,11 @@ def _from_dxf(path: Path) -> Drawing:
             "count": len(_far), "of_primitives": len(prims),
             "rule": "a primitive whose centre lies outside the header's own box, in the unit the "
                     "reading resolved",
-            "furthest": [{"handle": p.get("handle") or ""} for p in _far[:5]]}
+            "furthest": [{"handle": p.get("handle") or "",
+                          "distance_from_header_centre": round(
+                              (((sum(q[0] for q in (p.get("pts") or [(0, 0)])) / max(len(p.get("pts") or [1]), 1)) - _cx) ** 2
+                               + ((sum(q[1] for q in (p.get("pts") or [(0, 0)])) / max(len(p.get("pts") or [1]), 1)) - _cy) ** 2) ** 0.5, 1)}
+                         for p in _far[:5]]}
         if _in:
             _xs = [_p[0] for _prim in _in for _p in (_prim.get("pts") or [])]
             _ys = [_p[1] for _prim in _in for _p in (_prim.get("pts") or [])]
@@ -991,7 +1006,7 @@ def _from_dxf(path: Path) -> Drawing:
             f"the bounding box of the {len(_in)} primitives whose centre is inside the header's "
             f"box, in the resolved unit; {len(_far)} outside it are named in extent_outliers")
         extent_region_from["recomputed_with"] = (
-            f"factor {units['applied_mm']} (resolved), not the declared {declared}")
+            f"factor {units['applied_mm']:g} (the one applied), not the declared {declared:g}")
 
     meta = {"suffix": path.suffix.lower(), "insunits": read["insunits"],
             "declared_unit": declared_unit, "bbox_in_declared_unit": bbox_in_declared_unit,
