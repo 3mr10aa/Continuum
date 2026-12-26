@@ -42,27 +42,42 @@ def test_the_model_declares_where_its_geometry_lives():
     assert source["model_space_from_blocks"] and source["model_space_direct"]
 
 
-def test_a_plan_carried_in_blocks_says_blocks():
+def _minimal_dxf(path, block_names=(), inserts=0):
+    """A file with the sections the census reads, so a synthetic case has a real file behind it."""
+    lines = ["0", "SECTION", "2", "BLOCKS"]
+    for name in block_names:
+        lines += ["0", "BLOCK", "8", "0", "2", name, "0", "ENDBLK"]
+    lines += ["0", "ENDSEC", "0", "SECTION", "2", "ENTITIES"]
+    for _ in range(inserts):
+        lines += ["0", "INSERT", "8", "0", "2", block_names[0] if block_names else "B"]
+    lines += ["0", "ENDSEC", "0", "EOF"]
+    path.write_text("\n".join(lines) + "\n")
+    return path
+
+
+def test_a_plan_carried_in_blocks_says_blocks(tmp_path):
     """The case a model-space reader would have got wrong, asserted on its own."""
+    file = _minimal_dxf(tmp_path / "blocks.dxf", block_names=("BLK1",), inserts=3)
     prims = [{"handle": f"1A{i}/2B{i}", "layer": "0", "type": "line",
               "pts": [(0.0, 0.0), (10.0, 0.0)]} for i in range(7)]
-    prims += [{"handle": f"9C{i}", "layer": "0", "type": "line",
-               "pts": [(0.0, 0.0), (5.0, 0.0)]} for i in range(3)]
-    # Only the inserts themselves sit in model space; the geometry behind them does not.
-    prims = [p for p in prims if "/" in p["handle"]]
-    source = _geometry_source(_drawing(prims))
+    source = _geometry_source(Drawing(file, prims, {}, {"blocks_placed": ["BLK1"]}, []))
     assert source["source"] == "block_definitions"
     assert source["model_space_entities"] == 7
     assert source["model_space_direct"] == 0
+    assert source["blocks"]["partition"] == "expanded"
+    assert source["blocks"]["blocks_in_file"] == 1
+    assert source["blocks"]["blocks_expanded"] == 1
 
 
-def test_direct_linework_says_model_space():
+def test_direct_linework_says_model_space(tmp_path):
+    file = _minimal_dxf(tmp_path / "plain.dxf")
     prims = [{"handle": f"7D{i}", "layer": "0", "type": "line",
               "pts": [(0.0, 0.0), (5.0, 0.0)]} for i in range(4)]
-    source = _geometry_source(_drawing(prims))
+    source = _geometry_source(Drawing(file, prims, {}, {}, []))
     assert source["source"] == "model_space"
     assert source["from_block_definitions"] == 0
     assert source["model_space_direct"] == 4
+    assert source["blocks"]["partition"] == "no_blocks"
 
 
 def test_an_unreadable_census_is_not_called_no_blocks():
@@ -84,6 +99,9 @@ def test_an_unreadable_census_is_not_called_no_blocks():
     # An unreadable file gets null, not a zero that would read as "this drawing has no blocks".
     assert blocks["blocks_in_file"] is None
     assert blocks["blocks_expanded"] == 0
+    # And the field above it does not assert a verdict it cannot support.
+    assert model["geometry_source"]["source"] == "unknown"
+    assert model["geometry_source"]["source"] != "model_space"
     assert blocks["primitives_from_blocks"] == 0
     # Whichever way the file defeats the count, the reason says the count is not to be trusted.
     assert ("cannot be told" in blocks["reason"]

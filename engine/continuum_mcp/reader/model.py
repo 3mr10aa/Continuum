@@ -1000,6 +1000,12 @@ def _geometry_source(drawing) -> dict:
         source = "mixed"
     else:
         source = "model_space"
+    blocks = _block_partition(drawing, from_blocks)
+    # A verdict computed on a reading that failed is not a verdict. When the file's blocks could
+    # not be counted, "model_space" would assert the very thing the failed reading cannot support,
+    # and a reader who looks at `source` alone would take it as the answer.
+    if blocks["partition"] == "census_unreadable":
+        source = "unknown"
     return {
         "source": source,
         "model_space_entities": len(in_model),
@@ -1008,8 +1014,10 @@ def _geometry_source(drawing) -> dict:
         "direct": len(prims) - from_blocks,
         "model_space_from_blocks": model_from_blocks,
         "model_space_direct": model_direct,
-        "blocks": _block_partition(drawing, from_blocks),
-        "question": "where the linework these numbers read lives: model space or block definitions",
+        "blocks": blocks,
+        "question": ("where the linework these numbers read lives: model space or block "
+                     "definitions; `unknown` means the file's blocks could not be counted, so the "
+                     "question is not answered rather than answered 'model space'"),
     }
 
 
