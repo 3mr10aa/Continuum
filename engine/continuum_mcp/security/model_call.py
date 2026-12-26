@@ -276,7 +276,18 @@ class ModelCaller:
                 try: body = response.json()
                 except Exception: body = {"raw": response.text[:400]}
                 if status >= 400:
-                    error = f"HTTP {status}"
+                    # The provider's own words, not only the code. A 400 that says "model is
+                    # not a chat model" and a 400 that says "context too long" are different
+                    # faults, and the code alone made every one of them the same sentence.
+                    said = ""
+                    if isinstance(body, dict):
+                        err = body.get("error")
+                        if isinstance(err, dict):
+                            said = str(err.get("message") or "")
+                        if not said:
+                            said = str(body.get("message") or body.get("raw") or "")
+                    said = " ".join(said.split())[:300]
+                    error = f"HTTP {status}: {said}" if said else f"HTTP {status}"
         except Exception as exc:
             error = f"{type(exc).__name__}"
         latency_ms = round((time.time() - started) * 1000)

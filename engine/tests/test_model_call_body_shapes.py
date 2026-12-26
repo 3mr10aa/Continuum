@@ -73,6 +73,22 @@ class BodyShapeTests(unittest.TestCase):
         self.assertEqual(rows[-1]["status"], 403)
         self.assertFalse(rows[-1]["answered"])
 
+    def test_a_refusal_keeps_the_providers_own_words(self):
+        """A 400 that says why is a different fault from a 400 that says nothing.
+
+        Every refusal used to arrive as "HTTP 400", so a model that is not a chat model and a
+        request over the context size read as the same sentence on the card.
+        """
+        with self.assertRaises(ModelCallError) as caught:
+            self._call(400, {"error": {"message": "model is not a chat model"}})
+        self.assertEqual(caught.exception.status, 400)
+        self.assertIn("model is not a chat model", str(caught.exception))
+
+    def test_a_refusal_with_no_words_is_still_the_code(self):
+        with self.assertRaises(ModelCallError) as caught:
+            self._call(400, {})
+        self.assertIn("HTTP 400", str(caught.exception))
+
     def test_a_list_body_with_a_200_is_an_unanswered_call(self):
         result = self._call(200, [{"error": {"code": 500, "message": "not a completion"}}])
         self.assertFalse(result["answered"])
