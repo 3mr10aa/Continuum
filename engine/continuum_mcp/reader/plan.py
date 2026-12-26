@@ -3968,6 +3968,14 @@ def _reference_check(drawing, walls):
                     block_ink["layers"].get(prim.get("layer") or "", 0) + len(pieces))
                 block_ink["blocks"].add(_block_handle.split("/", 1)[0])
 
+    # The file's own ink, on any layer: without it "no linework on the wall layers" reads as an
+    # empty file, and 23 of the 45 local drawings came back that way with 51,945 lines in one of
+    # them. The number says which of the two it is.
+    ink_in_the_file = sum(len(p.get("pts") or ()) - 1
+                          for p in getattr(drawing, "prims", ())
+                          if p.get("type") in ("line", "poly") and len(p.get("pts") or ()) >= 2
+                          and (p.get("space") or "") != "paper")
+
     def point_to_segment(point, a, b):
         dx, dy = b[0] - a[0], b[1] - a[1]
         length = dx * dx + dy * dy
@@ -4060,7 +4068,8 @@ def _reference_check(drawing, walls):
         "tolerance_source": ("CONTINUUM_REFERENCE_TOLERANCE_MM"
                              if os.environ.get("CONTINUUM_REFERENCE_TOLERANCE_MM") else "default"),
         "report": _report_coverage(segments, direct_set, excluded_direct, faces, tolerance,
-                                   end_caps, fragments, block_ink=block_ink),
+                                   end_caps, fragments, block_ink=block_ink,
+                                   walls_count=len(walls), ink_in_the_file=ink_in_the_file),
         "coverage": {"raw": True, "for_reporting": False,
                      "drawn_segments": len(segments), "with_a_wall_face": covered,
                      "percent": round(100.0 * covered / len(segments), 1) if segments else None,
@@ -4078,7 +4087,8 @@ def _reference_check(drawing, walls):
 
 
 def _report_coverage(segments, direct_set, excluded_direct, faces, tolerance,
-                     end_caps, fragments, block_ink=None):
+                     end_caps, fragments, block_ink=None, walls_count=None,
+                     ink_in_the_file=None):
     """The one number a report quotes, and the raw count it is derived from.
 
     Two numbers describe coverage on 26-3 and they are not interchangeable: 401/1,285 is every
@@ -4140,11 +4150,20 @@ def _report_coverage(segments, direct_set, excluded_direct, faces, tolerance,
     if not denominator:
         # A named reason, not a blank: "no line on a wall layer" is a fact about the file, and a
         # reader can tell it from "nobody measured this".
-        not_measured = ("block_ink_is_pattern_only: every line the fallback found on the wall "
-                        "layers comes from a pattern layer, so there is no wall ink to measure"
-                        if not_measured_pattern else
-                        "no linework on the wall layers at all: the walls were paired from "
-                        "geometry that carries no line to compare against")
+        if not_measured_pattern:
+            not_measured = ("block_ink_is_pattern_only: every line the fallback found on the wall "
+                            "layers comes from a pattern layer, so there is no wall ink to measure")
+        elif walls_count == 0:
+            # Two different facts, and the old sentence merged them: the file may be full of ink
+            # and the reading found no walls in it, which is a reading result to name, not an
+            # empty file to excuse.
+            not_measured = (f"no_walls_read: the reading found no walls, so there is no wall layer "
+                            f"to measure ink against; the file itself draws "
+                            f"{ink_in_the_file if ink_in_the_file is not None else 'an unmeasured number of'} "
+                            f"line segments")
+        else:
+            not_measured = ("no_linework_on_the_wall_layers: the walls were paired from geometry "
+                            "that carries no line to compare against")
     return {
         "headline": (f"coverage {percent}% on {denominator} segments (tolerance {tolerance:g} mm)"
                      if not_measured is None else f"coverage not measured: {not_measured}"),
