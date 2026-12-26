@@ -1719,7 +1719,12 @@ def _layouts(records) -> list:
     the plotter's name and the dictionary. The layout whose block is `*Model_Space` is not a
     sheet: it is the model, and it is left out.
     """
-    records = list(records)
+    # A sheet is described by three record kinds out of the tens of thousands a drawing holds.
+    # `list(records)` built the whole file's records in memory to find them - on a 60 MB DXF that
+    # is the single allocation that put the read over the top, and it was made for the sake of
+    # three kinds. The stream is filtered as it goes: the same records, and only the ones asked for.
+    wanted = ("LAYOUT", "DICTIONARY", "BLOCK_RECORD")
+    records = [record for record in records if record.kind in wanted]
     block_names = {(record.first(5, "") or "").strip().upper(): (record.first(2, "") or "").strip()
                    for record in records if record.kind == "BLOCK_RECORD"}
     dictionary_names = {}
