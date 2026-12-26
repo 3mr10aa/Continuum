@@ -30,6 +30,7 @@ plans around a tool it could have used.
 from __future__ import annotations
 
 import inspect
+import re
 from typing import Any, Iterable
 
 MANUAL_VERSION = "1.1.0"
@@ -89,9 +90,55 @@ def call_template(server_name: str = "continuum", command: str = "python",
     }
 
 
+# What a tool needs before it can answer, read from the tool's own body. Three kinds, and the
+# rule is written here rather than kept in a list beside the registry: a body that calls the
+# desktop bridge needs AutoCAD or Civil 3D with AgbimBridge on this machine; one that calls
+# `aps()` needs Autodesk Platform Services credentials; the rest run on what is already here.
+#
+# A wrapper that hands off to the Autodesk program (`dispatch('name', ...)`) is followed one
+# level down to the tool that does the work, because the wrapper's own body says nothing about
+# what the work needs. A tool whose body cannot be read is `unknown` and counted, never dropped.
+_REQ_LOCAL, _REQ_BRIDGE, _REQ_CLOUD, _REQ_UNKNOWN = "local", "bridge", "cloud_key", "unknown"
+_REQ_WHY = {
+    _REQ_BRIDGE: "needs AutoCAD or Civil 3D with AgbimBridge running on this machine",
+    _REQ_CLOUD: "needs Autodesk Platform Services credentials",
+    _REQ_LOCAL: "",
+    _REQ_UNKNOWN: "the tool's own body could not be read, so what it needs is not stated",
+}
+
+
+def _autodesk_bodies() -> dict:
+    try:
+        from .programs.autodesk.gate import _server
+        return {name: inspect.getsource(tool.fn) for name, tool in _server.mcp.tools.items()}
+    except Exception:  # noqa: BLE001 - a build without the Autodesk program
+        return {}
+
+
+def _requirement(source: str, bodies: dict, depth: int = 0) -> str:
+    if "_local.call" in source:
+        return _REQ_BRIDGE
+    if re.search(r"\baps\(\)", source):
+        return _REQ_CLOUD
+    match = re.search(r"dispatch\(['\"]([a-z0-9_]+)['\"]", source)
+    if match and depth < 2:
+        inner = bodies.get(match.group(1), "")
+        if inner:
+            return _requirement(inner, bodies, depth + 1)
+    return _REQ_LOCAL
+
+
+def _source_of(tool: Any) -> str:
+    try:
+        return inspect.getsourcefile(getattr(tool, "fn", None)) or ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def manual(tools: Iterable[Any], cwd: str | None = None, command: str = "python") -> dict:
     """The manual, built from the registry itself."""
     template = call_template(command=command, cwd=cwd)
+    bodies = _autodesk_bodies()
     entries = []
     for tool in tools:
         name = getattr(tool, "name", "") or ""
@@ -103,8 +150,15 @@ def manual(tools: Iterable[Any], cwd: str | None = None, command: str = "python"
                 "Refuses when it has no approval or grant for this action, and says which "
                 "one is missing; it does not act partially."
             )
+        try:
+            body = inspect.getsource(getattr(tool, "fn", None))
+            requirement = _requirement(body, bodies)
+        except Exception:  # noqa: BLE001 - a tool whose body is not on disk
+            requirement = _REQ_UNKNOWN
         entries.append({
             "name": name,
+            "source": _source_of(tool),
+            "requires": {"kind": requirement, "why": _REQ_WHY[requirement]},
             "description": description,
             "inputs": _inputs(tool),
             "tool_call_template": template,
