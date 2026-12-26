@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-26T11:55Z",
+ "generated_at": "2026-12-26T12:26Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -2092,6 +2092,12 @@
    "state": "unclassified"
   },
   {
+   "path": "engine/continuum_mcp/reader/VERSION",
+   "bytes": 4,
+   "sha256": "5717e7c840171019a4eeab5b79a7f894a4986eaff93d04ec5b12c9a189f594bf",
+   "state": "unclassified"
+  },
+  {
    "path": "engine/continuum_mcp/reader/__init__.py",
    "bytes": 1382,
    "sha256": "b10317bb42661ec2eba2107531cfd4a0c15958391ae5205184a2878ac64aadd8",
@@ -2141,8 +2147,8 @@
   },
   {
    "path": "engine/continuum_mcp/reader/model.py",
-   "bytes": 120458,
-   "sha256": "f9ab210329ddf7145bde8e651b6b680d157dd7f269ec668dfe41d6d8826b6c1c",
+   "bytes": 121096,
+   "sha256": "410fec52dba14395f74415d111405443652f90ab782bd09b9f5db88e873a2bf3",
    "state": "unclassified"
   },
   {
@@ -10085,6 +10091,7 @@
   "engine/continuum_mcp/programs/unified/tests/test_text_codepage.py",
   "engine/continuum_mcp/programs/unified/version.py",
   "engine/continuum_mcp/progress_bridge.py",
+  "engine/continuum_mcp/reader/VERSION",
   "engine/continuum_mcp/reader/__init__.py",
   "engine/continuum_mcp/reader/classify.py",
   "engine/continuum_mcp/reader/compound.py",

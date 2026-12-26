@@ -341,8 +341,15 @@ def _reader_identity() -> dict:
     import os
     from pathlib import Path
 
-    version = "1.0"
     folder = Path(__file__).resolve().parent
+    # The reader's own version, from the one file that declares it. It is not the product's
+    # version and it must not become it: `version.txt` says which release of the program this is,
+    # and this says which release of the reader produced a model - a model built by reader 1.0
+    # under program 0.8.0 is a true statement, and one number cannot carry both. Written here as
+    # a literal it tripped the build's own check, which was right to trip: a version number in a
+    # source file is a second source, and the next person to bump it would have found one of the
+    # two.
+    version = (folder / "VERSION").read_text(encoding="utf-8").strip()
     commit = os.environ.get("CONTINUUM_READER_COMMIT")
     source = "the CONTINUUM_READER_COMMIT environment" if commit else None
     if not commit:
