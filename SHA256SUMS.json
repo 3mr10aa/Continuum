@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-26T14:57Z",
+ "generated_at": "2026-12-26T15:25Z",
  "root": "continuum",
  "excludes": [
   "MANIFEST.json",
@@ -11,7 +11,7 @@
   "native/*/obj/",
   "native/revit-appbundle/Contents/*.dll"
  ],
- "total_bytes": 43267513,
+ "total_bytes": 43271095,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -286,8 +286,8 @@
   },
   {
    "path": ".github/scripts/stub_model.py",
-   "bytes": 10195,
-   "sha256": "52482b9b9b50dc817057a98dcf400140ae0b1dfc1d28bf6581fbf26cd583c1ec"
+   "bytes": 10677,
+   "sha256": "fdf70a4182f127b4f84a15fd73e75e064249e7d4f87423de6f9495d47d5021fa"
   },
   {
    "path": ".github/scripts/ticket_proof.py",
@@ -326,8 +326,8 @@
   },
   {
    "path": ".github/workflows/build-windows.yml",
-   "bytes": 497670,
-   "sha256": "929f049e4b389622c8f5b556c605a6068d6d3e8c51ab120905cb08c2488be91a"
+   "bytes": 498080,
+   "sha256": "ab904ff44fab3b29876fd6e3f56389d9e8e627ab1d14ac843afc49107cce87f2"
   },
   {
    "path": ".github/workflows/engine-tests.yml",
@@ -541,8 +541,8 @@
   },
   {
    "path": "ci/drawings/make_synthetic_plan.py",
-   "bytes": 3221,
-   "sha256": "96786f432ce67e79d89b6a8d492efd3efb9b658a688590417182e22dc45346fd"
+   "bytes": 3882,
+   "sha256": "6809d9f3af6bdaff501e88dd9bae7a904009def07143b0c0f78f5a227255bb6d"
   },
   {
    "path": "ci/drawings/manifest.amr.json",
@@ -552,7 +552,7 @@
   {
    "path": "ci/drawings/manifest.json",
    "bytes": 12680,
-   "sha256": "437977bf847d2cf0d4e8babb1190ffbfd096ac1663544861c3aa8e4b4fc2de0b"
+   "sha256": "f1fb7eb49020239ea46822094b2daf34f9fe637f0218de80896853bd33814a84"
   },
   {
    "path": "ci/drawings/manifest.local.example.json",
@@ -561,8 +561,8 @@
   },
   {
    "path": "ci/drawings/synthetic-plan-187.dxf",
-   "bytes": 69058,
-   "sha256": "a050b98875d354ab6852417b015199d7f11a54bf9852d77a0d0476c1bd3185ef"
+   "bytes": 69143,
+   "sha256": "b8e7a0dbb707a4c6411eef1ed36f48534eda968f25ed76739a174d5f78a0b5f7"
   },
   {
    "path": "ci/dwg-roundtrip.ps1",
@@ -3198,6 +3198,11 @@
    "path": "engine/tests/test_stream_usage.py",
    "bytes": 4455,
    "sha256": "eb6b4468c19941cc2b9371b8771d5f895a42b763dcf23971d9dc67a3e5d48ae7"
+  },
+  {
+   "path": "engine/tests/test_stub_model_path.py",
+   "bytes": 1944,
+   "sha256": "5596bb132c40a3ea0050b92f8524c5b7a6e019ff4ea7e104be9f859e1a8049a5"
   },
   {
    "path": "engine/tests/test_success_path_redaction.py",

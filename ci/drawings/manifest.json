@@ -161,8 +161,8 @@
    "acad_version": "R12",
    "source": "repo-fixture",
    "path": "ci/drawings/synthetic-plan-187.dxf",
-   "bytes": 69058,
-   "sha256": "a050b98875d354ab6852417b015199d7f11a54bf9852d77a0d0476c1bd3185ef",
+   "bytes": 69143,
+   "sha256": "b8e7a0dbb707a4c6411eef1ed36f48534eda968f25ed76739a174d5f78a0b5f7",
    "routes": [
     "page"
    ],

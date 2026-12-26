@@ -5312,6 +5312,11 @@ jobs:
               Write-Host ("1.7B draws: exit " + $LASTEXITCODE + " - printed as a finding; this block does not fail the build")
             }
           } catch { Write-Host ("1.7B draws: not measured - " + $_.Exception.Message) }
+          # The runner exits a step with the last native command's code, so a measurement that
+          # is printed rather than gated still turned this step red on 26 December: model_choice
+          # exited 1, try/catch caught nothing because no exception was raised, and the step's
+          # own verdict was thrown away. A try/catch guards exceptions, not exit codes.
+          $global:LASTEXITCODE = 0
           Stop-Process -Id $engine.Id -Force -ErrorAction SilentlyContinue
           Get-Process llama-server -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
           "upgrade: the local model answered from the upgraded install's own llama-server, with downloads off and nothing fetched - provider $($done.provider), $($text.Length) characters" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8

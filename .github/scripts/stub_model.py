@@ -41,7 +41,12 @@ def named_path(messages):
     because this function chose the wrong message, and nothing in the log said which.
     """
     for role in ("user", "system"):
-        for message in messages:
+        # Backwards, because in a conversation the last request is the request. Reading forwards
+        # returns the first message that names a file, so a turn that opened one drawing and now
+        # asks about another is answered about the one before it. The proof's own payloads send
+        # one message today, which is why this survived the first fix; it would have waited for
+        # the first two-message turn and then looked exactly like the defect Amr saw.
+        for message in reversed(messages):
             if message.get("role") != role:
                 continue
             text = message.get("content")

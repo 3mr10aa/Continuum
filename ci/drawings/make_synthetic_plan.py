@@ -61,7 +61,17 @@ def build(h_lines=39, v_lines=39, length=30000.0, step=3000.0, total_gaps=109):
     return walls, leaves
 
 def dxf(walls, leaves, path):
-    out = ["0", "SECTION", "2", "ENTITIES"]
+    # A header, because a drawing that states no unit is a drawing the reader has to guess at.
+    # This file is generated in millimetres and says so: $INSUNITS 4 is millimetres and
+    # $MEASUREMENT 1 is metric. Without it the gate read unit_unknown=true on a fixture we wrote
+    # ourselves, and the manifest had to be given a reason for a gap that only existed because
+    # the generator never wrote the field. A fixture we write should not need an exemption.
+    out = ["0", "SECTION", "2", "HEADER",
+           "9", "$ACADVER", "1", "AC1009",
+           "9", "$INSUNITS", "70", "4",
+           "9", "$MEASUREMENT", "70", "1",
+           "0", "ENDSEC",
+           "0", "SECTION", "2", "ENTITIES"]
     for rect in walls:
         for (x0, y0, x1, y1) in rect:
             out += ["0", "LINE", "8", "A-WALL", "10", f"{x0:.3f}", "20", f"{y0:.3f}", "30", "0.0",
