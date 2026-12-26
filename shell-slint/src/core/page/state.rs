@@ -196,8 +196,11 @@ pub struct PageState {
     /// Solid or edges, as the page draws it: the same flag `Core` holds, and the same
     /// meaning - filled elements at the agreed transparency, or their outlines only.
     pub solid: bool,
-    /// The drawing's own lines - dimensions, hatches, words - as a layer over the model. Off by
-    /// default: the model is the page. Nothing is deleted: the ink is still built and kept.
+    /// The drawing's own lines - dimensions, hatches, words - as a layer over the model.
+    ///
+    /// On by default: the axes, the dimensions and the words are what makes a drawing a
+    /// drawing, and hiding them is the person's choice from the rail, not the page's opening
+    /// state. The model is under them, and the two are drawn together.
     pub show_sheet_ink: bool,
     /// Which of the seven snaps are on.
     pub snaps: Modes,
@@ -238,7 +241,7 @@ impl Default for PageState {
             honour_weights: false,
             details: false,
             solid: true,
-            show_sheet_ink: false,
+            show_sheet_ink: true,
             snaps: Modes::all(),
             measure: None,
             aids: Aids::default(),

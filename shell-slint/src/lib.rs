@@ -612,7 +612,7 @@ slint::slint! {
         in property <[CoreLayer]> core-layers;
         in property <string> core-layer-open;
         // The drawing's own lines as a layer over the model: off, the page is the building.
-        in-out property <bool> show-sheet-ink: false;
+        in-out property <bool> show-sheet-ink: true;
         in property <[CoreRow]> core-rows;
         // The card's height, added up from the rows it holds: a heading is 30, a field is 26,
         // and the gap between two rows is 2. It used to be 28 per row, which is neither, and the
@@ -3529,8 +3529,8 @@ slint::slint! {
 
             // The head: the two icon tabs at the reading end, the sync stamp, the name.
             Rectangle {
-                x: !root.is-rtl ? root.col-x : root.col-x + root.col-w - 26px;
-                y: 16px; width: 26px; height: 26px; border-radius: 8px;
+                x: !root.is-rtl ? root.col-x + root.col-w - 26px : root.col-x + root.col-w - 26px;
+                y: 14px; width: 26px; height: 26px; border-radius: 8px;
                 background: root.core-profile ? #ffffff24 : transparent;
                 // profile: three stacked layers, the record's own mark
                 Rectangle { x: 7px; y: 8px; width: 12px; height: 2px; background: root.core-profile ? #ffffffff : #ffffffa6; }
@@ -3539,8 +3539,8 @@ slint::slint! {
                 TouchArea { clicked => { root.core_flag("profile"); } }
             }
             Rectangle {
-                x: !root.is-rtl ? root.col-x + 30px : root.col-x + root.col-w - 56px;
-                y: 16px; width: 26px; height: 26px; border-radius: 8px;
+                x: root.col-x + root.col-w - 56px;
+                y: 14px; width: 26px; height: 26px; border-radius: 8px;
                 background: root.core-clock ? #ffffff24 : transparent;
                 // the clock: a ring and a hand
                 Rectangle { x: 6px; y: 6px; width: 14px; height: 14px; border-radius: 7px; border-width: 1.4px; border-color: root.core-clock ? #ffffffff : #ffffffa6; background: transparent; }
@@ -3607,7 +3607,7 @@ slint::slint! {
             // control that does nothing, and on those two tabs it sat alone in the middle
             // of the header as an orphan. The header reserves nothing for it there.
             if !root.core-profile && !root.core-clock : Rectangle {
-                x: root.col-x + (root.col-w - 92px) / 2; y: 58px; width: 92px; height: 32px;
+                x: root.col-x + root.col-w - 388px; y: 14px; width: 92px; height: 32px;
                 border-radius: 16px; background: #ffffff0b; border-width: 1px; border-color: #ffffff12;
                 Rectangle {
                     x: root.core-3d ? 3px : 45px; y: 3px; width: 42px; height: 26px;
@@ -3625,7 +3625,7 @@ slint::slint! {
                 TouchArea { x: 47px; y: 3px; width: 42px; height: 26px; clicked => { root.core_mode(false); } }
             }
             if !root.core-profile && !root.core-clock : Rectangle {
-                x: root.col-x + (root.col-w - 92px) / 2 - 200px; y: 58px; width: 92px; height: 32px;
+                x: root.col-x + root.col-w - 588px; y: 14px; width: 92px; height: 32px;
                 border-radius: 10px; background: #ffffff0f; border-width: 1px; border-color: #ffffff14;
                 Text {
                     x: 0; y: 0; width: 92px; height: 32px; vertical-alignment: center;
@@ -3635,7 +3635,7 @@ slint::slint! {
                 TouchArea { clicked => { root.core_open_pick(); } }
             }
             if root.core-has-model && !root.core-profile && !root.core-clock : Rectangle {
-                x: root.col-x + (root.col-w - 92px) / 2 - 100px; y: 58px; width: 92px; height: 32px;
+                x: root.col-x + root.col-w - 488px; y: 14px; width: 92px; height: 32px;
                 border-radius: 10px; background: #ffffff0f; border-width: 1px; border-color: #ffffff14;
                 Text {
                     x: 0; y: 0; width: 92px; height: 32px; vertical-alignment: center;
@@ -3676,7 +3676,7 @@ slint::slint! {
                 }
             }
             if !root.core-3d : Rectangle {
-                x: root.col-x + (root.col-w - 92px) / 2 + 100px; y: 58px; width: 86px; height: 32px;
+                x: root.col-x + root.col-w - 184px; y: 14px; width: 86px; height: 32px;
                 border-radius: 10px; background: root.core-details ? #ffffff1f : transparent;
                 border-width: 1px; border-color: #ffffff14;
                 Text {
@@ -3709,8 +3709,8 @@ slint::slint! {
             if root.core-has-model && !root.core-profile && !root.core-clock : Rectangle {
                 // The reading edge, which is the right in English and the right in
                 // Arabic too: the model's name sits there, and the level strip below it.
-                x: root.lang == "en" ? root.col-x : root.col-x + root.col-w - 96px;
-                y: 58px; width: 96px; height: 32px;
+                x: root.col-x + root.col-w - 288px;
+                y: 14px; width: 96px; height: 32px;
                 border-radius: 10px; background: #ffffff0b; border-width: 1px; border-color: #ffffff12;
                 // Which half is which follows the reading direction: solid is the left
                 // segment in English and the right one in Arabic, so the word a person
@@ -3910,14 +3910,18 @@ slint::slint! {
                 // under it was wider than the drawing it describes. Main's rule of 26 December:
                 // the card does not decide the drawing's width. Both take the column, the
                 // drawing first and the card under it, and the drawing is never the narrower.
-                x: root.col-x;
+                // The palette is a docked panel, and a panel the drawing is drawn under is a
+                // panel that pushes the drawing off the axis: 207 px on the left had the plan's
+                // centre 112 px to the right of the window's. The canvas starts where the
+                // palette ends, so what is drawn is centred in what is left.
+                x: root.col-x + root.pal-w;
                 // Under the header, not behind it: the title, the two tabs and the sentence
                 // under them are the page's own furniture, and a drawing that runs under them
                 // is a drawing with words printed across it. The top of the box is the bottom
                 // of the header, and the margins inside the box are then equal on all four
                 // sides - which is what "centred" means.
                 y: root.head-h + root.gap;
-                width: root.col-w;
+                width: root.col-w - root.pal-w;
                 // The drawing keeps the page's whole width; the table takes its height from the
                 // bottom, so the drawing is never squeezed sideways to make room for numbers.
                 height: parent.height - root.head-h - 2 * root.gap - root.table-split;
@@ -8838,7 +8842,11 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
     // name on a transfer, not a name on a drawing. Both are kept - the file's own name is in the
     // record - and the stage carries the one a person reading the plan would recognise.
     let stage_name: String = {
-        let sheet_name = c.page_runtime.page.drawing_name();
+        // The sheet the file states is the drawing's own number - A01, 1:100 - and it is what a
+        // person reading the plan recognises it by. The file it arrived in is a name on a
+        // transfer; the page carries the drawing's.
+        let stated = c.sheets.get(c.sheet_i).cloned().unwrap_or_default();
+        let sheet_name = if stated.trim().is_empty() { c.page_runtime.page.drawing_name() } else { stated };
         if sheet_name.trim().is_empty() || sheet_name == "نموذج" {
             c.name.clone()
         } else {
