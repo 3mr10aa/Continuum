@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+from . import memory_budget
 import re
 from pathlib import Path
 
@@ -1146,12 +1147,26 @@ def open_drawing(path, pdf_scale: float | None = None) -> Drawing:
     if not file.is_file():
         raise Refusal("not_a_file", f"{file} is not a file")
     suffix = file.suffix.lower()
-    if suffix == ".dxf":
-        return _from_dxf(file)
-    if suffix == ".dwg":
-        return _from_dwg(file)
-    if suffix == ".ifc":
-        return _from_ifc(file)
+    # The budget goes on the process before the read, not after it: what a drawing will need is
+    # the one thing nobody can know in advance, so a read that goes past the budget fails here
+    # with the numbers instead of being killed by the kernel with nothing said.
+    budget = memory_budget.enforce_or_report(str(file))
+    try:
+        if suffix == ".dxf":
+            return _from_dxf(file)
+        if suffix == ".dwg":
+            return _from_dwg(file)
+        if suffix == ".ifc":
+            return _from_ifc(file)
+    except MemoryError as error:
+        if isinstance(error, memory_budget.MemoryBudgetExceeded):
+            raise
+        limit = budget.get("limit_mb")
+        raise memory_budget.MemoryBudgetExceeded(
+            needed_mb=limit or 0.0,
+            available_mb=memory_budget.available_mb() or 0.0,
+            budget_mb=limit or 0.0,
+            where=str(file)) from error
     if suffix == ".rvt":
         from .compound import rvt_facts
 

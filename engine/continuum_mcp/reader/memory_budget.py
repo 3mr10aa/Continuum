@@ -81,3 +81,59 @@ def check(needed_mb, where="", available=None, share=None):
         raise MemoryBudgetExceeded(needed_mb, available_mb() if available is None else available,
                                    budget, where)
     return budget
+
+
+def apply_to_this_process(budget=None):
+    """Put the budget on this process, so a read that needs more fails inside it.
+
+    A predicted number is a guess; a limit is a fact. `check(needed)` needs to know what a read
+    will need before it runs, and that is the one thing nobody knows - the memory a drawing takes
+    is a property of its content, not its size. So the budget is applied to the process
+    (`RLIMIT_AS`) before the read starts: a read that goes past it fails here, with the numbers,
+    instead of being killed by the kernel with nothing said.
+
+    Returns what happened, because a platform that cannot do this must say so rather than pretend:
+    on Windows there is no `RLIMIT_AS`, so the budget is reported and not enforced.
+    """
+    budget = budget_mb() if budget is None else budget
+    if budget is None:
+        return {"applied": False, "limit_mb": None,
+                "reason": "the machine's memory could not be read, so no budget was invented"}
+    try:
+        import resource
+    except ImportError:
+        return {"applied": False, "limit_mb": budget,
+                "reason": ("RLIMIT_AS is not available on this platform: the budget is reported "
+                           "and not enforced, and a read past it fails as a plain MemoryError")}
+    if not hasattr(resource, "RLIMIT_AS"):
+        return {"applied": False, "limit_mb": budget,
+                "reason": ("RLIMIT_AS is not available on this platform: the budget is reported "
+                           "and not enforced, and a read past it fails as a plain MemoryError")}
+    limit = int(budget * 1024 * 1024)
+    try:
+        soft, hard = resource.getrlimit(resource.RLIMIT_AS)
+        # Never raise a limit that is already lower: a caller who set a tighter one meant it.
+        if hard != resource.RLIM_INFINITY and hard < limit:
+            limit = hard
+        resource.setrlimit(resource.RLIMIT_AS, (limit, limit if hard == resource.RLIM_INFINITY else hard))
+    except (ValueError, OSError) as error:
+        return {"applied": False, "limit_mb": budget,
+                "reason": f"the limit could not be set: {type(error).__name__}"}
+    return {"applied": True, "limit_mb": limit / (1024 * 1024), "reason": "RLIMIT_AS set"}
+
+
+def enforce_or_report(where=""):
+    """The read path's entry point: apply the budget, and return what it did.
+
+    Off unless CONTINUUM_MEMORY_ENFORCE is set, because the right fraction is a property of the
+    machine the program runs on and switching it on for everyone on the strength of one measured
+    box is a guess wearing a default.
+    """
+    if os.environ.get("CONTINUUM_MEMORY_ENFORCE") not in ("1", "true", "yes"):
+        budget = budget_mb()
+        return {"applied": False, "limit_mb": budget,
+                "reason": ("not enforced: CONTINUUM_MEMORY_ENFORCE is unset, so the budget is "
+                           "reported and no read is refused on it")}
+    result = apply_to_this_process()
+    result["where"] = where
+    return result

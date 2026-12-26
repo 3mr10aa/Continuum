@@ -44,3 +44,61 @@ def test_this_machine_can_be_read():
     assert available > 0
     budget = memory_budget.budget_mb()
     assert budget is not None and budget < available
+
+
+def test_the_budget_can_be_put_on_the_process_and_a_read_past_it_fails_here():
+    """A subprocess, because a limit set here would apply to the test runner itself."""
+    import subprocess
+    import sys
+
+    code = (
+        "import sys; sys.path.insert(0, %r)\n"
+        "from continuum_mcp.reader import memory_budget\n"
+        "info = memory_budget.apply_to_this_process(budget=200)\n"
+        "print('applied', info['applied'], round(info['limit_mb']))\n"
+        "try:\n"
+        "    blocks = []\n"
+        "    for _ in range(10 ** 6):\n"
+        "        blocks.append(bytearray(1024 * 1024))\n"
+        "except MemoryError:\n"
+        "    print('MemoryError inside the process, not an oom kill')\n"
+    ) % str(Path(__file__).resolve().parents[3])
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120)
+    assert "applied True 200" in done.stdout, done.stdout + done.stderr
+    assert "MemoryError inside the process" in done.stdout, done.stdout + done.stderr
+
+
+def test_the_enforcement_is_off_until_it_is_asked_for(monkeypatch):
+    monkeypatch.delenv("CONTINUUM_MEMORY_ENFORCE", raising=False)
+    report = memory_budget.enforce_or_report("a drawing.dxf")
+    assert report["applied"] is False
+    assert "not enforced" in report["reason"]
+
+
+def test_a_read_past_an_enforced_budget_fails_with_the_numbers(monkeypatch, tmp_path):
+    """Two halves, because each alone is a half-truth.
+
+    The limit really is put on the process (tested in a subprocess above: an allocation past it
+    raises MemoryError inside the process, not an oom kill). This asserts the other half: when the
+    read raises MemoryError, what comes out of open_drawing is a named failure carrying the budget,
+    the available memory and the file - never a bare MemoryError and never silence.
+    """
+    from continuum_mcp.reader import drawing as drawing_module
+    from continuum_mcp.reader import memory_budget as budget_module
+
+    sample = tmp_path / "tiny.dxf"
+    sample.write_text("0\nSECTION\n2\nENTITIES\n0\nENDSEC\n0\nEOF\n")
+    monkeypatch.setenv("CONTINUUM_MEMORY_ENFORCE", "1")
+    monkeypatch.setenv("CONTINUUM_MEMORY_FRACTION", "0.5")
+    monkeypatch.setattr(budget_module, "available_mb", lambda: 4000.0)
+
+    def out_of_memory(path):
+        raise MemoryError("allocator said no")
+
+    monkeypatch.setattr(drawing_module, "_from_dxf", out_of_memory)
+    with pytest.raises(budget_module.MemoryBudgetExceeded) as raised:
+        drawing_module.open_drawing(sample)
+    text = str(raised.value)
+    assert "2,000 MB" in text          # the budget: half of the 4,000 MB this machine is told it has
+    assert "4,000 MB" in text          # what was available
+    assert str(sample) in text         # and which file it was
