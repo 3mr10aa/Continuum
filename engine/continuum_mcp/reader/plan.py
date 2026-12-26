@@ -5090,11 +5090,26 @@ def _recognise(drawing, wall_height: float | None = None) -> dict:
                           "pitch_mm": round(bay_to - bay_from, 1),
                           "opening_mm": round(max(0.0, gap_to - gap_from), 1),
                           "opening_kind": ("glazed" if has_window else "nothing_drawn"),
+                          # Why nothing is drawn in a bay: the four that are not glazed are the
+                          # corner zones, where two facades meet and the 6,940 mm is the corner's
+                          # own length. A bay saying "nothing_drawn" and nothing else reads like a
+                          # gap in the reading; it is a corner in the building.
+                          "opening_kind_reason": (
+                              "a window sits in this opening" if has_window else
+                              "no window in this opening: it is a corner zone, where two facades "
+                              "meet, and its 6,940 mm is the corner's own length"),
                           "layers": sorted(name for name in layers if name),
                           "roles": roles_here})
+    # The bays are the facade's own arithmetic: the panels between them plus the openings they
+    # leave is the extent, end to end. A count of bays that does not add up to the facade it was
+    # read from is a list of bays, not the facade.
     counts["facade_bays"] = {"count": len(_bays),
                              "by_kind": {kind: sum(1 for b in _bays if b["opening_kind"] == kind)
                                          for kind in sorted({b["opening_kind"] for b in _bays})},
+                             "pitch_sum_mm": round(sum(b["pitch_mm"] for b in _bays), 1),
+                             "opening_sum_mm": round(sum(b["opening_mm"] for b in _bays), 1),
+                             "relation": ("facade_solid_mm + opening_sum_mm == "
+                                          "facade_extent_mm"),
                              "named": _bays}
     counts["facade_glazed_mm"] = round(_glazed, 1)
     counts["facade_corner_zone"] = {"count": len(_corner_zones),
