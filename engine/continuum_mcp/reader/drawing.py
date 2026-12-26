@@ -1061,11 +1061,32 @@ def _from_dxf(path: Path) -> Drawing:
     # entities in it: a museum three metres wide, and it was reported as a size. The guard is on
     # the output, so it catches a wrong unit whatever chose it.
     import re as _re_span
+    # A box that takes the furthest point measures the furthest point. When the file states no
+    # box, the drawing's size is the 1st to 99th percentile of its own points, and how many
+    # points that leaves out travels with it: museum-1's furthest primitive is 3,239 m out and
+    # the building is not.
+    _px = sorted(q[0] for p in prims for q in (p.get("pts") or ()))
+    _py = sorted(q[1] for p in prims for q in (p.get("pts") or ()))
+    _robust = None
+    if len(_px) >= 100 and len(_py) >= 100:
+        def _pct(values, frac):
+            return values[min(len(values) - 1, max(0, int(round(frac * (len(values) - 1)))))]
+        _rx0, _rx1 = _pct(_px, 0.01), _pct(_px, 0.99)
+        _ry0, _ry1 = _pct(_py, 0.01), _pct(_py, 0.99)
+        _outside = (sum(1 for v in _px if v < _rx0 or v > _rx1)
+                    + sum(1 for v in _py if v < _ry0 or v > _ry1))
+        _robust = {"box_mm": [round(_rx1 - _rx0, 1), round(_ry1 - _ry0, 1)],
+                   "method": "1st to 99th percentile of the drawing's own points",
+                   "points": len(_px) + len(_py), "points_outside": _outside,
+                   "max_point_mm": round(max(max(_px) - min(_px), max(_py) - min(_py)), 1)}
     _segment_count = sum(max(len(p.get("pts") or ()) - 1, 0) for p in prims
                          if p.get("type") in ("line", "poly"))
     _wall_lines = sum(max(len(p.get("pts") or ()) - 1, 0) for p in prims
                       if p.get("type") in ("line", "poly")
                       and _re_span.search("WALL|WAND|MURO|PAROI", p.get("layer") or "", _re_span.I))
+    _extent_from_the_header = extent_of_the_drawing is not None
+    if extent_of_the_drawing is None and _robust is not None:
+        extent_of_the_drawing = _robust["box_mm"]
     _span_candidate = (max(extent_of_the_drawing or extent_from_geometry)
                        if (extent_of_the_drawing or extent_from_geometry) else None)
     _unit_unresolved = None
@@ -1102,6 +1123,11 @@ def _from_dxf(path: Path) -> Drawing:
                         if (extent_of_the_drawing or extent_from_geometry) else None)),
             # Not a number and not silence: the reason, and the box that produced it.
             "unit_unresolved": _unit_unresolved,
+            # Which box the size came from, so a percentile box is never read as the file's own.
+            "extent_method": ({"method": "the header's box, strays outside it left out"}
+                              if _extent_from_the_header else
+                              (_robust or {"method": "every primitive: no header box and too few "
+                                                     "points for a percentile box"})),
             "span_m_if_the_unit_were_right": (
                 round(max(extent_of_the_drawing or extent_from_geometry) / 1000.0, 2)
                 if _unit_unresolved and (extent_of_the_drawing or extent_from_geometry) else None),
@@ -1136,8 +1162,13 @@ def _from_dxf(path: Path) -> Drawing:
             "unit": {
                 "declared_input_unit": _insunits_name((read.get("unit") or {}).get("declared")),
                 "declared_raw": (read.get("unit") or {}).get("declared"),
-                "resolved_input_unit": (units.get("chosen") and _unit_name(units.get("chosen"))
-                                        or None),
+                # The name of the unit whose factor was APPLIED, not a separate choice: a file
+                # declared in metres, resolved as feet and applied at 1000 reported "ft" beside a
+                # factor of 1000, and the two said different things in the same record.
+                "resolved_input_unit": (_unit_name(units["applied_mm"])
+                                        if units.get("applied_mm") is not None else None),
+                "resolution_chosen_unit": (units.get("chosen") and _unit_name(units.get("chosen"))
+                                           or None),
                 "output_unit": "mm",
                 "factor_to_mm": (units["applied_mm"] if units.get("applied_mm") is not None
                                  else (read.get("unit") or {}).get("factor_to_mm")),

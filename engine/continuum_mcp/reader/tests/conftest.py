@@ -18,6 +18,7 @@ DRAWINGS = {
     "26-3": Path("/downloads/26-3-fb5024a9.dxf"),
     "FLOOR": Path("/downloads/FLOOR-835be3c5.dxf"),
     "museum": Path("/downloads/museum-1-ascii-81b8247a.dxf"),
+    "museum-binary": Path("/downloads/museum-1-binary-457d2bd8.dxf"),
     "hall": Path("/downloads/multipurpose-hall-plan-1-100-24-x-15-m-with-stage-and-courts-3e02c603.dxf"),
     "hotel-room": Path("/downloads/hotel-room-plan-1-50-twin-9d5d0a2b.dxf"),
     "sample-electrical": Path("/downloads/sample-electrical-layout-apartment-1-50-b795a7e1.dxf"),
