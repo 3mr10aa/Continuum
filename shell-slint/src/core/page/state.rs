@@ -832,11 +832,29 @@ impl PageState {
             '\u{2066}' | '\u{2069}' | '\u{200f}' | '\u{200e}' => 0.0,
             ' ' => 0.30,
             '.' | ',' | ':' | ';' | '·' | '|' | '(' | ')' => 0.34,
-            '0'..='9' => 0.58,
-            _ if ch.is_ascii() => 0.56,
-            _ => 0.54,
+            '0'..='9' => 0.60,
+            _ if ch.is_ascii() => 0.58,
+            // 0.54 was a mean over a script whose letters run wider than their mean: the strip
+            // passed the gate at 0.54 and was cut on screen, and the numbers the file needed
+            // explaining most were the ones past the edge. An Arabic letter here is measured at
+            // the width of the wide ones, which is the direction an estimate has to err in.
+            _ => 0.62,
         };
         em * font_px
+    }
+
+    /// A word's width, measured at its widest letter rather than at an average one.
+    ///
+    /// A line is as wide as its widest word, not as wide as its letters average out: a mean is
+    /// how a strip that did not fit was measured as fitting, and the last words of the line -
+    /// the ones that explain the drawing - went past the window's edge.
+    fn word_px(word: &str, font_px: f32) -> f32 {
+        let n = word.chars().count() as f32;
+        let widest = word
+            .chars()
+            .map(|c| Self::char_px(c, font_px))
+            .fold(0.0f32, f32::max);
+        n * widest
     }
 
     /// How many lines a sentence takes in a box, wrapped at spaces.
@@ -845,7 +863,7 @@ impl PageState {
         let mut lines = 1usize;
         let mut used = 0.0f32;
         for word in text.split(' ').filter(|w| !w.is_empty()) {
-            let w: f32 = word.chars().map(|c| Self::char_px(c, font_px)).sum();
+            let w: f32 = Self::word_px(word, font_px);
             let space = Self::char_px(' ', font_px);
             if used > 0.0 && used + space + w > width {
                 lines += 1;

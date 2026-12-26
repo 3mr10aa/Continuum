@@ -604,10 +604,38 @@ impl Controller {
         if walls_h + cols_h + openings_h > 0 {
             let mut said: Vec<String> = Vec::new();
             if walls_h > 0 {
-                let interior = all.iter().filter(|r| r.kind_en == "Wall" && r.fields.iter()
-                    .any(|(k, v)| k == "الشكل" && v == "wall")).count();
-                let interior = if interior == 0 { walls_h } else { interior };
-                said.push(format!("{interior} حيطة"));
+                // The walls that need the height are counted by the two names the rows below
+                // already use: an interior wall and a facade are not one number, and this line
+                // said "227 walls" over a table whose interior row said 187 - the 40 facades
+                // were inside the count and outside its name. The reader's own two counts are
+                // the source; the record's rows are the fallback for a model that has neither.
+                let lengths = |name: &str| {
+                    sheet
+                        .model
+                        .wall_lengths
+                        .iter()
+                        .find(|(n, ..)| n == name)
+                        .map(|(_, walls, ..)| *walls)
+                        .unwrap_or(0)
+                };
+                let (interior, facade) = (lengths("interior"), lengths("facade"));
+                if interior > 0 && facade > 0 {
+                    // One number with both names, not two numbers in a column that holds one:
+                    // "187 walls . 40 facades" ran past the row's own column and the sentence
+                    // beside it was drawn over the tail of it. The rows below break the total
+                    // down; this line only has to stop calling 227 "walls".
+                    said.push(format!("{} حيطة وواجهة", interior + facade));
+                    // "خانة واحدة:" left the row for the sentence beside it, which already says
+                    // the value is written once and applies to the whole project. The row's own
+                    // column is one line wide, and the longer it got the closer its last word sat
+                    // to the first word of the sentence - two sentences reading as one.
+                } else if interior > 0 {
+                    said.push(format!("{interior} حيطة"));
+                } else {
+                    let counted = all.iter().filter(|r| r.kind_en == "Wall" && r.fields.iter()
+                        .any(|(k, v)| k == "الشكل" && v == "wall")).count();
+                    said.push(format!("{} حيطة", if counted == 0 { walls_h } else { counted }));
+                }
             }
             if cols_h > 0 {
                 said.push(format!("{cols_h} عمود"));
@@ -617,7 +645,7 @@ impl Controller {
             }
             out.push(crate::core::Row {
                 kind: 0,
-                a: format!("محتاج ارتفاع الدور — خانة واحدة: {}", said.join(" · ")),
+                a: format!("محتاج ارتفاع الدور — {}", said.join(" · ")),
                 b: "الرسمة مفيهاش ارتفاع دور، فمفيش جسم بيتبنى؛ اكتبه مرة واحدة ويتطبق على المشروع كله — والمساحة محسوبة من السماكة × الطول"
                     .to_string(),
                 c: String::new(),

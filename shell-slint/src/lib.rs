@@ -8897,6 +8897,19 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
         }
     }
     let strip_w = (ui.window().size().width as f32 - 224.0 - 200.0).max(320.0);
+    #[cfg(feature = "frames")]
+    if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
+        // The width the gate measures with, next to the widths the layout gives the two lines.
+        // A gate that measures a box the window does not draw passes a line that is cut, which
+        // is how the reason went off the left edge of the window while the gate was green.
+        eprintln!(
+            "strip_geometry: window={} strip_w={} counts_lines={} reason_lines={}",
+            ui.window().size().width,
+            strip_w,
+            crate::core::page::state::PageState::wrapped_lines(&status_line, strip_w, 10.5),
+            crate::core::page::state::PageState::wrapped_lines(&reason, strip_w, 9.5)
+        );
+    }
     // The counters: a line that needs more room than its row has is refused here, before the
     // frame is taken, instead of being elided on screen where nobody sees what was lost.
     if let Err(e) = crate::core::page::state::PageState::strip_fits(&status_line, strip_w, 10.5, 30.0) {
