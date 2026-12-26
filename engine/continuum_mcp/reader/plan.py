@@ -3977,11 +3977,18 @@ def _reference_check(drawing, walls):
             covered += 1
 
     precise = 0
-    for a, b in faces:
+    hausdorff = 0.0
+    hausdorff_face = None
+    for index, (a, b) in enumerate(faces):
         worst = 0.0
         for step in range(11):
             point = (a[0] + (b[0] - a[0]) * step / 10.0, a[1] + (b[1] - a[1]) * step / 10.0)
             worst = max(worst, min(point_to_segment(point, s0, s1) for s0, s1 in segments))
+        if worst > hausdorff:
+            # The one face furthest from any drawn line: the Hausdorff distance from the model's
+            # faces to the ink, which is a per-file number and not only a per-column one.
+            hausdorff = worst
+            hausdorff_face = index
         if worst <= tolerance:
             precise += 1
 
@@ -4043,6 +4050,10 @@ def _reference_check(drawing, walls):
                      "drawn_segments": len(segments), "with_a_wall_face": covered,
                      "percent": round(100.0 * covered / len(segments), 1) if segments else None,
                      "question": "how much drawn line has a wall beside it"},
+        "hausdorff": {"mm": round(hausdorff, 1), "face": hausdorff_face, "faces": len(faces),
+                      "tolerance_mm": tolerance,
+                      "question": ("the furthest any point of a wall face is from the nearest "
+                                   "drawn line - a per-file number, not a per-column one")},
         "precision": {"walls": len(walls), "within_tolerance": precise,
                       "faces_within_tolerance": precise, "faces": len(faces),
                       "question": "how many wall faces have a drawn line beside them"},
