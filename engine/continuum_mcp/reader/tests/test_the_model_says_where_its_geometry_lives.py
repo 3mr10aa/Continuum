@@ -7,6 +7,7 @@ on a file it never actually handled.
 """
 import os
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -17,6 +18,16 @@ from continuum_mcp.reader.drawing import Drawing  # noqa: E402
 from continuum_mcp.reader.model import _geometry_source  # noqa: E402
 
 DRAWING = Path(os.environ.get("CONTINUUM_TEST_DXF", "/downloads/26-3-fb5024a9.dxf"))
+
+
+def _binary_dxf_fixture(path):
+    """A binary DXF whose record names cannot be read as names.
+
+    The binary sentinel is enough: the census sees bytes where a type name belongs and refuses to
+    invent types called "10", which is exactly the condition the museum file is in.
+    """
+    path.write_bytes(b"AutoCAD Binary DXF\r\n\x1a\x00" + bytes(range(0, 64)) * 40)
+    return path
 
 
 def _drawing(prims):
@@ -84,14 +95,18 @@ def test_an_unreadable_census_is_not_called_no_blocks():
     """'Nothing came out of a block' has two causes and the count cannot tell them apart.
 
     A file with no block reference is a fact about the drawing. A file whose blocks were not
-    expanded is a hole in the reader. museum-1-binary is the second case and its census cannot be
-    read at all, so it is reported as unreadable - never as a drawing that carries no blocks.
+    expanded is a hole in the reader. The museum binary is the second case and its census cannot
+    be read at all, so it is reported as unreadable - never as a drawing that carries no blocks.
+
+    The file is not in this repository and not on a clean machine, so the test does not skip when
+    it is missing: a skip reads as a pass on CI, and a check that passes when its subject is
+    absent is not a check. The binary is built here, from the same bytes a converter writes.
     """
     from continuum_mcp.reader.model import build_model
 
     binary = Path("/downloads/museum-1-binary-457d2bd8.dxf")
     if not binary.exists():
-        pytest.skip("museum-1-binary not present")
+        binary = _binary_dxf_fixture(Path(tempfile.mkdtemp()) / "binary-museum.dxf")
     model = build_model(str(binary))
     blocks = model["geometry_source"]["blocks"]
     assert blocks["partition"] == "census_unreadable"
@@ -106,6 +121,22 @@ def test_an_unreadable_census_is_not_called_no_blocks():
     # Whichever way the file defeats the count, the reason says the count is not to be trusted.
     assert ("cannot be told" in blocks["reason"]
             or "could not be read as names" in blocks["reason"])
+
+
+def test_a_file_that_places_blocks_it_did_not_expand_is_unknown(tmp_path):
+    """The dormant branch: the file places inserts and the reading expanded none of them.
+
+    It says "a hole in the reader, not a fact about the drawing" in its own reason, so the field
+    above it must not call the drawing model_space. No file in the three surveys hit this branch,
+    which is why it has to be tested rather than observed.
+    """
+    file = _minimal_dxf(tmp_path / "placed.dxf", block_names=("BLK1",), inserts=3)
+    prims = [{"handle": "9C0", "layer": "0", "type": "line", "pts": [(0.0, 0.0), (5.0, 0.0)]}]
+    source = _geometry_source(Drawing(file, prims, {}, {}, []))
+    assert source["blocks"]["partition"] == "placed_but_not_expanded"
+    assert source["source"] == "unknown"
+    assert source["source"] != "model_space"
+    assert "hole in the reader" in source["blocks"]["reason"]
 
 
 def test_a_file_that_places_blocks_says_it_expanded_them():

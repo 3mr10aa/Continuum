@@ -174,12 +174,23 @@ def _intersections(polygon, origin, direction):
 
 def generate(loops, pattern_lines, scale=1.0, angle_deg=0.0, double=False, limit=4000):
     """The pattern's lines, clipped to the boundary: even-odd pairing of the crossings."""
+    return list(generate_iter(loops, pattern_lines, scale, angle_deg, double, limit))
+
+
+def generate_iter(loops, pattern_lines, scale=1.0, angle_deg=0.0, double=False, limit=4000):
+    """The same lines, yielded one at a time.
+
+    A fill that asks for four thousand lines used to build the whole list before anything was
+    drawn, and on a drawing full of fills that list was a hundred and nineteen megabytes of
+    transient peak - memory nobody keeps and everybody pays for. The lines are the same lines;
+    they are simply not all held at once.
+    """
     if not loops or not pattern_lines:
-        return []
+        return
     rotation = math.radians(angle_deg)
     cos_r, sin_r = math.cos(rotation), math.sin(rotation)
     scale = scale or 1.0
-    segments = []
+    emitted = 0
     edge_sets = [_edges(loop) for loop in loops]
     families = []
     for line in pattern_lines:
@@ -230,8 +241,8 @@ def generate(loops, pattern_lines, scale=1.0, angle_deg=0.0, double=False, limit
             for start, end in zip(hits[0::2], hits[1::2]):
                 if end - start <= 1e-6:
                     continue
-                segments.append([(px + ux * start, py + uy * start),
-                                 (px + ux * end, py + uy * end)])
-                if len(segments) > limit:
-                    return segments
-    return segments
+                yield [(px + ux * start, py + uy * start),
+                       (px + ux * end, py + uy * end)]
+                emitted += 1
+                if emitted > limit:
+                    return

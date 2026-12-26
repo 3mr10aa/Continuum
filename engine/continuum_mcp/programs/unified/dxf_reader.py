@@ -798,17 +798,18 @@ class _Expander:
         spent = self.hatch_counts["lines_generated"]
         if not info["solid"] and loops and (budget is None or spent < budget):
             room = HATCH_LINES_PER_HATCH if budget is None else min(HATCH_LINES_PER_HATCH, budget - spent)
-            lines = hatch_module.generate(loops, info["pattern_lines"], info["scale"],
-                                          info["angle_deg"], info["double"],
-                                          limit=room)
-            for index, segment in enumerate(lines):
+            handles = []
+            for index, segment in enumerate(hatch_module.generate_iter(
+                    loops, info["pattern_lines"], info["scale"], info["angle_deg"],
+                    info["double"], limit=room)):
                 self.emit({**base, "type": "hatch_line", "closed": False,
                            "pts": [tuple(segment[0]), tuple(segment[1])],
                            "handle": f"{base['handle']}/h{index}"})
-            region["line_handles"] = [f"{base['handle']}/h{index}"
-                                      for index in range(len(lines))]
-            self.hatch_counts["lines_generated"] += len(lines)
-            if len(lines) >= HATCH_LINES_PER_HATCH:
+                handles.append(f"{base['handle']}/h{index}")
+            lines = handles
+            region["line_handles"] = handles
+            self.hatch_counts["lines_generated"] += len(handles)
+            if len(handles) >= HATCH_LINES_PER_HATCH:
                 # A cap that fires says so: which fill, and how many of its lines were not drawn.
                 self.hatch_counts["capped"] += 1
                 self.hatch_counts.setdefault("capped_fills", []).append(

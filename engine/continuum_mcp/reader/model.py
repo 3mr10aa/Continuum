@@ -997,9 +997,10 @@ def _geometry_source(drawing) -> dict:
       geometry, not all geometry: 41 of the 178 also carry paper space, and counting the sheet in
       gives 29 rather than 30, with none at 99% (the one at 99.5% is model space only).
 
-    "Refused by size" is not a fact about the drawing: the reader loads the whole file into memory
-    (measured 382 MB peak on a 9 MB DXF, 500 MB on 23 MB), so a converted DXF over 12 MB is
-    refused rather than read.
+    "Refused by size" is not a fact about the drawing: the reader loads the whole file into memory,
+    so a converted DXF over the configured limit is refused rather than read. The measurement that
+    says where that memory goes is an artifact, not a number in this comment: run
+    `python3 -m continuum_mcp.reader.measure_memory <dxf>` and read the JSON it writes.
     """
     prims = drawing.prims
 
@@ -1022,7 +1023,10 @@ def _geometry_source(drawing) -> dict:
     # A verdict computed on a reading that failed is not a verdict. When the file's blocks could
     # not be counted, "model_space" would assert the very thing the failed reading cannot support,
     # and a reader who looks at `source` alone would take it as the answer.
-    if blocks["partition"] == "census_unreadable":
+    if blocks["partition"] in ("census_unreadable", "placed_but_not_expanded"):
+        # Both are readings that failed, and both say so in their own reason. A file that places
+        # inserts the reader never expanded has no block parts either - but that is a hole in the
+        # reader, and calling it model_space would report the hole as a fact about the drawing.
         source = "unknown"
     return {
         "source": source,
