@@ -125,7 +125,13 @@ class ProviderKeyStore:
         if not raw: raise KeyStoreError(f"No key stored for provider {provider!r}.")
         cipher, _fingerprint = self._entry(raw)
         if not cipher: raise KeyStoreError(f"No key stored for provider {provider!r}.")
-        return self._protector.unprotect(base64.b64decode(cipher)).decode("utf-8")
+        key = self._protector.unprotect(base64.b64decode(cipher)).decode("utf-8")
+        # A key loaded into a fresh process is a key the patterns may not know: _KNOWN is in
+        # memory and starts empty on every start, so a key saved by an earlier process rode out
+        # in a provider's echo untouched. It is registered on the way out of the store.
+        from .redaction import register_secret
+        register_secret(key)
+        return key
 
     def fingerprint(self, provider: str) -> str:
         """The eight characters the interface may show. Not a read of the key.

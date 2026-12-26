@@ -38,3 +38,28 @@ def test_the_stored_key_is_removed_by_value():
 
 def test_a_sentence_with_no_secret_is_unchanged_but_one_line():
     assert _redact("model is not a chat model\n") == "model is not a chat model"
+
+
+def test_a_key_glued_to_a_word_is_still_taken_out():
+    """No word boundary in front of the prefix: "token xgsk_..." has none where it starts."""
+    out = _redact("token xgsk_abcdefgh1234 leaked")
+    assert "gsk_abcdefgh1234" not in out
+
+
+def test_a_short_cut_key_is_still_taken_out():
+    out = _redact("the key sk-abc12345 was refused")
+    assert "sk-abc12345" not in out
+
+
+def test_a_key_loaded_in_a_new_process_is_known_by_value():
+    """_KNOWN starts empty on every start, so the store registers what it hands out."""
+    import tempfile
+    from pathlib import Path
+    from continuum_mcp.security.keystore import ProviderKeyStore
+    from continuum_mcp.security.redaction import redact
+    with tempfile.TemporaryDirectory() as tmp:
+        store = ProviderKeyStore(Path(tmp) / "keys", allow_plaintext=True)
+        store.save("groq", "plainvalue-not-matching-any-pattern")
+        assert store.load("groq") == "plainvalue-not-matching-any-pattern"
+        assert "plainvalue-not-matching-any-pattern" not in redact(
+            "echo: plainvalue-not-matching-any-pattern")
