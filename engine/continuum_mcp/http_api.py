@@ -3210,8 +3210,16 @@ class ApiServer:
                         # passing as an answer.
                         if _intent_read:
                             _asked_tool = str(_intent_read.get("tool") or "")
+                            # `audit` is built on the tool path only. A streamed turn has no
+                            # audit list, and reading it there raised NameError inside the
+                            # model loop: the turn then fell to the next model, and when the
+                            # chain ran out the stream ended with no `done` and no `error` at
+                            # all - a chat that hangs instead of answering. The audit is read
+                            # from the outcome, which exists on both paths and is empty on the
+                            # streamed one.
                             _answered_tool = next(
-                                (str(s.get("tool")) for s in reversed(audit) if s.get("said")), "")
+                                (str(s.get("tool")) for s in reversed(outcome.get("tool_audit") or [])
+                                 if s.get("said")), "")
                             if _asked_tool and _answered_tool and _asked_tool != _answered_tool:
                                 app.run_log.append({"event": "answer_tool_mismatch",
                                                     "asked": _asked_tool,
