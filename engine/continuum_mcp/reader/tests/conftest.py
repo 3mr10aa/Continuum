@@ -22,6 +22,7 @@ DRAWINGS = {
     "hotel-room": Path("/downloads/hotel-room-plan-1-50-twin-9d5d0a2b.dxf"),
     "sample-electrical": Path("/downloads/sample-electrical-layout-apartment-1-50-b795a7e1.dxf"),
     "column-placement": Path("/downloads/column_placement.dwg"),
+    "floor-03": Path("/downloads/03-FLOOR-6b1f0a2c.dxf"),
     "holdout": Path(os.environ["HOLDOUT_DIR"]) if os.environ.get("HOLDOUT_DIR") else None,
 }
 

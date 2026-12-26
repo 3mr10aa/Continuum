@@ -100,12 +100,31 @@ WINDOW_PAIR_REACH = 2.2
 _COLUMN_BLOCK = re.compile(r"col|st[üu]tze|عمود|pillar", re.I)
 
 
-def _segments(drawing, layers):
-    """Axis-aligned segments of the primitives on these layers, in mm."""
+SNAP_DEG = 1.0   # a face within this of an axis is that axis, and says it was snapped
+
+
+def _segments(drawing, layers, report=None):
+    """Axis-aligned segments of the primitives on these layers, in mm.
+
+    A face within SNAP_DEG of an axis is snapped to it rather than thrown away: one degree of
+    tilt over five metres is 87 mm of displacement, which is 87 times the tolerance the pairing
+    grants, so "not horizontal" was not a precision test - it was blindness. Every face that is
+    still dropped is counted by reason in `report`, because 213 primitives on a wall layer came
+    out of here as 54 segments with nothing saying where the other 200 went.
+    """
     segs = []
+    if report is not None:
+        report.update({"edges": 0, "segments": 0, "dropped_not_a_line": 0, "dropped_fill": 0,
+                       "dropped_zero_length": 0, "dropped_off_axis": 0,
+                       "snapped_within_1_deg": 0, "snapped_max_deg": 0.0,
+                       "off_axis_deg": {}})
     for prim in drawing.prims:
         if prim["layer"] not in layers:
             continue
+        if report is not None and (prim["type"] not in ("line", "poly")):
+            report["dropped_not_a_line"] += 1
+        if report is not None and (prim.get("fill") or prim.get("pattern") is not None):
+            report["dropped_fill"] += 1
         # A hatch line is a fill, not an edge: on a wall layer (A-DUVAR-TARAMA is a hatch on a
         # wall) its thousands of 45-degree lines paired into walls that are not there. Its
         # boundary polygon is the fill too, and a fill is not a wall.
@@ -123,12 +142,43 @@ def _segments(drawing, layers):
             # the wall away and a turned plan came back with 198 walls against 200 square. The
             # tolerance grows with the face's own length, and never past 0.006 degrees of tilt.
             tol = max(TOL, (dx + dy) * 1e-4)
+            if report is not None:
+                report["edges"] += 1
             if abs(y1 - y2) <= tol and dx > tol:
                 segs.append({"o": "H", "off": y1, "a": min(x1, x2), "b": max(x1, x2),
                              "layer": prim["layer"], "prim": prim})
             elif abs(x1 - x2) <= tol and dy > tol:
                 segs.append({"o": "V", "off": x1, "a": min(y1, y2), "b": max(y1, y2),
                              "layer": prim["layer"], "prim": prim})
+            elif dx <= tol and dy <= tol:
+                if report is not None:
+                    report["dropped_zero_length"] += 1
+            else:
+                import math as _math
+                _deg = _math.degrees(_math.atan2(dy, dx)) % 90.0
+                _off = min(_deg, 90.0 - _deg)
+                if _off <= SNAP_DEG and max(dx, dy) > tol:
+                    if report is not None:
+                        report["snapped_within_1_deg"] += 1
+                        report["snapped_max_deg"] = round(max(report["snapped_max_deg"], _off), 3)
+                    if dy <= dx:
+                        _y = (y1 + y2) / 2.0
+                        segs.append({"o": "H", "off": _y, "a": min(x1, x2), "b": max(x1, x2),
+                                     "layer": prim["layer"], "prim": prim,
+                                     "snapped_to_axis": True, "angle_deg": round(_off, 3)})
+                    else:
+                        _x = (x1 + x2) / 2.0
+                        segs.append({"o": "V", "off": _x, "a": min(y1, y2), "b": max(y1, y2),
+                                     "layer": prim["layer"], "prim": prim,
+                                     "snapped_to_axis": True, "angle_deg": round(_off, 3)})
+                else:
+                    if report is not None:
+                        report["dropped_off_axis"] += 1
+                        _bucket = ("0-2" if _off <= 2 else "2-5" if _off <= 5 else
+                                   "5-15" if _off <= 15 else "15-45")
+                        report["off_axis_deg"][_bucket] = report["off_axis_deg"].get(_bucket, 0) + 1
+    if report is not None:
+        report["segments"] = len(segs)
     return segs
 
 
@@ -4261,7 +4311,8 @@ def _recognise(drawing, wall_height: float | None = None) -> dict:
     # no walls at all - that the geometry is asked, because then the names have already failed
     # and a zero with no reason is the worst answer available.
     by_geometry = {}
-    segs = _segments(building, cut_wall_layers)
+    _segments_report = {}
+    segs = _segments(building, cut_wall_layers, report=_segments_report)
     named_walls, _named_plates, _named_bodies = _walls(segs)
     named_layers_with_walls = {wall["layer"] for wall in named_walls}
     # A hatch layer called A-WALL-PATT is named for walls and is a fill: it carries no wall by
@@ -5303,6 +5354,9 @@ def _recognise(drawing, wall_height: float | None = None) -> dict:
     # declared by the header and written by the converter, and each of these was measured off the
     # drawing's own geometry in millimetres.
     counts["reference_check"] = _reference_check(drawing, walls)
+    # What the axis filter took, by reason: a face snapped to an axis is not the same as one
+    # dropped, and neither is the same as a fill.
+    counts["segments_report"] = _segments_report
     counts["measurement"] = {
         "unit": "mm",
         "unit_source": ("the file's declared $INSUNITS, applied once in the DXF walk; see "
