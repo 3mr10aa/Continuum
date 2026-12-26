@@ -74,7 +74,7 @@ fi
 #    went to main red at 04:44 while versions, manifest and a compile were all green. Those
 #    three say nothing about behaviour. Skipping this takes a word, and a skip is not a pass.
 if command -v python3 >/dev/null 2>&1 && ( cd engine && python3 -c "import pytest" >/dev/null 2>&1 ); then
-  if ( cd engine && python3 -m pytest -q -rs tests continuum_mcp/reader/tests >/tmp/premerge-pytest.txt 2>&1 ); then
+  if ( cd engine && python3 -m pytest -q -rsf tests continuum_mcp/reader/tests >/tmp/premerge-pytest.txt 2>&1 ); then
     say "pytest: $(grep -Eo '[0-9]+ passed[^=]*' /tmp/premerge-pytest.txt | tail -1 || echo 'finished')"
   else
     say "FAIL: the engine suite is red:"
