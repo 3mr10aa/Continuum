@@ -50,7 +50,18 @@ MODELS: dict[str, dict] = {
         "file": "Qwen3-0.6B-Q4_K_M.gguf",
         "bytes": 396705472,
         "sha256": "ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a",
-        "context": 2048,
+        # 8192, from a measurement rather than from the old 2048: on a 16 GB machine the same
+        # weights cost 1053 MiB peak at 2048, 1277 at 4096 and 1724 at 8192, with the load time
+        # flat at 1.02 s. On Amr's 8 GB laptop that leaves room, and 16384 would not. 2048 was
+        # never a fit for a drawing question: the server refused a 5047-token request with
+        # "exceeds the available context size (2048 tokens)", and that refusal reached the person
+        # as "no provider without a key answered".
+        "context": 8192,
+        "context_measured": {"2048": {"peak_rss_mib": 1053, "load_seconds": 1.02},
+                             "4096": {"peak_rss_mib": 1277, "load_seconds": 1.02},
+                             "8192": {"peak_rss_mib": 1724, "load_seconds": 1.02},
+                             "machine": "ubuntu runner, 15700 MiB total, 13710 MiB available",
+                             "source": "run 51969155799, local request probe, 26 December 2026"},
         "chat_template_kwargs": {"enable_thinking": False},
         "measured": {"peak_rss_mib": 909, "load_seconds": 1.0, "tokens_per_second_one_core": 22.0,
                      "arabic_quality_5": 3.5},

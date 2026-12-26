@@ -692,6 +692,9 @@ jobs:
     needs: check
     if: ${{ !inputs.footprint_only }}
     runs-on: windows-latest
+    # The job ran 35 to 40 minutes in the runs of 26 December, so three times that is the ceiling:
+    # a job with no ceiling that hangs costs six hours and says nothing.
+    timeout-minutes: 120
     defaults:
       run:
         shell: pwsh
@@ -4335,6 +4338,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "the feed does not verify against the key that is inside the app" }
 
       - name: The drawing tests run, and one failure is one red step
+        # Measured at 34 s and 41 s in the two runs before this one, so five minutes is about
+        # seven times the measurement: long enough for a cold pip, short enough that a hang is a
+        # red step with a name in minutes rather than a silent six hours. On 26 December this step
+        # sat on the same line for twenty minutes with no ceiling at all.
+        timeout-minutes: 5
         # An engine fix arrived with a test beside it (two_walls.dxf, and the four cases in
         # test_drawing_geometry_reaches_the_model.py) and no step ran it: a test nothing executes
         # is not a gate. This runs the tests that hold the drawing path, and only those - the

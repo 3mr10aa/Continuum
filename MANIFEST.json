@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-26T15:36Z",
+ "generated_at": "2026-12-26T15:55Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -257,8 +257,8 @@
   },
   {
    "path": ".github/workflows/build-windows.yml",
-   "bytes": 498914,
-   "sha256": "f73ff4a3c6a2fbfd554ca3487a6c8714d0b2437c07f6e0cb174daf530c89fc6c",
+   "bytes": 499502,
+   "sha256": "4511c6aacab2ed80d22d9148b16853fffb62ed4aa3609e2fc6ceebea7f3b5a38",
    "state": "unclassified"
   },
   {
@@ -1313,8 +1313,8 @@
   },
   {
    "path": "engine/continuum_mcp/http_api.py",
-   "bytes": 245402,
-   "sha256": "3075f36a63bb156537603700d4030d7f04c69e179a574c545f7cfcb8b4e9be2d",
+   "bytes": 249609,
+   "sha256": "41939b1f0a65d2156e128b3da0be345c26284a59010111e6e0863e259209ab8c",
    "state": "unclassified"
   },
   {
@@ -1427,8 +1427,8 @@
   },
   {
    "path": "engine/continuum_mcp/local_runtime/manifest.py",
-   "bytes": 13770,
-   "sha256": "b927d2b7aabc7e31721c93089129b1c0249f99544fdcbe4db95931c481c70b99",
+   "bytes": 14737,
+   "sha256": "b00b074e7612adebc4c07c56ecfd10394fd65860701c2eb6f701348570a9a1a9",
    "state": "unclassified"
   },
   {
@@ -3211,6 +3211,12 @@
    "path": "engine/tests/test_connect_retry_real.py",
    "bytes": 8313,
    "sha256": "1dc8ce91077ec211d2ec7b397e189ec7cbf7432f4bb8f42d06668a42ccbf0b15",
+   "state": "unclassified"
+  },
+  {
+   "path": "engine/tests/test_context_budget.py",
+   "bytes": 3080,
+   "sha256": "9ad48804ae2783e72dbc6339ff1f1159c41f8e94960f3ca663599ad2991e144b",
    "state": "unclassified"
   },
   {
@@ -10308,6 +10314,7 @@
   "engine/tests/test_code_mode.py",
   "engine/tests/test_concurrency_edges.py",
   "engine/tests/test_connect_retry_real.py",
+  "engine/tests/test_context_budget.py",
   "engine/tests/test_converter_lookup.py",
   "engine/tests/test_coverage_artifacts.py",
   "engine/tests/test_da_record.py",

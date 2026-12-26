@@ -837,6 +837,74 @@ def offline_local_model(app, picture: bool) -> dict | None:
             "why": "the machine has no network, so the local model answers"}
 
 
+# A deliberately conservative count: the local server refuses on its own tokenizer, and this
+# only has to be close enough to catch a request that cannot fit before it is sent.
+TOKENS_PER_CHAR = 0.34
+
+
+def estimate_tokens(messages, specs) -> int:
+    text = json.dumps(messages, ensure_ascii=False) + json.dumps(specs or [], ensure_ascii=False)
+    return int(len(text) * TOKENS_PER_CHAR) + 32
+
+
+def context_budget(app, model, messages, surface) -> dict:
+    """What this request costs against what the server can hold, counted before it is sent.
+
+    The local server refuses an oversized request with a 400, and on 26 December that reached the
+    person as "no provider without a key answered" while the server had said, in its own words,
+    "request (5047 tokens) exceeds the available context size (2048 tokens)". The engine should
+    know its own budget rather than discover it from a refusal.
+    """
+    local = getattr(app, "local_runtime", None)
+    is_local = str(model.get("provider") or "") == LOCAL_PROVIDER_ID
+    limit = int(getattr(local, "context", 0) or 0) if (is_local and local is not None) else 0
+    specs = list(getattr(surface, "specs", None) or []) if surface is not None else []
+    used = estimate_tokens(messages, specs)
+    return {"used": used, "limit": limit, "tools": len(specs),
+            "fits": limit <= 0 or used <= int(limit * 0.85),
+            "method": "characters x 0.34 plus 32 tokens, against the context the local server was started with"}
+
+
+def fit_to_context(app, model, messages, surface, emit):
+    """Shorten in a stated order, and say what was taken.
+
+    (a) the descriptive text first - a system prompt that repeats itself costs tokens and answers
+        nothing; (b) then the tool list, which is the largest single block left; (c) and if it
+        still does not fit it is sent as it is with `context_over` saying so, because a read that
+        was shortened silently looks exactly like a complete one.
+    """
+    budget = context_budget(app, model, messages, surface)
+    emit("log", {"event": "context_budget", **budget})
+    if budget["fits"]:
+        return messages, surface
+    trimmed, removed = [], 0
+    for message in messages:
+        content = message.get("content")
+        if message.get("role") == "system" and isinstance(content, str) and len(content) > 1200:
+            removed += len(content) - 1200
+            message = dict(message, content=content[:1200] + "\n[the rest of this instruction was left out to fit the model's context]")
+        trimmed.append(message)
+    if removed:
+        emit("log", {"event": "prompt_shortened", "chars_removed": removed,
+                     "why": "the request did not fit the local model's context, and the descriptive text is the part that repeats itself"})
+        messages = trimmed
+        budget = context_budget(app, model, messages, surface)
+        emit("log", {"event": "context_budget", **budget})
+        if budget["fits"]:
+            return messages, surface
+    if surface is not None:
+        emit("log", {"event": "tools_dropped", "tools": budget["tools"],
+                     "used": budget["used"], "limit": budget["limit"],
+                     "why": "the request is larger than the local model's context even after the descriptive text was shortened, and the tool list is the largest block left"})
+        surface = None
+        budget = context_budget(app, model, messages, surface)
+        emit("log", {"event": "context_budget", **budget})
+    if not budget["fits"]:
+        emit("log", {"event": "context_over", "used": budget["used"], "limit": budget["limit"],
+                     "why": "the request still does not fit and it is sent as it is: the read it carries is not shortened silently, because a shortened read looks like a complete one"})
+    return messages, surface
+
+
 def local_can_answer(app, tried) -> bool:
     """The machine's own model is on disk, ready, and not tried yet in this turn.
 
@@ -2891,6 +2959,10 @@ class ApiServer:
                             emit("notice", {"tools": surface.names(), "said": surface.said(),
                                             "tool_mode": surface.mode,
                                             "tool_mode_why": surface.why})
+                        # Counted before it is sent, and shortened in a stated order when it does
+                        # not fit: the server's own refusal is a poor way to learn the size of a
+                        # request, and it used to arrive as a sentence about providers.
+                        messages, surface = fit_to_context(app, model, messages, surface, emit)
                         if hasattr(app.model_caller, "stream"):
                             # This branch is dead today and would be the next hole the moment a stream
                             # method exists: an error payload does not raise out of the loop, so the
