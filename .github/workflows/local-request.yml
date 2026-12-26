@@ -46,6 +46,12 @@ jobs:
           path: ~/qwen/Qwen3-0.6B-Q4_K_M.gguf
           key: qwen3-0.6b-q4-k-m-396705472
 
+      - name: The 1.7B weights, for the same measurement
+        uses: actions/cache@v4
+        with:
+          path: ~/qwen/Qwen3-1.7B-Q4_K_M.gguf
+          key: qwen3-1.7b-q4-k-m-1107409472
+
       - name: Fetch the weights if the cache is cold
         run: |
           set -euo pipefail
@@ -54,7 +60,11 @@ jobs:
             curl -sSL -o ~/qwen/Qwen3-0.6B-Q4_K_M.gguf \
               https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_K_M.gguf
           fi
-          ls -l ~/qwen/Qwen3-0.6B-Q4_K_M.gguf
+          if [ ! -f ~/qwen/Qwen3-1.7B-Q4_K_M.gguf ]; then
+            curl -sSL -o ~/qwen/Qwen3-1.7B-Q4_K_M.gguf \
+              https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf
+          fi
+          ls -l ~/qwen
 
       - name: Start the server with the engine's own flags
         run: |
@@ -93,11 +103,16 @@ jobs:
         run: |
           set -uo pipefail
           export LD_LIBRARY_PATH="$(dirname "$LLAMA_SERVER")"
+          # Both models the app ships, because the manifest records a context for each and the
+          # 1.7B's 8192 has no measurement beside it - and it is the one that costs the most on an
+          # 8 GB laptop.
+          for pair in "qwen3-0.6b-q4_k_m:Qwen3-0.6B-Q4_K_M.gguf" "qwen3-1.7b-q4_k_m:Qwen3-1.7B-Q4_K_M.gguf"; do
+          alias="${pair%%:*}"; weights="${pair##*:}"
           for ctx in 2048 4096 8192; do
-            log="$RUNNER_TEMP/llama-ctx-$ctx.log"
+            log="$RUNNER_TEMP/llama-ctx-$alias-$ctx.log"
             started=$(date +%s.%N)
-            "$LLAMA_SERVER" -m ~/qwen/Qwen3-0.6B-Q4_K_M.gguf -c "$ctx" -t 4 -ngl 0 \
-              --host 127.0.0.1 --port 8081 --jinja --no-webui -np 1 -a qwen3-0.6b-q4_k_m \
+            "$LLAMA_SERVER" -m "$HOME/qwen/$weights" -c "$ctx" -t 4 -ngl 0 \
+              --host 127.0.0.1 --port 8081 --jinja --no-webui -np 1 -a "$alias" \
               -n 512 --temp 0 --chat-template-kwargs '{"enable_thinking": false}' > "$log" 2>&1 &
             pid=$!
             ready=""
@@ -107,17 +122,18 @@ jobs:
               sleep 1
             done
             if [ -z "$ready" ]; then
-              echo "context $ctx: the server did not start - $(tail -3 "$log" | tr '\n' ' ')"
+              echo "context $alias $ctx: the server did not start - $(tail -3 "$log" | tr '\n' ' ')"
               wait "$pid" 2>/dev/null || true
               continue
             fi
             hwm=$(awk '/VmHWM/ {print int($2/1024)}' /proc/$pid/status 2>/dev/null)
             elapsed=$(echo "$(date +%s.%N) - $started" | bc)
             served=$(curl -sS http://127.0.0.1:8081/props | python -c "import json,sys; d=json.load(sys.stdin); print(d.get('n_ctx'))" 2>/dev/null)
-            echo "context $ctx: n_ctx=$served load_seconds=$elapsed peak_rss_mib=$hwm"
+            echo "context $alias $ctx: n_ctx=$served load_seconds=$elapsed peak_rss_mib=$hwm"
             kill "$pid" 2>/dev/null || true
             wait "$pid" 2>/dev/null || true
             sleep 1
+          done
           done
 
       - name: The engine's request, one thing changed at a time

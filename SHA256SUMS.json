@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-26T15:57Z",
+ "generated_at": "2026-12-26T16:10Z",
  "root": "continuum",
  "excludes": [
   "MANIFEST.json",
@@ -11,7 +11,7 @@
   "native/*/obj/",
   "native/revit-appbundle/Contents/*.dll"
  ],
- "total_bytes": 43299345,
+ "total_bytes": 43300143,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -351,8 +351,8 @@
   },
   {
    "path": ".github/workflows/local-request.yml",
-   "bytes": 6301,
-   "sha256": "5807784997909656acccf1bb61deda3412fb4ce5b89362f48a8c5e547265aaa9"
+   "bytes": 7099,
+   "sha256": "4b2e941c6be407de654de2e3115f3ea0bc0b207dc13fe00bbc79281b05412778"
   },
   {
    "path": ".github/workflows/portable-zip.yml",
