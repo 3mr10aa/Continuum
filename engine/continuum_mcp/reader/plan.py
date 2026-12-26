@@ -3394,8 +3394,15 @@ def _concrete_areas(drawing):
                       # is off by the rounding of every row, and 650.7 against 650.9 read as a
                       # disagreement about the drawing when it was a disagreement about where
                       # the rounding happened. Sum `area_exact`; print `area`.
-                      "area": round(twice_area, 1),
+                      # Three decimals, not one: rounding to a tenth turned 27 of 26-3's fills
+                      # into a measured 0.0 - a 0.0093 unit fill read as no fill at all, which is
+                      # an absent value written as a measured one. A loop that truly encloses
+                      # nothing says so instead of carrying a zero.
+                      "area": (round(twice_area, 3) if twice_area else None),
                       "area_exact": twice_area,
+                      "area_absent_reason": (None if twice_area else
+                                             "the loop encloses no area: its points are collinear "
+                                             "or repeated"),
                       "area_unit": "drawing units squared",
                       "boundary": loops,
                       # A record that states no boundary is a fill with nothing to be the fill
