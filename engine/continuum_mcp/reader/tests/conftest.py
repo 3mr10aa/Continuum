@@ -21,6 +21,7 @@ DRAWINGS = {
     "hall": Path("/downloads/multipurpose-hall-plan-1-100-24-x-15-m-with-stage-and-courts-3e02c603.dxf"),
     "hotel-room": Path("/downloads/hotel-room-plan-1-50-twin-9d5d0a2b.dxf"),
     "sample-electrical": Path("/downloads/sample-electrical-layout-apartment-1-50-b795a7e1.dxf"),
+    "column-placement": Path("/downloads/column_placement.dwg"),
     "holdout": Path(os.environ["HOLDOUT_DIR"]) if os.environ.get("HOLDOUT_DIR") else None,
 }
 

@@ -1054,6 +1054,34 @@ def _from_dxf(path: Path) -> Drawing:
     _gys = [q[1] for _prim in prims for q in (_prim.get("pts") or ())]
     if _gxs and _gys:
         extent_from_geometry = [round(max(_gxs) - min(_gxs), 1), round(max(_gys) - min(_gys), 1)]
+    # A building is metres to hundreds of metres, and a small drawing is not a defect: a column
+    # detail 4.93 m across is a column detail. What is not a building is a small drawing carrying
+    # thousands of segments, or one whose own wall layers carry a hundred lines - the density is
+    # the evidence, not the size alone. museum-1 read as inches is 3.13 m across with 51,945 line
+    # entities in it: a museum three metres wide, and it was reported as a size. The guard is on
+    # the output, so it catches a wrong unit whatever chose it.
+    import re as _re_span
+    _segment_count = sum(max(len(p.get("pts") or ()) - 1, 0) for p in prims
+                         if p.get("type") in ("line", "poly"))
+    _wall_lines = sum(max(len(p.get("pts") or ()) - 1, 0) for p in prims
+                      if p.get("type") in ("line", "poly")
+                      and _re_span.search("WALL|WAND|MURO|PAROI", p.get("layer") or "", _re_span.I))
+    _span_candidate = (max(extent_of_the_drawing or extent_from_geometry)
+                       if (extent_of_the_drawing or extent_from_geometry) else None)
+    _unit_unresolved = None
+    if _span_candidate is not None:
+        _span_m_candidate = _span_candidate / 1000.0
+        _dense = (_segment_count >= 5000 or _wall_lines >= 100)
+        if _span_m_candidate < 5.0 and _dense:
+            _unit_unresolved = (f"unit_unresolved: the drawing reads {_span_m_candidate:.2f} m "
+                                f"across with {_segment_count} line segments in it, which is not "
+                                f"a building; the unit it was read in is wrong and so is every "
+                                f"distance in the file")
+        elif _span_m_candidate > 500.0 and _segment_count >= 1000:
+            _unit_unresolved = (f"unit_unresolved: the drawing reads {_span_m_candidate:.1f} m "
+                                f"across with {_segment_count} line segments in it, which is not "
+                                f"a building; the unit it was read in is wrong and so is every "
+                                f"distance in the file")
     meta = {"suffix": path.suffix.lower(), "insunits": read["insunits"],
             "declared_unit": declared_unit, "bbox_in_declared_unit": bbox_in_declared_unit,
             "extent_from_header": extent_from_header, "extent_from_geometry": extent_from_geometry,
@@ -1069,8 +1097,14 @@ def _from_dxf(path: Path) -> Drawing:
             # out, every primitive without excluding anything, and how far the furthest stray
             # reaches. A drawing with a 7 km line is 173 m and also 7 km, and a report that says
             # only one of the two hides the other.
-            "span_m": (round(max(extent_of_the_drawing or extent_from_geometry) / 1000.0, 2)
-                       if (extent_of_the_drawing or extent_from_geometry) else None),
+            "span_m": (None if _unit_unresolved else
+                       (round(max(extent_of_the_drawing or extent_from_geometry) / 1000.0, 2)
+                        if (extent_of_the_drawing or extent_from_geometry) else None)),
+            # Not a number and not silence: the reason, and the box that produced it.
+            "unit_unresolved": _unit_unresolved,
+            "span_m_if_the_unit_were_right": (
+                round(max(extent_of_the_drawing or extent_from_geometry) / 1000.0, 2)
+                if _unit_unresolved and (extent_of_the_drawing or extent_from_geometry) else None),
             # Where the drawing's size came from: its own header's box, or - when the file states
             # no box - every primitive, because without a box there is nothing to call a stray.
             "span_source": ("the header's box, strays outside it left out"
