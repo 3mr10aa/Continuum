@@ -5033,6 +5033,30 @@ def _recognise(drawing, wall_height: float | None = None) -> dict:
             "fill_area": "the shoelace of the hatch's own loops, in the file's units squared",
             "dimension_value": "group 42 of the DIMENSION record, which is the drawing's own number",
         }}
+    # The ladder, with each rung set where the reading happened and nothing promoted on its own.
+    # A wall is derived: it exists because two faces were paired, not because the file says
+    # "wall". An opening read from a gap is derived the same way; one read from a symbol is
+    # observed, because the symbol is drawn. A level named from the sheet's title is inferred:
+    # the sheet says "Level 4" and the building was not consulted. Nothing here is approved -
+    # approval is a person's act and no reading can reach it.
+    _LADDER = ("observed", "derived", "inferred", "assumed", "approved")
+    _opening_rungs = {}
+    for _o in openings:
+        _rung = {"measured": "observed", "derived": "derived",
+                 "inferred": "inferred"}.get(_o.get("certainty") or "", "derived")
+        _opening_rungs[_rung] = _opening_rungs.get(_rung, 0) + 1
+    _levels_inferred = sum(1 for _l in (counts.get("levels") or [])
+                           if (_l.get("name_source") or "") == "sheet_title")
+    _unit_rung = "observed" if (drawing.meta or {}).get("unit", {}).get("declared") else "inferred"
+    counts["certainty"] = {
+        "ladder": list(_LADDER),
+        "walls": {"derived": len(walls)},
+        "openings": _opening_rungs,
+        "levels": {"inferred": _levels_inferred},
+        "unit": {_unit_rung: 1},
+        "approved": 0,
+        "rule": ("a rung is set where the reading happened; nothing is promoted automatically, "
+                 "and approved is a person's act that no reading can reach")}
     counts["openings_on_no_wall"] = openings_with_no_wall(openings)
     # The facade, as the drawing draws it: panels with a pitch, an extent from the first panel to
     # the last, and the windows between them. A facade measured by its panels is 256,720 mm on
