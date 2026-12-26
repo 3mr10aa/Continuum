@@ -93,7 +93,20 @@ def main():
     parser.add_argument("--out", default="out")
     parser.add_argument("--baseline", default=os.path.join("ci", "drawings", "empty.dxf"))
     parser.add_argument("--runner-temp", default=os.environ.get("RUNNER_TEMP") or ".")
+    parser.add_argument("--manifest", default=os.path.join("ci", "drawings", "manifest.json"),
+                        help="the case list that pins each file's sha256")
     args = parser.parse_args()
+
+    # The report says which cases drew; the manifest says what each file's hash is. The report's
+    # cases carry no hash, so a frame that asked the report for one got "unstated" for every
+    # file - and two frames of one picture then read as "unstated and unstated are two files",
+    # which is a claim about files the line cannot support. The hash comes from the manifest.
+    sha_by_file = {}
+    if os.path.exists(args.manifest):
+        with open(args.manifest, encoding="utf-8") as handle:
+            for case in json.load(handle).get("cases") or []:
+                if case.get("file") and case.get("sha256"):
+                    sha_by_file[os.path.basename(case["file"])] = case["sha256"]
 
     drawn = []
     if os.path.exists(args.report):
@@ -172,7 +185,7 @@ def main():
         source_file = newest(args.runner_temp, SOURCE, started)
         if source_file:
             applied_line = read(source_file).strip()
-        source_sha = case.get("sha256") or "unstated"
+        source_sha = sha_by_file.get(leaf) or case.get("sha256") or "unstated"
         with open(os.path.join(args.out, name + ".source"), "w", encoding="utf-8") as handle:
             handle.write(f"file={leaf}\nsha256={source_sha}\n{applied_line}\n")
         print(f"gate frame: {name} {os.path.getsize(path)} bytes source {leaf} sha256 {source_sha} "
@@ -202,15 +215,40 @@ def main():
         earlier = seen.get(digest)
         if earlier is not None:
             other, other_sha, other_counters = earlier
+            if "unstated" in (source_sha, other_sha):
+                # A frame with no source hash is a frame nobody can tie to a file. That is a
+                # failure, not a line that passes: "unstated" in both places made the comparison
+                # below true-for-never and the run went green on no evidence at all.
+                raise Failure(
+                    f"GATE FAILED: {name} and {other} are the same picture and the source hash "
+                    f"is unstated for {name if source_sha == 'unstated' else other}; a frame "
+                    f"without provenance is not evidence that this file was drawn")
+            if source_sha == other_sha and counters_line != other_counters:
+                # One file, one picture, two readings. That is a reader that does not answer the
+                # same way twice, and a gate that passes it is a gate that cannot be trusted to
+                # compare anything.
+                raise Failure(
+                    f"GATE FAILED: {name} and {other} are the same file ({source_sha[:12]}) "
+                    f"with one picture between them and different counts "
+                    f"({counters_line!r} and {other_counters!r}) - the reader is not "
+                    f"deterministic on this drawing")
             if source_sha != other_sha and counters_line != other_counters:
                 raise Failure(
                     f"GATE FAILED: {name} and {other} are the same bytes, but the files differ "
                     f"({source_sha[:12]} and {other_sha[:12]}) and the reader decoded different "
                     f"things from them ({counters_line!r} and {other_counters!r}) - one of these "
                     f"frames belongs to the other file")
-            print(f"gate frame: {name} is the same picture as {other} "
-                  f"({'the same counts' if counters_line == other_counters else 'no counts to compare'}"
-                  f"; {source_sha[:12]} and {other_sha[:12]} are two files holding one drawing)")
+            if "unstated" in (source_sha, other_sha):
+                # Two frames of one picture, and the hashes that would say whether the two files
+                # hold one drawing are not in hand. Say that, and nothing more.
+                print(f"gate frame: {name} is the same picture as {other} "
+                      f"({'the same counts' if counters_line == other_counters else 'no counts to compare'}"
+                      f"; the source hash is unstated for {name if source_sha == 'unstated' else other}, "
+                      f"so this line cannot say whether one drawing was saved twice)")
+            else:
+                print(f"gate frame: {name} is the same picture as {other} "
+                      f"({'the same counts' if counters_line == other_counters else 'no counts to compare'}"
+                      f"; {source_sha[:12]} and {other_sha[:12]} are two files holding one drawing)")
         seen[digest] = (name, source_sha, counters_line)
         summary(f"gate: {case.get('acad_version')} {leaf} drawn and photographed, {name}")
 

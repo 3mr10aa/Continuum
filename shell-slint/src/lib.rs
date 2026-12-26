@@ -9437,7 +9437,20 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
     {
         static APPLIED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         if c.page_runtime.page.has_drawing() && !APPLIED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-            println!("page: applied {:?}", c.page_runtime.page.drawing_name());
+            // The path, not only the sheet's name. A frame is a claim that this file was drawn,
+            // and the name of the sheet inside the file is not the name of the file: a sheet
+            // called "نموذج" is in every drawing that never named it, so a reader comparing
+            // names cannot tell one file from another. The path is what was opened.
+            println!(
+                "page: applied {:?} path {}",
+                c.page_runtime.page.drawing_name(),
+                c.page_runtime
+                    .page
+                    .sheet
+                    .as_ref()
+                    .map(|sheet| sheet.path.clone())
+                    .unwrap_or_default()
+            );
         }
     }
     let strip_w = (ui.window().size().width as f32 - 224.0 - 200.0).max(320.0);

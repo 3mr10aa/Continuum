@@ -276,7 +276,7 @@ def main() -> int:
             print("app:", line.rstrip())
             if line.strip().startswith("gate counters:"):
                 counters = line.strip()
-            elif line.strip().startswith("app: page: applied"):
+            elif line.strip().startswith("page: applied"):
                 applied = line.strip()
             elif line.strip().startswith("gate plan:"):
                 plan = line.strip()
@@ -298,16 +298,26 @@ def main() -> int:
     # open, which is how two different drawings came to have one picture between them.
     if drawing:
         want = os.path.basename(drawing)
-        stem = os.path.splitext(want)[0]
         if not applied:
             raise Failure(
                 f"the app never said which file it applied, and {want} was asked for; a frame "
                 f"without that line cannot be tied to a file")
-        if stem not in applied:
+        # The path the app opened, not the name of the sheet inside it: a sheet called "نموذج"
+        # is in every drawing that never named one, so a comparison of names says nothing about
+        # which file was read. The line is `page: applied "<name>" path <path>`.
+        opened = applied.split(" path ", 1)[1].strip() if " path " in applied else ""
+        if not opened:
             raise Failure(
-                f"the app applied {applied!r} and {want} was asked for - this frame belongs to "
-                f"another file")
-        with open(drawing, "rb") as handle:
+                f"the app applied {applied!r} without a path, and {want} was asked for; a frame "
+                f"whose file is unknown is not this file's frame")
+        same = os.path.normcase(os.path.abspath(opened)) == os.path.normcase(os.path.abspath(drawing))
+        if not same:
+            raise Failure(
+                f"the app opened {opened!r} and {drawing!r} was asked for - this frame belongs "
+                f"to another file")
+        # The hash of the file the app says it opened, so the claim and the hash are about one
+        # file and not two.
+        with open(opened, "rb") as handle:
             digest = hashlib.sha256(handle.read()).hexdigest()
         with open(os.path.join(outdir, f"core-{view}-source.txt"), "w", encoding="utf-8") as handle:
             handle.write(f"file={want}\nsha256={digest}\napplied={applied}\n")
