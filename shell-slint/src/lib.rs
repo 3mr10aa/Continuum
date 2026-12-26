@@ -4004,6 +4004,7 @@ slint::slint! {
                 width: root.col-w;
                 height: root.table-h;
                 border-radius: 14px; background: rail; border-width: 1px; border-color: #ffffff1f;
+
                 ScrollView {
                     x: 8px; y: 8px; width: parent.width - 16px; height: parent.height - 16px;
                     VerticalLayout {
@@ -8638,6 +8639,14 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
         (16 + heads * 30 + fields * 26 + gaps + 2) as f32
     };
     ui.set_core_card_h(card_h);
+    // The table is as tall as the rows it holds, clamped to the window. It used to be a fixed
+    // 240 px that scrolled: one row more than it held and the last row - the 99 columns, a number
+    // already given to Amr - fell below the fold while the frame still looked complete. A row that
+    // is added must not push one out.
+    {
+        let win_h = ui.window().size().height as f32;
+        ui.set_table_h(card_h.clamp(90.0, (win_h * 0.40).max(200.0)));
+    }
     ui.set_core_rows(slint::ModelRc::new(slint::VecModel::from(rows)));
     // The Clock view includes both the model/engine record and the Core page's own
     // read/tool/refusal log. The controller remains the source of truth for tool events.
