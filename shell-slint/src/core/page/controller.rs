@@ -655,7 +655,8 @@ impl Controller {
                 b: "الرسمة مفيهاش ارتفاع دور، فمفيش جسم بيتبنى؛ اكتبه مرة واحدة ويتطبق على المشروع كله — والمساحة محسوبة من السماكة × الطول"
                     .to_string(),
                 c: String::new(),
-                tint: 7,
+                // 9: a sentence that needs two lines and takes a number in the row itself.
+                tint: 9,
             });
         }
         // The four rows the reader states, printed as it states them: a wall, a facade and an arc

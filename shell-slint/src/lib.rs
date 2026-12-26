@@ -399,6 +399,8 @@ slint::slint! {
         // A row whose sentence is the point of it: it gets two lines instead of one, because a
         // sentence cut at the column's edge loses the part that says what the number is.
         tall: bool,
+        // A row that takes a number: the field is drawn in the row itself.
+        field: bool,
     }
 
     export struct CoreChip {
@@ -662,6 +664,9 @@ slint::slint! {
         callback core_scale(i: int);
         callback core_look(docked: bool, bar_fixed: bool);
         callback core_size(w: float, h: float);
+        // The one number a person states about a drawing that states none.
+        callback core_height_set(string);
+        in-out property <string> core-height-text;
         callback core_row_pick(int);
         callback core_fit();
         callback core_solid_make();
@@ -670,6 +675,8 @@ slint::slint! {
         in-out property <float> core-zoom: 0.5;
         callback core_zoom_set(float);
         in property <string> core-def-key;
+        // The card's first row is the one that asks for a height, so the field has a row to sit on.
+        in property <bool> core-height-row;
         in property <[CoreChip]> core-kind-chips;
         in property <string> core-def-kind;
         in-out property <string> core-def-term;
@@ -4062,6 +4069,24 @@ slint::slint! {
                             if !row.head : TouchArea { clicked => { root.core_row_pick(i); } }
                         }
                     }
+                }
+            }
+
+            // The one number a person states about a drawing that states none. It sits on the
+            // row that asks for it - the card's first row - and it is drawn once, outside the
+            // rows' repeater: one widget, not one per row, because this file is one huge Slint
+            // block and every element in it is code the compiler has to carry.
+            if root.core-has-model && root.core-profile && root.core-height-row : Rectangle {
+                x: root.col-x + root.col-w - 128px; y: parent.height - 124px - root.table-h + 10px;
+                width: 116px; height: 26px; border-radius: 7px;
+                background: #ffffff12; border-width: 1px; border-color: #ffffff2e;
+                TextInput {
+                    x: 8px; y: 3px; width: parent.width - 16px; height: 20px;
+                    text: root.core-height-text; font-size: 11.5px;
+                    color: #ffffffff; single-line: true;
+                    horizontal-alignment: root.is-rtl ? right : left;
+                    edited => { root.core-height-text = self.text; }
+                    accepted => { root.core_height_set(self.text); }
                 }
             }
 
@@ -7992,6 +8017,28 @@ fn project_storey_height(path: &str) -> Option<f32> {
         .filter(|mm| *mm > 1.0)
 }
 
+/// The height a person typed, or `None` for an empty field.
+///
+/// Digits and one separator, whatever the keyboard wrote: "3000", "3,000", "٣٠٠٠". Anything that
+/// is not a positive number is an absence, not a zero - a wall 0 mm tall is not a wall, and the
+/// page says the height is missing rather than standing one up at nothing.
+fn storey_height_from_text(text: &str) -> Option<f32> {
+    let mut out = String::new();
+    for ch in text.chars() {
+        let d = match ch {
+            '\u{0660}'..='\u{0669}' => char::from_u32('0' as u32 + (ch as u32 - 0x660)),
+            '\u{06F0}'..='\u{06F9}' => char::from_u32('0' as u32 + (ch as u32 - 0x6F0)),
+            c => Some(c),
+        };
+        if let Some(d) = d {
+            if d.is_ascii_digit() || (d == '.' && !out.contains('.')) {
+                out.push(d);
+            }
+        }
+    }
+    out.parse::<f32>().ok().filter(|mm| *mm > 1.0)
+}
+
 /// Keep the height, or clear it when `mm` is `None`. Written whole and renamed into place: a
 /// half-written store is a project that lost its measurement.
 fn project_set_storey_height(path: &str, mm: Option<f32>) {
@@ -8531,7 +8578,9 @@ fn core_rows(rows: &[core::Row]) -> Vec<CoreRow> {
             b: r.b.clone().into(),
             c: r.c.clone().into(),
             color: core_tint(r.tint),
-            tall: r.tint == 7,
+            // 7 is a sentence that needs two lines, 9 is the same and it also takes a number.
+            tall: r.tint == 7 || r.tint == 9,
+            field: r.tint == 9,
         })
         .collect()
 }
@@ -9026,6 +9075,20 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
         // the only place that can say what the window was actually told.
         eprintln!("strip_final: {:?}", ui.get_core_status().as_str());
     }
+    // The field shows the number the page is building with, so reopening a project shows the
+    // height it was measured at rather than an empty box over standing walls.
+    ui.set_core_height_text(
+        c.page_runtime
+            .page
+            .sheet
+            .as_ref()
+            .and_then(|s| s.model.storey_height)
+            .map(|mm| format!("{mm:.0}").into())
+            .unwrap_or_default(),
+    );
+    // The field is drawn only when the page is asking for the number: a box over a page that
+    // already has a height would be a question nobody is asking.
+    ui.set_core_height_row(c.page_runtime.page.walls_waiting_for_a_height() > 0);
     ui.set_core_perf(core_perf_line(c.ss_used).into());
     let labels: Vec<CoreLabel> = c
         .labels
@@ -12467,6 +12530,27 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
                 );
             }
             core_apply(&ui, &mut c);
+        });
+    }
+    {
+        // The height a person states, in the row that says one is missing. It goes to the
+        // project's own store first and to the page second, so a number that is kept and a page
+        // that was rebuilt are the same number: a store write that fails leaves the page alone
+        // rather than showing a height the next open will not have.
+        let ui_weak = ui.as_weak();
+        let st = state.clone();
+        ui.on_core_height_set(move |text: slint::SharedString| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let mut c = lock_core(&st);
+            let mm = storey_height_from_text(text.as_str());
+            let path = c.path.clone();
+            if path.is_empty() {
+                return;
+            }
+            project_set_storey_height(&path, mm);
+            if c.page_runtime.page.set_storey_height(mm) {
+                core_apply(&ui, &mut c);
+            }
         });
     }
     {
