@@ -5932,6 +5932,34 @@ jobs:
             --session $session --payload $app --work (Join-Path $env:RUNNER_TEMP 'gate-drawings') --report $report
           $gate = $LASTEXITCODE
 
+          # What the converter makes of two of these files. Six DWG cases read as elements=0,
+          # walls=0, primitives=256 - the same three numbers for six files with six different
+          # hashes - while the DXF case on the same run draws 187 walls. So the question is not
+          # whether the drawings are alike; it is whether the converter hands back one file for
+          # every file it is given. Two conversions, printed with their exit codes, sizes,
+          # hashes and line counts, answer that without a picture.
+          $dwgDir = Join-Path $env:RUNNER_TEMP 'gate-drawings'
+          $dwgs = @(Get-ChildItem $dwgDir -Filter 'example_*.dwg' -ErrorAction SilentlyContinue | Select-Object -First 2)
+          if ($dwgs.Count -eq 0) { Write-Host 'converter: no example_*.dwg in the gate drawings, so nothing is converted here' }
+          foreach ($d in $dwgs) {
+            $outDxf = Join-Path $env:RUNNER_TEMP ($d.BaseName + '.converted.dxf')
+            Remove-Item $outDxf -Force -ErrorAction SilentlyContinue
+            & $dwg2dxf -y -o $outDxf $d.FullName 2>&1 | ForEach-Object { Write-Host ("dwg2dxf: " + $_) }
+            $code = $LASTEXITCODE
+            if (Test-Path $outDxf) {
+              $h = (Get-FileHash $outDxf -Algorithm SHA256).Hash.ToLower()
+              $size = (Get-Item $outDxf).Length
+              $lines = (Get-Content $outDxf | Measure-Object).Count
+              $line = "converter: {0} ({1} bytes) -> {2} bytes, sha256 {3}, exit {4}, {5} lines" -f $d.Name, $d.Length, $size, $h, $code, $lines
+              Write-Host $line
+              $line | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            } else {
+              $line = "converter: {0} ({1} bytes) -> no file written, exit {2}" -f $d.Name, $d.Length, $code
+              Write-Host $line
+              $line | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            }
+          }
+
           # Every case on every route, in the step's own summary as well as the log: a reader of
           # this run should see which file drew on which route, with the numbers, without opening
           # a log file. One line per case and route, named the same way the log names it.
