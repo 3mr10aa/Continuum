@@ -264,6 +264,27 @@ def main():
         print(f"DRAWING FAILED: the tool was called in {called_count} of {draws} draws, and five "
               f"of six is the floor", file=sys.stderr)
 
+    # The same question with no tool surface at all. It is not a case that passes or fails: it
+    # separates "this model cannot call a tool" from "this model echoes the prompt once a tool
+    # block is in the template", and those are two different defects with two different fixes.
+    # On 26 December the 0.6B answered the drawing prompt by returning it, and the template, the
+    # --jinja flag and the chat request were all confirmed present, so this is the question that
+    # is left.
+    # The cheapest question there is. If the model cannot answer 2+2, nothing after this line
+    # means anything: the request, the template and the server are all in question, and the tool
+    # surface is not. It is printed, not asserted - a model that fails it fails the six above by
+    # not being a chat model, and that is a finding about which model ships, not about this gate.
+    print("case 2+2: 2+2 كام؟")
+    tiny = ask(args.base_url, args.model, None, "2+2 كام؟")
+    tiny_said = str(tiny.get("content") or "").strip()
+    print(f"  2+2     {'answered' if tiny_said else 'EMPTY'}  it said: {tiny_said[:120]!r}")
+
+    print(f"case drawing without tools: {drawing_prompt}")
+    bare = ask(args.base_url, args.model, None, drawing_prompt, thinking=thinking)
+    bare_said = str(bare.get("content") or "").strip()
+    print(f"  no-tools {'answered' if bare_said and bare_said.strip() != drawing_prompt.strip() else 'ECHOED THE PROMPT'}"
+          f"  it said: {bare_said[:200]!r}")
+
     print(f"case plain: {args.plain}")
     message = ask(args.base_url, args.model, tools, args.plain, thinking=thinking)
     ok, detail = check(message, "none", args.plain)
