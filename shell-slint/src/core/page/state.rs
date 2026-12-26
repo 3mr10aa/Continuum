@@ -193,6 +193,12 @@ pub struct PageState {
     /// default, as the 12 December spec says: the page opens on the building, not on its
     /// construction details.
     pub details: bool,
+    /// Solid or edges, as the page draws it: the same flag `Core` holds, and the same
+    /// meaning - filled elements at the agreed transparency, or their outlines only.
+    pub solid: bool,
+    /// The drawing's own lines - dimensions, hatches, words - as a layer over the model. Off by
+    /// default: the model is the page. Nothing is deleted: the ink is still built and kept.
+    pub show_sheet_ink: bool,
     /// Which of the seven snaps are on.
     pub snaps: Modes,
     /// The measure being taken, when one is open. One at a time: a second measure replaces
@@ -231,6 +237,8 @@ impl Default for PageState {
             text_real: false,
             honour_weights: false,
             details: false,
+            solid: true,
+            show_sheet_ink: false,
             snaps: Modes::all(),
             measure: None,
             aids: Aids::default(),
@@ -556,7 +564,11 @@ impl PageState {
         // 25 December: the fit box is stored with the sheet, not computed here, and it is the
         // box of what is drawn - the plan's model box is 93.3 m across against a 467 mm drawing,
         // and fitting that zoomed the page inside the building.
-        let building = sheet.ink_box;
+        // What is fitted is what is drawn. The model is the page now, so the box is the plan's
+        // own box in millimetres; the ink's box is in the paper's space and fitting it would
+        // frame a drawing that is no longer on the screen. With the ink layer switched on, the
+        // ink's box is the one that fills the page, because the ink is what a person is reading.
+        let building = if self.show_sheet_ink { sheet.ink_box } else { sheet.plan_box };
         let has_building = (building.1[0] - building.0[0]).abs() > 1.0
             && (building.1[1] - building.0[1]).abs() > 1.0;
         let mut took_fallback = false;
@@ -736,6 +748,7 @@ impl PageState {
             pan: self.view2d.pan,
             hover: None,
             details: if self.details { 1.0 } else { 0.0 },
+            solid: self.solid,
             text_real: self.text_real,
         }
     }
@@ -784,10 +797,17 @@ impl PageState {
         }
     }
 
+    /// The model's plan: the page draws the building, and the paper is a layer over it.
+    ///
+    /// This used to answer with the plan only while the sheet had no ink of its own, so a file
+    /// that states a sheet - and 26-3 states one - was drawn as 25,867 ink lines and zero model
+    /// shapes. A drawing of a building is read as a building: the walls, the columns and the
+    /// slabs are what is on the page, and the sheet's own lines are a layer a person can switch
+    /// on, not the page itself.
     pub fn plan_shapes(&self) -> Vec<PlanShape> {
         match self.sheet.as_ref() {
-            Some(s) if s.ink.is_empty() => s.plan.clone(),
-            _ => Vec::new(),
+            Some(s) => s.plan.clone(),
+            None => Vec::new(),
         }
     }
 

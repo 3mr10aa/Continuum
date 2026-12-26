@@ -236,6 +236,9 @@ pub struct PlanArgs<'a> {
     pub hover: Option<usize>,
     /// 0 closed, 1 open. Stairs, beams and the raft are drawn only above zero.
     pub details: f32,
+    /// Solid or edges. On, an element is filled at the agreed transparency; off, it is its
+    /// outline and nothing else. Amr's decision of 12 December: a solid model, not a wireframe.
+    pub solid: bool,
     /// Write every word at the size the file gives it, even when that is two pixels on
     /// the page. Off by default: a sheet drawn on a screen is read, and a word smaller
     /// than nine pixels is not read. The words keep their own values either way; what
@@ -250,6 +253,8 @@ const C_EDGE: [f32; 3] = [0.949, 0.957, 0.973];
 const C_DOOR: [f32; 3] = [0.35, 0.72, 0.68];
 const C_WIN: [f32; 3] = [0.40, 0.62, 0.95];
 const C_STAIR: [f32; 3] = [0.45, 0.78, 0.95];
+/// The level's plate: the blue Amr picked on 12 December for a floor slab and the roof.
+const C_SLAB: [f32; 3] = [0.30, 0.56, 0.86];
 const C_HIDDEN: [f32; 3] = [0.62, 0.66, 0.74];
 /// A helper line: the drawing's own construction marks, drawn lighter than a wall so a person
 /// reads it as a note about the building and not as part of it.
@@ -879,10 +884,11 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
             continue;
         }
         match s.kind {
-            // A sheet is lines on the page, not a dark slab under them: the paper is the
-            // background, so nothing is filled beneath a drawing that states a sheet. The
-            // borders stay; the fill goes.
-            PlanKind::Slab if args.sheet.is_empty() => buf.fill_poly(&pts, [0.10, 0.12, 0.16], 0.70 * k),
+            // The level's plate, in blue, on every level and on the roof. Amr chose it on
+            // 12 December over a dashed selection rectangle, and it is drawn whether or not the
+            // file names a sheet: a named sheet is a piece of paper, not a reason for the floor
+            // under the drawing to disappear.
+            PlanKind::Slab if s.closed => buf.fill_poly(&pts, C_SLAB, 0.546 * k),
             PlanKind::Slab => {}
             PlanKind::Room => {
                 if args.sheet.is_empty() {
@@ -1047,14 +1053,51 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
             }
             // A shape that does not close into a face is a face's line, not a face: filling a
             // curved wall's ring draws a disc where the drawing has a 400 mm band.
-            // A wall is drawn by its faces, not filled. Filled, four walls that outline a slab
-            // paint a block over the whole drawing and the plan reads as paper stacked on paper -
-            // the defect Amr saw on SLAB.DXF. A column is small enough to fill without covering
-            // anything that is not a column.
-            if kind == PlanKind::Column && s.closed {
-                buf.fill_poly(&pts, C_WALL, 0.70 * k);
+            // Every element is a solid, not a wireframe: a wall body is the quad between its two
+            // faces, and it is filled. The fill that once covered a whole plan was a *slab* -
+            // open polylines read as a face - and the fix for that was to stop filling open
+            // shapes, not to stop filling walls. `closed` is the guard, and the quad a wall is
+            // built from is closed by construction.
+            // The transparency is the agreed one: the token's 0.78 less thirty percent, 0.546.
+            // The old 0.70 was a second value for the same thing, and a second value is the
+            // defect - the frame and the drawing would not be describing one material.
+            // A 200 mm wall at 7.4 px/m is 1.5 px: the fill is drawn and cannot be seen, because
+            // the thing being filled is thinner than the pixel that fills it. Every drawing
+            // program answers this the same way - a minimum visible width for the stroke, with
+            // the model untouched - so the wall is drawn as a body of at least two pixels and the
+            // number in the model stays what the file states. Above 2 px the floor is gone and
+            // the true thickness draws itself; the zoom at which that happens is printed, not
+            // guessed: 2 px / thickness_mm * 1000 px per metre.
+            let mut thin = false;
+            if pts.len() == 4 {
+                let seg = |a: [f32; 3], b: [f32; 3]| ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt();
+                let across_a = (seg(pts[0], pts[3]) + seg(pts[1], pts[2])) / 2.0;
+                let across_b = (seg(pts[0], pts[1]) + seg(pts[3], pts[2])) / 2.0;
+                let thickness_px = across_a.min(across_b) / ss as f32;
+                thin = thickness_px < 2.0;
+                if thin && args.solid {
+                    // The centreline: the middle of one face to the middle of the other.
+                    let mid = |a: [f32; 3], b: [f32; 3]| [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0, 0.0];
+                    let (p, q) = if across_a <= across_b {
+                        (mid(pts[0], pts[3]), mid(pts[1], pts[2]))
+                    } else {
+                        (mid(pts[0], pts[1]), mid(pts[3], pts[2]))
+                    };
+                    buf.line(p, q, C_WALL, 2.0 * ss as f32, 0.546 * k);
+                }
             }
-            buf.outline(&pts, C_EDGE, lw, 0.95);
+            if args.solid && s.closed && !thin
+                && matches!(
+                    kind,
+                    PlanKind::Wall | PlanKind::Column | PlanKind::Beam
+                        | PlanKind::Foundation | PlanKind::Stair
+                )
+            {
+                buf.fill_poly(&pts, C_WALL, 0.546 * k);
+            }
+            if !thin {
+                buf.outline(&pts, C_EDGE, lw, 0.95);
+            }
         }
     }
 
@@ -1477,6 +1520,7 @@ mod fit_tests {
             pan: [0.0, 0.0],
             hover: None,
             details: 0.0,
+            solid: true,
             // The text size does not enter this test: it asks where the box lands, and the
             // only thing the flag changes is the smallest size a label may be drawn at. False
             // is the page's own default for a drawing whose text is not in real units.

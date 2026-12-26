@@ -382,6 +382,16 @@ slint::slint! {
     }
 
     // ---- النواة: the model page ----
+    // One layer of the drawing: its name, what the reader says it carries, how many primitives
+    // sit on it, and whether it is drawn. The count is why a person can decide: a layer with
+    // nothing on it is not a layer worth a key.
+    export struct CoreLayer {
+        name: string,
+        role: string,
+        count: int,
+        on: bool,
+    }
+
     export struct CoreLevel {
         name: string,
         elev: string,
@@ -597,6 +607,9 @@ slint::slint! {
         in property <bool> core-clock;
         in property <bool> core-detail-open;
         in property <[CoreLevel]> core-levels;
+        in property <[CoreLayer]> core-layers;
+        // The drawing's own lines as a layer over the model: off, the page is the building.
+        in-out property <bool> show-sheet-ink: false;
         in property <[CoreRow]> core-rows;
         // The card's height, added up from the rows it holds: a heading is 30, a field is 26,
         // and the gap between two rows is 2. It used to be 28 per row, which is neither, and the
@@ -666,6 +679,9 @@ slint::slint! {
         callback core_size(w: float, h: float);
         // The one number a person states about a drawing that states none.
         callback core_height_set(string);
+        // A layer's key: the same call the layer table makes, so the rail and the table
+        // cannot disagree about which layers are drawn.
+        callback core_layer_toggle(int);
         in-out property <string> core-height-text;
         callback core_row_pick(int);
         callback core_fit();
@@ -1658,14 +1674,27 @@ slint::slint! {
         // narrower. In form B it is zero and the column is exactly what it was. This pair is
         // the one thin connection between the palette and the page's layout.
         property <length> pal-w: root.screen == 2 && root.pal-docked && !root.core-profile && !root.core-clock ? 208px : 0px;
-        property <length> col-x: (root.is-rtl ? 24px + root.hist-span : 200px) + root.pal-w;
+        // The column starts one rail plus one gap in, and the same gap and rail end it on the
+        // other side: the left margin and the right margin are the same subtraction, not two
+        // numbers that happen to be close.
+        property <length> gap: 12px;
+        // Everything above the drawing: the title at 12, the control row at 58..90, and the
+        // sentence under them at 94 plus its own measured height.
+        property <length> head-h: 94px + root.core-reason-h;
+        property <length> col-x: root.edge + root.rail-w + root.gap + root.pal-w;
         // The columns add up to the window. The right panel starts at x = width - 400 (measured
         // on the running window: the boundary is at 1200 of 1600), and the 224 was the left
         // margin and the wall together - so the drawing column ends 200 px before the right
         // edge, not 224. With 224 the canvas ran 176 px under the panel and the sheet was drawn
         // and then covered: every picture was squeezed by the part nobody could see.
-        property <length> panel-w: 200px;
-        property <length> col-w: root.width - 224px - root.panel-w - root.hist-span - root.pal-w;
+        // One width for both rails. A page with a 183 px rail on one side and 270 px of empty
+        // background on the other has no axis, and no amount of centring inside it can make one:
+        // the two sides are the same number or the screen is not symmetric.
+        property <length> rail-w: 183px;
+        // The margin from the window's edge to each rail: one number, both sides.
+        property <length> edge: 10px;
+        property <length> panel-w: root.rail-w;
+        property <length> col-w: root.width - 2 * (root.edge + root.rail-w + root.gap) - root.pal-w;
         // The table's column, when the record is open: the drawing keeps the rest of the page.
         // Amr's order of 25 December - the drawing and the table on one screen, because a table
         // without a drawing is numbers and a drawing without a table is a picture.
@@ -1673,8 +1702,12 @@ slint::slint! {
         // is dragged. Main's rule of 25 December: the drawing is never made smaller for the table -
         // the page is 520 px of a 1356 px window, so a column for the table leaves the drawing
         // 340 px, which is smaller than it was. Full width for both, one above the other.
-        in-out property <length> table-h: 240px;
-        property <length> table-split: root.core-profile ? root.table-h : 0px;
+        // The plan is the page; the table is what a person opens when they want the numbers.
+        // 168 is four rows of the summary - state, curved, facade, interior - and the total
+        // sits one drag away. It was 240, which took the drawing's own height to pay for it.
+        in-out property <length> table-h: 0px;
+        in-out property <bool> core-table-open: false;
+        property <length> table-split: (root.core-profile && root.core-table-open) ? root.table-h : 0px;
         // The wall the chat's own controls live on: inside the chat's area, at its left
         // edge, so nothing sits above the chat and nothing is tucked into a bottom corner.
         property <length> wall-w: 136px;
@@ -3645,6 +3678,20 @@ slint::slint! {
                 TouchArea { clicked => { root.core_flag("details"); } }
             }
 
+            // The numbers, on demand. The drawing is the page; the table is what a person opens
+            // when they want the record, and it closes again to the same page it covered.
+            if root.core-has-model && !root.core-clock : Rectangle {
+                x: root.lang == "en" ? root.col-x + 96px : root.col-x + root.col-w - 96px;
+                y: 12px; width: 92px; height: 32px;
+                border-radius: 10px; background: #ffffff0f; border-width: 1px; border-color: #ffffff14;
+                Text {
+                    x: 0; y: 0; width: 92px; height: 32px; vertical-alignment: center;
+                    text: (root.lang == "en" ? "Table " : "الجدول ") + (root.core-table-open ? "▾" : "▸");
+                    color: root.core-table-open ? #ffffffff : #ffffff9e; font-size: 11px; horizontal-alignment: center;
+                }
+                TouchArea { clicked => { root.core_flag("table"); } }
+            }
+
             // Solid or edges, where a person can see it and press it. The state is the
             // one Shift+S already flips, so the shortcut and the control cannot disagree:
             // both call the same flag. It sits at the reading edge under the model's name,
@@ -3833,7 +3880,7 @@ slint::slint! {
             // The sheets the file states, in one line: the page draws one at a time, and a
             // press on the line walks to the next. One text node, not six: the compiler has
             // one gigabyte of memory here and a row of elements it generates for each one.
-            if root.core-has-model && !root.core-profile && !root.core-clock && root.core-sheet-line != "" : Rectangle {
+            if root.core-has-model && !root.core-profile && !root.core-clock && root.core-sheet-line != "" && root.show-sheet-ink : Rectangle {
                 x: root.col-x;
                 y: parent.height - 34px; width: root.col-w; height: 26px;
                 background: root.fill-rest; border-radius: 8px;
@@ -3855,11 +3902,16 @@ slint::slint! {
                 // the card does not decide the drawing's width. Both take the column, the
                 // drawing first and the card under it, and the drawing is never the narrower.
                 x: root.col-x;
-                y: 100px;
+                // Under the header, not behind it: the title, the two tabs and the sentence
+                // under them are the page's own furniture, and a drawing that runs under them
+                // is a drawing with words printed across it. The top of the box is the bottom
+                // of the header, and the margins inside the box are then equal on all four
+                // sides - which is what "centred" means.
+                y: root.head-h + root.gap;
                 width: root.col-w;
                 // The drawing keeps the page's whole width; the table takes its height from the
                 // bottom, so the drawing is never squeezed sideways to make room for numbers.
-                height: parent.height - 124px - root.table-split - (root.core-profile ? 10px : 0px);
+                height: parent.height - root.head-h - 2 * root.gap - root.table-split;
                 background: transparent;
                 changed width => { root.core_size(self.width / 1px, self.height / 1px); }
                 changed height => { root.core_size(self.width / 1px, self.height / 1px); }
@@ -3988,7 +4040,7 @@ slint::slint! {
             // decides how much of the page each one gets. Dragging it changes the drawing's height,
             // which is what asks the page to fit again - a fit kept from before the drag would be
             // a fit of a window that is not on the screen any more.
-            if root.core-has-model && root.core-profile : Rectangle {
+            if root.core-has-model && root.core-profile && root.core-table-open : Rectangle {
                 x: root.col-x; y: parent.height - 124px - root.table-h - 9px;
                 width: root.col-w; height: 9px; border-radius: 4px; background: #ffffff26;
                 TouchArea {
@@ -4007,7 +4059,7 @@ slint::slint! {
             }
 
             // The record: every element by level, its number, its kind and its type.
-            if root.core-has-model && root.core-profile : Rectangle {
+            if root.core-has-model && root.core-profile && root.core-table-open : Rectangle {
                 // The card is the size of what it holds: a panel with a thousand pixels of
                 // nothing under it reads as a page that is missing its other half.
                 // Under the drawing, at the page's full width: an id column that was cut at 380 px
@@ -4076,7 +4128,7 @@ slint::slint! {
             // row that asks for it - the card's first row - and it is drawn once, outside the
             // rows' repeater: one widget, not one per row, because this file is one huge Slint
             // block and every element in it is code the compiler has to carry.
-            if root.core-has-model && root.core-profile && root.core-height-row : Rectangle {
+            if root.core-has-model && root.core-profile && root.core-height-row && root.core-table-open : Rectangle {
                 x: root.col-x + root.col-w - 128px; y: parent.height - 124px - root.table-h + 10px;
                 width: 116px; height: 26px; border-radius: 7px;
                 background: #ffffff12; border-width: 1px; border-color: #ffffff2e;
@@ -4087,6 +4139,56 @@ slint::slint! {
                     horizontal-alignment: root.is-rtl ? right : left;
                     edited => { root.core-height-text = self.text; }
                     accepted => { root.core_height_set(self.text); }
+                }
+            }
+
+            // The levels, in the left rail: outside the plan, one name to a row, and the rail is
+            // the same width as the one on the right so the page has an axis. A level is a
+            // structural thing, not a button: it says what the drawing is made of and where the
+            // person is looking from.
+            if root.screen == 2 && root.core-has-model && !root.core-clock : Rectangle {
+                // A column, not a chip: the same width and the same margin from the window's
+                // edge as the rail on the other side, and it runs the window's whole height.
+                x: root.edge; y: 0; width: root.rail-w;
+                height: parent.height;
+                border-radius: 14px; background: #ffffff08; border-width: 1px; border-color: #ffffff10;
+                VerticalLayout {
+                    spacing: 2px;
+                    alignment: start;
+                    for lv[i] in root.core-levels : Rectangle {
+                        height: 34px;
+                        border-radius: 9px;
+                        background: lv.active ? #ffffff1c : transparent;
+                        Text {
+                            x: 12px; y: 4px; width: parent.width - 24px; height: 16px;
+                            text: lv.name; color: lv.active ? #ffffffff : #ffffff9e; font-size: 11.5px;
+                            horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                        }
+                        Text {
+                            x: 12px; y: 18px; width: parent.width - 24px; height: 14px;
+                            text: lv.elev; color: #ffffff5c; font-size: 9.5px;
+                            horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                        }
+                    }
+                    // The layers the file states, under the levels: each one with its count and
+                    // its key. A layer that is off is drawn dim, not removed from the list - the
+                    // list is the file, and the file did not change.
+                    for ly[i] in root.core-layers : Rectangle {
+                        height: 26px;
+                        border-radius: 7px;
+                        background: ly.on ? #ffffff10 : transparent;
+                        Text {
+                            x: 12px; y: 0; width: parent.width - 58px; height: 26px; vertical-alignment: center;
+                            text: ly.name; color: ly.on ? #ffffffd0 : #ffffff54; font-size: 10.5px;
+                            horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+                        }
+                        Text {
+                            x: parent.width - 46px; y: 0; width: 34px; height: 26px; vertical-alignment: center;
+                            text: ly.count; color: #ffffff5c; font-size: 9.5px;
+                            horizontal-alignment: right;
+                        }
+                        TouchArea { clicked => { root.core_layer_toggle(i); } }
+                    }
                 }
             }
 
@@ -8712,12 +8814,41 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
     ui.set_core_clean(std::env::var("PROTO_CORE_CLEAN").is_ok());
     ui.set_core_profile(c.profile);
     ui.set_core_clock(c.clock);
+    // The levels the page is drawing, when the old screen's list is empty: the page holds the
+    // sheet, and the sheet holds the levels the drawing states. An empty rail on a drawing with
+    // a level is the two holders disagreeing about which one read the file.
+    if c.levels.is_empty() {
+        if let Some(sheet) = c.page_runtime.page.sheet.as_ref() {
+            c.levels = sheet.levels.clone();
+            c.hidden = vec![false; c.levels.len()];
+            if c.plan_level.is_empty() {
+                c.plan_level = c.levels.first().map(|l| l.0.clone()).unwrap_or_default();
+            }
+        }
+    }
     let levels: Vec<CoreLevel> = c
         .level_rows()
         .into_iter()
         .map(|l| CoreLevel { name: l.name.into(), elev: l.elev.into(), active: l.active, on: l.on })
         .collect();
     ui.set_core_levels(slint::ModelRc::new(slint::VecModel::from(levels)));
+    // The layers the drawing states, in the drawing's own order, with the count of what sits on
+    // each. Read from the page's layer table, which is the one the renderer filters with: a rail
+    // built from a second copy of the list would be a rail that can disagree with the page.
+    let layer_rows: Vec<CoreLayer> = c
+        .page_runtime
+        .page
+        .layers
+        .rows
+        .iter()
+        .map(|l| CoreLayer {
+            name: l.name.clone().into(),
+            role: l.role.clone().into(),
+            count: l.ink as i32,
+            on: l.visible(),
+        })
+        .collect();
+    ui.set_core_layers(slint::ModelRc::new(slint::VecModel::from(layer_rows)));
     // One line: every sheet the file states, the one on the page marked with brackets.
     let mut line = String::new();
     for (i, name) in c.sheets.iter().enumerate() {
@@ -8757,8 +8888,12 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
     // already given to Amr - fell below the fold while the frame still looked complete. A row that
     // is added must not push one out.
     {
+        // The height is kept for the moment the table is opened, and the table is closed until
+        // somebody asks for it: a page that opens with half its height spent on rows is a page
+        // whose drawing is a picture in a strip.
         let win_h = ui.window().size().height as f32;
-        ui.set_table_h(card_h.clamp(90.0, (win_h * 0.40).max(200.0)));
+        let h = card_h.clamp(90.0, (win_h * 0.40).max(200.0));
+        ui.set_table_h(if ui.get_core_table_open() { h } else { 0.0 });
     }
     ui.set_core_rows(slint::ModelRc::new(slint::VecModel::from(rows)));
     // The Clock view includes both the model/engine record and the Core page's own
@@ -12292,6 +12427,20 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
                     c.page_runtime.page.view3d.solid = c.solid;
                 },
                 "details" => c.details = !c.details,
+                // The table is what a person opens when they want the numbers, and it is closed
+                // by default: 47% of the window's height spent on rows nobody asked for is the
+                // page paying for the table with the drawing's own room.
+                "table" => {
+                    let open = !ui.get_core_table_open();
+                    ui.set_core_table_open(open);
+                    if open {
+                        let win_h = ui.window().size().height as f32;
+                        let h = ui.get_core_card_h().clamp(90.0, (win_h * 0.40).max(200.0));
+                        ui.set_table_h(h);
+                    } else {
+                        ui.set_table_h(0.0);
+                    }
+                }
                 "profile" => {
                     c.profile = !c.profile;
                     if c.profile {
@@ -12549,6 +12698,22 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
             }
             project_set_storey_height(&path, mm);
             if c.page_runtime.page.set_storey_height(mm) {
+                core_apply(&ui, &mut c);
+            }
+        });
+    }
+    {
+        // A layer's key. One call, the page's own: the rail, the table and the renderer all read
+        // the same `on` flag, so a layer that is off is off everywhere.
+        let ui_weak = ui.as_weak();
+        let st = state.clone();
+        ui.on_core_layer_toggle(move |i: i32| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let mut c = lock_core(&st);
+            if i < 0 {
+                return;
+            }
+            if c.page_runtime.page.layers.toggle_on(i as usize).is_some() {
                 core_apply(&ui, &mut c);
             }
         });

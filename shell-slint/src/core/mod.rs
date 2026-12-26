@@ -1070,6 +1070,7 @@ impl Core {
             pan: self.pan,
             hover: self.hover,
             details: if self.details { 1.0 } else { 0.0 },
+            solid: self.solid,
             text_real: self.text_real_size,
         }
     }

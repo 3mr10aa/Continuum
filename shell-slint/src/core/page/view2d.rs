@@ -242,6 +242,7 @@ mod tests {
             pan,
             hover: None,
             details: 0.0,
+            solid: true,
             text_real: false,
         }
     }

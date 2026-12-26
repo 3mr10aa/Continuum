@@ -275,7 +275,7 @@ impl Controller {
         self.page.rebuild_aids();
         let shapes = self.page.plan_shapes();
         self.last_shapes = shapes.clone();
-        let mut ink = self.page.page_ink();
+        let mut ink = if self.page.show_sheet_ink { self.page.page_ink() } else { Vec::new() };
         ink.extend(self.overlay.shapes(self.page.view2d.span));
         // No word is drawn wider than the canvas. A word whose height in the file makes it
         // larger than the whole view is not a label, it is a slab over the drawing - 580 of
