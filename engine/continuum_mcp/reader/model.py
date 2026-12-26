@@ -1906,6 +1906,15 @@ def build_model(path, wall_height: float | None = None, svg_path: str | None = N
         "concrete_areas": plan.get("concrete_areas") or [],
         # How many HATCH records the file carries, and how many of them state no boundary.
         "hatch_records": plan.get("hatch_records") or {},
+        # The fills the reader attached to elements, split between them, or left unclaimed. The
+        # reader counts them under counts.hatch_fills and the model did not carry them, so a
+        # page reading the model could not say what a fill belonged to: the buckets are a
+        # partition of every fill line, and a partition that never arrives is a take-off
+        # missing its fills. Both spellings are read because the reader has used both.
+        "hatch_fills": (plan.get("counts") or {}).get("hatch_fills") or plan.get("hatch_fills") or {},
+        # And the plates: the plan lists them, and a model without them cannot say which fill
+        # became an element.
+        "slabs": plan.get("slabs") or [],
         "reader": _reader_identity(),
         # Which layers the walls were read from, and whether the names or the geometry found
         # them: a layer named for walls that carries none is a fact the sheet has to show.
