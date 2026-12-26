@@ -52,6 +52,9 @@ DRAWING = Path("/downloads/26-3-fb5024a9.dxf")
 # a scale to hatch loops that were already in millimetres, and that is open (units table row
 # 10) - the number is pinned where it is right, not where this tree currently is.
 INTERNAL_BASELINE = {"walls": 220, "curved_walls": 1, "walls_total": 221,
+    # PROVISIONAL: the reader counts a door's leaf as a second opening, so every openings
+    # number below is inflated - a door is counted twice. The numbers stay pinned so a fix
+    # shows up as a change here; they are not a measurement until the leaf/opening fix lands.
                      "doors": 77, "windows": 32, "openings": 109, "symbols_placed": 119,
                      "columns": 99, "stairs": 4, "plates": 20}
 # Amr's own reading of 26-3, from /downloads/openings-877f75fc.csv and his reference render.
@@ -365,6 +368,9 @@ def test_a_window_is_read_from_the_sashes_the_file_draws():
 
     model = build_model(str(DRAWING))
     counts = model["counts"]
+    # PROVISIONAL: the reader counts a door's leaf as a second opening, so every openings
+    # number below is inflated - a door is counted twice. The numbers stay pinned so a fix
+    # shows up as a change here; they are not a measurement until the leaf/opening fix lands.
     assert counts["windows"] == 32
     assert counts["window_symbols"] == 32
     assert counts["windows_unmatched"] == 0
