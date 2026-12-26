@@ -1163,52 +1163,7 @@ def build_model(path, wall_height: float | None = None, svg_path: str | None = N
         wall["face_span_mm"], ignored = face_span_of(wall, _prims_by_id)
         wall["face_span_ignored_hatch_lines"] = ignored
         _ignored_hatch_lines += ignored
-    # A gap opening's pair is two walls, and the ids it was measured between were taken before
-    # the walls were deduped and merged: 3 of 83 named a wall that no longer exists. An id that
-    # no longer means anything is not a host, so the pair is resolved again against the walls as
-    # they now stand, by geometry - the wall that ends where the gap begins and the one that
-    # begins where it ends. What could not be resolved says so and names no pair.
-    _walls_by_id = {wall["id"]: wall for wall in walls}
-    for _opening in plan["openings"]:
-        _pair = _opening.get("host_pair")
-        if not _pair:
-            continue
-        if all(pid in _walls_by_id for pid in _pair):
-            _opening["host_pair_resolved_by"] = "ids"
-            continue
-        _found = _pair_of_walls_around_a_gap(_opening, walls)
-        if _found:
-            _opening["host_pair"] = _found
-            _opening["host_pair_resolved_by"] = "geometry"
-        else:
-            _opening["host_pair"] = None
-            _opening["host_pair_resolved_by"] = None
-            _opening["host_pair_unresolved_reason"] = (
-                "the wall this gap was measured between is not in the final wall list, and no "
-                "two collinear walls end at this gap's two sides")
-
-    # A host that is not a wall is not a host. 3 of the 101 openings that named a wall named one
-    # the final list does not have, and a host field pointing at nothing reads as "hosted" to
-    # every counter that trusts it. An opening is re-hosted only on a wall that really contains
-    # it; one that no wall contains says so and names no host.
-    for _opening in plan["openings"]:
-        _host = _opening.get("host")
-        if not _host or _host in _walls_by_id:
-            continue
-        _replacement = _wall_that_contains(_opening, walls)
-        if _replacement is not None:
-            _opening["host"] = _replacement
-            _opening["host_resolved_by"] = "geometry"
-        else:
-            _opening["host"] = None
-            _opening["host_type"] = None
-            _opening["host_resolved_by"] = None
-            # The reason goes in the field the payload already has for it. Two fields saying the
-            # same thing is how a reader ends up trusting the one that was not filled in.
-            _opening["host_absent_reason"] = (
-                f"named {_host}, which is not in the final wall list, and no wall on this "
-                "opening's own line contains it")
-
+    hosts_on_the_final_walls(plan["openings"], walls)
     openings = [{"id": f"{'D' if o['kind'] == 'door' else 'O'}{index:03d}",
                  "kind": o["kind"], "host": o.get("host"), "axis_coordinate_mm": o.get("axis_coordinate_mm"),
                  "host_type": o.get("host_type"), "station_mm": o.get("station_mm"),
@@ -1430,14 +1385,11 @@ def build_model(path, wall_height: float | None = None, svg_path: str | None = N
     counts["openings_on_walls"] = {"count": len(_on_a_wall),
                                    "width_mm": round(sum(o.get("width") or 0.0
                                                          for o in _on_a_wall), 1)}
-    counts["openings_on_no_wall"] = {"count": len(_loose),
-                                     "width_mm": round(sum(o.get("width") or 0.0
-                                                           for o in _loose), 1),
-                                     "named": [{"id": o.get("id"), "kind": o.get("kind"),
-                                                "width_mm": o.get("width"),
-                                                "center": o.get("center"),
-                                                "handles": o.get("prim_handles") or []}
-                                               for o in _loose]}
+    # Named by the same function the plan uses, so the two entry points cannot answer this with
+    # two payloads of one fact.
+    from .plan import openings_with_no_wall
+
+    counts["openings_on_no_wall"] = openings_with_no_wall(openings)
     # The run through the openings is the extent, corner zones and all: 1,042,277.3 solid plus
     # 182,080 of openings plus 27,760 of facade corner is 1,252,117.3, and the 1,224,357.3 that
     # left the corners out would be read as wall length with 27,760 mm missing from it.
@@ -1782,6 +1734,57 @@ def build_model(path, wall_height: float | None = None, svg_path: str | None = N
     # `keep` hands back the drawing and the recognition that produced the numbers, so a caller
     # that also wants the plan does not read and recognise the file a second time.
     return (model, drawing, plan) if keep else model
+
+
+def hosts_on_the_final_walls(openings, walls):
+    """An opening's host and pair are the walls that stand now, not the ids read before merging.
+
+    A gap opening's pair is two walls, and the ids it was measured between were taken before the
+    walls were deduped and merged: 3 of 83 named a wall that no longer exists. An id that no
+    longer means anything is not a host, so the pair is resolved again against the walls as they
+    now stand, by geometry - the wall that ends where the gap begins and the one that begins
+    where it ends. A host that is not a wall is not a host: an opening is re-hosted only on a wall
+    that really contains it, and one that no wall contains says so and names no host.
+
+    Both entry points call this, so the model and the plan answer the same question: the plan
+    counted 8 openings with no wall and the model 11, and the difference was this rule running on
+    one side only.
+    """
+    openings = list(openings)
+    _walls_by_id = {wall["id"]: wall for wall in walls}
+    for _opening in openings:
+        _pair = _opening.get("host_pair")
+        if not _pair:
+            continue
+        if all(pid in _walls_by_id for pid in _pair):
+            _opening["host_pair_resolved_by"] = "ids"
+            continue
+        _found = _pair_of_walls_around_a_gap(_opening, walls)
+        if _found:
+            _opening["host_pair"] = _found
+            _opening["host_pair_resolved_by"] = "geometry"
+        else:
+            _opening["host_pair"] = None
+            _opening["host_pair_resolved_by"] = None
+            _opening["host_pair_unresolved_reason"] = (
+                "the wall this gap was measured between is not in the final wall list, and no "
+                "two collinear walls end at this gap's two sides")
+    for _opening in openings:
+        _host = _opening.get("host")
+        if not _host or _host in _walls_by_id:
+            continue
+        _replacement = _wall_that_contains(_opening, walls)
+        if _replacement is not None:
+            _opening["host"] = _replacement
+            _opening["host_resolved_by"] = "geometry"
+        else:
+            _opening["host"] = None
+            _opening["host_type"] = None
+            _opening["host_resolved_by"] = None
+            _opening["host_absent_reason"] = (
+                f"named {_host}, which is not in the final wall list, and no wall on this "
+                "opening's own line contains it")
+    return openings
 
 
 def _pair_of_walls_around_a_gap(opening, walls, tolerance_mm=600.0, touch_mm=60.0):

@@ -39,14 +39,18 @@ def test_a_table_of_slats_is_refused_by_name(lattice_path):
 
 @pytest.mark.needs_drawing("26-3")
 def test_a_real_plan_is_not_refused(drawing_path):
-    """The rule must not cost the drawing it was written for: 26-3 has 180 walls and 109 openings.
+    """The rule must not cost the drawing it was written for: 180 interior walls, 40 facade, 109 openings.
 
     187 before `ed79538`, when a layer's thickness band still fell back to a fixed range; the
-    openings did not move (109 either way).
+    openings did not move (109 either way). The total moved 180 -> 220 with the facade work in
+    `53db8b7`, and the split is asserted rather than the total: a number that is the sum of two
+    others cannot say which of them moved, and swapping them would read as no change at all.
     """
     model = build_model(str(drawing_path))
     assert model["recogniser_rejected"] is None
-    assert model["counts"]["walls"] == 180
+    interior = model["counts"]["walls"] - model["counts"]["facade_walls"]["count"]
+    facade = model["counts"]["facade_walls"]["count"]
+    assert (interior, facade, model["counts"]["walls"]) == (180, 40, 220)
     assert model["counts"]["openings"] == 109
 
 
@@ -59,9 +63,11 @@ def test_where_the_walls_came_from_is_on_the_page(drawing_path):
     thicknesses it repeats, so the fallback contributes nothing here and the count is 180 + 0.
     """
     counts = build_model(str(drawing_path))["counts"]
-    assert counts["walls_from_a_derived_band"] == 180
+    # 180 interior + 40 facade = 220, every one of them from a band its own layer supports.
+    assert counts["walls_from_a_derived_band"] == 220
     assert counts["walls_from_the_fallback_band"] == 0
-    assert counts["walls"] == 180
+    assert counts["walls"] == 220
+    assert counts["facade_walls"]["count"] == 40
 
 
 def test_a_refused_drawing_still_says_which_layers_it_saw(lattice_path):

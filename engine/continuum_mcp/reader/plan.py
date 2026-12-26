@@ -3886,6 +3886,21 @@ def _split_piers(walls: list) -> tuple:
     return [wall for wall in walls if id(wall) not in taken], piers, unmeasured
 
 
+def openings_with_no_wall(openings):
+    """The openings no wall holds, counted and named by the handles they were read from.
+
+    Both entry points answer this through one function: the model named the eleven by their ids
+    and the plan counted them without names, and two payloads of the same fact are a disagreement
+    the test that compares the doors cannot tell from a wrong number.
+    """
+    loose = [o for o in openings if not o.get("host")]
+    return {"count": len(loose),
+            "width_mm": round(sum(o.get("width") or 0.0 for o in loose), 1),
+            "named": [{"kind": o.get("kind"), "width_mm": o.get("width"),
+                       "center": o.get("center"),
+                       "handles": o.get("prim_handles") or []} for o in loose]}
+
+
 def recognise(drawing, wall_height: float | None = None) -> dict:
     """A plan Drawing -> the model the page draws and the numbers it prints.
 
@@ -4907,6 +4922,14 @@ def _recognise(drawing, wall_height: float | None = None) -> dict:
     # refused, and how many alternatives it dropped. A wall built by a rule with no count of what
     # the rule did is a number nobody can check.
     counts.update(facade_counts)
+    # A host that is not a wall is not a host, and an opening's gap pair is the walls that stand
+    # now rather than the ids read before the merge. The rule lives in one function that the model
+    # calls too: the plan counted 8 openings with no wall and the model 11, and the three were the
+    # openings whose named wall is not in the final list - a disagreement between two doors onto
+    # the same drawing, not a wrong number on either side.
+    from .model import hosts_on_the_final_walls
+
+    hosts_on_the_final_walls(openings, walls)
     counts["opening_sides"] = _opening_sides
     counts["openings_rebound"] = _opening_rebounds
     counts["openings_with_a_handle"] = _opening_handles
@@ -4976,9 +4999,7 @@ def _recognise(drawing, wall_height: float | None = None) -> dict:
         "count": len(_narrow) + len(_wide),
         "rule": "a clear width under 600 mm or over 3,000 mm is not a door a person walks "
                 "through, and these are kept in the count and named rather than dropped"}
-    counts["openings_on_no_wall"] = {
-        "count": sum(1 for o in openings if not o.get("host")),
-        "width_mm": round(sum(o.get("width") or 0.0 for o in openings if not o.get("host")), 1)}
+    counts["openings_on_no_wall"] = openings_with_no_wall(openings)
     # The facade, as the drawing draws it: panels with a pitch, an extent from the first panel to
     # the last, and the windows between them. A facade measured by its panels is 256,720 mm on
     # 26-3; measured from end to end it is 372,160 mm; through its windows it is 344,400 mm. One

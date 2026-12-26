@@ -28,6 +28,10 @@ MODEL_ONLY = {
     "walls_from_a_derived_band", "walls_from_the_fallback_band", "layers_seen",
     "walls_refused_from_the_fallback_band", "face_span_ignored_hatch_lines",
     "walls_zero_reason",
+    # Lengths and the named curved walls: the plan counts walls and their faces, and the model
+    # adds the totals a page prints from them. They are model-only products, listed rather than
+    # skipped, so a key that stops being answered still shows up as a disagreement.
+    "total_length_mm", "walls_length_mm", "curved_walls_named", "curved_length_mm",
 }
 
 
