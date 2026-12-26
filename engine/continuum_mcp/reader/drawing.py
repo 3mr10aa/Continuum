@@ -908,6 +908,9 @@ def _from_dxf(path: Path) -> Drawing:
             "file_types": entity_type_census(path),
             "read_by_kind": read.get("read_by_kind") or {},
             "blocks_placed": sorted(read.get("block_names") or ()),
+            # A drawing bigger than the entity guard is reported here rather than refused in the
+            # decoder: the number says how big, and the guard's own limit travels with it.
+            "entity_guard": read.get("entity_guard") or {},
             "unused_block_records": read.get("unused_block_records") or {},
             "hatch": read.get("hatch") or {},
             "layouts": read.get("layouts") or []}

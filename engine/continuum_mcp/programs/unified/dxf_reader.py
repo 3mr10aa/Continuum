@@ -504,6 +504,8 @@ class _Expander:
         self.unsupported_records = []
         self.ignored = {}
         self.read_by_kind = {}
+        # Named, so a drawing past the entity guard is a report rather than a refusal.
+        self.guard = {"limit": MAX_ENTITIES, "over": False, "entities_at_the_guard": None}
         self.hatch_counts = {"boundaries": 0, "lines_generated": 0, "capped": 0,
                              "fills_left_without_lines": 0, "line_budget": HATCH_LINE_BUDGET,
                              # A HATCH that states no boundary is a fill with nothing to be the
@@ -581,9 +583,14 @@ class _Expander:
         return entity
 
     def emit(self, entity):
+        # The entity guard used to refuse the drawing. It protects memory, not the format: what a
+        # drawing may contain is not this number's business, and a refusal is not a reading. Past
+        # the guard the read continues and says so, so the payload carries "this drawing is bigger
+        # than the guard" instead of the file being turned away with nothing. What actually stops
+        # a read now is memory, and that failure names the file and the phase it happened in.
         if MAX_ENTITIES and len(self.out) >= MAX_ENTITIES:
-            raise DxfError(f"drawing expands to more than {MAX_ENTITIES} entities "
-                           f"(raise READER_MAX_ENTITIES on a machine with more memory)")
+            self.guard["over"] = True
+            self.guard["entities_at_the_guard"] = MAX_ENTITIES
         self.out.append(entity)
 
     def walk(self, records, transform=IDENTITY, parent="", layer="", depth=0):
@@ -720,7 +727,13 @@ class _Expander:
                                          "handle": r.first(5, "").strip(),
                                          "pts": list((_primitive(r) or {}).get("pts") or [])})
             if parent:
-                e["pts"] = [_apply(transform, p) for p in e["pts"]]
+                # The points are this entity's own copy - the block expansion builds them - so
+                # they are moved where they are. Building a second list per entity put a whole
+                # drawing's worth of coordinates in memory a second time, and on the block-heavy
+                # city maps that was where the read ran out.
+                points = e["pts"]
+                for index, point in enumerate(points):
+                    points[index] = _apply(transform, point)
                 if "center" in e:
                     e["center"] = _apply(transform, e["center"])
                     e["r"] *= math.hypot(transform[0], transform[1])
@@ -1648,6 +1661,9 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
             "read_by_kind": dict(sorted(expander.read_by_kind.items())),
             "block_names": sorted(expander.block_names),
             "layouts": read_layouts,
+            # A drawing past the entity guard is reported, not refused: the number says the
+            # drawing is bigger than the guard, and the memory is what stops a read.
+            "entity_guard": dict(expander.guard),
             "hatch": {"boundaries": expander.hatch_counts["boundaries"],
                       "lines_generated": expander.hatch_counts["lines_generated"],
                       "hatches_capped": expander.hatch_counts["capped"],
