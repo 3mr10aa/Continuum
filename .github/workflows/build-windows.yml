@@ -43,6 +43,14 @@ on:
         description: "Publish the release from inside the workflow (needs a token allowed to create releases)"
         type: boolean
         default: false
+      artifact:
+        # The installer as an artifact, and nothing else. `publish` is not just "upload": it also
+        # creates a prerelease and the update feed people's apps read, and eleven steps key off
+        # it. On 26 December a green build uploaded only the frames because nothing asked for the
+        # installer, and the only way to ask was to publish a release.
+        description: "Upload the installer and the feed as an artifact, without publishing anything"
+        type: boolean
+        default: false
       extra_notes:
         description: "Extra lines for the release notes (optional)"
         type: string
@@ -6774,7 +6782,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload the installer and the feed
-        if: ${{ always() && (startsWith(github.ref, 'refs/tags/') || inputs.publish) }}
+        if: ${{ always() && (startsWith(github.ref, 'refs/tags/') || inputs.publish || inputs.artifact) }}
         uses: actions/upload-artifact@v4
         with:
           name: continuum-setup
