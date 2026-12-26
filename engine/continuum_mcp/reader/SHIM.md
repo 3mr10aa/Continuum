@@ -30,3 +30,23 @@ blocks`), but the fallback answers "is there anything left to measure", not "is 
 What would settle it, from the drawing rather than from a string: the block's own layer, whether
 one block instance covers the drawing's extent, and how many distinct blocks sit on a wall layer.
 Those are properties of the drawing. The handle's punctuation is not.
+
+## The five caps in the parser, and which one costs geometry
+
+`reader/drawing.py` calls `dxf.read_dxf(...)` from `programs/unified/dxf_reader.py`: the old module
+is the parser, not a retired copy, so these caps are on the reader's own path and every number the
+reader reports is measured on what is left after them.
+
+| cap | value | line | what happens at the cap | does it cost geometry |
+| --- | --- | --- | --- | --- |
+| `MAX_BYTES` | 200 MB | 1266 | raises `Unreadable`, by name | no, it refuses loudly |
+| `MAX_ENTITIES` | 600,000 (`READER_MAX_ENTITIES`) | 28, 591 | `guard.over` set, the read continues | no, it reports |
+| `MAX_DEPTH` | 8 | 29, 883 | the insert is left unexpanded, counted in `expansion.inserts_not_expanded_at_the_depth_cap` with up to 20 handles | **yes, and this is the one** |
+| `HATCH_LINES_PER_HATCH` | 1,500 | - | `lines_capped_at` on the hatch | lines only |
+| `HATCH_LINE_BUDGET` | env, default none | - | `lines_not_generated` | lines only |
+
+Measured on the 54 distinct local drawings: **0 files reach the depth cap**, 0 files cross the
+entity guard, the largest file is 289,650 entities. So on this corpus `MAX_DEPTH` costs nothing -
+which is a measurement about this corpus, not a reason to keep it: the cap is still the only one
+that silently shortens a drawing, and a drawing whose blocks nest past 8 would be measured on what
+survived. The 99 large files have not been measured for it yet.
