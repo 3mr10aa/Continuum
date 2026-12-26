@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-26T15:32Z",
+ "generated_at": "2026-12-26T15:33Z",
  "root": "continuum",
  "excludes": [
   "MANIFEST.json",
@@ -11,7 +11,7 @@
   "native/*/obj/",
   "native/revit-appbundle/Contents/*.dll"
  ],
- "total_bytes": 43284655,
+ "total_bytes": 43285394,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -241,8 +241,8 @@
   },
   {
    "path": ".github/scripts/local_request_probe.py",
-   "bytes": 6857,
-   "sha256": "d6fb9da2881178f4c7507d098efada6e58c77591a5c6b3ca3588a16a3c3b066a"
+   "bytes": 7596,
+   "sha256": "806d93eb0d2da39a074b5f38109bb525c7adc2c3cce04309e6d39e69129da2c6"
   },
   {
    "path": ".github/scripts/model_choice.py",

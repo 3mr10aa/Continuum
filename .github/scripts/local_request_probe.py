@@ -72,6 +72,14 @@ def variants(model, sampling):
     out.append(("minimal tools (name and empty parameters), tool_choice auto",
                 dict(base, tools=MINIMAL_TOOLS, tool_choice="auto")))
     out.append(("no tools", dict(base)))
+    # The server runs with -c 2048, and the engine's own turns carry a system prompt, the tool
+    # list and the drawing question. A request that fits in a short probe and overflows in a real
+    # turn is refused with the same 400 as a bad schema, so length is asked about directly: the
+    # same tools, the same everything, and a message long enough to fill the context.
+    long_messages = [MESSAGES[0], {"role": "user",
+                                   "content": MESSAGES[1]["content"] + "\n" + ("تفاصيل إضافية عن الرسمة. " * 400)}]
+    out.append((f"tools, auto, a long message ({len(long_messages[1]['content'])} chars)",
+                dict(base, messages=long_messages, tools=TOOLS, tool_choice="auto")))
     return out
 
 
