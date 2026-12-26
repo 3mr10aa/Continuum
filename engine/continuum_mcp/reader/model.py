@@ -1147,6 +1147,17 @@ def build_model(path, wall_height: float | None = None, svg_path: str | None = N
     else:
         model_only = drawing
     plan = recognise(model_only, wall_height=wall_height)
+    # The height a 3D body needs, decided before anything is built: the fallback recogniser
+    # below builds walls too. A file that states one is read from the file. A plan with walls
+    # and no stated height is still a building - refusing it left a drawing that opens in 2D
+    # and not in 3D, which is the one thing the user refuses - so 3000 mm is used and it is
+    # *said*: the source travels on every element and the page prints it and lets it change.
+    declared_height = wall_height is not None
+    if not declared_height and plan.get("walls"):
+        wall_height = DEFAULT_WALL_HEIGHT_MM
+    height_source = ("declared" if declared_height
+                     else ("default" if plan.get("walls") else "none"))
+
     if not plan.get("walls"):
         # Two recognisers read a plan in this tree. When the one this page draws from finds no
         # wall at all and the other one reads the same lines into walls, the drawing is not
@@ -1236,16 +1247,13 @@ def build_model(path, wall_height: float | None = None, svg_path: str | None = N
                     f"programs/autodesk/tools/model.py: the page's own recogniser found none in this file")
     verdict = classify(drawing, plan)
 
-    # The height a 3D body needs, decided once the plan is known and before any element is
-    # built. A file that states one is read from the file. A plan with walls and no stated
-    # height is still a building: refusing it left a drawing that opens in 2D and not in 3D,
-    # which is the one thing the user refuses. 3000 mm is used and it is *said*: the source
-    # travels on every element, and the page prints it and lets it be changed.
-    declared_height = wall_height is not None
-    if not declared_height and plan.get("walls"):
-        wall_height = DEFAULT_WALL_HEIGHT_MM
-    height_source = ("declared" if declared_height
-                     else ("default" if plan.get("walls") else "none"))
+    # The fallback can add walls to a plan that had none, so the decision is re-made here: a
+    # drawing whose walls came from the second recogniser gets the same height as one whose
+    # walls came from the first.
+    if height_source == "none" and plan.get("walls"):
+        if wall_height is None:
+            wall_height = DEFAULT_WALL_HEIGHT_MM
+        height_source = "declared" if declared_height else "default"
     walls = [{"id": w["id"], "level": "L1", "start": w["start"], "end": w["end"],
               "axis": w.get("axis"), "face_left": w.get("face_left"),
               "face_right": w.get("face_right"),
