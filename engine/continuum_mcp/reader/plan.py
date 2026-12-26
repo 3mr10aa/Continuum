@@ -3942,7 +3942,11 @@ def _reference_check(drawing, walls):
         # Model space only: the sheet carries the same layers as a legend, and a legend's line has
         # no wall beside it on purpose. Counting it made coverage a fraction of a set that was a
         # third sheet.
-        if (prim.get("space") or "model") != "model":
+        # Paper space is the sheet, and a legend's line has no wall beside it on purpose. Anything
+        # else is the drawing: a file that never states a space leaves it unset, and reading
+        # "unset" as "not model space" emptied the reference for every drawing that does - 32 of 49
+        # came back with no coverage at all, on files whose wall layers held 138 lines.
+        if (prim.get("space") or "") == "paper":
             continue
         pts = prim.get("pts") or []
         if prim.get("type") in ("line", "poly") and len(pts) >= 2:
@@ -4085,8 +4089,16 @@ def _report_coverage(segments, direct_set, excluded_direct, faces, tolerance,
     denominator = len(segments) - len(excluded)
     covered = covered_all - covered_excluded
     percent = round(100.0 * covered / denominator, 1) if denominator else None
+    not_measured = None
+    if not denominator:
+        # A named reason, not a blank: "no line on a wall layer" is a fact about the file, and a
+        # reader can tell it from "nobody measured this".
+        not_measured = ("no linework on the wall layers: the walls were paired from geometry that "
+                        "carries no line to compare against")
     return {
-        "headline": f"coverage {percent}% on {denominator} segments (tolerance {tolerance:g} mm)",
+        "headline": (f"coverage {percent}% on {denominator} segments (tolerance {tolerance:g} mm)"
+                     if not_measured is None else f"coverage not measured: {not_measured}"),
+        "not_measured": not_measured,
         "covered": covered,
         "denominator": denominator,
         "percent": percent,
