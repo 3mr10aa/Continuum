@@ -17,6 +17,11 @@ import time
 import tracemalloc
 
 
+def _sha256(path):
+    with open(path, "rb") as handle:
+        return hashlib.sha256(handle.read()).hexdigest()
+
+
 def _top(snapshot, limit=30):
     rows = []
     for stat in snapshot.statistics("lineno")[:limit]:
@@ -26,7 +31,7 @@ def _top(snapshot, limit=30):
     return rows
 
 
-def measure(path, top=30):
+def measure(path, top=30, phase="both"):
     from continuum_mcp.reader.model import build_model, open_drawing
 
     tracemalloc.start(1)
@@ -36,6 +41,24 @@ def measure(path, top=30):
     parse_current, parse_peak = tracemalloc.get_traced_memory()
     parse_snapshot = tracemalloc.take_snapshot()
     tracemalloc.reset_peak()
+    if phase == "parse":
+        tracemalloc.stop()
+        return {
+            "file": str(path),
+            "file_sha256": _sha256(path),
+            "file_bytes": os.path.getsize(path),
+            "record_stream": os.environ.get("CONTINUUM_RECORD_STREAM", "slices"),
+            "reproduce": (f"CONTINUUM_MAX_DXF_MB=300 CONTINUUM_RECORD_STREAM="
+                          f"{os.environ.get('CONTINUUM_RECORD_STREAM', 'slices')} python3 -m "
+                          f"continuum_mcp.reader.measure_memory {path} --phase parse --out <json>"),
+            "primitives": len(drawing.prims),
+            "parse": {"seconds": parse_seconds,
+                      "peak_mb": round(parse_peak / 1e6, 1),
+                      "retained_mb": round(parse_current / 1e6, 1),
+                      "top": _top(parse_snapshot, top)},
+            "rss_peak_mb": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024,
+            "rss_note": "parse only: a number that includes the model build is a different number",
+        }
 
     started = time.time()
     model = build_model(path)
@@ -45,11 +68,10 @@ def measure(path, top=30):
     tracemalloc.stop()
 
     diff = model_snapshot.compare_to(parse_snapshot, "lineno")[:top]
-    with open(path, "rb") as handle:
-        digest = hashlib.sha256(handle.read()).hexdigest()
     return {
         "file": str(path),
-        "file_sha256": digest,
+        "file_sha256": _sha256(path),
+        "record_stream": os.environ.get("CONTINUUM_RECORD_STREAM", "slices"),
         "file_bytes": os.path.getsize(path),
         "reproduce": (f"CONTINUUM_MAX_DXF_MB=300 python3 -m continuum_mcp.reader.measure_memory "
                       f"{path} --out <json>"),
@@ -81,8 +103,9 @@ def main(argv=None):
     parser.add_argument("path")
     parser.add_argument("--out")
     parser.add_argument("--top", type=int, default=30)
+    parser.add_argument("--phase", choices=("parse", "both"), default="both")
     args = parser.parse_args(argv)
-    result = measure(args.path, args.top)
+    result = measure(args.path, args.top, args.phase)
     text = json.dumps(result, indent=1)
     if args.out:
         with open(args.out, "w", encoding="utf-8") as handle:

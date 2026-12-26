@@ -1066,13 +1066,22 @@ def _block_partition(drawing, from_blocks: int) -> dict:
     # readings, not something to round away: it is listed, and the count below stays the file's.
     placed_not_named = [n for n in placed if named is not None and n not in set(named)]
     unopened = None if named is None else [n for n in named if n not in set(placed)]
-    # A drawing can be a library: 143 definitions holding 2,213 entities, none of them placed.
+    # A drawing can be a library: definitions holding entities, none of them placed.
     # "model space holds 2 primitives" then reads as an empty sheet, when the sheet is full of
     # symbols nobody drew. The count travels with the partition so the zero is not read alone.
     inside_unplaced = None
     if unopened is not None:
         from .drawing import unused_block_records
-        inside_unplaced = sum((unused_block_records(drawing.path, placed) or {}).values())
+        records = unused_block_records(drawing.path, placed) or {}
+        # A VERTEX or a SEQEND is part of a POLYLINE, not an entity in its own right. Both
+        # numbers travel: the records are what the file holds, the entities are what a reader
+        # means by "how much is in this block", and a name that says "entities" while counting
+        # records is a name that lies.
+        inside_unplaced = {
+            "records": sum(records.values()),
+            "entities": sum(count for kind, count in records.items()
+                            if kind not in ("VERTEX", "SEQEND")),
+        }
     common = {
         "blocks_in_file": None if named is None else len(named),
         "blocks_expanded": len(placed),
@@ -1081,7 +1090,10 @@ def _block_partition(drawing, from_blocks: int) -> dict:
     }
     common["blocks_not_expanded"] = None
     common["blocks_placed_not_named"] = placed_not_named
-    common["entities_in_unplaced_definitions"] = inside_unplaced
+    # Two names, two numbers: a record is what the file holds, an entity is what a reader means by
+    # how much is in a block, and VERTEX and SEQEND are parts of a POLYLINE rather than entities.
+    common["records_in_unplaced_definitions"] = (inside_unplaced or {}).get("records")
+    common["entities_in_unplaced_definitions"] = (inside_unplaced or {}).get("entities")
     if named is None:
         return {**common, "partition": "census_unreadable",
                 "reason": (f"the file's block definitions could not be named ({found['reason']}), "
@@ -1112,6 +1124,46 @@ def _block_partition(drawing, from_blocks: int) -> dict:
     return {**common, "partition": "defined_not_placed",
             "reason": (f"the file defines {len(named)} block(s) and places none of them; "
                        f"{len(unopened)} definition(s) are never drawn")}
+
+
+UNSTATED_SOURCES = ("unstated", "unknown", "absent", "not_stated", "unread", "not_read")
+
+
+def zeroes_without_a_source(node, path=""):
+    """Every number that is zero while its own source says the value was never stated.
+
+    A zero is a measurement that came out zero. A field whose source says "unstated" or "unknown"
+    was not measured at all, and writing zero there reports an absence as a reading - the defect
+    that has come back most often in this tree. The source is matched to its own number: `walls`
+    is judged by `walls_source`, not by a source belonging to a neighbour, because a guard that
+    fires on the wrong field is as useless as no guard.
+    """
+    found = []
+    if isinstance(node, dict):
+        numbers = [key for key, value in node.items()
+                   if isinstance(value, (int, float)) and not isinstance(value, bool)]
+        for key in numbers:
+            if node[key] != 0:
+                continue
+            reasons = []
+            for suffix in ("_source", "_reason", "_basis"):
+                value = node.get(key + suffix)
+                if isinstance(value, str) and value.strip().lower() in UNSTATED_SOURCES:
+                    reasons.append(f"{key}{suffix}={value}")
+            # A block with one number may state its source once, without naming the field.
+            if len(numbers) == 1:
+                for generic in ("source", "reason", "basis"):
+                    value = node.get(generic)
+                    if isinstance(value, str) and value.strip().lower() in UNSTATED_SOURCES:
+                        reasons.append(f"{generic}={value}")
+            if reasons:
+                found.append({"path": f"{path}/{key}", "value": 0, "because": reasons})
+        for key, value in node.items():
+            found.extend(zeroes_without_a_source(value, f"{path}/{key}"))
+    elif isinstance(node, list):
+        for index, value in enumerate(node):
+            found.extend(zeroes_without_a_source(value, f"{path}[{index}]"))
+    return found
 
 
 def build_model(path, wall_height: float | None = None, svg_path: str | None = None,

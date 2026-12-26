@@ -134,6 +134,16 @@ def _lines(text):
     and a line is a slice of it. This walks the string by index and yields the slices, so the
     only copy of the file is the one that was decoded.
     """
+    if isinstance(text, str) and os.environ.get("CONTINUUM_RECORD_STREAM") == "stringio":
+        # The old path, kept so the two can be measured against each other on the same file in
+        # the same minute: a comparison across two runs on a busy machine is not a comparison.
+        stream = io.StringIO(text)
+        while True:
+            line = stream.readline()
+            if not line:
+                return
+            yield line
+        return
     if isinstance(text, str):
         start = 0
         length = len(text)
