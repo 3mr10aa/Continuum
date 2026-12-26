@@ -15,8 +15,16 @@ def test_the_wall_count_says_it_is_the_model_s():
     text = CORE.read_text(encoding="utf-8")
     # The sentence was split into segments on 25 December (the units work), so the two counts
     # are two format strings now, and each one still names the set it counts.
-    assert '"{} حائط في الموديل{}"' in text, (
-        "the header prints a wall count without saying it is the model's own")
+    #
+    # The wall count's set changed on 26 December, and the name changed with it: the header used
+    # to say "في الموديل" over a number that counted pieces - one wall is four shapes on the page
+    # (two faces, two ends, one id) - and it now counts the distinct ids the page drew for the
+    # open level. A name for every wall in the file, on every storey, was a name for a set the
+    # page does not show.
+    assert '"{} حيوط المستوى المفتوح{}"' in text, (
+        "the header prints a wall count without saying which set it counts")
+    assert "drawn_wall_ids" in text, (
+        "the wall count no longer counts the ids the page drew, so it counts pieces again")
     assert '"{drawn_openings} من {} فتحة في الموديل"' in text, (
         "the header prints an opening count without saying it is the model's own")
 
