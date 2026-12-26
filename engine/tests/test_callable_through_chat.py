@@ -83,6 +83,17 @@ class CallableThroughChatTests(unittest.TestCase):
         info = self.server.start()
         self.base, self.token = info["endpoint"], info["token"]
         self.addCleanup(self._stop)
+        # Every test here asks what one provider's answer did to that provider's state. What the
+        # engine reaches for afterwards is another question, and left real the chain's last
+        # resort is the machine's own model: it starts a server and answers in its own time, so
+        # a test that meant to assert on a key state measured the local model's load instead, and
+        # the client gave up at twenty seconds. The chain is a list of dictionaries; here it is
+        # empty, so every provider in these tests answers for itself and the run is the same
+        # every time.
+        from unittest import mock
+        self._chain = mock.patch("continuum_mcp.http_api.fallback_chain", return_value=[])
+        self._chain.start()
+        self.addCleanup(self._chain.stop)
         self.call("POST", f"/v1/providers/{PROVIDER}/key", {"key": "fixture_key_not_issued"})
 
     def _stop(self):

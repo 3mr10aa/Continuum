@@ -23,7 +23,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from continuum_mcp.security.model_call import (  # noqa: E402
-    ModelCallError, ModelCaller, STREAM_READ_SECONDS,
+    LOCAL_PROVIDER, LOCAL_STREAM_READ_SECONDS, ModelCallError, ModelCaller, STREAM_READ_SECONDS,
 )
 
 PROVIDER = "stalltest"
@@ -110,6 +110,24 @@ class StreamStallTests(unittest.TestCase):
                         f"waited {took:.1f}s for a stream that never started")
         self.assertGreater(took, STREAM_READ_SECONDS - 5.0,
                         f"gave up after {took:.1f}s, before the first-byte deadline")
+
+    def test_the_local_model_may_be_quiet_for_forty_seconds_and_still_answer(self):
+        """Loading is work, not silence. The local server sends nothing for the length of the
+        load, and a hosted ceiling applied to it would cut the model off mid-load - the exact
+        failure that made the engine give up on the local model before."""
+        pieces = [chunk("loaded "), chunk("and "), chunk("answering"), b"data: [DONE]\n\n"]
+        started = time.monotonic()
+        with FakeStream(pieces, first_gap=40.0) as fake:
+            events = list(self.caller().stream(provider=LOCAL_PROVIDER, base_url=fake.base_url,
+                                               model="m",
+                                               messages=[{"role": "user", "content": "hi"}],
+                                               api_key="k"))
+        took = time.monotonic() - started
+        text = "".join(data for kind, data in events if kind == "delta")
+        self.assertEqual(text, "loaded and answering",
+                         "the local model was cut off while it was still loading")
+        self.assertGreaterEqual(took, 40.0, "the fake provider did not actually stay quiet")
+        self.assertGreater(LOCAL_STREAM_READ_SECONDS, STREAM_READ_SECONDS)
 
     def test_a_slow_stream_that_keeps_sending_is_waited_for(self):
         pieces = [chunk("slow "), chunk("but "), chunk("complete"),

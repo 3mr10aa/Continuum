@@ -127,6 +127,14 @@ STREAM_ATTEMPTS = 3
 # in the chain instead of a minute of nothing. Streaming only - a non-streaming call still gets
 # the caller's full timeout, because one long answer is exactly what it is waiting for.
 STREAM_READ_SECONDS = 20.0
+# The machine's own model is not held to that number, because its silence is mostly work: the
+# server loads the model on the first call of a process and that load was measured at 60-90
+# seconds on the build machine, longer on a slower one, with nothing to send until it finishes.
+# A 20-second ceiling would cut the local model off mid-load, which is the opposite of the
+# local-first order Amr asked for. 180 seconds is twice the worst measured load, so a machine
+# twice as slow as the build box still gets its first token inside it; past three minutes the
+# local server is not loading, it is not coming.
+LOCAL_STREAM_READ_SECONDS = 180.0
 STREAM_RETRY_BACKOFF = (0.4, 0.9)
 # The machine's own model is not a socket that blipped: it is 1.1 GB being read into memory
 # by one core, and it takes 60-90 seconds before the port listens. Three attempts 400 ms
@@ -362,9 +370,14 @@ class ModelCaller:
             # refusing it.
             payload["stream_options"] = {"include_usage": True}
         stalled = False
+        # The ceiling is a property of the provider, not of the request: a hosted model that has
+        # said nothing for twenty seconds is dead, and the machine's own model may still be
+        # loading at three minutes.
+        read_ceiling = (LOCAL_STREAM_READ_SECONDS
+                        if str(provider or "") == LOCAL_PROVIDER else STREAM_READ_SECONDS)
         for attempt in range(1, STREAM_ATTEMPTS + 1):
             try:
-                with httpx.Client(timeout=httpx.Timeout(self.timeout, read=STREAM_READ_SECONDS)) as client:
+                with httpx.Client(timeout=httpx.Timeout(self.timeout, read=read_ceiling)) as client:
                     with client.stream("POST", url, headers=headers, json=payload) as response:
                         status = response.status_code
                         if status >= 400:
@@ -458,7 +471,7 @@ class ModelCaller:
                     # which provider goes quiet.
                     self.runlog.append({"event": "provider_stream_stalled",
                                         "provider": provider, "model": model,
-                                        "silent_seconds": STREAM_READ_SECONDS,
+                                        "silent_seconds": read_ceiling,
                                         "attempt": attempt,
                                         "reply_chars": len("".join(pieces))})
                 local = str(provider or "") == LOCAL_PROVIDER
@@ -474,9 +487,13 @@ class ModelCaller:
                                     # The address is the missing half of the report: a
                                     # ConnectError without one describes the symptom, not
                                     # the cause, and this line is what the next run reads.
-                                    "base_url": base_url, "reply_chars": 0})
+                                    "base_url": base_url, "reply_chars": 0,
+                                    # The ceiling that applied to this provider, so a cut stream
+                                    # says which number cut it instead of leaving the reader to
+                                    # guess whether it was the hosted one or the local one.
+                                    "stream_read_seconds": read_ceiling})
                 if not retryable:
-                    why = (f"stalled: nothing for {STREAM_READ_SECONDS:.0f}s" if stalled
+                    why = (f"stalled: nothing for {read_ceiling:.0f}s" if stalled
                            else f"stream failed: {type(exc).__name__}")
                     raise ModelCallError(f"{provider}/{model} {why}",
                                          status=status, provider=provider, model=model) from exc
