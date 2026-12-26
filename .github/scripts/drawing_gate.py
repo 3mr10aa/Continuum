@@ -567,6 +567,55 @@ def selftest():
     return 0
 
 
+def converter_report(cases, workdir, payload):
+    """What the converter makes of two DWG cases, printed where the gate runs.
+
+    Six DWG cases read as elements=0, walls=0, primitives=256 on 26 December - the same three
+    numbers for six files with six different hashes - while the DXF case drew 187 walls. The
+    question is not whether those drawings are alike; it is whether the converter hands back one
+    file for every file it is given, and whether it says so when it fails. Two conversions,
+    printed with their exit codes, sizes, hashes and line counts, answer that without a picture.
+    """
+    converter = os.environ.get("DWG2DXF") or ""
+    if not converter:
+        for candidate in ("dwg2dxf.exe", os.path.join("libredwg", "dwg2dxf.exe"),
+                          os.path.join("dwg", "dwg2dxf.exe")):
+            path = os.path.join(payload or "", candidate)
+            if os.path.exists(path):
+                converter = path
+                break
+    if not converter or not os.path.exists(converter):
+        print("converter: no dwg2dxf found (DWG2DXF unset and none in the payload), so nothing "
+              "is converted here")
+        return
+    dwgs = [case for case in cases if str(case.get("file", "")).lower().endswith(".dwg")][:2]
+    if not dwgs:
+        print("converter: no DWG case in this manifest, so nothing is converted here")
+        return
+    import hashlib
+    import subprocess
+    for case in dwgs:
+        source = case.get("file")
+        if not source or not os.path.exists(source):
+            print(f"converter: {source!r} is not on disk, so it is not converted here")
+            continue
+        out = os.path.join(workdir, os.path.splitext(os.path.basename(source))[0] + ".converted.dxf")
+        if os.path.exists(out):
+            os.remove(out)
+        done = subprocess.run([converter, "-y", "-o", out, source],
+                              capture_output=True, text=True, errors="replace")
+        for line in (done.stdout or "").splitlines() + (done.stderr or "").splitlines():
+            print(f"dwg2dxf: {line}")
+        if os.path.exists(out):
+            data = open(out, "rb").read()
+            print(f"converter: {os.path.basename(source)} ({os.path.getsize(source)} bytes) -> "
+                  f"{len(data)} bytes, sha256 {hashlib.sha256(data).hexdigest()}, "
+                  f"exit {done.returncode}, {data.count(bytes([10]))} lines")
+        else:
+            print(f"converter: {os.path.basename(source)} ({os.path.getsize(source)} bytes) -> "
+                  f"no file written, exit {done.returncode}")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--selftest", action="store_true",
@@ -650,6 +699,9 @@ def main():
             proven.append(f"{version} {name}")
         row["proved"] = case_proved
         report.append(row)
+    # Before the verdict: the converter's own numbers, so a run that reads nothing from a DWG
+    # says why in the same log the drawing numbers are in.
+    converter_report(report, args.work, args.payload)
     if args.report:
         with open(args.report, "w", encoding="utf-8") as handle:
             json.dump({"passed": not failures, "routes": routes, "cases": report}, handle, indent=1)
