@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-26T19:06Z",
+ "generated_at": "2026-12-26T19:08Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -3295,6 +3295,12 @@
    "path": "engine/tests/test_dwg_inspect_route.py",
    "bytes": 3513,
    "sha256": "c9d6ae3192beed9354133182e0f236325fcda6af63760d940e6e7f133bb783db",
+   "state": "unclassified"
+  },
+  {
+   "path": "engine/tests/test_every_plan_field_has_a_fate.py",
+   "bytes": 2491,
+   "sha256": "aa804619c8a3f1e89ace9b911f67f0ee39698574c97c5e3d0077f54ecc39f4b8",
    "state": "unclassified"
   },
   {
@@ -10376,6 +10382,7 @@
   "engine/tests/test_drawing_attachments.py",
   "engine/tests/test_drawing_geometry_reaches_the_model.py",
   "engine/tests/test_dwg_inspect_route.py",
+  "engine/tests/test_every_plan_field_has_a_fate.py",
   "engine/tests/test_facade_is_one_surface_per_stack.py",
   "engine/tests/test_facade_numbers_on_the_real_drawing.py",
   "engine/tests/test_fix_landed.py",
