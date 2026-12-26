@@ -5790,6 +5790,28 @@ jobs:
           $env:DWG2DXF = $dwg2dxf
           Write-Host "converter: $dwg2dxf"
 
+          # The user's own drawings, read by the reader the app uses, with the converter that
+          # ships in this payload. One row per file: 2D yes/no, 3D yes/no, and the reason. A
+          # format that fails on every file is the first line of the report, so the rows are
+          # written even when every one of them refuses.
+          $sample = 'ci/drawings/dwg-sample'
+          if (Test-Path $sample) {
+            $files = @(Get-ChildItem -Path $sample -Recurse -File)
+            Write-Host ("dwg sample: {0} file(s) under {1}" -f $files.Count, $sample)
+            $samplePy = Join-Path $app 'py\python.exe'
+            & $samplePy 'ci/dwg-sample.py' --dir $sample --out 'dwg-sample.json' 2>&1 | ForEach-Object { Write-Host $_ }
+            if ($LASTEXITCODE -ne 0) { throw "the DWG sample could not be read (exit $LASTEXITCODE); the line above names the file" }
+            if (Test-Path 'dwg-sample.json') {
+              $rows = @((Get-Content 'dwg-sample.json' -Raw | ConvertFrom-Json).rows)
+              foreach ($r in $rows) {
+                "dwg sample: {0} plan={1} solid={2} height={3} {4}" -f $r.file, $r.plan, $r.solid, $r.height_source, $r.reason |
+                  Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+              }
+            }
+          } else {
+            Write-Host "dwg sample: no $sample in this tree, so no row is written and nothing is claimed"
+          }
+
           # The engine, because the page route is the engine's route and not a local read.
           $data = Join-Path $app 'data'
           New-Item -ItemType Directory -Force -Path $data | Out-Null

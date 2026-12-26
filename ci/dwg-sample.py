@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+"""One row per drawing: does the reader open it in 2D, in 3D, and why not.
+
+The matrix the user asked for, measured by the reader the app itself uses - not by the screen.
+A row is written for every file, including the ones that refuse: a format that fails on every
+file is the first line of the report, and a refusal is a row with a reason, not a missing row.
+
+    python3 ci/dwg-sample.py --dir ci/drawings/dwg-sample --out dwg-sample.json
+
+The 3D column follows the rule the user set: a drawing with walls builds a body, because a
+drawing that opens in 2D and not in 3D is refused outright. `height_source` says where the
+height came from - declared, default (3000 mm, said out loud), or none.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import traceback
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "engine"))
+
+from continuum_mcp.reader import build_model, classify, open_drawing, recognise  # noqa: E402
+
+
+def row_for(path: Path) -> dict:
+    row = {"file": path.name, "suffix": path.suffix.lower(), "bytes": path.stat().st_size,
+           "plan": "no", "solid": "no", "height_source": "none", "reason": ""}
+    try:
+        drawing = open_drawing(path)
+        plan = recognise(drawing)
+        counts = (plan or {}).get("counts") or {}
+        walls = counts.get("walls", 0)
+        row["plan"] = "yes" if walls else "no"
+        row["walls"] = walls
+        row["kind"] = classify(drawing, plan).get("kind")
+        if not walls:
+            row["reason"] = "no wall was recognised in the drawing"
+            return row
+        model = build_model(path)
+        row["height_source"] = model.get("wall_height_source") or "none"
+        row["height_mm"] = model.get("wall_height")
+        row["solid"] = "yes" if row["height_source"] != "none" else "no"
+        if row["height_source"] == "default":
+            row["reason"] = "height not stated in the file: 3000 mm used and marked default"
+        return row
+    except Exception as exc:  # noqa: BLE001 - a refusal is a row, not a crash
+        row["reason"] = " ".join(str(exc).split())[:400]
+        row["code"] = getattr(exc, "code", type(exc).__name__)
+        if "traceback" in str(exc):
+            row["trace"] = traceback.format_exc(limit=3)
+        return row
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--dir", required=True)
+    parser.add_argument("--out", required=True)
+    parser.add_argument("--limit", type=int, default=0)
+    args = parser.parse_args()
+    folder = Path(args.dir)
+    files = sorted(p for p in folder.rglob("*") if p.is_file()) if folder.is_dir() else []
+    if args.limit:
+        files = files[: args.limit]
+    if not files:
+        print(f"no files under {folder}", file=sys.stderr)
+        return 1
+    rows = [row_for(p) for p in files]
+    Path(args.out).write_text(json.dumps({"rows": rows}, indent=1, ensure_ascii=False), encoding="utf-8")
+    both = sum(1 for r in rows if r["plan"] == "yes" and r["solid"] == "yes")
+    plan_only = sum(1 for r in rows if r["plan"] == "yes" and r["solid"] == "no")
+    neither = sum(1 for r in rows if r["plan"] == "no")
+    reasons: dict[str, int] = {}
+    for r in rows:
+        if r["reason"]:
+            key = r["code"] if r.get("code") else r["reason"][:60]
+            reasons[key] = reasons.get(key, 0) + 1
+    top = sorted(reasons.items(), key=lambda kv: -kv[1])[:3]
+    print(f"rows={len(rows)} both={both} plan_only={plan_only} neither={neither} "
+          f"most_common={top}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
