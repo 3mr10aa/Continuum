@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-26T15:55Z",
+ "generated_at": "2026-12-26T15:57Z",
  "root": "continuum",
  "excludes": [
   "MANIFEST.json",
@@ -11,7 +11,7 @@
   "native/*/obj/",
   "native/revit-appbundle/Contents/*.dll"
  ],
- "total_bytes": 43299259,
+ "total_bytes": 43299345,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -161,8 +161,8 @@
   },
   {
    "path": ".github/scripts/chain_proof.py",
-   "bytes": 29643,
-   "sha256": "00ba919ddf894f6f78242d5b05d3f66d2e91e7c35926135e56b304ff46b5b3ed"
+   "bytes": 29729,
+   "sha256": "25b11eec8632c8b6e0b1fc5cd5a8f8ec247e3441d8a917bfcadd04d0a0ed1c3b"
   },
   {
    "path": ".github/scripts/chat_shot.py",
