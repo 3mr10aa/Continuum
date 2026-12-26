@@ -3936,6 +3936,7 @@ def _reference_check(drawing, walls):
     layers = {wall.get("layer") for wall in walls if wall.get("layer")}
     segments = []
     direct = []
+    block_ink = {"segments": [], "layers": {}, "blocks": set()}
     for prim in getattr(drawing, "prims", ()):
         if (prim.get("layer") or "") not in layers:
             continue
@@ -3956,6 +3957,16 @@ def _reference_check(drawing, walls):
             # the classification below is over the drawing's direct linework only.
             if "/" not in str(prim.get("handle") or ""):
                 direct.extend(pieces)
+            else:
+                # Kept, not dropped: some drawings draw each wall once inside a block and insert
+                # it, so their only wall ink is block-expanded and excluding it left the
+                # denominator at zero - ten drawings with walls and no coverage. It is used as a
+                # fallback only when there is no direct ink at all, and it is marked when used.
+                _block_handle = str(prim.get("handle") or "")
+                block_ink["segments"].extend(pieces)
+                block_ink["layers"][prim.get("layer") or ""] = (
+                    block_ink["layers"].get(prim.get("layer") or "", 0) + len(pieces))
+                block_ink["blocks"].add(_block_handle.split("/", 1)[0])
 
     def point_to_segment(point, a, b):
         dx, dy = b[0] - a[0], b[1] - a[1]
@@ -4049,7 +4060,7 @@ def _reference_check(drawing, walls):
         "tolerance_source": ("CONTINUUM_REFERENCE_TOLERANCE_MM"
                              if os.environ.get("CONTINUUM_REFERENCE_TOLERANCE_MM") else "default"),
         "report": _report_coverage(segments, direct_set, excluded_direct, faces, tolerance,
-                                   end_caps, fragments),
+                                   end_caps, fragments, block_ink=block_ink),
         "coverage": {"raw": True, "for_reporting": False,
                      "drawn_segments": len(segments), "with_a_wall_face": covered,
                      "percent": round(100.0 * covered / len(segments), 1) if segments else None,
@@ -4067,7 +4078,7 @@ def _reference_check(drawing, walls):
 
 
 def _report_coverage(segments, direct_set, excluded_direct, faces, tolerance,
-                     end_caps, fragments):
+                     end_caps, fragments, block_ink=None):
     """The one number a report quotes, and the raw count it is derived from.
 
     Two numbers describe coverage on 26-3 and they are not interchangeable: 401/1,285 is every
@@ -4088,13 +4099,27 @@ def _report_coverage(segments, direct_set, excluded_direct, faces, tolerance,
     covered_excluded = sum(1 for a, b in excluded if on_a_face(a, b))
     denominator = len(segments) - len(excluded)
     covered = covered_all - covered_excluded
+    ink_from_blocks = False
+    ink_from_blocks_layers = None
+    ink_from_blocks_count = None
+    if not denominator and block_ink and block_ink.get("segments"):
+        # Every drawn line on a wall layer came out of a block, so the direct ink is empty and the
+        # subtraction above took the whole set out. The block geometry is the ink in that case -
+        # the drawing draws each wall once inside a block and inserts it - and it is used only
+        # here, when there is nothing direct to use, so a drawing with direct ink is untouched.
+        block_segments = list(block_ink["segments"])
+        denominator = len(block_segments)
+        covered = sum(1 for a, b in block_segments if on_a_face(a, b))
+        ink_from_blocks = True
+        ink_from_blocks_layers = dict(block_ink.get("layers") or {})
+        ink_from_blocks_count = len(block_ink.get("blocks") or ())
     percent = round(100.0 * covered / denominator, 1) if denominator else None
     not_measured = None
     if not denominator:
         # A named reason, not a blank: "no line on a wall layer" is a fact about the file, and a
         # reader can tell it from "nobody measured this".
-        not_measured = ("no linework on the wall layers: the walls were paired from geometry that "
-                        "carries no line to compare against")
+        not_measured = ("no linework on the wall layers at all: the walls were paired from "
+                        "geometry that carries no line to compare against")
     return {
         "headline": (f"coverage {percent}% on {denominator} segments (tolerance {tolerance:g} mm)"
                      if not_measured is None else f"coverage not measured: {not_measured}"),
@@ -4103,6 +4128,12 @@ def _report_coverage(segments, direct_set, excluded_direct, faces, tolerance,
         "denominator": denominator,
         "percent": percent,
         "tolerance_mm": tolerance,
+        # A number measured off block ink is not the same number as one measured off direct
+        # lines, and a reader has to be able to tell them apart in the same column.
+        "coverage_source": "blocks" if ink_from_blocks else "direct",
+        "ink_from_blocks": ink_from_blocks,
+        "ink_from_blocks_layers": ink_from_blocks_layers,
+        "ink_from_blocks_blocks": ink_from_blocks_count,
         "excluded": {"end_caps": end_caps,
                      "zero_length_fragments": fragments,
                      "block_parts": block_parts,

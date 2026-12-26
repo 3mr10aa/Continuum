@@ -19,6 +19,7 @@ DRAWINGS = {
     "FLOOR": Path("/downloads/FLOOR-835be3c5.dxf"),
     "museum": Path("/downloads/museum-1-ascii-81b8247a.dxf"),
     "hall": Path("/downloads/multipurpose-hall-plan-1-100-24-x-15-m-with-stage-and-courts-3e02c603.dxf"),
+    "hotel-room": Path("/downloads/hotel-room-plan-1-50-twin-9d5d0a2b.dxf"),
     "holdout": Path(os.environ["HOLDOUT_DIR"]) if os.environ.get("HOLDOUT_DIR") else None,
 }
 
