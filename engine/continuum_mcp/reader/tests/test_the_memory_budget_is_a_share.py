@@ -68,11 +68,18 @@ def test_the_budget_can_be_put_on_the_process_and_a_read_past_it_fails_here():
     assert "MemoryError inside the process" in done.stdout, done.stdout + done.stderr
 
 
-def test_the_enforcement_is_off_until_it_is_asked_for(monkeypatch):
+def test_the_enforcement_is_on_by_default_and_can_be_switched_off(monkeypatch):
+    """Off by default would leave a machine nobody measured with no guard at all."""
     monkeypatch.delenv("CONTINUUM_MEMORY_ENFORCE", raising=False)
+    monkeypatch.setattr(memory_budget, "available_mb", lambda: 8000.0)
     report = memory_budget.enforce_or_report("a drawing.dxf")
-    assert report["applied"] is False
-    assert "not enforced" in report["reason"]
+    assert report["applied"] is True
+    assert report["summary"] == "budget: 3,600 MB of 8,000 MB available (0.45)"
+    monkeypatch.setenv("CONTINUUM_MEMORY_ENFORCE", "0")
+    off = memory_budget.enforce_or_report("a drawing.dxf")
+    assert off["applied"] is False
+    assert "not enforced" in off["reason"]
+    assert off["summary"] == "budget: 3,600 MB of 8,000 MB available (0.45)"
 
 
 def test_a_read_past_an_enforced_budget_fails_with_the_numbers(monkeypatch, tmp_path):

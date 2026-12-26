@@ -912,6 +912,8 @@ def _from_dxf(path: Path) -> Drawing:
             # A drawing bigger than the entity guard is reported here rather than refused in the
             # decoder: the number says how big, and the guard's own limit travels with it.
             "entity_guard": read.get("entity_guard") or {},
+            # Every memory number in a report carries the budget it was measured against.
+
             "unused_block_records": read.get("unused_block_records") or {},
             "hatch": read.get("hatch") or {},
             "layouts": read.get("layouts") or []}
@@ -1152,12 +1154,17 @@ def open_drawing(path, pdf_scale: float | None = None) -> Drawing:
     # with the numbers instead of being killed by the kernel with nothing said.
     budget = memory_budget.enforce_or_report(str(file))
     try:
+        drawing = None
         if suffix == ".dxf":
-            return _from_dxf(file)
-        if suffix == ".dwg":
-            return _from_dwg(file)
-        if suffix == ".ifc":
-            return _from_ifc(file)
+            drawing = _from_dxf(file)
+        elif suffix == ".dwg":
+            drawing = _from_dwg(file)
+        elif suffix == ".ifc":
+            drawing = _from_ifc(file)
+        if drawing is not None:
+            # Every memory number in a report carries the budget it was measured against.
+            drawing.meta["memory_budget"] = budget
+            return drawing
     except MemoryError as error:
         if isinstance(error, memory_budget.MemoryBudgetExceeded):
             raise

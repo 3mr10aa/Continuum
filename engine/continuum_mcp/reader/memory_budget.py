@@ -125,15 +125,27 @@ def apply_to_this_process(budget=None):
 def enforce_or_report(where=""):
     """The read path's entry point: apply the budget, and return what it did.
 
-    Off unless CONTINUUM_MEMORY_ENFORCE is set, because the right fraction is a property of the
-    machine the program runs on and switching it on for everyone on the strength of one measured
-    box is a guess wearing a default.
+    On by default. A guard that is off by default leaves the machine nobody has measured with no
+    guard at all, and the failure it prevents - an oom kill with no name - is the one this exists
+    to remove. The share is a policy (0.45), not a guess about a machine: the budget is computed
+    from MemAvailable at run time, so it follows the machine it is running on. Set
+    CONTINUUM_MEMORY_ENFORCE=0 to report the budget without putting it on the process.
     """
-    if os.environ.get("CONTINUUM_MEMORY_ENFORCE") not in ("1", "true", "yes"):
-        budget = budget_mb()
-        return {"applied": False, "limit_mb": budget,
-                "reason": ("not enforced: CONTINUUM_MEMORY_ENFORCE is unset, so the budget is "
-                           "reported and no read is refused on it")}
-    result = apply_to_this_process()
+    off = os.environ.get("CONTINUUM_MEMORY_ENFORCE", "").strip().lower() in ("0", "false", "no")
+    share = fraction()
+    available = available_mb()
+    budget = budget_mb(available, share)
+    if off:
+        result = {"applied": False, "limit_mb": budget, "available_mb": available, "fraction": share,
+                  "reason": ("not enforced: CONTINUUM_MEMORY_ENFORCE is off, so the budget is "
+                             "reported and no read is refused on it")}
+    else:
+        result = apply_to_this_process()
+        result.update({"available_mb": available, "fraction": share})
     result["where"] = where
+    if budget is None:
+        result["summary"] = "budget: unknown (the machine's memory could not be read)"
+    else:
+        result["summary"] = (f"budget: {budget:,.0f} MB of "
+                             f"{available:,.0f} MB available ({share:g})")
     return result
