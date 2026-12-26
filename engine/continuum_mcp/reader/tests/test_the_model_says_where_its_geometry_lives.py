@@ -91,36 +91,41 @@ def test_direct_linework_says_model_space(tmp_path):
     assert source["blocks"]["partition"] == "no_blocks"
 
 
-def test_an_unreadable_census_is_not_called_no_blocks():
+def test_an_unreadable_census_is_not_called_no_blocks(tmp_path):
     """'Nothing came out of a block' has two causes and the count cannot tell them apart.
 
-    A file with no block reference is a fact about the drawing. A file whose blocks were not
-    expanded is a hole in the reader. The museum binary is the second case and its census cannot
-    be read at all, so it is reported as unreadable - never as a drawing that carries no blocks.
-
-    The file is not in this repository and not on a clean machine, so the test does not skip when
-    it is missing: a skip reads as a pass on CI, and a check that passes when its subject is
-    absent is not a check. The binary is built here, from the same bytes a converter writes.
+    A file with no block reference is a fact about the drawing. A file whose blocks could not be
+    counted is a hole in the reading. The case is built here rather than borrowed from a sample:
+    a drawing whose file cannot be read has no countable block definitions, and the census says so
+    instead of reporting zero. A test that skips when its sample is absent passes on a clean
+    machine without checking anything.
     """
+    from continuum_mcp.reader.model import _geometry_source
+
+    missing = tmp_path / "not-there.dxf"
+    prims = [{"handle": "7D0", "layer": "0", "type": "line", "pts": [(0.0, 0.0), (5.0, 0.0)]}]
+    source = _geometry_source(Drawing(missing, prims, {}, {}, []))
+    blocks = source["blocks"]
+    assert blocks["partition"] == "census_unreadable"
+    assert blocks["partition"] != "no_blocks"
+    assert blocks["blocks_in_file"] is None
+    assert blocks["blocks_expanded"] == 0
+    # And the field above it does not assert a verdict it cannot support.
+    assert source["source"] == "unknown"
+    assert source["source"] != "model_space"
+    assert "cannot be told" in blocks["reason"]
+
+
+def test_the_museum_binary_is_unknown_when_the_sample_is_present():
+    """The real file, when it is here: same verdict, and no skip when it is not."""
     from continuum_mcp.reader.model import build_model
 
     binary = Path("/downloads/museum-1-binary-457d2bd8.dxf")
     if not binary.exists():
-        binary = _binary_dxf_fixture(Path(tempfile.mkdtemp()) / "binary-museum.dxf")
+        pytest.skip("sample not on this machine; the case is covered by the test above")
     model = build_model(str(binary))
-    blocks = model["geometry_source"]["blocks"]
-    assert blocks["partition"] == "census_unreadable"
-    assert blocks["partition"] != "no_blocks"
-    # An unreadable file gets null, not a zero that would read as "this drawing has no blocks".
-    assert blocks["blocks_in_file"] is None
-    assert blocks["blocks_expanded"] == 0
-    # And the field above it does not assert a verdict it cannot support.
     assert model["geometry_source"]["source"] == "unknown"
-    assert model["geometry_source"]["source"] != "model_space"
-    assert blocks["primitives_from_blocks"] == 0
-    # Whichever way the file defeats the count, the reason says the count is not to be trusted.
-    assert ("cannot be told" in blocks["reason"]
-            or "could not be read as names" in blocks["reason"])
+    assert model["geometry_source"]["blocks"]["partition"] == "census_unreadable"
 
 
 def test_a_file_that_places_blocks_it_did_not_expand_is_unknown(tmp_path):

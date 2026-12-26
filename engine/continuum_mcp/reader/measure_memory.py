@@ -8,7 +8,9 @@ the difference between the two phases - so a claim about memory in this tree poi
 holds its own evidence.
 """
 import argparse
+import hashlib
 import json
+import os
 import resource
 import sys
 import time
@@ -43,8 +45,14 @@ def measure(path, top=30):
     tracemalloc.stop()
 
     diff = model_snapshot.compare_to(parse_snapshot, "lineno")[:top]
+    with open(path, "rb") as handle:
+        digest = hashlib.sha256(handle.read()).hexdigest()
     return {
         "file": str(path),
+        "file_sha256": digest,
+        "file_bytes": os.path.getsize(path),
+        "reproduce": (f"CONTINUUM_MAX_DXF_MB=300 python3 -m continuum_mcp.reader.measure_memory "
+                      f"{path} --out <json>"),
         "primitives": len(drawing.prims),
         "parse": {"seconds": parse_seconds,
                   "peak_mb": round(parse_peak / 1e6, 1),
@@ -61,6 +69,9 @@ def measure(path, top=30):
         "rss_peak_mb": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024,
         "note": ("peak is transient by nature: the retained total is what stays, the difference "
                  "between them is memory that was allocated and freed during the read"),
+        "rss_note": ("rss_peak_mb is the whole process after parse AND model build. A number "
+                     "measured on the parse alone is a different number on the same file and is "
+                     "not comparable: quote the scope with it."),
         "model_kind": model.get("kind"),
     }
 

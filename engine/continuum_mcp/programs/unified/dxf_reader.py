@@ -126,6 +126,29 @@ class _Record:
         return number
 
 
+def _lines(text):
+    """The file's lines, one at a time, out of the string that is already held.
+
+    `io.StringIO(text)` copies the whole file into a second buffer - on an 80 MB DXF that is
+    another 80 MB alive for the length of the parse, for no gain: the text is already in memory
+    and a line is a slice of it. This walks the string by index and yields the slices, so the
+    only copy of the file is the one that was decoded.
+    """
+    if isinstance(text, str):
+        start = 0
+        length = len(text)
+        while start < length:
+            end = text.find("\n", start)
+            if end < 0:
+                yield text[start:]
+                return
+            yield text[start:end + 1]
+            start = end + 1
+        return
+    for line in text:
+        yield line
+
+
 def _records(text: str):
     """Group-code pairs, read as a stream.
 
@@ -135,17 +158,17 @@ def _records(text: str):
     instead - the same records, without the copy of the file that was only ever a means to
     them.
     """
-    stream = io.StringIO(text)
+    stream = _lines(text)
     number = 0
     current = None
     pending = None
     pending_value = None
     while True:
-        code_line = pending if pending is not None else stream.readline()
+        code_line = pending if pending is not None else next(stream, "")
         pending = None
         if not code_line:
             break
-        value_line = pending_value if pending_value is not None else stream.readline()
+        value_line = pending_value if pending_value is not None else next(stream, "")
         pending_value = None
         if not value_line:
             break
@@ -167,7 +190,7 @@ def _records(text: str):
             if value_line.strip() == "0":
                 # The fragment was one line: the line already read is the next record's group
                 # code, so the stream is aligned again and nothing else is lost.
-                following = stream.readline()
+                following = next(stream, "")
                 if following and _RECORD_TYPE.fullmatch(following.strip()):
                     record = _Record("MALFORMED")
                     record.data.append((999, code_line.strip()[:300]))
@@ -179,7 +202,7 @@ def _records(text: str):
             else:
                 fragment.append(value_line.strip()[:80])
             while True:
-                probe = stream.readline()
+                probe = next(stream, "")
                 if not probe:
                     break
                 if probe.strip() != "0":
@@ -187,7 +210,7 @@ def _records(text: str):
                     continue
                 # A record starts with group code 0 and an alphabetic type: that pair is the
                 # only place the stream can be picked up again without guessing.
-                following = stream.readline()
+                following = next(stream, "")
                 if not following:
                     break
                 if _RECORD_TYPE.fullmatch(following.strip()):
@@ -909,7 +932,7 @@ def records_of_text(text: str) -> dict:
     structural = {"BLOCK", "ENDBLK", "SECTION", "ENDSEC", "EOF", "TABLE", "ENDTAB", "CLASS"}
     stream = io.StringIO(text)
     for code_line in stream:
-        value_line = stream.readline()
+        value_line = next(stream, "")
         if not value_line:
             break
         code, value = code_line.strip(), value_line.strip()

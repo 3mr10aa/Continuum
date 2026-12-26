@@ -1,10 +1,13 @@
 {
  "file": "/tmp/dwgsurvey/out/25-3-3.dwg.dxf",
+ "file_sha256": "a5285c7ac41ba290fe9d18cd507229344dfafe669d3cd921a0d00fb98a542251",
+ "file_bytes": 22993699,
+ "reproduce": "CONTINUUM_MAX_DXF_MB=300 python3 -m continuum_mcp.reader.measure_memory /tmp/dwgsurvey/out/25-3-3.dwg.dxf --out <json>",
  "primitives": 27887,
  "parse": {
-  "seconds": 12.36,
-  "peak_mb": 472.0,
-  "retained_mb": 50.2,
+  "seconds": 15.55,
+  "peak_mb": 380.6,
+  "retained_mb": 50.4,
   "top": [
    {
     "size_mb": 17.11,
@@ -19,11 +22,11 @@
    {
     "size_mb": 8.0,
     "blocks": 116824,
-    "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 808"
+    "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 831"
    },
    {
-    "size_mb": 3.04,
-    "blocks": 24640,
+    "size_mb": 3.06,
+    "blocks": 24932,
     "site": "File \"<frozen importlib._bootstrap_external>\", line 672"
    },
    {
@@ -34,27 +37,27 @@
    {
     "size_mb": 1.56,
     "blocks": 41660,
-    "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 1568"
+    "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 1591"
    },
    {
     "size_mb": 1.53,
     "blocks": 24184,
-    "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 696"
+    "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 719"
    },
    {
     "size_mb": 0.94,
     "blocks": 15492,
-    "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 203"
+    "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 226"
    },
    {
-    "size_mb": 0.56,
-    "blocks": 5090,
+    "size_mb": 0.79,
+    "blocks": 6564,
     "site": "File \"<frozen importlib._bootstrap>\", line 241"
    },
    {
     "size_mb": 0.53,
     "blocks": 1669,
-    "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 697"
+    "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 720"
    },
    {
     "size_mb": 0.44,
@@ -69,12 +72,12 @@
    {
     "size_mb": 0.32,
     "blocks": 556,
-    "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 586"
+    "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 609"
    },
    {
     "size_mb": 0.29,
     "blocks": 1616,
-    "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 785"
+    "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 808"
    },
    {
     "size_mb": 0.25,
@@ -99,12 +102,12 @@
    {
     "size_mb": 0.1,
     "blocks": 1350,
-    "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 303"
+    "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 326"
    },
    {
     "size_mb": 0.09,
     "blocks": 1437,
-    "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 896"
+    "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 919"
    },
    {
     "size_mb": 0.09,
@@ -114,17 +117,17 @@
    {
     "size_mb": 0.08,
     "blocks": 1499,
-    "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 793"
+    "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 816"
    },
    {
     "size_mb": 0.07,
     "blocks": 2460,
-    "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 1579"
+    "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 1602"
    },
    {
     "size_mb": 0.06,
     "blocks": 907,
-    "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 763"
+    "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 786"
    },
    {
     "size_mb": 0.06,
@@ -133,35 +136,35 @@
    },
    {
     "size_mb": 0.05,
-    "blocks": 189,
+    "blocks": 191,
     "site": "File \"/usr/lib/python3.10/abc.py\", line 106"
    },
    {
     "size_mb": 0.04,
     "blocks": 1827,
-    "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 338"
+    "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 361"
    },
    {
     "size_mb": 0.04,
     "blocks": 1827,
-    "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 337"
+    "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 360"
    },
    {
     "size_mb": 0.04,
     "blocks": 116,
-    "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 832"
+    "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 855"
    },
    {
     "size_mb": 0.04,
     "blocks": 113,
-    "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 895"
+    "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 918"
    }
   ]
  },
  "model": {
-  "seconds": 94.5,
-  "peak_mb": 516.8,
-  "retained_mb": 112.8,
+  "seconds": 97.54,
+  "peak_mb": 425.3,
+  "retained_mb": 113.1,
   "top": [
    {
     "size_mb": 20.4,
@@ -181,7 +184,7 @@
    {
     "size_mb": 16.0,
     "blocks": 233648,
-    "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 808"
+    "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 831"
    },
    {
     "size_mb": 9.69,
@@ -189,8 +192,8 @@
     "site": "File \"/tmp/t21/engine/continuum_mcp/reader/drawing.py\", line 412"
    },
    {
-    "size_mb": 5.76,
-    "blocks": 41841,
+    "size_mb": 5.78,
+    "blocks": 42130,
     "site": "File \"<frozen importlib._bootstrap_external>\", line 672"
    },
    {
@@ -201,22 +204,22 @@
    {
     "size_mb": 3.01,
     "blocks": 47598,
-    "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 696"
+    "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 719"
    },
    {
-    "size_mb": 2.02,
-    "blocks": 20570,
+    "size_mb": 2.25,
+    "blocks": 22005,
     "site": "File \"<frozen importlib._bootstrap>\", line 241"
    },
    {
     "size_mb": 1.84,
     "blocks": 30196,
-    "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 203"
+    "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 226"
    },
    {
     "size_mb": 1.67,
     "blocks": 43609,
-    "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 1568"
+    "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 1591"
    },
    {
     "size_mb": 0.89,
@@ -236,12 +239,12 @@
    {
     "size_mb": 0.58,
     "blocks": 3232,
-    "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 785"
+    "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 808"
    },
    {
     "size_mb": 0.53,
     "blocks": 1669,
-    "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 697"
+    "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 720"
    },
    {
     "size_mb": 0.44,
@@ -256,7 +259,7 @@
    {
     "size_mb": 0.32,
     "blocks": 556,
-    "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 586"
+    "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 609"
    },
    {
     "size_mb": 0.25,
@@ -286,7 +289,7 @@
    {
     "size_mb": 0.17,
     "blocks": 2998,
-    "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 793"
+    "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 816"
    },
    {
     "size_mb": 0.15,
@@ -311,7 +314,7 @@
    {
     "size_mb": 0.13,
     "blocks": 1814,
-    "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 763"
+    "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 786"
    }
   ]
  },
@@ -329,11 +332,11 @@
   {
    "size_mb": 8.0,
    "blocks": 116824,
-   "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 808"
+   "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 831"
   },
   {
    "size_mb": 2.72,
-   "blocks": 17201,
+   "blocks": 17198,
    "site": "File \"<frozen importlib._bootstrap_external>\", line 672"
   },
   {
@@ -344,17 +347,17 @@
   {
    "size_mb": 1.48,
    "blocks": 23414,
-   "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 696"
+   "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 719"
   },
   {
    "size_mb": 1.46,
-   "blocks": 15480,
+   "blocks": 15441,
    "site": "File \"<frozen importlib._bootstrap>\", line 241"
   },
   {
    "size_mb": 0.9,
    "blocks": 14704,
-   "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 203"
+   "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 226"
   },
   {
    "size_mb": 0.7,
@@ -379,7 +382,7 @@
   {
    "size_mb": 0.29,
    "blocks": 1616,
-   "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 785"
+   "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 808"
   },
   {
    "size_mb": 0.23,
@@ -434,7 +437,7 @@
   {
    "size_mb": 0.11,
    "blocks": 1949,
-   "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 1568"
+   "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 1591"
   },
   {
    "size_mb": 0.1,
@@ -464,10 +467,11 @@
   {
    "size_mb": 0.08,
    "blocks": 1499,
-   "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 793"
+   "site": "File \"/tmp/t21/engine/continuum_mcp/programs/unified/dxf_reader.py\", line 816"
   }
  ],
- "rss_peak_mb": 1161,
+ "rss_peak_mb": 1074,
  "note": "peak is transient by nature: the retained total is what stays, the difference between them is memory that was allocated and freed during the read",
+ "rss_note": "rss_peak_mb is the whole process after parse AND model build. A number measured on the parse alone is a different number on the same file and is not comparable: quote the scope with it.",
  "model_kind": "plan"
 }

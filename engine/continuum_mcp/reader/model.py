@@ -1066,6 +1066,13 @@ def _block_partition(drawing, from_blocks: int) -> dict:
     # readings, not something to round away: it is listed, and the count below stays the file's.
     placed_not_named = [n for n in placed if named is not None and n not in set(named)]
     unopened = None if named is None else [n for n in named if n not in set(placed)]
+    # A drawing can be a library: 143 definitions holding 2,213 entities, none of them placed.
+    # "model space holds 2 primitives" then reads as an empty sheet, when the sheet is full of
+    # symbols nobody drew. The count travels with the partition so the zero is not read alone.
+    inside_unplaced = None
+    if unopened is not None:
+        from .drawing import unused_block_records
+        inside_unplaced = sum((unused_block_records(drawing.path, placed) or {}).values())
     common = {
         "blocks_in_file": None if named is None else len(named),
         "blocks_expanded": len(placed),
@@ -1074,6 +1081,7 @@ def _block_partition(drawing, from_blocks: int) -> dict:
     }
     common["blocks_not_expanded"] = None
     common["blocks_placed_not_named"] = placed_not_named
+    common["entities_in_unplaced_definitions"] = inside_unplaced
     if named is None:
         return {**common, "partition": "census_unreadable",
                 "reason": (f"the file's block definitions could not be named ({found['reason']}), "

@@ -118,9 +118,10 @@ def test_the_number_that_sit_outside_their_wall_is_stated(model):
     never_had_one = sum(1 for opening in model["openings"]
                         if opening.get("host") is None
                         and not (opening.get("host_absent_reason") or "").startswith("named "))
-    # PROVISIONAL: the reader counts a door's leaf as a second opening, so every openings
-    # number below is inflated - a door is counted twice. The numbers stay pinned so a fix
-    # shows up as a change here; they are not a measurement until the leaf/opening fix lands.
+    # PROVISIONAL: the door-leaf reading is unconfirmed - a leaf arc may be counted as a second
+    # opening. A port of the leaf/opening fix on 26-3 left this count at 109 before and 109
+    # after, so the shape may simply not occur in this drawing. The numbers stay pinned so
+    # a fix shows up as a change here; they are not yet a measurement.
     assert len(hosted) + len(no_host) + never_had_one == 109
 
 

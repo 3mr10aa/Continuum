@@ -32,9 +32,10 @@ def test_each_number_sits_on_the_rung_the_reading_put_it_on(certainty):
     # A wall is derived: two faces were paired, the file does not say "wall".
     assert certainty["walls"] == {"derived": 220}
     # Openings: 83 gaps the walls state, 26 read through their symbols.
-    # PROVISIONAL: the reader counts a door's leaf as a second opening, so every openings
-    # number below is inflated - a door is counted twice. The numbers stay pinned so a fix
-    # shows up as a change here; they are not a measurement until the leaf/opening fix lands.
+    # PROVISIONAL: the door-leaf reading is unconfirmed - a leaf arc may be counted as a second
+    # opening. A port of the leaf/opening fix on 26-3 left this count at 109 before and 109
+    # after, so the shape may simply not occur in this drawing. The numbers stay pinned so
+    # a fix shows up as a change here; they are not yet a measurement.
     assert certainty["openings"] == {"observed": 83, "derived": 26}
     # The level's rung lives on the level, where the name was decided: the sheet's title is
     # inferred, and the plan cannot see it, so a rung in the counts would be one entry point
