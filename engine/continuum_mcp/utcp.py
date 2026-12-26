@@ -155,10 +155,15 @@ def manual(tools: Iterable[Any], cwd: str | None = None, command: str = "python"
             requirement = _requirement(body, bodies)
         except Exception:  # noqa: BLE001 - a tool whose body is not on disk
             requirement = _REQ_UNKNOWN
+        # The requirement goes in the description, not in a field of its own: a UTCP 1.1 entry
+        # is exactly {name, description, inputs, tool_call_template}, and a client that checks
+        # the shape is right to reject anything else. The description is where a reader looks
+        # for what a tool is for, so what it needs belongs in the same sentence.
+        if _REQ_WHY[requirement]:
+            description = (description + " " if description else "") + (
+                "Not ready on its own: " + _REQ_WHY[requirement] + ".")
         entries.append({
             "name": name,
-            "source": _source_of(tool),
-            "requires": {"kind": requirement, "why": _REQ_WHY[requirement]},
             "description": description,
             "inputs": _inputs(tool),
             "tool_call_template": template,
