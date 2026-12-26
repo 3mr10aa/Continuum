@@ -711,6 +711,10 @@ slint::slint! {
         // The refusal the page is showing, and the engine's own words under it.
         in property <string> core-note;
         in property <string> core-note-detail;
+        // The table panel's own title, with the number of rows it holds. The frame showed the
+        // first five rows of a scroll and nothing said whether five was the table or the top of
+        // it, with 187 walls behind it.
+        in property <string> core-dim-title;
         // What one frame costs: milliseconds, the rate that implies, and the sample factor
         // in use. No console and no debug build. It is part of the details layer rather than
         // a line on the drawing, so it is hidden until detail is asked for - the control for
@@ -4112,7 +4116,7 @@ slint::slint! {
                 border-radius: 12px; background: #101520f2; border-width: 1px; border-color: #ffffff24;
                 Text {
                     x: 10px; y: 6px; width: parent.width - 20px;
-                    text: root.lang == "en" ? "dimensions · measured from the geometry" : "جدول الأبعاد · مقاسة من الرسم";
+                    text: root.core-dim-title;
                     color: #ffffffb0; font-size: 10px; horizontal-alignment: root.lang == "en" ? left : right;
                 }
                 ScrollView {
@@ -9177,6 +9181,16 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
     } else {
         Vec::new()
     };
+    // The panel says how many rows it holds, from the rows it was just given: a scroll showing
+    // five of a hundred and eighty-seven is a table a person can read, and five with no number
+    // beside it is a table that looks complete and is not.
+    let dim_title = match (dims.len(), en()) {
+        (0, true) => "dimensions · measured from the geometry".to_string(),
+        (0, false) => "جدول الأبعاد · مقاسة من الرسم".to_string(),
+        (n, true) => format!("dimensions · measured from the geometry · {n} rows"),
+        (n, false) => format!("جدول الأبعاد · مقاسة من الرسم · {n} صف"),
+    };
+    ui.set_core_dim_title(dim_title.into());
     ui.set_core_dim_rows(slint::ModelRc::new(slint::VecModel::from(dims)));
     let det = core_rows(&c.detail_rows());
     ui.set_core_detail_rows(slint::ModelRc::new(slint::VecModel::from(det)));
