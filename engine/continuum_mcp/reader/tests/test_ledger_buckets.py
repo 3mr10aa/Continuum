@@ -6,7 +6,11 @@ from pathlib import Path
 
 import pytest
 
+import struct
+
 from continuum_mcp.reader import build_model
+from continuum_mcp.reader.drawing import UNNAMED_RECORDS, entity_type_census
+from continuum_mcp.programs.unified.dxf_reader import BINARY_DXF_SENTINEL
 
 DRAWING = Path("/downloads/26-3-fb5024a9.dxf")
 MUSEUM = Path("/downloads/museum-1-ascii-81b8247a.dxf")
@@ -43,10 +47,39 @@ def test_a_vertex_is_read_with_the_polyline_that_holds_it():
     assert ledger["buckets_divide_the_primitives"] is True
 
 
-def test_a_type_name_that_is_a_number_is_not_a_type():
+def binary_dxf(records):
+    """A binary DXF holding exactly these groups, one-byte codes, in the order given.
+
+    Written here rather than kept as a file: a fixture that lives in the repository as a blob is
+    a sample somebody can edit without the test saying so, and this one has to stay one byte off
+    in a known place to mean anything.
+    """
+    out = bytearray(BINARY_DXF_SENTINEL)
+    for code, value in records:
+        out.append(code)
+        if isinstance(value, str):
+            out += value.encode("utf-8") + b"\x00"
+        else:
+            out += struct.pack("<d", float(value))
+    return bytes(out)
+
+
+def test_a_type_name_that_is_a_number_is_not_a_type(tmp_path):
     """A DXF type name is never a number. On the binary museum the census read group codes where
-    names belong and reported types called "10" and "100"."""
-    ledger = build_model(str(BINARY_MUSEUM))["ledger"]
-    names = list(ledger["unread_types"]) + list(ledger["record_types"])
-    assert not any(name.isdigit() for name in names), names
-    assert any(name.startswith("<a group code") for name in names), names
+    names belong and reported types called "10" and "100".
+
+    The file is built here: one LINE, and one record whose name is a group code instead of a
+    type. A numeric name must not become a type the drawing contains - it goes in the bucket
+    that says a group code was read where a name belongs.
+    """
+    path = tmp_path / "a-name-that-is-a-number.dxf"
+    path.write_bytes(binary_dxf([
+        (0, "SECTION"), (2, "ENTITIES"),
+        (0, "LINE"), (10, 0.0), (20, 0.0), (11, 100.0), (21, 100.0),
+        (0, "100"),          # a group code where a type name belongs
+        (0, "ENDSEC"), (0, "EOF"),
+    ]))
+    census = entity_type_census(path)
+    assert "LINE" in census, census
+    assert not any(name.isdigit() for name in census), census
+    assert UNNAMED_RECORDS in census, census
