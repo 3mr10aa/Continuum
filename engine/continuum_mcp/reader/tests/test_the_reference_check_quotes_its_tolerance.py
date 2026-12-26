@@ -78,3 +78,28 @@ def test_the_reported_number_is_not_the_raw_one(drawing_path, monkeypatch):
     assert "not for reporting" in report["question"]
     # And the reported number is not the raw one written twice.
     assert report["percent"] != raw["percent"]
+
+
+def test_the_debt_line_is_built_from_the_counter(drawing_path, monkeypatch):
+    """A sentence written beside a counter goes stale the first time the counter moves.
+
+    The line left in the tree says how many short segments are unclassified. If it carries a number
+    of its own, a reader in a week finds 235 in the sentence and 240 in the payload and cannot tell
+    which one somebody decided. So the sentence is a function of the count, and this asserts it:
+    the payload's line and the payload's count agree, and a different count produces a different
+    sentence.
+    """
+    from continuum_mcp.reader.plan import _debt_line
+
+    check = _check(drawing_path, tolerance=50, monkeypatch=monkeypatch)
+    pending = check["pending"]
+    count = pending["unclassified_short_segments"]
+
+    assert pending["debt"] == _debt_line(count)
+    assert f"coverage {count} unclassified short segments" in pending["debt"]
+    # The counter is the source: a different count makes a different sentence.
+    assert _debt_line(count + 5) != _debt_line(count)
+    assert f"coverage {count + 5} " in _debt_line(count + 5)
+    # And the three kinds account for every short segment that was classified at all.
+    assert (pending["unclassified_short_segments"] + pending["end_caps"]
+            + pending["zero_length_fragments"]) == pending["of_short_segments"]

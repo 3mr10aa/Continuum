@@ -3908,6 +3908,16 @@ def openings_with_no_wall(openings):
                        "handles": o.get("prim_handles") or []} for o in loose]}
 
 
+def _debt_line(unclassified: int) -> str:
+    """The sentence left in the tree for whoever reads this code in a week.
+
+    It is built from the count, not written beside it: a sentence that says 235 while the counter
+    says 240 is worse than no sentence, because it reads like a decision somebody took.
+    """
+    return (f"coverage {unclassified} unclassified short segments, on wall layers, length == wall "
+            "thickness - classification pending; they stay in the denominator")
+
+
 def _reference_check(drawing, walls):
     """The walls against the drawing's own linework, both directions, with the tolerance named.
 
@@ -4023,8 +4033,7 @@ def _reference_check(drawing, walls):
             "rule": ("an end cap is a segment whose length is a wall's thickness within "
                      f"{cap_length_mm:g} mm and whose ends both lie within {cap_position_mm:g} mm "
                      "of that wall's two faces; the rest are unclassified"),
-            "debt": ("coverage 235 unclassified short segments, on wall layers, length == wall "
-                     "thickness - classification pending; they stay in the denominator"),
+            "debt": _debt_line(unclassified),
         },
         "tolerance_source": ("CONTINUUM_REFERENCE_TOLERANCE_MM"
                              if os.environ.get("CONTINUUM_REFERENCE_TOLERANCE_MM") else "default"),
