@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-26T18:54Z",
+ "generated_at": "2026-12-26T18:55Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -2135,8 +2135,8 @@
   },
   {
    "path": "engine/continuum_mcp/reader/drawing.py",
-   "bytes": 63047,
-   "sha256": "2b1ba05975dd141f8c670d6fba00dc43d61a100d49bf6d7d05960b4697b4a758",
+   "bytes": 64163,
+   "sha256": "7780acc4de5151124026599f4d91bd6fd4db26ad7e2a3893e89cab99739a2931",
    "state": "unclassified"
   },
   {
@@ -3301,6 +3301,12 @@
    "path": "engine/tests/test_fix_landed.py",
    "bytes": 9161,
    "sha256": "07805635b096bb10a01f7cab78422ae75eb2da80c1db42ce73c6ac293f08263c",
+   "state": "unclassified"
+  },
+  {
+   "path": "engine/tests/test_format_refusals.py",
+   "bytes": 1730,
+   "sha256": "86f5d3349b08862961471c1d235595f988766000154a461c3bf6029d613c9aec",
    "state": "unclassified"
   },
   {
@@ -10359,6 +10365,7 @@
   "engine/tests/test_facade_is_one_surface_per_stack.py",
   "engine/tests/test_facade_numbers_on_the_real_drawing.py",
   "engine/tests/test_fix_landed.py",
+  "engine/tests/test_format_refusals.py",
   "engine/tests/test_geometry_route.py",
   "engine/tests/test_glossary_guard.py",
   "engine/tests/test_hatch_fills.py",
