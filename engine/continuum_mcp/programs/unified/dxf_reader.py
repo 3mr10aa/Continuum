@@ -1576,9 +1576,23 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
         for key in ("insertion_pt", "align_pt", "dim_line"):
             if key in e:
                 e[key] = [e[key][0] * factor, e[key][1] * factor]
+    # Three separate things, because a file can declare one unit and draw in another: what the
+    # header says, what the geometry was read as, and the factor between them. 26-3 declares
+    # metres ($INSUNITS 6) and every one of its 560 dimensions states a value 1000 times the
+    # distance between its own two points - the file's own numbers disagree, and that is a
+    # conflict to record, not to smooth over. A file that states no unit at all is not a file in
+    # metres: the absence is its own answer, and the unit is inferred and says so.
+    _unit = {"declared": ({"insunits": insunits, "measurement": measurement,
+                           "source": measurement_source} if insunits is not None else None),
+             "declared_absent_reason": (None if insunits is not None else
+                                        "the file states no $INSUNITS, so the unit is not "
+                                        "declared; it is inferred from the geometry and the "
+                                        "factor it was read at, and it is recorded as inferred"),
+             "effective": "mm",
+             "factor_to_mm": scale}
     return {"file": path.name, "sha256": digest, "insunits": insunits, "binary": binary,
             "measurement": measurement, "measurement_source": measurement_source,
-            "units_assumed": assumed, "scale_mm": scale,
+            "units_assumed": assumed, "scale_mm": scale, "unit": _unit,
             "extmin": extents.get("extmin"), "extmax": extents.get("extmax"),
             "paper_scale_mm": paper_scale,
             "plot_paper_units": plot_paper_units,
@@ -1658,7 +1672,8 @@ def summarize(drawing: dict) -> dict:
     for e in drawing["entities"]:
         layers[e["layer"]] = layers.get(e["layer"], 0) + 1
         kinds[e["type"]] = kinds.get(e["type"], 0) + 1
-    return {k: drawing[k] for k in ("file", "sha256", "insunits", "units_assumed", "scale_mm", "unsupported")} | {
+    return {k: drawing[k] for k in ("file", "sha256", "insunits", "units_assumed", "scale_mm",
+                                    "unit", "unsupported")} | {
         "entity_count": len(drawing["entities"]), "layers": dict(sorted(layers.items())), "types": kinds}
 
 

@@ -767,6 +767,12 @@ def _from_dxf(path: Path) -> Drawing:
             "extent_disagreement": extent_disagreement,
             "plausibility": plausibility,
             "units": "mm", "scale_mm": units["applied_mm"],
+            # Declared, effective and the factor between them, as three fields: a file can
+            # declare one unit and draw in another, and the absence of a declaration is its own
+            # answer rather than a default to metres.
+            "unit": read.get("unit") or {"declared": None, "declared_absent_reason": "unread",
+                                         "effective": "mm",
+                                         "factor_to_mm": units["applied_mm"]},
             # Which unit was applied and where it came from: header, walls, or a conflict.
             "units_detail": units,
             # The file's own statement about the system it was drawn in, with who wrote it:
