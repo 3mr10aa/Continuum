@@ -628,6 +628,54 @@ def _from_dxf(path: Path) -> Drawing:
                 f"the header states {_hdr:g} units across and the expanded primitives span "
                 f"{_geo:g}: the blocks are placed far from the drawing's origin, so the "
                 f"primitives' box measures where the blocks sit, not the drawing's size")
+    # Where each extent comes from, and which primitives make the geometry's box as large as it
+    # is. A box 9.4 km across on a 131 x 151 m building is not the building's size: it is where
+    # the blocks sit, and a reader that prints it as the drawing's size has published a number
+    # nobody can use. The count and the furthest few are named so the box can be explained.
+    extent_region_from = {
+        "header": ("$EXTMIN/$EXTMAX, the drawing's own statement" if extent_from_header
+                   else "none: the file states no usable $EXTMIN/$EXTMAX"),
+        "geometry": (f"the bounding box of {len(prims)} primitives as expanded, in millimetres")}
+    extent_outliers = None
+    extent_of_the_drawing = None
+    if extent_from_header and _emin and _emax:
+        # The header is in the file's declared unit and the primitives are in millimetres, so
+        # the box is converted before anything is compared with it: comparing two units put
+        # 11,021 of 11,029 primitives outside a box they were inside.
+        _f = float(read.get("scale_mm") or 1.0)
+        _cx, _cy = (_emin[0] + _emax[0]) / 2.0 * _f, (_emin[1] + _emax[1]) / 2.0 * _f
+        _half_w = max((_emax[0] - _emin[0]) * _f, 1e-9)
+        _half_h = max((_emax[1] - _emin[1]) * _f, 1e-9)
+        _far = []
+        for _prim in prims:
+            _pts = _prim.get("pts") or []
+            if not _pts:
+                continue
+            _px = sum(_p[0] for _p in _pts) / len(_pts)
+            _py = sum(_p[1] for _p in _pts) / len(_pts)
+            if abs(_px - _cx) > _half_w or abs(_py - _cy) > _half_h:
+                _far.append((round(((_px - _cx) ** 2 + (_py - _cy) ** 2) ** 0.5, 1),
+                             _prim.get("handle") or ""))
+        _far.sort(reverse=True)
+        _far_handles = {_h for _d, _h in _far}
+        extent_outliers = {
+            "count": len(_far), "of_primitives": len(prims),
+            "rule": "a primitive whose centre lies outside the header's own box",
+            "furthest": [{"handle": _h, "distance_from_header_centre": _d}
+                         for _d, _h in _far[:5]]}
+        # Two boxes, and they are not the same question: where the primitives ended up, and how
+        # big the drawing is. One stray primitive 9.4 km from the header's centre made the first
+        # one 9.4 km across on a 131 x 151 m building, and it was printed as the building's size.
+        _in = [_p for _p in prims if (_p.get("handle") or "") not in _far_handles]
+        if _in:
+            _xs = [_p[0] for _prim in _in for _p in (_prim.get("pts") or [])]
+            _ys = [_p[1] for _prim in _in for _p in (_prim.get("pts") or [])]
+            if _xs and _ys:
+                extent_of_the_drawing = [round(max(_xs) - min(_xs), 1),
+                                         round(max(_ys) - min(_ys), 1)]
+                extent_region_from["drawing"] = (
+                    f"the bounding box of the {len(_in)} primitives whose centre is inside the "
+                    f"header's box; {len(_far)} outside it are named in extent_outliers")
     table = dxf.read_layer_table(str(path)) if hasattr(dxf, "read_layer_table") else {}
     layers = _roles_for({p["layer"] for p in prims} | set(table))
     for name, state in table.items():
@@ -762,6 +810,11 @@ def _from_dxf(path: Path) -> Drawing:
     meta = {"suffix": path.suffix.lower(), "insunits": read["insunits"],
             "declared_unit": declared_unit, "bbox_in_declared_unit": bbox_in_declared_unit,
             "extent_from_header": extent_from_header, "extent_from_geometry": extent_from_geometry,
+            "extent_region_from": extent_region_from, "extent_outliers": extent_outliers,
+            # The primitives' box and the drawing's box, as two numbers with two names: 9.4 km
+            # and 131 x 151 m are both true and they answer different questions.
+            "extent_of_primitives": extent_from_geometry,
+            "extent_of_the_drawing": extent_of_the_drawing,
             "extmin": _emin, "extmax": _emax,
             "identity": _identity,
             "extent_disagreement": extent_disagreement,
