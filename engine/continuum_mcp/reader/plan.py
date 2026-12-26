@@ -4990,15 +4990,24 @@ def _recognise(drawing, wall_height: float | None = None) -> dict:
             _narrow.append({"gap_between": o.get("gap_between"), "host": o.get("host"),
                             "source": o.get("source"), "clear_width_mm": width,
                             "handles": o.get("prim_handles") or []})
-        elif width > 3000.0:
+        elif width > 3100.0:
             _wide.append({"gap_between": o.get("gap_between"), "host": o.get("host"),
                           "source": o.get("source"), "clear_width_mm": width,
                           "handles": o.get("prim_handles") or []})
+    # A double door is a door: 3,060 mm is two leaves of 1,530, and a rule that called it
+    # impossible would have deleted two real doors from the drawing. The bound is 3,100 and the
+    # leaves say whether a wide opening is two doors or one hole.
+    _double = [{"opening": o.get("id"), "clear_width_mm": o.get("clear_width_mm"),
+                "leaves": o.get("leaves") or []} for o in openings
+               if (o.get("clear_width_mm") or 0.0) > 3000.0 and len(o.get("leaves") or []) >= 2]
     counts["clear_width_outside_a_door"] = {
-        "narrower_than_600_mm": _narrow, "wider_than_3000_mm": _wide,
+        "narrower_than_600_mm": _narrow, "wider_than_3100_mm": _wide,
+        "double_leaf_doors": _double,
         "count": len(_narrow) + len(_wide),
-        "rule": "a clear width under 600 mm or over 3,000 mm is not a door a person walks "
-                "through, and these are kept in the count and named rather than dropped"}
+        "rule": "a clear width under 600 mm is not a door a person walks through, and over "
+                "3,100 mm it is not one door; a double door is two leaves, and it is named as "
+                "one rather than called impossible. Every one of these stays in the count and "
+                "is named by its handles"}
     counts["openings_on_no_wall"] = openings_with_no_wall(openings)
     # The facade, as the drawing draws it: panels with a pitch, an extent from the first panel to
     # the last, and the windows between them. A facade measured by its panels is 256,720 mm on

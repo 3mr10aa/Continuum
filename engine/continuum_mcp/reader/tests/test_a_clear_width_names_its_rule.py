@@ -51,10 +51,28 @@ def test_the_gap_openings_are_the_ones_the_walls_bound(drawing_path):
     # counting a passage nobody can walk through as a door.
     counts = build_model(str(drawing_path))["counts"]
     outside = counts["clear_width_outside_a_door"]
-    assert outside["count"] == 7
+    # Five are narrower than a door. None is wider than one: 3,060 mm is two leaves of 1,530,
+    # and a double door is a door.
+    assert outside["count"] == 5
     assert len(outside["narrower_than_600_mm"]) == 5
-    assert len(outside["wider_than_3000_mm"]) == 2
-    # Every one of the seven is named by the two walls it sits between and by its own handle.
-    for named in outside["narrower_than_600_mm"] + outside["wider_than_3000_mm"]:
+    assert outside["wider_than_3100_mm"] == []
+    for named in outside["narrower_than_600_mm"]:
         assert named["handles"], "a width outside what a door is, and no handle to find it by"
         assert named["gap_between"] or named["host"], "a width with nothing it was measured between"
+
+
+def test_a_double_door_is_two_leaves_and_not_an_impossible_width(drawing_path):
+    """3,060 mm is two leaves of 1,530: a rule that called it impossible would delete two doors."""
+    outside = build_model(str(drawing_path))["counts"]["clear_width_outside_a_door"]
+    doubles = outside["double_leaf_doors"]
+    assert len(doubles) == 2
+    assert all(d["clear_width_mm"] == 3060.0 for d in doubles)
+    assert all(len(d["leaves"]) == 2 for d in doubles)
+    # Two leaves of 1,530 mm each, and the opening is the sum of them.
+    assert all(d["clear_width_mm"] / len(d["leaves"]) == 1530.0 for d in doubles)
+    openings = _openings(drawing_path)
+    by_handle = {h: o for o in openings for h in (o.get("prim_handles") or [])}
+    for double in doubles:
+        named = [o for o in openings if (o.get("leaves") or []) == double["leaves"]]
+        assert len(named) == 1, "each double door is one opening, not two"
+        assert named[0]["kind"] == "door"
