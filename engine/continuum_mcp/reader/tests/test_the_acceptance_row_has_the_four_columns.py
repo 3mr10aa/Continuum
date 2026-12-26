@@ -19,10 +19,11 @@ def row():
 
 
 def test_the_four_columns_are_in_one_row(row):
-    assert row["measurement"]["unit"] == "mm"
-    # The source is named, not assumed: this drawing's unit comes from the converter that wrote
-    # the DXF, and a row that cannot say where its unit came from is not an acceptance row.
-    assert row["measurement"]["source"] in ("declared", "converter", "assumed", "geometry")
+    assert row["measurement"]["output_unit"] == "mm"
+    assert row["measurement"]["resolved_input_unit"] == "m"
+    assert row["measurement"]["declared_input_unit"] == "m"
+    assert row["measurement"]["factor_to_mm"] == 1000.0
+    assert row["measurement"]["resolution"].startswith("resolved")
     assert row["extent"]["of_primitives"] and row["extent"]["of_the_drawing"]
     assert row["quantities"]["walls"]["value"] == 220
     assert row["quantities"]["columns"]["value"] == 99

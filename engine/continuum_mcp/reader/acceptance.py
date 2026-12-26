@@ -65,9 +65,12 @@ def acceptance_row(model, budget=None):
         "name": model.get("name"),
         "sha256": (model.get("meta") or {}).get("sha256"),
         "measurement": {
-            "unit": units.get("effective"),
+            "declared_input_unit": units.get("declared_input_unit"),
+            "resolved_input_unit": units.get("resolved_input_unit"),
+            "output_unit": units.get("output_unit"),
             "factor_to_mm": units.get("factor_to_mm"),
-            "source": (units.get("declared") or {}).get("source") if isinstance(units.get("declared"), dict) else units.get("source"),
+            "resolution": units.get("resolution"),
+            "source": units.get("resolution_source"),
             "assumed": (model.get("meta") or {}).get("plot_paper_unit_assumed"),
             "note": "the unit the drawing was measured in, and where it came from",
         },
@@ -119,7 +122,9 @@ def render(rows):
         out.append(f"== {row['name']} ({row['file']})")
         out.append(f"   sha256 {row['sha256']}")
         m = row["measurement"]
-        out.append(f"   MEASUREMENT  unit {m['unit']} (x{m['factor_to_mm']}) from {m['source']}"
+        out.append(f"   MEASUREMENT  declared {m['declared_input_unit']} · resolved "
+                   f"{m['resolved_input_unit']} · output {m['output_unit']} (x{m['factor_to_mm']})"
+                   f" · {m['resolution']}"
                    + (f" · paper unit assumed {m['assumed']}" if m.get("assumed") else ""))
         e = row["extent"]
         out.append(f"   extent       primitives {e['of_primitives']} · drawing {e['of_the_drawing']}"

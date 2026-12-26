@@ -169,6 +169,21 @@ class Drawing:
         return dict(sorted(counts.items(), key=lambda kv: -kv[1]))
 
 
+def _insunits_name(declared):
+    """The unit an $INSUNITS code names, or None when the file declares none."""
+    if not isinstance(declared, dict):
+        return None
+    return {1: "inch", 2: "ft", 4: "mm", 5: "cm", 6: "m"}.get(declared.get("insunits"))
+
+
+def _unit_name(mm_per_unit):
+    """The name of a unit from its millimetres-per-unit, for a factor that is a round number."""
+    for name, factor in (("mm", 1.0), ("cm", 10.0), ("m", 1000.0), ("inch", 25.4), ("ft", 304.8)):
+        if abs(mm_per_unit - factor) < 1e-6:
+            return name
+    return f"{mm_per_unit:g} mm/unit"
+
+
 def _sha256(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as handle:
@@ -891,9 +906,26 @@ def _from_dxf(path: Path) -> Drawing:
             # Declared, effective and the factor between them, as three fields: a file can
             # declare one unit and draw in another, and the absence of a declaration is its own
             # answer rather than a default to metres.
-            "unit": read.get("unit") or {"declared": None, "declared_absent_reason": "unread",
-                                         "effective": "mm",
-                                         "factor_to_mm": units["applied_mm"]},
+            # Three units, each with its own name, because "effective" was read by two people as
+            # two different things: the unit the file declares, the unit the reading resolved from
+            # the geometry, and the unit the output is written in. When the resolution fails the
+            # declared unit is what gets applied - and that is said in `resolution`, not left to be
+            # inferred from a factor.
+            "unit": {
+                "declared_input_unit": _insunits_name((read.get("unit") or {}).get("declared")),
+                "declared_raw": (read.get("unit") or {}).get("declared"),
+                "resolved_input_unit": (units.get("chosen") and _unit_name(units.get("chosen"))
+                                        or None),
+                "output_unit": "mm",
+                "factor_to_mm": (units["applied_mm"] if units.get("applied_mm") is not None
+                                 else (read.get("unit") or {}).get("factor_to_mm")),
+                "resolution": (
+                    f"resolved from the drawing: {units.get('choice_reason')}"
+                    if units.get("chosen") else
+                    f"unresolved: {units.get('choice_reason') or 'no unit makes walls'}; the "
+                    f"declared unit was applied (factor {units['applied_mm']})"),
+                "resolution_source": units.get("source"),
+            },
             # Which unit was applied and where it came from: header, walls, or a conflict.
             "units_detail": units,
             # The file's own statement about the system it was drawn in, with who wrote it:

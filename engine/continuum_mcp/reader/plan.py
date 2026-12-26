@@ -5406,6 +5406,11 @@ def _recognise(drawing, wall_height: float | None = None) -> dict:
     counts["wall_length_through_openings_mm"] = round(counts["walls_total_length_mm"]
                                                       + _through
                                                       + counts["facade_corner_zone"]["length_mm"], 1)
+    # The reference check is recomputed here, against the walls this reading actually returns.
+    # It was taken earlier, inside the linework pass, where a drawing whose walls come from a BIM
+    # model has no linework walls yet: ten drawings came back with walls and no coverage at all,
+    # because the check was run against an empty list and never run again.
+    counts["reference_check"] = _reference_check(drawing, walls)
     out = {
         "walls": walls,
         "axis_walls": axis_walls,
