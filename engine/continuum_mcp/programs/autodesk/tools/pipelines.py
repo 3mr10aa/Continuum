@@ -20,6 +20,20 @@ REVIT_ACTIVITY = "CanonicalToRevit"
 REVIT_BUNDLE = "CanonicalToRevit"
 
 
+def scale_or_refuse(data):
+    """The factor this extract's numbers are in, or a refusal that names why there is none.
+
+    The extract carried no unit. Scaling by one and calling the numbers millimetres is how an
+    absent declaration became a measurement; the job stops and names it instead. This is a
+    function rather than four lines inside the job so the refusal can be tested without a cloud
+    session: a rule nobody can run is a rule nobody has checked.
+    """
+    declaration = declared_or_refused(data.get("insunits"))
+    if not declaration["declared"]:
+        raise RuntimeError(f"extraction refused: {declaration['reason']}")
+    return declaration["mm_per_unit"]
+
+
 class Run:
     def __init__(self, kind: str):
         self.id = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6]
@@ -104,12 +118,7 @@ def dwg_extract(aps: APS, dwg_path: str, year: int | None = None, run: Run | Non
                        product="autocad")
         raise RuntimeError(f"extraction failed: {st['status']} (see run {run.id})")
     data = json.loads(aps.download(bucket, f"{run.id}/entities.json") or b"{}")
-    declaration = declared_or_refused(data.get("insunits"))
-    if not declaration["declared"]:
-        # The extract carried no unit. Scaling by one and calling the numbers millimetres is how
-        # an absent declaration became a measurement; the job stops and names it instead.
-        raise RuntimeError(f"extraction refused: {declaration['reason']}")
-    scale = declaration["mm_per_unit"]
+    scale = scale_or_refuse(data)
     ents = data.get("entities", [])
     for e in ents:
         e["pts"] = [[p[0] * scale, p[1] * scale] for p in e["pts"]]

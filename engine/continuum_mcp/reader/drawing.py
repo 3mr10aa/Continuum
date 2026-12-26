@@ -834,6 +834,10 @@ def _from_dxf(path: Path) -> Drawing:
             "measurement_source": read.get("measurement_source") or "absent",
             "paper_scale_mm": paper_scale,
             "plot_paper_units": read.get("plot_paper_units"),
+            # A sheet drawn in inches is multiplied by 25.4, and that 25.4 is an assumption about
+            # the DXF convention rather than a statement in the file. An assumption a reader can
+            # see is not one it has to trust.
+            "plot_paper_unit_assumed": read.get("plot_paper_unit_assumed"),
             "sha256": read["sha256"],
             "unsupported": read.get("unsupported") or {},
             # The same list with a handle on every record: "87 unread" says nothing a person can
