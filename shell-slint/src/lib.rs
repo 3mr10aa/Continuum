@@ -12347,8 +12347,24 @@ fn core_show_answer(
                         if c.no_solid {
                             // Inside the page, quietly: the file opened, and this is what it
                             // holds. Not an error line over the drawing.
-                            c.note = tr("الملف اتقرا ومفيهوش حوائط ولا أعمدة — اللي فيه مرسوم على المسقط.",
-                                        "The file was read and holds no walls or columns; whatever it holds is on the plan.").to_string();
+                            //
+                            // `no_solid` says the 3D body is empty. It does not say the file has
+                            // no walls, and it was read as if it did: a frame showed W001-W005 in
+                            // the dimensions table while the line above it said the file holds no
+                            // walls at all. The two facts are counted separately now, and the
+                            // sentence carries the number the table is showing.
+                            let built = c.plan.iter()
+                                .filter(|s| matches!(s.kind, core::geom::PlanKind::Wall | core::geom::PlanKind::Column))
+                                .count();
+                            c.note = if built == 0 {
+                                tr("الملف اتقرا ومفيهوش حوائط ولا أعمدة — اللي فيه مرسوم على المسقط.",
+                                   "The file was read and holds no walls or columns; whatever it holds is on the plan.").to_string()
+                            } else {
+                                trf(format!("الملف اتقرا وفيه {} حائط/عمود، بس الجسم الثلاثي الأبعاد مش اتبنى — اللي فيه مرسوم على المسقط.",
+                                            digits(&format!("{built}"))),
+                                    format!("The file was read and holds {} wall(s)/column(s); the 3D body could not be built, so what it holds is on the plan.",
+                                            built))
+                            };
                             c.note_detail.clear();
                         } else {
                             c.note.clear();
