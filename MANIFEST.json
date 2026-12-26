@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-26T19:48Z",
+ "generated_at": "2026-12-26T19:49Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -8789,8 +8789,8 @@
   },
   {
    "path": "shell-slint/src/lib.rs",
-   "bytes": 1216768,
-   "sha256": "2a33b94bbd07636539758f689af79b105b44d99c7344dc59abef94d0e097582c",
+   "bytes": 1216694,
+   "sha256": "cf926a57e1673a2fe2a02a933365d0348e7ad7e6f10fc23279646dc06135a6b9",
    "state": "unclassified"
   },
   {
