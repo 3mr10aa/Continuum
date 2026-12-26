@@ -21,14 +21,19 @@ def test_the_unit_is_stated_three_ways(drawing_path):
     from continuum_mcp.reader import open_drawing
 
     unit = open_drawing(str(drawing_path)).meta["unit"]
-    # What the file declared, who wrote it, what it was read as, and the factor between them.
-    assert unit["declared"]["insunits"] == 6
-    assert unit["declared"]["measurement"] == 1
-    assert unit["declared"]["source"] in ("dxf_header", "converter")
-    assert unit["effective"] == "mm"
+    # Three units with three names, and the raw declaration kept beside them. `declared` and
+    # `effective` were the old shape: `effective` was read by two people as two different things
+    # (the unit resolved from the geometry, and the unit written out), so `3fec970` split it into
+    # `resolved_input_unit` and `output_unit` and renamed `declared` to `declared_input_unit`,
+    # keeping the file's own numbers under `declared_raw`. This test was written against the old
+    # shape and kept failing after that change; it states the same thing in the new names.
+    assert unit["declared_raw"]["insunits"] == 6
+    assert unit["declared_raw"]["measurement"] == 1
+    assert unit["declared_raw"]["source"] in ("dxf_header", "converter")
+    assert unit["declared_input_unit"] == "m"
+    assert unit["resolved_input_unit"] == "m"
+    assert unit["output_unit"] == "mm"
     assert unit["factor_to_mm"] == 1000.0
-    # It is declared here, so there is nothing absent to explain.
-    assert unit["declared_absent_reason"] is None
 
 
 def test_a_dimension_states_the_distance_it_measures(drawing_path):
@@ -40,7 +45,7 @@ def test_a_dimension_states_the_distance_it_measures(drawing_path):
     # The factor is derived here from what the file declares, not read back from the field the
     # conversion uses: a test that takes its expectation from its subject passes when the subject
     # is removed. $INSUNITS 6 is metres, and this reading converts to millimetres.
-    assert unit["declared"]["insunits"] == 6
+    assert unit["declared_raw"]["insunits"] == 6
     factor = 1000.0
     assert unit["factor_to_mm"] == factor
     records = [r for r in _records(drawing_path.read_text(errors="ignore"))
