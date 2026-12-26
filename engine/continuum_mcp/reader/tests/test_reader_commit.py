@@ -15,10 +15,6 @@ import pytest
 
 from continuum_mcp.reader.model import _reader_commit, _reader_identity
 
-from .corpus import require
-
-DRAWING = require("26-3")
-
 
 def _git(folder: Path, *args: str) -> str:
     return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
@@ -59,7 +55,7 @@ def test_the_payload_says_which_reader_made_it():
     from `read_drawing` and got None while the function said 01ac685."""
     from continuum_mcp.core_geometry import read_drawing
 
-    payload = read_drawing(str(DRAWING))
+    payload = read_drawing("/downloads/26-3-fb5024a9.dxf")
     expected = _reader_commit(Path(__file__).resolve().parents[1])
     assert expected, "the reader's own commit could not be read in this tree"
     assert payload.get("reader_commit") == expected, payload.get("reader_commit")
@@ -68,13 +64,27 @@ def test_the_payload_says_which_reader_made_it():
 
 
 def _copy_reader(tmp_path: Path, name: str) -> Path:
-    """The reader's own files in another directory: the same files, no git, no history."""
+    """The reader's own files in another directory: the same files, no git, no history.
+
+    The reader's files are its import closure, not its folder: since the stamp was widened to
+    cover the modules the reader actually runs (`9b4612d`), `programs/unified/dxf_reader.py` is
+    part of the reader, and a copy that took only `reader/*.py` was not a copy of the reader. The
+    closure is copied with its paths inside the package kept, because that is what the fingerprint
+    names.
+    """
+    from continuum_mcp.reader.model import _reader_files
+
     source = Path(__file__).resolve().parents[1]
     target = tmp_path / name
     target.mkdir(parents=True)
-    for file in source.glob("*.py"):
-        (target / file.name).write_bytes(file.read_bytes())
-    return target
+    package_root = tmp_path / name / "continuum_mcp"
+    for file in _reader_files(source):
+        parts = Path(file).resolve().parts
+        relative = Path(*parts[parts.index("continuum_mcp"):])
+        destination = tmp_path / name / relative
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(Path(file).read_bytes())
+    return package_root / "reader"
 
 
 def test_the_same_files_in_another_directory_have_the_same_fingerprint(tmp_path):
@@ -116,7 +126,7 @@ def test_the_payload_names_the_reader_by_its_files():
     from continuum_mcp.core_geometry import read_drawing
     from continuum_mcp.reader.model import _reader_fingerprint
 
-    payload = read_drawing(str(DRAWING))
+    payload = read_drawing("/downloads/26-3-fb5024a9.dxf")
     expected = _reader_fingerprint(Path(__file__).resolve().parents[1])
     assert payload.get("reader_stamp") == expected, payload.get("reader_stamp")
     assert payload["model"]["reader"]["reader_stamp"] == expected

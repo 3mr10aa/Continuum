@@ -172,7 +172,7 @@ def _intersections(polygon, origin, direction):
     return sorted(hits)
 
 
-def generate(loops, pattern_lines, scale=1.0, angle_deg=0.0, double=False, limit=None):
+def generate(loops, pattern_lines, scale=1.0, angle_deg=0.0, double=False, limit=4000):
     """The pattern's lines, clipped to the boundary: even-odd pairing of the crossings."""
     if not loops or not pattern_lines:
         return []
@@ -232,8 +232,6 @@ def generate(loops, pattern_lines, scale=1.0, angle_deg=0.0, double=False, limit
                     continue
                 segments.append([(px + ux * start, py + uy * start),
                                  (px + ux * end, py + uy * end)])
-                # No ceiling unless a caller asks for one: a pattern is the file's, and a fill
-                # that stops at a round number is a material that reads wrong.
-                if limit is not None and len(segments) > limit:
+                if len(segments) > limit:
                     return segments
     return segments

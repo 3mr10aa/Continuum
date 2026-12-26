@@ -644,12 +644,6 @@ def _from_dxf(path: Path) -> Drawing:
     # converted cannot be told from one that has not by looking at it, which is why the
     # conversion happens here and nowhere else.
     declared = float(read.get("scale_mm") or 1.0)
-    # The reader decides the unit before this function sees the file, and it says how: the file
-    # stated it, or it was read from the file's own measurements (its extent, the height of its
-    # own text, the size of its smallest repeated rectangle). A number that came from a rule is
-    # named as a rule here, not as a declaration - on 25 December a file that states nothing was
-    # reported to the page as "declared as mm" while its own scale read 1000.
-    inferred = bool(read.get("units_inferred"))
     unit_read = _implied_unit_mm(prims, layers, declared)
     implied = unit_read.get("chosen")
     units = {"declared_mm": declared, "applied_mm": declared, "source": "file_header",
@@ -672,10 +666,7 @@ def _from_dxf(path: Path) -> Drawing:
         implied = None
     if implied is None and unit_read.get("reason") == "two_units_read_the_same_walls":
         units.update(source="ambiguous_units", unresolved=True)
-    if inferred:
-        units.update(source="inferred_from_the_file", basis=read.get("units_basis"),
-                     confidence=read.get("units_confidence"), derived_from_extents=True)
-    if implied is None and read.get("units_assumed") and not units["unresolved"] and not inferred:
+    if implied is None and read.get("units_assumed") and not units["unresolved"]:
         # The header declares nothing and no unit makes walls - which is the case where the old
         # path read the file at 1 mm per unit without saying so. The drawing's own size is asked
         # next, and if it does not answer, the model says the unit is unknown instead of
@@ -696,6 +687,19 @@ def _from_dxf(path: Path) -> Drawing:
                          choice_reason=geometry.get("reason"),
                          extent_units=geometry.get("extent_units"),
                          longest_line_units=geometry.get("longest_line_units"))
+    if (implied is None and unit_read.get("reason") == "no_unit_makes_walls"
+            and unit_read.get("evidence")):
+        # Every unit the reader can apply was tried against this drawing's own walls and none of
+        # them made walls. A number that was never chosen is not a measurement, so none is
+        # applied: the geometry is read and counted in its own units and says so, rather than
+        # carrying the header's factor in a coat of arithmetic. The candidates and what each one
+        # produced stay in the payload, because "no unit" is only useful next to the evidence.
+        candidates = [{"mm_per_unit": float(name), **values}
+                      for name, values in sorted((unit_read.get("evidence") or {}).items(),
+                                                 key=lambda kv: -float(kv[0]))]
+        units.update(applied_mm=None, unresolved=True, unit_unknown=True,
+                     source="unit_unknown", unit_unresolved_reason="no_unit_makes_walls",
+                     unit_candidates=candidates)
     if implied and abs(implied - declared) > 1e-9:
         if read.get("units_assumed"):
             # The file declares no unit at all ($INSUNITS = 0): the walls decide, and the
@@ -765,6 +769,10 @@ def _from_dxf(path: Path) -> Drawing:
             "units": "mm", "scale_mm": units["applied_mm"],
             # Which unit was applied and where it came from: header, walls, or a conflict.
             "units_detail": units,
+            # The file's own statement about the system it was drawn in, with who wrote it:
+            # `dxf_header` is the drawing, `converter` is dwg2dxf, `absent` is neither.
+            "measurement": read.get("measurement"),
+            "measurement_source": read.get("measurement_source") or "absent",
             "paper_scale_mm": paper_scale,
             "plot_paper_units": read.get("plot_paper_units"),
             "sha256": read["sha256"],
@@ -803,6 +811,11 @@ def _from_dxf(path: Path) -> Drawing:
                          "verdict": f"the file holds {_sheets['count']} sheets; each one's paper "
                                     f"is in `sheets`, and a paper for the whole file is not a "
                                     f"thing that exists"}
+    elif _denominator and extent_from_header and units["applied_mm"] is None:
+        # No unit was chosen, so there is no sheet size to compute: a paper measured through a
+        # factor nobody chose is a paper that does not exist.
+        implied_sheet = {"scale": _scale_text or None, "paper_mm": None,
+                         "verdict": "no unit was chosen, so the sheet cannot be sized"}
     elif _denominator and extent_from_header:
         _paper = max(extent_from_header) * units["applied_mm"] / _denominator
         if 150.0 <= _paper <= 1300.0:

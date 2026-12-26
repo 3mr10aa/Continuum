@@ -28,14 +28,6 @@ MODEL_ONLY = {
     "walls_from_a_derived_band", "walls_from_the_fallback_band", "layers_seen",
     "walls_refused_from_the_fallback_band", "face_span_ignored_hatch_lines",
     "walls_zero_reason",
-    # Levels are a model's own idea: `plan.py` recognises walls and openings and knows nothing
-    # about which storey a wall stands on, so it cannot publish a count per level. `model.py`
-    # adds these two after the plan's own counters are made (model.py:1490-1493). They are
-    # documented here as model-only, and this line is the condition: if anything ever reads
-    # `walls_by_level`, `level_unknown` or `level_sources` out of the plan, the plan has to
-    # publish them and these names come off this list. Checked on 25 December: no consumer
-    # anywhere in the tree. `level_sources` is the third of the same family (model.py:1494).
-    "walls_by_level", "level_unknown", "level_sources",
 }
 
 

@@ -618,8 +618,14 @@ impl Controller {
                         .map(|(_, walls, ..)| *walls)
                         .unwrap_or(0)
                 };
-                let (interior, facade) = (lengths("interior"), lengths("facade"));
-                if interior > 0 && facade > 0 {
+                let (interior, facade, curved) =
+                    (lengths("interior"), lengths("facade"), lengths("curved"));
+                if interior > 0 && facade > 0 && curved > 0 {
+                    // The total, and nothing else: this row's own column holds one line, and the
+                    // three names written here ran into the sentence beside it. The names are on
+                    // the wall line above, in the same order, with the same numbers.
+                    said.push(format!("{} حيطة", interior + facade + curved));
+                } else if interior > 0 && facade > 0 {
                     // One number with both names, not two numbers in a column that holds one:
                     // "187 walls . 40 facades" ran past the row's own column and the sentence
                     // beside it was drawn over the tail of it. The rows below break the total
@@ -767,14 +773,21 @@ impl Controller {
                 // and the extra clause pushed its last words off the left edge. Nothing the row
                 // said is lost, and nothing is added to a count that is not a wall.
                 let iso = super::state::PageState::isolated;
+                // The three names, from the same rows the quantities below are printed from.
+                let named = |name: &str| {
+                    sheet.model.wall_lengths.iter()
+                        .find(|(n, ..)| n == name)
+                        .map(|(_, walls, ..)| *walls)
+                        .unwrap_or(0)
+                };
                 out.push(crate::core::Row {
                     kind: 0,
                     a: format!(
-                        "حيطة: {} مستقيمة · {} منحنية",
-                        iso(group.len()),
+                        "حيطة: {} داخلية · {} واجهة · {} منحنية",
+                        iso(named("interior")), iso(named("facade")),
                         iso(sheet.model.curved_walls.len())
                     ),
-                    b: "الكميات تحت للمستقيمة بس؛ المنحنية موجودة في الموديل ومش داخلة في الطول ولا المساحة"
+                    b: "الكميات تحت بالاسم: داخلية · واجهة · منحنية — والمجموع بيجمع التلاتة، والمنحنية مرة واحدة فيه"
                         .to_string(),
                     c: String::new(),
                     tint: 7,

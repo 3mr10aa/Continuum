@@ -61,6 +61,11 @@ def test_the_builds_own_copy_wins_over_a_copy_on_path(tmp_path, monkeypatch):
     impostor.write_text("#!/bin/sh\n")
     impostor.chmod(0o755)
     monkeypatch.setenv("PATH", str(other))
+    # The environment naming a converter beats every other lookup, by design - so a machine
+    # with DWG2DXF set (every run on this box) measured the environment variable and not the
+    # installed layout this test is about. The variable is removed here, and the test below
+    # keeps the case where it is set.
+    monkeypatch.delenv("DWG2DXF", raising=False)
     roots = converter_roots(str(app / "continuum_mcp" / "reader" / "drawing.py"),
                             executable=str(app / "py" / "python.exe"), cwd=str(tmp_path))
     assert converter(roots=roots) == app / "dwg" / "dwg2dxf.exe"

@@ -396,6 +396,9 @@ slint::slint! {
         b: string,
         c: string,
         color: color,
+        // A row whose sentence is the point of it: it gets two lines instead of one, because a
+        // sentence cut at the column's edge loses the part that says what the number is.
+        tall: bool,
     }
 
     export struct CoreChip {
@@ -4006,7 +4009,11 @@ slint::slint! {
                     VerticalLayout {
                         spacing: 2px; alignment: start;
                         for row[i] in root.core-rows : Rectangle {
-                            height: row.head ? 30px : 26px;
+                            // A row that explains is as tall as its sentence. The refusal line
+                            // said "... and the area is measured from the thi..." and stopped:
+                            // a sentence cut at the column's edge loses the part that says what
+                            // the number is, which is the part a person needs.
+                            height: row.head ? 30px : (row.tall ? 44px : 26px);
                             border-radius: 8px;
                             background: row.head ? #ffffff0b : transparent;
                             Rectangle {
@@ -4035,7 +4042,9 @@ slint::slint! {
                                 width: parent.width * 0.70 - 26px; height: parent.height; vertical-alignment: center;
                                 text: row.b;
                                 color: #ffffffd0; font-size: row.head ? 11.5px : 11px;
-                                horizontal-alignment: left; overflow: elide;
+                                horizontal-alignment: left;
+                                wrap: row.tall ? word-wrap : no-wrap;
+                                overflow: elide;
                             }
                             Text {
                                 x: root.is-rtl ? parent.width - 104px : 22px; y: 0; width: 82px; height: parent.height; vertical-alignment: center;
@@ -8457,6 +8466,7 @@ fn core_rows(rows: &[core::Row]) -> Vec<CoreRow> {
             b: r.b.clone().into(),
             c: r.c.clone().into(),
             color: core_tint(r.tint),
+            tall: r.tint == 7,
         })
         .collect()
 }

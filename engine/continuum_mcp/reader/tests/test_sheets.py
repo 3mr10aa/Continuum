@@ -15,10 +15,6 @@ import pytest
 from continuum_mcp.reader.drawing import Drawing
 from continuum_mcp.reader.identity import identity, sheets
 
-from .corpus import require
-
-DRAWING = require("26-3")
-
 
 def _frame(x0: float, y0: float, w: float = 400.0, h: float = 277.0, pid: str = "F1") -> dict:
     return {"id": pid, "type": "poly", "closed": True, "layer": "BORDER",
@@ -263,7 +259,7 @@ def test_the_sheets_reach_the_root_of_the_payload_next_to_the_layouts():
     `sheets`, and drew a page with no paper while the reader was holding four sheets."""
     from continuum_mcp.core_geometry import read_drawing
 
-    read = read_drawing(str(DRAWING))
+    read = read_drawing("/downloads/26-3-fb5024a9.dxf")
     keys = list(read)
     assert "sheets" in keys, keys
     assert keys.index("sheets") == keys.index("layouts") + 1, keys
@@ -352,7 +348,7 @@ def test_a_layout_that_declares_no_frame_is_named_rather_than_left_out():
 def test_every_sheet_on_26_3_is_its_own_layout_and_its_frame_is_that_layouts():
     from continuum_mcp.reader import open_drawing
 
-    drawing = open_drawing(str(DRAWING))
+    drawing = open_drawing("/downloads/26-3-fb5024a9.dxf")
     read = sheets(drawing, 1000.0)
     layouts = [row.get("name") for row in (drawing.meta or {}).get("layouts") or []]
     assert read["count"] == len(layouts) == 5, (read["count"], layouts)
@@ -373,8 +369,8 @@ def test_the_app_path_reads_the_same_sheets_as_the_direct_call():
     from continuum_mcp.core_geometry import read_drawing
     from continuum_mcp.reader import open_drawing
 
-    app = read_drawing(str(DRAWING))
-    direct = sheets(open_drawing(str(DRAWING)), 1000.0)
+    app = read_drawing("/downloads/26-3-fb5024a9.dxf")
+    direct = sheets(open_drawing("/downloads/26-3-fb5024a9.dxf"), 1000.0)
     assert direct["count"] == 5, direct["count"]
     assert app["sheets"]["count"] == direct["count"], (app["sheets"]["count"], direct["count"])
     assert [(s["layout"], s["frame"]) for s in app["sheets"]["sheets"]] == \
@@ -411,7 +407,7 @@ def test_the_sheet_index_row_carries_the_sheets_own_box_and_paper():
     sheet's, and the layout record's own numbers are kept beside them under their own names."""
     from continuum_mcp.core_geometry import read_drawing
 
-    payload = read_drawing(str(DRAWING))
+    payload = read_drawing("/downloads/26-3-fb5024a9.dxf")
     by_layout = {sheet["layout"]: sheet for sheet in payload["sheets"]["sheets"]}
     rows = [row for row in payload["sheet_index"] if row["name"] in by_layout]
     assert rows, payload["sheet_index"]

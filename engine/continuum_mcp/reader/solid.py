@@ -53,17 +53,8 @@ def _wall_pieces(wall, openings, height):
         s0, s1 = max(0.0, centre - width / 2.0), min(length, centre + width / 2.0)
         if s1 - s0 < 1.0:
             continue
-        # A height the drawing does not state is not 2,100 mm for a door and 1,200 for a
-        # window: the hole is cut to the wall's own body height, exactly as the shell cuts it,
-        # and no number is invented here either. `solid.py` kept the constant after `model.py`
-        # lost it, so the 3D solid was still built on a height nobody read.
-        sill = opening.get("sill")
-        stated = opening.get("height")
-        z0 = float(sill) if sill is not None else 0.0
-        if stated is None:
-            z1 = height
-        else:
-            z1 = z0 + float(stated)
+        z0 = float(opening.get("sill") or 0.0)
+        z1 = z0 + float(opening.get("height") or (2100.0 if opening["kind"] == "door" else 1200.0))
         holes.append((s0, s1, min(z0, height), min(z1, height)))
     holes.sort()
     pieces, cursor = [], 0.0
@@ -120,70 +111,23 @@ def footprint(model: dict):
         return [(min(xs), min(ys)), (max(xs), min(ys)), (max(xs), max(ys)), (min(xs), max(ys))]
 
 
-def stated_storey(model: dict) -> float | None:
-    """The storey the drawing itself states, or None.
-
-    A storey is the gap between two levels the drawing writes - the plan's own levels first, and
-    the elevation marks in a detail block when the plan states only one. None means the drawing
-    states no two levels, and None is not 3,000 mm: a wall extruded to a number nobody read is a
-    picture of a decision nobody made.
-    """
-    def gaps(values):
-        vals = sorted({round(float(v), 1) for v in values if v is not None})
-        merged = []
-        for v in vals:
-            if merged and abs(v - merged[-1]) <= 250.0:
-                merged[-1] = max(merged[-1], v)
-            else:
-                merged.append(v)
-        out = [b - a for a, b in zip(merged, merged[1:]) if b - a > 1000.0]
-        return out
-
-    plan = [lvl.get("elevation") for lvl in (model.get("levels") or [])]
-    for band in (gaps(plan), gaps(model.get("storeys") or [])):
-        if band:
-            return round(min(band), 1)
-    return None
-
-
 class NoWallHeight(Exception):
-    """A body was asked for and no height was stated anywhere.
-
-    The reader's own rule, ported from the reader's `252ccd9`: a wall, a column or a mesh is
-    never built on a number nobody read. Before this the call returned a partial solid and a
-    count, and a caller that did not read the count drew a building with no walls in it and
-    called it a body.
-    """
+    """A solid needs a height, and a drawing does not carry one. Refused, not invented."""
 
 
 def solids(model: dict, wall_height: float | None = None):
     """Every element of the model as (faces, colour) - the 3D of the 2D, nothing else.
 
-    The height is the storey the drawing states, or a wall's own stated height. A wall with
-    neither is left out and counted in `model["solid_zero"]`, because a body built from a number
-    nobody read is the defect this whole rule exists to remove.
+    A solid needs a height, and a plan drawing does not carry one: 3,000 mm used to stand in for
+    it here, so every body was 3,000 mm tall and nothing on the page said nobody had read that.
     """
-    # Only a height a person or the element itself states may build: the gap between two
-    # elevation marks is not a storey (Main's decision of 25 December, after 26-3 gave 16.50 m
-    # and 1,430 mm from the same two marks), so it is not used here at all.
-    wall_height = wall_height if wall_height else None
+    wall_height = wall_height if wall_height is not None else model.get("wall_height")
+    if wall_height is None:
+        raise NoWallHeight("no wall height is read from this drawing and none was declared")
     out = []
     openings = model.get("openings") or []
-    unheighted = model.setdefault("solid_zero", [])
     for wall in model.get("walls") or []:
-        height = wall_height or wall.get("height")
-        if not height:
-            unheighted.append({"element": wall.get("id"), "reason": "no stated height and no stated storey"})
-            continue
-        out.append((_wall_faces(wall, float(height), openings), "#e3d3cf", "wall"))
-    walls = model.get("walls") or []
-    if walls and not any(w.get("height") or wall_height for w in walls):
-        # Nothing stated a height for any wall: this is not a partial body, it is no body, and
-        # the caller is told so by name instead of receiving a building with no walls in it.
-        raise NoWallHeight(
-            f"no wall height: {len(walls)} walls, none with a stated height and no storey height "
-            f"declared for the project"
-        )
+        out.append((_wall_faces(wall, wall_height, openings), "#e3d3cf", "wall"))
     for plate in model.get("plates") or []:
         (x1, y1), (x2, y2) = plate["start"], plate["end"]
         half = plate["thickness"] / 2.0
@@ -196,13 +140,7 @@ def solids(model: dict, wall_height: float | None = None):
     for column in model.get("columns") or []:
         cx, cy = column["center"]
         half = max(column.get("width") or 250.0, column.get("depth") or 250.0) / 2.0
-        column_height = wall_height or column.get("height")
-        if not column_height:
-            # A column with no height is not a box of unknown depth: it is left out and named,
-            # exactly as a wall is.
-            unheighted.append({"element": column.get("id"), "reason": "no stated height and no stated storey"})
-            continue
-        out.append((_box(cx - half, cy - half, 0.0, cx + half, cy + half, float(column_height)), "#8e7bb0", "column"))
+        out.append((_box(cx - half, cy - half, 0.0, cx + half, cy + half, wall_height), "#8e7bb0", "column"))
     for ring in model.get("curved_walls") or []:
         cx, cy = ring["center"]
         radius = ring["radius"]
@@ -262,7 +200,12 @@ def _project(x, y, z, azimuth_deg, elevation_deg):
 def view3d_svg(model: dict, drawing, width_px: int = 1600, azimuth: float = -35.0,
                elevation: float = 38.0, frame: bool = True, title: str = "") -> str:
     """The model standing up, as SVG, with the counts on the frame."""
-    wall_height = model.get("wall_height") or stated_storey(model)
+    # A view with no height is not a view of a 3,000 mm building: it is a view of a drawing
+    # whose height nobody read. The number that used to be here reached every consumer as if it
+    # had been measured.
+    wall_height = model.get("wall_height")
+    if wall_height is None:
+        raise NoWallHeight("no wall height is read from this drawing and none was declared")
     pieces = solids(model, wall_height)
     a = math.radians(azimuth)
     light = (math.cos(a - math.radians(35)) * 0.6, 0.75, 0.55)
@@ -361,10 +304,9 @@ def mesh(model: dict, wall_height: float | None = None, roof: str = "band") -> d
     which is the one thing a person opening the 3D wants to see; `roof="solid"` is there for
     anyone who wants the slab, and `roof="none"` for a view of the walls alone.
     """
-    height = wall_height or model.get("wall_height") or stated_storey(model)
-    if not height:
-        # No stated storey and no stated height: the mesh says so instead of inventing one.
-        raise ValueError("no stated storey and no stated wall height: a mesh needs a height the drawing states")
+    height = wall_height if wall_height is not None else model.get("wall_height")
+    if height is None:
+        raise NoWallHeight("no wall height is read from this drawing and none was declared")
     vertices: list[list[float]] = []
     faces: list[list[int]] = []
     parts: dict[str, int] = {}
