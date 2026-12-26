@@ -1577,6 +1577,23 @@ class ApiServer:
                     # record; the chat loop already logged it as a disconnect.
                     pass
                 except Exception as exc:
+                    if getattr(self, "_sse_open", False):
+                        # The turn raised after its headers went out. `_fail` would try to write
+                        # an HTTP status into an open stream, and the window would be left with
+                        # neither `done` nor `error` - a chat that waits forever. One error
+                        # event, in the shape the turn's own failures use, and then out.
+                        app.run_log.append({"event": "stream_ended_with_an_error_event",
+                                            "error": f"{type(exc).__name__}: {exc}"})
+                        try:
+                            payload = {"event": "error", "code": "provider_error",
+                                       "message": "الموديل ما ردّش. جرّب تاني، أو غيّر الموديل من زر «تلقائي».",
+                                       "detail": f"{type(exc).__name__}: {exc}"}
+                            self.wfile.write(("data: " + json.dumps(payload, ensure_ascii=False)
+                                              + "\n\n").encode("utf-8"))
+                            self.wfile.flush()
+                        except Exception:  # noqa: BLE001 - the window may already be gone
+                            pass
+                        return
                     self._error(exc)
 
             def _error(self, exc):
@@ -2173,6 +2190,9 @@ class ApiServer:
                 self.send_header("Cache-Control", "no-store")
                 self.send_header("Connection", "close")
                 self.end_headers()
+                # From here the response is a stream: a status code can no longer be sent, so
+                # an exception that escapes the turn has to be said in the stream itself.
+                self._sse_open = True
 
                 def emit(event, data):
                     payload = {"event": event}
@@ -2530,6 +2550,9 @@ class ApiServer:
                 self.send_header("Cache-Control", "no-store")
                 self.send_header("Connection", "close")
                 self.end_headers()
+                # From here the response is a stream: a status code can no longer be sent, so an
+                # exception that escapes the turn has to be said in the stream itself.
+                self._sse_open = True
 
                 def emit(event: str, data: dict):
                     # The shell parses `data: {"event": "...", ...}`. The event name travels inside
