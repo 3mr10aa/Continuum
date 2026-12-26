@@ -1678,6 +1678,11 @@ slint::slint! {
         // narrower. In form B it is zero and the column is exactly what it was. This pair is
         // the one thin connection between the palette and the page's layout.
         property <length> pal-w: root.screen == 2 && root.pal-docked && !root.core-profile && !root.core-clock ? 208px : 0px;
+        // The header row's reading edge: the column's edge, inset so the shell's own rail
+        // toggle keeps its place. Every control of the row is placed from this one number
+        // inward, so no two of them can land on the same pixel - which is what happened when
+        // each one carried its own offset from the column's edge.
+        property <length> hrow-e: root.is-rtl ? root.col-x + root.col-w - 40px : root.col-x + 40px;
         // The column starts one rail plus one gap in, and the same gap and rail end it on the
         // other side: the left margin and the right margin are the same subtraction, not two
         // numbers that happen to be close.
@@ -3528,25 +3533,6 @@ slint::slint! {
             init => { self.focus(); root.core_enter(); }
 
             // The head: the two icon tabs at the reading end, the sync stamp, the name.
-            Rectangle {
-                x: !root.is-rtl ? root.col-x + root.col-w - 26px : root.col-x + root.col-w - 26px;
-                y: 14px; width: 26px; height: 26px; border-radius: 8px;
-                background: root.core-profile ? #ffffff24 : transparent;
-                // profile: three stacked layers, the record's own mark
-                Rectangle { x: 7px; y: 8px; width: 12px; height: 2px; background: root.core-profile ? #ffffffff : #ffffffa6; }
-                Rectangle { x: 5px; y: 12px; width: 16px; height: 2px; background: root.core-profile ? #ffffffff : #ffffffa6; }
-                Rectangle { x: 7px; y: 16px; width: 12px; height: 2px; background: root.core-profile ? #ffffffff : #ffffffa6; }
-                TouchArea { clicked => { root.core_flag("profile"); } }
-            }
-            Rectangle {
-                x: root.col-x + root.col-w - 56px;
-                y: 14px; width: 26px; height: 26px; border-radius: 8px;
-                background: root.core-clock ? #ffffff24 : transparent;
-                // the clock: a ring and a hand
-                Rectangle { x: 6px; y: 6px; width: 14px; height: 14px; border-radius: 7px; border-width: 1.4px; border-color: root.core-clock ? #ffffffff : #ffffffa6; background: transparent; }
-                Rectangle { x: 12.4px; y: 9px; width: 1.4px; height: 5px; background: root.core-clock ? #ffffffff : #ffffffa6; }
-                TouchArea { clicked => { root.core_flag("clock"); } }
-            }
             Text {
                 x: !root.is-rtl ? root.col-x + 62px : root.col-x;
                 y: 22px; width: 180px;
@@ -3558,10 +3544,21 @@ slint::slint! {
                 text: (root.lang == "en" ? "last sync  " : "آخر مزامنة  ") + (root.core-sync == "" ? "—" : "\u{2066}" + root.core-sync + "\u{2069}");
                 color: root.dim; font-size: 10.5px; horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
             }
+            // The drawing's own name, at the reading edge and alone: the row's first item,
+            // one hairline after it, and then the controls. It used to take the row's whole
+            // width, so a long name was drawn across the 3D/2D capsule and the edges switch -
+            // words on top of buttons, which is what frame 21 showed.
             Text {
-                x: root.col-x; y: 14px; width: root.col-w - 250px;
-                text: root.core-name; color: root.ink; font-size: 13px;
+                x: root.is-rtl ? root.hrow-e - 140px : root.hrow-e;
+                y: 14px; width: 140px; height: 32px; vertical-alignment: center;
+                text: root.core-name; color: root.ink; font-size: 12.5px;
                 horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
+            }
+            // One hairline, the row's only separator: the name is not a control, and the
+            // controls are not the name.
+            Rectangle {
+                x: root.is-rtl ? root.hrow-e - 148px : root.hrow-e + 148px;
+                y: 20px; width: 1px; height: 20px; background: #ffffff1f;
             }
             // The counters: numbers only, on a line of their own, in a place that does not move
             // when a drawing has more to say. A reason written on this line pushed them off the
@@ -3606,41 +3603,68 @@ slint::slint! {
             // than sit beside it: a toggle that switches a view that is not on screen is a
             // control that does nothing, and on those two tabs it sat alone in the middle
             // of the header as an orphan. The header reserves nothing for it there.
-            if !root.core-profile && !root.core-clock : Rectangle {
-                x: root.col-x + root.col-w - 388px; y: 14px; width: 92px; height: 32px;
-                border-radius: 16px; background: #ffffff0b; border-width: 1px; border-color: #ffffff12;
-                Rectangle {
-                    x: root.core-3d ? 3px : 45px; y: 3px; width: 42px; height: 26px;
-                    border-radius: 13px; background: #ffffff24;
+            // One control, four views: 2D, 3D, the log and the record. Amr's decision of
+            // 12 December - the tabs are visible, and the record is a mark of three layers
+            // with no word beside it, because a tab that spells "Profile" is a fifth thing
+            // to read in a row of four.
+            Rectangle {
+                x: root.is-rtl ? root.hrow-e - 333px - 126px : root.hrow-e + 333px;
+                y: 14px; width: 126px; height: 32px;
+                border-radius: 10px; background: #ffffff0b; border-width: 1px; border-color: #ffffff12;
+                // The mark: one pill behind the view that is on, and it moves with the view.
+                property <length> seg: root.core-profile
+                    ? (root.is-rtl ? 3px : 93px)
+                    : (root.core-clock
+                        ? (root.is-rtl ? 33px : 63px)
+                        : (root.core-3d ? (root.is-rtl ? 63px : 33px) : (root.is-rtl ? 93px : 3px)));
+                Rectangle { x: seg; y: 3px; width: 30px; height: 26px; border-radius: 8px; background: #ffffff24; }
+                Text {
+                    x: root.is-rtl ? 93px : 3px; y: 3px; width: 30px; height: 26px; vertical-alignment: center;
+                    text: "2D"; font-size: 10.5px; horizontal-alignment: center;
+                    color: root.core-3d || root.core-clock || root.core-profile ? #ffffff9e : #ffffffff;
                 }
                 Text {
-                    x: 3px; y: 3px; width: 42px; height: 26px; vertical-alignment: center;
-                    text: "3D"; color: root.core-3d ? #ffffffff : #ffffff9e; font-size: 11px; horizontal-alignment: center;
+                    x: root.is-rtl ? 63px : 33px; y: 3px; width: 30px; height: 26px; vertical-alignment: center;
+                    text: "3D"; font-size: 10.5px; horizontal-alignment: center;
+                    color: root.core-3d && !root.core-clock && !root.core-profile ? #ffffffff : #ffffff9e;
                 }
                 Text {
-                    x: 47px; y: 3px; width: 42px; height: 26px; vertical-alignment: center;
-                    text: "2D"; color: root.core-3d ? #ffffff9e : #ffffffff; font-size: 11px; horizontal-alignment: center;
+                    x: root.is-rtl ? 33px : 63px; y: 3px; width: 30px; height: 26px; vertical-alignment: center;
+                    text: "Log"; font-size: 10.5px; horizontal-alignment: center;
+                    color: root.core-clock ? #ffffffff : #ffffff9e;
                 }
-                TouchArea { x: 3px; y: 3px; width: 42px; height: 26px; clicked => { root.core_mode(true); } }
-                TouchArea { x: 47px; y: 3px; width: 42px; height: 26px; clicked => { root.core_mode(false); } }
+                // the record: three stacked layers, no word
+                Rectangle { x: root.is-rtl ? 12px : 102px; y: 12px; width: 12px; height: 2px; background: root.core-profile ? #ffffffff : #ffffff9e; }
+                Rectangle { x: root.is-rtl ? 10px : 100px; y: 16px; width: 16px; height: 2px; background: root.core-profile ? #ffffffff : #ffffff9e; }
+                Rectangle { x: root.is-rtl ? 12px : 102px; y: 20px; width: 12px; height: 2px; background: root.core-profile ? #ffffffff : #ffffff9e; }
+                TouchArea { x: root.is-rtl ? 93px : 3px; y: 3px; width: 30px; height: 26px;
+                    clicked => { if root.core-profile { root.core_flag("profile"); } if root.core-clock { root.core_flag("clock"); } root.core_mode(false); } }
+                TouchArea { x: root.is-rtl ? 63px : 33px; y: 3px; width: 30px; height: 26px;
+                    clicked => { if root.core-profile { root.core_flag("profile"); } if root.core-clock { root.core_flag("clock"); } root.core_mode(true); } }
+                TouchArea { x: root.is-rtl ? 33px : 63px; y: 3px; width: 30px; height: 26px;
+                    clicked => { if root.core-profile { root.core_flag("profile"); } if !root.core-clock { root.core_flag("clock"); } } }
+                TouchArea { x: root.is-rtl ? 3px : 93px; y: 3px; width: 30px; height: 26px;
+                    clicked => { if !root.core-profile { root.core_flag("profile"); } } }
             }
             if !root.core-profile && !root.core-clock : Rectangle {
-                x: root.col-x + root.col-w - 588px; y: 14px; width: 92px; height: 32px;
+                x: root.is-rtl ? root.hrow-e - 157px - 80px : root.hrow-e + 157px;
+                y: 14px; width: 80px; height: 32px;
                 border-radius: 10px; background: #ffffff0f; border-width: 1px; border-color: #ffffff14;
                 Text {
-                    x: 0; y: 0; width: 92px; height: 32px; vertical-alignment: center;
-                    text: root.lang == "en" ? "open drawing" : "افتح رسمة";
-                    color: #ffffffd0; font-size: 11px; horizontal-alignment: center;
+                    x: 0; y: 0; width: 80px; height: 32px; vertical-alignment: center;
+                    text: root.lang == "en" ? "Open" : "افتح رسمة";
+                    color: #ffffffd0; font-size: 10.5px; horizontal-alignment: center;
                 }
                 TouchArea { clicked => { root.core_open_pick(); } }
             }
             if root.core-has-model && !root.core-profile && !root.core-clock : Rectangle {
-                x: root.col-x + root.col-w - 488px; y: 14px; width: 92px; height: 32px;
+                x: root.is-rtl ? root.hrow-e - 245px - 80px : root.hrow-e + 245px;
+                y: 14px; width: 80px; height: 32px;
                 border-radius: 10px; background: #ffffff0f; border-width: 1px; border-color: #ffffff14;
                 Text {
-                    x: 0; y: 0; width: 92px; height: 32px; vertical-alignment: center;
-                    text: root.lang == "en" ? "make solid" : "اعمل سوليد";
-                    color: #ffffffd0; font-size: 11px; horizontal-alignment: center;
+                    x: 0; y: 0; width: 80px; height: 32px; vertical-alignment: center;
+                    text: root.lang == "en" ? "Solid" : "اعمل سوليد";
+                    color: #ffffffd0; font-size: 10.5px; horizontal-alignment: center;
                 }
                 TouchArea { clicked => { root.core_solid_make(); } }
             }
@@ -3675,14 +3699,15 @@ slint::slint! {
                     }
                 }
             }
-            if !root.core-3d : Rectangle {
-                x: root.col-x + root.col-w - 184px; y: 14px; width: 86px; height: 32px;
+            if !root.core-3d && !root.core-profile && !root.core-clock : Rectangle {
+                x: root.is-rtl ? root.hrow-e - 555px - 70px : root.hrow-e + 555px;
+                y: 14px; width: 70px; height: 32px;
                 border-radius: 10px; background: root.core-details ? #ffffff1f : transparent;
                 border-width: 1px; border-color: #ffffff14;
                 Text {
-                    x: 0; y: 0; width: 86px; height: 32px; vertical-alignment: center;
-                    text: (root.lang == "en" ? "Details " : "التفاصيل ") + (root.core-details ? "▾" : "▸");
-                    color: root.core-details ? #ffffffff : #ffffff9e; font-size: 11px; horizontal-alignment: center;
+                    x: 0; y: 0; width: 70px; height: 32px; vertical-alignment: center;
+                    text: (root.lang == "en" ? "Details " : "التفاعل ") + (root.core-details ? "▾" : "▸");
+                    color: root.core-details ? #ffffffff : #ffffff9e; font-size: 10.5px; horizontal-alignment: center;
                 }
                 TouchArea { clicked => { root.core_flag("details"); } }
             }
@@ -3690,13 +3715,17 @@ slint::slint! {
             // The numbers, on demand. The drawing is the page; the table is what a person opens
             // when they want the record, and it closes again to the same page it covered.
             if root.core-has-model && !root.core-clock : Rectangle {
-                x: root.lang == "en" ? root.col-x + 96px : root.col-x + root.col-w - 96px;
-                y: 12px; width: 92px; height: 32px;
-                border-radius: 10px; background: #ffffff0f; border-width: 1px; border-color: #ffffff14;
+                // On the row under the controls, at the leading edge: it shared the control
+                // row with the clock and the record, and three controls on one 738 px line
+                // is how two of them end up on the same pixel.
+                x: root.is-rtl ? root.col-x + 8px : root.col-x + root.col-w - 100px;
+                y: 58px; width: 92px; height: 26px;
+                border-radius: 9px; background: root.core-table-open ? root.fill-hover : root.fill-rest;
+                border-width: 1px; border-color: root.hairline;
                 Text {
-                    x: 0; y: 0; width: 92px; height: 32px; vertical-alignment: center;
+                    x: 0; y: 0; width: 92px; height: 26px; vertical-alignment: center;
                     text: (root.lang == "en" ? "Table " : "الجدول ") + (root.core-table-open ? "▾" : "▸");
-                    color: root.core-table-open ? #ffffffff : #ffffff9e; font-size: 11px; horizontal-alignment: center;
+                    color: root.core-table-open ? root.ink : root.ink-body; font-size: 10.5px; horizontal-alignment: center;
                 }
                 TouchArea { clicked => { root.core_flag("table"); } }
             }
@@ -3707,31 +3736,26 @@ slint::slint! {
             // and it is only shown in the solid view, because in the plan it would change
             // nothing and a control that does nothing is worse than no control.
             if root.core-has-model && !root.core-profile && !root.core-clock : Rectangle {
-                // The reading edge, which is the right in English and the right in
-                // Arabic too: the model's name sits there, and the level strip below it.
-                x: root.col-x + root.col-w - 288px;
-                y: 14px; width: 96px; height: 32px;
+                x: root.is-rtl ? root.hrow-e - 467px - 80px : root.hrow-e + 467px;
+                y: 14px; width: 80px; height: 32px;
                 border-radius: 10px; background: #ffffff0b; border-width: 1px; border-color: #ffffff12;
-                // Which half is which follows the reading direction: solid is the left
-                // segment in English and the right one in Arabic, so the word a person
-                // reads first is the state the page is in.
-                Rectangle {
-                    x: root.core-solid == (root.lang == "en") ? 3px : 49px;
-                    y: 3px; width: 44px; height: 26px;
-                    border-radius: 8px; background: #ffffff24;
+                // Which half is which follows the reading direction: solid is the right
+                // segment in Arabic and the left one in English, so the word a person reads
+                // first is the state the page is in.
+                property <length> on-x: root.core-solid ? (root.is-rtl ? 41px : 3px) : (root.is-rtl ? 3px : 41px);
+                Rectangle { x: on-x; y: 3px; width: 36px; height: 26px; border-radius: 8px; background: #ffffff24; }
+                Text {
+                    x: root.is-rtl ? 41px : 3px; y: 3px; width: 36px; height: 26px; vertical-alignment: center;
+                    text: root.lang == "en" ? "Solid" : "سوليد"; font-size: 10px; horizontal-alignment: center;
+                    color: root.core-solid ? #ffffffff : #ffffff9e;
                 }
                 Text {
-                    x: root.lang == "en" ? 3px : 49px; y: 3px; width: 44px; height: 26px; vertical-alignment: center;
-                    text: root.lang == "en" ? "Solid" : "سوليد";
-                    color: root.core-solid ? #ffffffff : #ffffff9e; font-size: 11px; horizontal-alignment: center;
+                    x: root.is-rtl ? 3px : 41px; y: 3px; width: 36px; height: 26px; vertical-alignment: center;
+                    text: root.lang == "en" ? "Edges" : "حواف"; font-size: 10px; horizontal-alignment: center;
+                    color: root.core-solid ? #ffffff9e : #ffffffff;
                 }
-                Text {
-                    x: root.lang == "en" ? 49px : 3px; y: 3px; width: 44px; height: 26px; vertical-alignment: center;
-                    text: root.lang == "en" ? "Edges" : "حواف";
-                    color: root.core-solid ? #ffffff9e : #ffffffff; font-size: 11px; horizontal-alignment: center;
-                }
-                TouchArea { x: root.lang == "en" ? 3px : 49px; y: 3px; width: 44px; height: 26px; clicked => { if !root.core-solid { root.core_flag("solid"); } } }
-                TouchArea { x: root.lang == "en" ? 49px : 3px; y: 3px; width: 44px; height: 26px; clicked => { if root.core-solid { root.core_flag("solid"); } } }
+                TouchArea { x: root.is-rtl ? 41px : 3px; y: 3px; width: 36px; height: 26px; clicked => { if !root.core-solid { root.core_flag("solid"); } } }
+                TouchArea { x: root.is-rtl ? 3px : 41px; y: 3px; width: 36px; height: 26px; clicked => { if root.core-solid { root.core_flag("solid"); } } }
             }
 
             // The levels: a chip that says which level the plan is on, and the list it opens.
@@ -3902,6 +3926,31 @@ slint::slint! {
                 }
                 TouchArea { clicked => { root.core_sheet(-1); } }
             }
+            // The log: what the page did on the last frame, in the page's own words. The
+            // Log tab used to be a clock that hid the drawing and showed nothing at all -
+            // a control that switched to an empty screen. These are the lines the page
+            // already carries, and they are the record of the drawing that was made.
+            if root.core-clock : Rectangle {
+                x: root.col-x; y: root.head-h + root.gap;
+                width: root.col-w; height: parent.height - root.head-h - 3 * root.gap;
+                border-radius: 12px; background: #ffffff08; border-width: 1px; border-color: #ffffff12;
+                Text {
+                    x: 16px; y: 12px; width: parent.width - 32px; height: 18px;
+                    text: root.lang == "en" ? "Log" : "السجل";
+                    color: root.ink; font-size: 12px;
+                    horizontal-alignment: root.is-rtl ? right : left;
+                }
+                VerticalLayout {
+                    x: 16px; y: 36px; width: parent.width - 32px;
+                    spacing: 6px; alignment: start;
+                    Text { text: root.core-note; color: root.ink-body; font-size: 11px; wrap: word-wrap; }
+                    Text { text: root.core-note-detail; color: root.ink-muted; font-size: 10px; wrap: word-wrap; }
+                    Text { text: root.core-status; color: root.ink-body; font-size: 11px; wrap: word-wrap; }
+                    Text { text: root.core-status-reason; color: root.ink-muted; font-size: 10px; wrap: word-wrap; }
+                    Text { text: root.core-perf; color: root.ink-muted; font-size: 10px; wrap: word-wrap; }
+                }
+            }
+
             // The drawing: the buffer the rasteriser filled, at the size it was given.
             if root.core-has-model && !root.core-clock : core-canvas := Rectangle {
                 // The drawing is the page, not a column inside it. It used to start 176 px into
@@ -8897,10 +8946,22 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
             }
         }
     }
+    let arabic = ui.get_lang().to_string() != "en";
     let levels: Vec<CoreLevel> = c
         .level_rows()
         .into_iter()
-        .map(|l| CoreLevel { name: l.name.into(), elev: l.elev.into(), active: l.active, on: l.on })
+        .map(|l| {
+            // The file states "Level 4" and a height in metres. In Arabic that is "المنسوب ٤"
+            // and "٠٫٠٠ م": the level's number in the digits the language uses, and the unit
+            // after the number, which is the order Arabic writes it in. The number is the
+            // file's own; nothing here is a value the page made up.
+            let (name, elev) = if arabic {
+                (arabic_level(&l.name), arabic_digits(&l.elev))
+            } else {
+                (l.name.clone(), l.elev.clone())
+            };
+            CoreLevel { name: name.into(), elev: elev.into(), active: l.active, on: l.on }
+        })
         .collect();
     ui.set_core_levels(slint::ModelRc::new(slint::VecModel::from(levels)));
     // The layers the drawing states, in the drawing's own order, with the count of what sits on
@@ -20717,6 +20778,32 @@ fn local_now() -> (String, u64, u64, String) {
 /// What the engine's store holds right now: the tier's own display name, the bytes the
 /// manifest pins for it, and whether those bytes are on this machine. The delete's first
 /// press names the space from here; the second press answers with what was really removed.
+/// The level's name in the page's language. The file states "Level 4"; Arabic writes
+/// "المنسوب ٤", with the level's own number in the digits the language uses. A name the
+/// file does not state in that shape is passed through as it is - the page does not
+/// rename what it cannot read.
+fn arabic_level(name: &str) -> String {
+    let trimmed = name.trim();
+    match trimmed.strip_prefix("Level").map(str::trim) {
+        Some(n) if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit() || c == '.') => {
+            format!("المنسوب {}", arabic_digits(n))
+        }
+        _ => name.to_string(),
+    }
+}
+
+/// Western digits and the decimal separator in the Arabic-Indic forms Arabic writes
+/// numbers in. Everything else - the unit, the spaces - is left exactly as it is.
+fn arabic_digits(s: &str) -> String {
+    s.chars()
+        .map(|c| match c {
+            '0'..='9' => char::from_u32('\u{0660}' as u32 + (c as u32 - '0' as u32)).unwrap_or(c),
+            '.' => '\u{066B}',
+            other => other,
+        })
+        .collect()
+}
+
 fn local_footprint() -> (String, u64, bool) {
     let Ok((200, v)) = http("GET", "/v1/local", None) else {
         return (String::new(), 0, false);

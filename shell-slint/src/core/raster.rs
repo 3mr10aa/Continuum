@@ -666,10 +666,6 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
             let b = v.to([px1, py0]);
             let (x0, x1) = (a[0].min(b[0]).floor().max(0.0) as usize, a[0].max(b[0]).ceil().min(w as f32) as usize);
             let (y0, y1) = (a[1].min(b[1]).floor().max(0.0) as usize, a[1].max(b[1]).ceil().min(h as f32) as usize);
-            // A veil, not a slab: 20% white over what is already there, so the sheet reads as a
-            // sheet without hiding the program behind it. Amr's own words: a white layer at
-            // twenty per cent, the other eighty transparent.
-            const VEIL: f32 = 0.20;
             #[cfg(feature = "frames")]
             if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
                 let pw = (x1 - x0) as f32;
@@ -704,9 +700,20 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
                     // is exactly what happened - the code said twenty per cent and the screen
                     // showed one.
                     let p = &mut buf.px[y * w + x];
-                    let a = if edge { 0.35 } else { VEIL };
-                    p[0] = 255; p[1] = 255; p[2] = 255;
-                    p[3] = (a * 255.0).round().clamp(0.0, 255.0) as u8;
+                    // The page's own dark glass, not a white veil. Amr's decision of
+                    // 26 December: the plan sits on 14..27 and the elements are what a person
+                    // reads. A white veil at twenty per cent over the window's dark field came
+                    // out at 69..91 - a grey drawing read through the app's mood, and the one
+                    // thing on the page that was not the drawing's own colour.
+                    if edge {
+                        // The edge stays: a sheet with no edge at all is a drawing floating in
+                        // nothing. One pixel of white at ten per cent, over the glass.
+                        p[0] = 255; p[1] = 255; p[2] = 255;
+                        p[3] = 26;
+                    } else {
+                        p[0] = 14; p[1] = 19; p[2] = 27;
+                        p[3] = 255;
+                    }
                 }
             }
         }
