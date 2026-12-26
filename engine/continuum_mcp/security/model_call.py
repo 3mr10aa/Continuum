@@ -116,6 +116,17 @@ def sampling_for(messages: list, tools: list | None = None,
 # right after a message that had gone through - and a person should not have to press
 # anything for it. Short waits: this is a transient socket failure, not a rate limit.
 STREAM_ATTEMPTS = 3
+# A provider that opens a stream and then says nothing is not a slow model, it is a dead one, and
+# the read it leaves hanging had no ceiling of its own: httpx's read timeout applies to each chunk,
+# so a first chunk that never arrives waits for the whole of the client's timeout. Measured on
+# 26 December: a 401 from one provider sent the turn down the chain to a provider that answered
+# `text/event-stream` and then stalled, and the chat sat sixty seconds with the window showing a
+# spinner - the client's timeout ended it, not the engine. Twenty seconds is the ceiling on
+# silence, before the first chunk and between any two: a hosted model that has sent nothing for
+# twenty seconds is not going to finish this turn, and the person watching gets the next provider
+# in the chain instead of a minute of nothing. Streaming only - a non-streaming call still gets
+# the caller's full timeout, because one long answer is exactly what it is waiting for.
+STREAM_READ_SECONDS = 20.0
 STREAM_RETRY_BACKOFF = (0.4, 0.9)
 # The machine's own model is not a socket that blipped: it is 1.1 GB being read into memory
 # by one core, and it takes 60-90 seconds before the port listens. Three attempts 400 ms
@@ -350,9 +361,10 @@ class ModelCaller:
             # that would refuse the field is left exactly as it was until one is measured
             # refusing it.
             payload["stream_options"] = {"include_usage": True}
+        stalled = False
         for attempt in range(1, STREAM_ATTEMPTS + 1):
             try:
-                with httpx.Client(timeout=self.timeout) as client:
+                with httpx.Client(timeout=httpx.Timeout(self.timeout, read=STREAM_READ_SECONDS)) as client:
                     with client.stream("POST", url, headers=headers, json=payload) as response:
                         status = response.status_code
                         if status >= 400:
@@ -439,9 +451,22 @@ class ModelCaller:
                 # delta has been yielded - so the same request can be made again without the
                 # person seeing a doubled answer. Once a piece has gone out, a retry would
                 # print the reply twice, so from that point the error is the honest answer.
+                stalled = isinstance(exc, httpx.TimeoutException)
+                if stalled:
+                    # Said out loud with the provider's own name: "something stalled" is not a
+                    # fact anybody can act on, and the run log is where a person finds out
+                    # which provider goes quiet.
+                    self.runlog.append({"event": "provider_stream_stalled",
+                                        "provider": provider, "model": model,
+                                        "silent_seconds": STREAM_READ_SECONDS,
+                                        "attempt": attempt,
+                                        "reply_chars": len("".join(pieces))})
                 local = str(provider or "") == LOCAL_PROVIDER
                 attempts = LOCAL_ATTEMPTS if local else STREAM_ATTEMPTS
-                retryable = not pieces and attempt < attempts
+                # A provider that went quiet is not retried: the same silence is the only
+                # thing waiting on the other end of a second attempt, and three twenty-second
+                # waits is a person watching a spinner for a minute.
+                retryable = not pieces and attempt < attempts and not stalled
                 self.runlog.append({"event": "model_call_retry" if retryable else "model_call",
                                     "answered": False, "provider": provider, "model": model,
                                     "purpose": purpose, "status": status, "attempt": attempt,
@@ -451,7 +476,9 @@ class ModelCaller:
                                     # the cause, and this line is what the next run reads.
                                     "base_url": base_url, "reply_chars": 0})
                 if not retryable:
-                    raise ModelCallError(f"{provider}/{model} stream failed: {type(exc).__name__}",
+                    why = (f"stalled: nothing for {STREAM_READ_SECONDS:.0f}s" if stalled
+                           else f"stream failed: {type(exc).__name__}")
+                    raise ModelCallError(f"{provider}/{model} {why}",
                                          status=status, provider=provider, model=model) from exc
                 waits = LOCAL_RETRY_BACKOFF if local else STREAM_RETRY_BACKOFF
                 time.sleep(waits[min(attempt, len(waits)) - 1])
