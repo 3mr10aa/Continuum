@@ -711,8 +711,12 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
                         p[0] = 255; p[1] = 255; p[2] = 255;
                         p[3] = 26;
                     } else {
+                        // The sheet is glass, not a slab: a transparency over what is behind
+                        // it, which is the app's own field. Amr's words on 26 December - the
+                        // frame is solid and it should not be, the colour is not the point,
+                        // the transparency is.
                         p[0] = 14; p[1] = 19; p[2] = 27;
-                        p[3] = 255;
+                        p[3] = 150;
                     }
                 }
             }

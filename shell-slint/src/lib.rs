@@ -1677,12 +1677,36 @@ slint::slint! {
         // the list inside the window, so the drawing column starts after it and is that much
         // narrower. In form B it is zero and the column is exactly what it was. This pair is
         // the one thin connection between the palette and the page's layout.
-        property <length> pal-w: root.screen == 2 && root.pal-docked && !root.core-profile && !root.core-clock ? 208px : 0px;
+        // The palette is a window that floats over the page, and it is not part of the page's
+        // geometry: Amr's correction of 26 December - the sheet is the anchor, fixed and
+        // symmetric in the middle of the window, and every tool sits over it without moving
+        // it. So this is zero and stays zero: a panel that takes width from the column pushes
+        // the sheet off the window's axis, and 678 is where the sheet's centre belongs.
+        property <length> pal-w: 0px;
         // The header row's reading edge: the column's edge, inset so the shell's own rail
         // toggle keeps its place. Every control of the row is placed from this one number
         // inward, so no two of them can land on the same pixel - which is what happened when
         // each one carried its own offset from the column's edge.
         property <length> hrow-e: root.is-rtl ? root.col-x + root.col-w - 40px : root.col-x + 40px;
+        // The palette is a window over the page: where it is, how big it is, and which of the
+        // two the pointer has hold of. Amr's correction of 26 December - the tools float over
+        // the sheet, and the sheet does not move for them, so none of this is in the page's
+        // geometry.
+        in-out property <length> pal-px: root.is-rtl ? root.col-x + root.col-w - 204px : root.col-x + 4px;
+        in-out property <length> pal-py: 96px;
+        in-out property <length> pal-pw: 196px;
+        in-out property <length> pal-ph: 560px;
+        // 0 nothing, 1 moving the window, 2 resizing it from its corner.
+        in-out property <int> pal-grab: 0;
+        // Where the window and the pointer were when the press landed. The pointer's own
+        // coordinates are measured against a fixed origin for the whole gesture, so the drag
+        // cannot chase itself: a drag measured inside a moving element measures nothing.
+        property <length> pal-fx: 0px;
+        property <length> pal-fy: 0px;
+        property <length> pal-fw: 0px;
+        property <length> pal-fh: 0px;
+        property <length> pal-gx: 0px;
+        property <length> pal-gy: 0px;
         // The column starts one rail plus one gap in, and the same gap and rail end it on the
         // other side: the left margin and the right margin are the same subtraction, not two
         // numbers that happen to be close.
@@ -3633,10 +3657,20 @@ slint::slint! {
                     text: "Log"; font-size: 10.5px; horizontal-alignment: center;
                     color: root.core-clock ? #ffffffff : #ffffff9e;
                 }
-                // the record: three stacked layers, no word
-                Rectangle { x: root.is-rtl ? 12px : 102px; y: 12px; width: 12px; height: 2px; background: root.core-profile ? #ffffffff : #ffffff9e; }
-                Rectangle { x: root.is-rtl ? 10px : 100px; y: 16px; width: 16px; height: 2px; background: root.core-profile ? #ffffffff : #ffffff9e; }
-                Rectangle { x: root.is-rtl ? 12px : 102px; y: 20px; width: 12px; height: 2px; background: root.core-profile ? #ffffffff : #ffffff9e; }
+                // the record: two sheets, the front one over the back one. Three flat lines
+                // read as a menu button - the row was read as [menu][Log][3D][2D] - so the
+                // mark is a stack with a visible offset, which no menu button has.
+                Rectangle {
+                    x: root.is-rtl ? 11px : 101px; y: 11px; width: 11px; height: 8px;
+                    border-radius: 2px; border-width: 1.2px;
+                    border-color: root.core-profile ? #ffffffff : #ffffff9e; background: transparent;
+                }
+                Rectangle {
+                    x: root.is-rtl ? 14px : 104px; y: 15px; width: 11px; height: 8px;
+                    border-radius: 2px; border-width: 1.2px;
+                    border-color: root.core-profile ? #ffffffff : #ffffff9e;
+                    background: root.core-profile ? #2a3242 : #1b212b;
+                }
                 TouchArea { x: root.is-rtl ? 93px : 3px; y: 3px; width: 30px; height: 26px;
                     clicked => { if root.core-profile { root.core_flag("profile"); } if root.core-clock { root.core_flag("clock"); } root.core_mode(false); } }
                 TouchArea { x: root.is-rtl ? 63px : 33px; y: 3px; width: 30px; height: 26px;
@@ -3963,14 +3997,14 @@ slint::slint! {
                 // panel that pushes the drawing off the axis: 207 px on the left had the plan's
                 // centre 112 px to the right of the window's. The canvas starts where the
                 // palette ends, so what is drawn is centred in what is left.
-                x: root.col-x + root.pal-w;
+                x: root.col-x;
                 // Under the header, not behind it: the title, the two tabs and the sentence
                 // under them are the page's own furniture, and a drawing that runs under them
                 // is a drawing with words printed across it. The top of the box is the bottom
                 // of the header, and the margins inside the box are then equal on all four
                 // sides - which is what "centred" means.
                 y: root.head-h + root.gap;
-                width: root.col-w - root.pal-w;
+                width: root.col-w;
                 // The drawing keeps the page's whole width; the table takes its height from the
                 // bottom, so the drawing is never squeezed sideways to make room for numbers.
                 height: parent.height - root.head-h - 2 * root.gap - root.table-split;
@@ -4390,17 +4424,33 @@ slint::slint! {
             // height the flickable offered, which cut the words in half - a list that cannot be
             // read is not a list.
             if !root.core-profile && !root.core-clock : Rectangle {
-                x: root.pal-docked
-                    ? root.col-x - 208px
-                    : (root.is-rtl ? root.col-x + 10px : root.col-x + 186px);
-                y: 96px;
-                width: 208px;
-                height: Math.min(parent.height - 220px, 600px);
+                // A window over the page, not a column of it: where it sits and how big it is
+                // belong to the window, not to the page, and the page does not move for it.
+                x: root.pal-px;
+                y: root.pal-py;
+                width: root.pal-pw;
+                height: root.pal-ph;
                 border-radius: 12px;
-                background: root.pal-docked ? root.panel : root.pop-card;
+                // Glass, not a slab: the page behind it stays visible through it.
+                background: #10141ce0;
                 border-width: 1px;
-                border-color: root.pal-docked ? root.hairline : root.hairline-strong;
+                border-color: #ffffff1f;
                 clip: true;
+                // The grip: a dot at the top centre. The strip that carries the window is
+                // outside it - a handle that moves with the window measures its own motion and
+                // drags at half speed, which is exactly what the first attempt did.
+                Rectangle {
+                    x: (parent.width - 26px) / 2; y: 5px; width: 26px; height: 3px; border-radius: 2px;
+                    background: root.pal-grab == 1 ? root.ink : root.ink-muted;
+                }
+                // The corner: a window is made bigger from its own edge, and with no frame
+                // this is the one edge left. Two short strokes, the mark every one carries.
+                Rectangle {
+                    x: root.is-rtl ? 4px : parent.width - 16px; y: parent.height - 16px;
+                    width: 12px; height: 12px; background: transparent;
+                    Rectangle { x: 4px; y: 9px; width: 8px; height: 1.2px; background: root.ink-muted; }
+                    Rectangle { x: 9px; y: 4px; width: 1.2px; height: 8px; background: root.ink-muted; }
+                }
                 // The list is dragged, and a list with no bar needs a mark that says it moves:
                 // one dot on the trailing edge, its place taken from the flickable's own
                 // scroll. No bar anywhere in the page, as the design says.
@@ -4414,7 +4464,7 @@ slint::slint! {
                 // Amr asked for as a second tab. The switch says which list is below it, and
                 // the list itself is rebuilt by the same function that built it before.
                 Rectangle {
-                    x: 6px; y: 5px; width: parent.width - 12px; height: 20px;
+                    x: 6px; y: 16px; width: parent.width - 12px; height: 20px;
                     border-radius: 6px;
                     background: root.fill-rest;
                     border-width: 1px; border-color: root.hairline;
@@ -4457,7 +4507,7 @@ slint::slint! {
                     }
                 }
                 pal := Flickable {
-                    x: 4px; y: 29px; width: parent.width - 8px; height: parent.height - 33px;
+                    x: 4px; y: 40px; width: parent.width - 8px; height: parent.height - 46px;
                     content-width: self.width;
                     content-height: palcol.height;
                     palcol := Rectangle {
@@ -4621,6 +4671,53 @@ slint::slint! {
                                 clicked => { if (r.act2 != "") { root.core_tool(r.act2); } }
                             }
                         }
+                    }
+                }
+            }
+
+            // The window's two handles, outside the window. A handle that moves with the thing
+            // it moves measures its own motion: the first attempt dragged at half speed and
+            // stopped where the pointer stopped halving. These sit over the window while
+            // nothing is happening, and stay where the press landed while it happens, so the
+            // pointer's coordinates are measured from one fixed origin for the whole gesture.
+            if !root.core-profile && !root.core-clock : Rectangle {
+                x: root.pal-grab == 1 ? root.pal-fx : root.pal-px;
+                y: root.pal-grab == 1 ? root.pal-fy : root.pal-py;
+                width: root.pal-pw; height: 14px;
+                background: transparent;
+                TouchArea {
+                    pointer-event(e) => {
+                        if (e.kind == PointerEventKind.down) {
+                            root.pal-fx = root.pal-px; root.pal-fy = root.pal-py;
+                            root.pal-gx = self.mouse-x; root.pal-gy = self.mouse-y;
+                            root.pal-grab = 1;
+                        }
+                        if (e.kind == PointerEventKind.move && root.pal-grab == 1) {
+                            root.pal-px = min(max(0px, root.pal-fx + self.mouse-x - root.pal-gx), root.width - root.pal-pw);
+                            root.pal-py = min(max(0px, root.pal-fy + self.mouse-y - root.pal-gy), root.height - 80px);
+                        }
+                        if (e.kind == PointerEventKind.up) { root.pal-grab = 0; }
+                    }
+                }
+            }
+            if !root.core-profile && !root.core-clock : Rectangle {
+                x: root.pal-grab == 2 ? root.pal-fx + root.pal-fw - 14px : root.pal-px + root.pal-pw - 14px;
+                y: root.pal-grab == 2 ? root.pal-fy + root.pal-fh - 14px : root.pal-py + root.pal-ph - 14px;
+                width: 14px; height: 14px;
+                background: transparent;
+                TouchArea {
+                    pointer-event(e) => {
+                        if (e.kind == PointerEventKind.down) {
+                            root.pal-fx = root.pal-px; root.pal-fy = root.pal-py;
+                            root.pal-fw = root.pal-pw; root.pal-fh = root.pal-ph;
+                            root.pal-gx = self.mouse-x; root.pal-gy = self.mouse-y;
+                            root.pal-grab = 2;
+                        }
+                        if (e.kind == PointerEventKind.move && root.pal-grab == 2) {
+                            root.pal-pw = max(150px, root.pal-fw + self.mouse-x - root.pal-gx);
+                            root.pal-ph = max(180px, root.pal-fh + self.mouse-y - root.pal-gy);
+                        }
+                        if (e.kind == PointerEventKind.up) { root.pal-grab = 0; }
                     }
                 }
             }
