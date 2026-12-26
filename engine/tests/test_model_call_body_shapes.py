@@ -231,6 +231,9 @@ class RefusalKindTests(unittest.TestCase):
         self.assertEqual(self.kind(400, "invalid model input: context too long"), "context_too_long")
         self.assertEqual(self.kind(400, "context length exceeded"), "context_too_long")
         self.assertEqual(self.kind(400, "request exceeds the available context size"), "context_too_long")
+        # The provider's own words for a name it will not take, and not a request it will not take.
+        self.assertEqual(self.kind(400, "invalid model name: foo"), "not_a_chat_model")
+        self.assertEqual(self.kind(400, "not a valid model"), "not_a_chat_model")
 
     def test_the_same_meaning_written_two_ways_is_one_kind(self):
         self.assertEqual(self.kind(400, "model_not_found"), self.kind(404, "Model not found"))

@@ -154,7 +154,10 @@ LOCAL_RETRY_BACKOFF = (5.0, 10.0, 20.0, 30.0, 45.0)
 # out of the arena and tell the user to change models when the answer is to shorten the message.
 _TOO_LONG = ("context", "too long", "length", "maximum tokens", "max tokens", "token limit",
              "exceeds the available")
-_NOT_CHAT = ("not a chat", "unsupported model", "does not exist", "not found", "decommission")
+# "invalid model" on its own is not here: providers write "invalid model input" for a request
+# the model refused to take. Only a phrase that names the model itself counts.
+_NOT_CHAT = ("not a chat", "unsupported model", "does not exist", "not found", "decommission",
+             "invalid model name", "invalid model id", "not a valid model")
 
 
 def _normalise(said: str) -> str:
