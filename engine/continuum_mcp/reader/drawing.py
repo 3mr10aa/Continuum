@@ -17,8 +17,17 @@ import math
 import re
 from pathlib import Path
 
-SUPPORTED_SUFFIXES = (".dxf", ".dwg", ".ifc", ".rvt", ".pdf", ".png", ".jpg", ".jpeg",
-                      ".tif", ".tiff", ".bmp")
+SUPPORTED_SUFFIXES = (".dxf", ".dwg", ".dwt", ".ifc", ".rvt", ".pdf", ".png", ".jpg",
+                      ".jpeg", ".tif", ".tiff", ".bmp")
+
+#: A DWG template is a DWG: the same binary, the same converter, the same reading. The only
+#: difference is what the file is for, and the reader does not care what a file is for.
+DWG_SUFFIXES = (".dwg", ".dwt")
+
+#: A Revit family is locked the same way a Revit model is, and a refusal that says "not a
+#: format this build reads" about a `.rfa` tells the reader the wrong thing: the format is
+#: known, it is just not published.
+REVIT_FAMILY_SUFFIXES = (".rfa",)
 
 #: A layer name -> what the drawing uses it for. The names are the drawing's own, in the
 #: three languages the drawings in this project carry: German practice names (a_bu_*),
@@ -574,7 +583,7 @@ def _from_dxf(path: Path) -> Drawing:
     if not prims:
         # A DWG whose conversion yields nothing is a converter loss, and saying "no entities"
         # would file a readable drawing as an empty one.
-        code = "converter_loss" if path.suffix.lower() == ".dwg" else "no_entities"
+        code = "converter_loss" if path.suffix.lower() in DWG_SUFFIXES else "no_entities"
         raise Refusal(code, f"{path.name} opened but carries no entities in its model space"
                             + (" - the converter lost the drawing" if code == "converter_loss" else ""))
     # The unit as the file declares it, the drawing's size in that unit, and whether a building
@@ -780,7 +789,7 @@ def _from_dxf(path: Path) -> Drawing:
             # The same list with a handle on every record: "87 unread" says nothing a person can
             # act on, "ATTRIB 3F2A, 3F2B, ..." says which ones.
             "unsupported_records": read.get("unsupported_records") or [],
-            "converted_from": "dwg" if path.suffix.lower() == ".dwg" else None,
+            "converted_from": "dwg" if path.suffix.lower() in DWG_SUFFIXES else None,
             "records_source": read.get("records_source"),
             "expansion": read.get("expansion") or {},
             # What the block table holds, as against what the drawing places: a file with
@@ -1027,7 +1036,7 @@ def open_drawing(path, pdf_scale: float | None = None) -> Drawing:
     suffix = file.suffix.lower()
     if suffix == ".dxf":
         return _from_dxf(file)
-    if suffix == ".dwg":
+    if suffix in DWG_SUFFIXES:
         return _from_dwg(file)
     if suffix == ".ifc":
         return _from_ifc(file)
@@ -1041,6 +1050,16 @@ def open_drawing(path, pdf_scale: float | None = None) -> Drawing:
                 f"nothing about it is broken. Export it from Revit as IFC or DXF, and this reads "
                 f"that.")
         raise Refusal("rvt_geometry_unpublished", said)
+    if suffix in REVIT_FAMILY_SUFFIXES:
+        from .compound import rvt_facts
+
+        facts = rvt_facts(file)
+        said = (f"{file.name} is a Revit family. Its own file carries: {facts['summary']}. "
+                f"The geometry is stored in the same compressed format a Revit model uses, "
+                f"which is not published, so no reader here can turn it into lines without "
+                f"Revit; the file is not empty and nothing about it is broken. Load it in "
+                f"Revit and export the project as IFC or DXF, and this reads that.")
+        raise Refusal("rfa_geometry_unpublished", said)
     if suffix == ".pdf":
         return _from_pdf(file, pdf_scale)
     if suffix in (".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp"):
