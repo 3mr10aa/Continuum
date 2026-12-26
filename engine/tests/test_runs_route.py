@@ -87,6 +87,9 @@ class RunsRouteTests(unittest.TestCase):
         elapsed = time.time() - started
         self.assertEqual(code, 409, body)
         self.assertEqual(body["error"]["code"], "no_auto_model")
+        # An upper bound on a deadline the handler owes the person: the provider sleeps 20s and
+        # the route must give up on it well before that. The 8 is the margin between "gave up"
+        # and "waited", so a failure is diagnosed as a code that waited, not a slow machine.
         self.assertLess(elapsed, 8.0, f"the handler waited {elapsed:.1f}s for the provider")
 
     def test_a_card_is_filled_when_the_provider_answers_inside_the_budget(self):

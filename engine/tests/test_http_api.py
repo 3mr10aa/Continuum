@@ -244,6 +244,9 @@ class BodyCapTests(ApiTests):
         conn.close()
         self.assertEqual(r.status, 413)
         self.assertEqual(body["error"]["code"], "request_too_large")
+        # An upper bound on the 413 path, not a speed measurement: a body over the cap must be
+        # refused without the server reading it, so the answer comes back promptly. A failure
+        # here asks whether the server read the body or the machine was slow, in that order.
         self.assertLess(time.time() - started, 2.0)
 
     def test_a_body_under_the_cap_still_goes_through(self):

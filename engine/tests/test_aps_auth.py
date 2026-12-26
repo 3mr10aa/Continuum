@@ -202,6 +202,10 @@ class ApsAuthTests(unittest.TestCase):
             started = time.monotonic()
             with self.assertRaises(ApsAuthUnavailable):
                 client.get_token()
+            # An upper bound on a deadline, not a speed measurement: the client was given a
+            # one-second timeout, and this says it gave up inside 1.8s rather than hanging on a
+            # server that never answers. If it ever fails on a run, the question is whether the
+            # code gave up or the machine was slow - widening 1.8 is the wrong first move.
             self.assertLess(time.monotonic() - started, 1.8)
 
     def test_unreachable_endpoint_maps_to_network_unavailable(self):
