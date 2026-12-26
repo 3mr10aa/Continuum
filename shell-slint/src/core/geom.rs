@@ -2017,7 +2017,10 @@ pub fn build_scene(model: &Model) -> Scene {
         }
     }
 
-    #[cfg(feature = "frames")]
+    // Not behind the frames feature: a refusal is what the scene knows about itself, and the
+    // page reads it to say how many walls are waiting for a height. Gated on a drawing feature
+    // it disappeared from every build without it - the three tests that assert it passed only
+    // where the feature was on, and the CI tests without it.
     if model.storey_height.is_none() && !model.walls.is_empty() && s.wall_heights.is_empty() {
         // One line for the project, not the same refusal once per wall: what is missing is one
         // field, so the state is named once with the number of walls it covers.
