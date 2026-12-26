@@ -390,6 +390,8 @@ slint::slint! {
         role: string,
         count: int,
         on: bool,
+        // A family of layers, not a layer: it opens to its own rows.
+        head: bool,
     }
 
     export struct CoreLevel {
@@ -608,6 +610,7 @@ slint::slint! {
         in property <bool> core-detail-open;
         in property <[CoreLevel]> core-levels;
         in property <[CoreLayer]> core-layers;
+        in property <string> core-layer-open;
         // The drawing's own lines as a layer over the model: off, the page is the building.
         in-out property <bool> show-sheet-ink: false;
         in property <[CoreRow]> core-rows;
@@ -682,6 +685,7 @@ slint::slint! {
         // A layer's key: the same call the layer table makes, so the rail and the table
         // cannot disagree about which layers are drawn.
         callback core_layer_toggle(int);
+        callback core_layer_group(int);
         in-out property <string> core-height-text;
         callback core_row_pick(int);
         callback core_fit();
@@ -4173,21 +4177,30 @@ slint::slint! {
                     // The layers the file states, under the levels: each one with its count and
                     // its key. A layer that is off is drawn dim, not removed from the list - the
                     // list is the file, and the file did not change.
+                    // The layers, in families: eight rows a person can read, not fifty-four he
+                    // has to scroll past. A family opens to its own layers; the count beside it
+                    // is what is on them, so the row says whether opening it is worth it.
                     for ly[i] in root.core-layers : Rectangle {
-                        height: 26px;
+                        height: ly.head ? 26px : 22px;
                         border-radius: 7px;
-                        background: ly.on ? #ffffff10 : transparent;
+                        background: ly.head ? #ffffff14 : (ly.on ? #ffffff08 : transparent);
                         Text {
-                            x: 12px; y: 0; width: parent.width - 58px; height: 26px; vertical-alignment: center;
-                            text: ly.name; color: ly.on ? #ffffffd0 : #ffffff54; font-size: 10.5px;
+                            x: ly.head ? 10px : 22px; y: 0;
+                            width: parent.width - (ly.head ? 62px : 74px); height: parent.height;
+                            vertical-alignment: center;
+                            text: ly.head ? (ly.name + "  " + (root.core-layer-open == ly.name ? "▾" : "▸")) : ly.name;
+                            color: ly.on ? #ffffffd8 : #ffffff4c;
+                            font-size: ly.head ? 11px : 10px;
                             horizontal-alignment: root.is-rtl ? right : left; overflow: elide;
                         }
                         Text {
-                            x: parent.width - 46px; y: 0; width: 34px; height: 26px; vertical-alignment: center;
+                            x: parent.width - 50px; y: 0; width: 38px; height: parent.height;
+                            vertical-alignment: center;
                             text: ly.count; color: #ffffff5c; font-size: 9.5px;
                             horizontal-alignment: right;
                         }
-                        TouchArea { clicked => { root.core_layer_toggle(i); } }
+                        if ly.head : TouchArea { clicked => { root.core_layer_group(i); } }
+                        if !ly.head : TouchArea { clicked => { root.core_layer_toggle(i); } }
                     }
                 }
             }
@@ -8687,6 +8700,38 @@ fn core_rows(rows: &[core::Row]) -> Vec<CoreRow> {
         .collect()
 }
 
+thread_local! {
+    /// What a press on a rail row does: open a family, or switch a layer. Written when the rows
+    /// are built and read by the press, so the two cannot drift apart.
+    static LAYER_ACTIONS: std::cell::RefCell<Vec<(bool, usize)>> = std::cell::RefCell::new(Vec::new());
+}
+
+/// The family a layer belongs to, from the name the file gives it.
+///
+/// Fifty-four rows of layer names is a wall of text, not a rail: a person reading it has to know
+/// the drawing's own naming before he can find anything. The families are the reader's
+/// vocabulary - concrete, drywall, masonry, dimensions, text, axis, fire - and the file's names
+/// carry them. A layer whose name names nothing this function knows is "أخرى", which is a
+/// family too: unknown is not hidden.
+fn layer_family(name: &str) -> &'static str {
+    let n = name.to_ascii_lowercase();
+    if n.contains("concrete") || n.contains("_conc") { "خرسانة" }
+    else if n.contains("drywall") || n.contains("alu") || n.contains("steel") || n.contains("hb") || n.contains("hf") { "حوائط وألواح" }
+    else if n.contains("masonry") || n.contains("brick") { "مباني" }
+    else if n.contains("dim") || n.contains("dimens") { "أبعاد" }
+    else if n.contains("text") || n.contains("beschr") || n.contains("lettering") || n.contains("legend") { "نصوص" }
+    else if n.contains("axis") || n.contains("grid") { "محاور" }
+    else if n.contains("fire") { "حريق" }
+    else if n.contains("glass") || n.contains("glaz") { "زجاج" }
+    else if n.contains("hif") || n.contains("layout") || n.contains("frame") || n.contains("detail") { "تفاصيل وإطارات" }
+    else { "أخرى" }
+}
+
+/// The order the families read in: the structure first, the annotation last.
+const LAYER_FAMILIES: [&str; 9] = [
+    "خرسانة", "حوائط وألواح", "مباني", "زجاج", "محاور", "أبعاد", "نصوص", "حريق", "أخرى",
+];
+
 fn core_tint(tint: i32) -> slint::Color {
     let (r, g, b) = match tint {
         1 => (0xe9, 0xec, 0xf3),
@@ -8837,19 +8882,49 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
     // The layers the drawing states, in the drawing's own order, with the count of what sits on
     // each. Read from the page's layer table, which is the one the renderer filters with: a rail
     // built from a second copy of the list would be a rail that can disagree with the page.
-    let layer_rows: Vec<CoreLayer> = c
-        .page_runtime
-        .page
-        .layers
-        .rows
-        .iter()
-        .map(|l| CoreLayer {
-            name: l.name.clone().into(),
-            role: l.role.clone().into(),
-            count: l.ink as i32,
-            on: l.visible(),
-        })
-        .collect();
+    // The layers, in families. The rail holds eight rows a person can read; a family opens to
+    // its own layers, and the count beside it is what is on them. The row order is the flat
+    // order, so the row a press lands on is the row the action list names.
+    let mut layer_rows: Vec<CoreLayer> = Vec::new();
+    let mut layer_actions: Vec<(bool, usize)> = Vec::new();   // (is a family, index)
+    let open_family = ui.get_core_layer_open().to_string();
+    for family in LAYER_FAMILIES {
+        let members: Vec<(usize, &crate::core::page::layers::Layer)> = c
+            .page_runtime
+            .page
+            .layers
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| layer_family(&l.name) == family)
+            .collect();
+        if members.is_empty() {
+            continue;
+        }
+        let ink: usize = members.iter().map(|(_, l)| l.ink).sum();
+        let any_on = members.iter().any(|(_, l)| l.visible());
+        layer_rows.push(CoreLayer {
+            name: family.into(),
+            role: String::new().into(),
+            count: ink as i32,
+            on: any_on,
+            head: true,
+        });
+        layer_actions.push((true, 0));
+        if open_family == family {
+            for (i, l) in members {
+                layer_rows.push(CoreLayer {
+                    name: l.name.clone().into(),
+                    role: l.role.clone().into(),
+                    count: l.ink as i32,
+                    on: l.visible(),
+                    head: false,
+                });
+                layer_actions.push((false, i));
+            }
+        }
+    }
+    LAYER_ACTIONS.with(|a| *a.borrow_mut() = layer_actions);
     ui.set_core_layers(slint::ModelRc::new(slint::VecModel::from(layer_rows)));
     // One line: every sheet the file states, the one on the page marked with brackets.
     let mut line = String::new();
@@ -12719,7 +12794,28 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
             if i < 0 {
                 return;
             }
-            if c.page_runtime.page.layers.toggle_on(i as usize).is_some() {
+            let action = LAYER_ACTIONS.with(|a| a.borrow().get(i as usize).copied());
+            if let Some((false, index)) = action {
+                if c.page_runtime.page.layers.toggle_on(index).is_some() {
+                    core_apply(&ui, &mut c);
+                }
+            }
+        });
+        // Opening a family: the row names it, and the same press on the same row closes it.
+        let ui_weak_g = ui.as_weak();
+        let st_g = state.clone();
+        ui.on_core_layer_group(move |i: i32| {
+            let Some(ui) = ui_weak_g.upgrade() else { return };
+            let mut c = lock_core(&st_g);
+            if i < 0 {
+                return;
+            }
+            let action = LAYER_ACTIONS.with(|a| a.borrow().get(i as usize).copied());
+            if let Some((true, _)) = action {
+                let current = ui.get_core_layer_open().to_string();
+                let rows = ui.get_core_layers();
+                let name = rows.row_data(i as usize).map(|r| r.name.to_string()).unwrap_or_default();
+                ui.set_core_layer_open(if current == name { String::new().into() } else { name.into() });
                 core_apply(&ui, &mut c);
             }
         });

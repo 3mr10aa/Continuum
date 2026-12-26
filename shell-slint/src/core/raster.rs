@@ -1420,6 +1420,13 @@ pub fn solid_frame(width: u32, height: u32, args: &SolidArgs) -> Frame {
         }
     }
     for q in &qs {
+        // A quad that is not filled is not drawn at all: the level's own box is pushed with
+        // alpha 0.0 and no owner, so it takes part in the model and never in the picture. Its
+        // edges were still being drawn - four lines around the whole storey, the wide band Amr
+        // saw over the plan - because the fill skipped zero alpha and the outline did not.
+        if q.alpha <= 0.0 {
+            continue;
+        }
         let c = edge_colour(q.rgb);
         for i in 0..4 {
             let a = q.pts[i];
