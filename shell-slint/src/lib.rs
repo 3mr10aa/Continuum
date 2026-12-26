@@ -4031,7 +4031,12 @@ slint::slint! {
                 for lab in root.core-labels : Text {
                     // The box follows the text: a fixed width cut a room's name, and a
                     // bigger constant would cut the next longer name the same way.
-                    x: lab.x * 1px - (lab.w / 2) * 1px;
+                    // The box is 2.6 w wide and the words are centred in it, so a box
+                    // starting half a w left of the point put the centre at x + 0.8 w: the
+                    // alignment says centre (lib.rs, `horizontal-alignment: center`) and the
+                    // screen was not. Starting it 0.8 w left of the point puts the centre on
+                    // the point, which is what the file already says.
+                    x: lab.x * 1px - (lab.w * 0.8) * 1px;
                     // The point a sheet gives a word is where the word sits: its baseline
                     // is eight pixels above that point, so a dimension's number clears its
                     // own line by eight pixels instead of sitting on it.

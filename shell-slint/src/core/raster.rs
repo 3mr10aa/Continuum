@@ -1193,6 +1193,10 @@ pub fn plan_frame(width: u32, height: u32, args: &PlanArgs) -> (Frame, Vec<Label
                 let left = l.x - l.w * 0.5;
                 let right = left + l.w * 2.6;
                 let top = l.y - 8.0 - l.size * 0.8;
+                // 1.2 of the text size is the line height this assumes, not a number the file
+                // states: a label carries no height, and the surface's box is the font's line
+                // box. It is a convention, so a word is dropped only when it is a whole line
+                // outside the paper, never when it is merely at the edge.
                 let bottom = top + l.size * 1.2;
                 right >= x0 && left <= x1 && bottom >= y0 && top <= y1
             }).collect::<Vec<Label>>()
