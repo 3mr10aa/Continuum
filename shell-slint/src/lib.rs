@@ -3602,11 +3602,15 @@ slint::slint! {
                 // own 40 px on the leading edge.
                 x: root.is-rtl ? root.col-x : root.col-x + 40px;
                 y: 40px; width: root.col-w - 40px; height: 30px;
-                visible: false;
+                // Shown. It was hidden, and a frame of a drawing whose fill is fully accounted
+                // for carried no count at all: the numbers were computed, given to the strip,
+                // and never drawn. The row was designed for it - the name is 14 to 31, this is
+                // 40, the controls are 58 to 90 - so it is drawn where it was planned.
+                visible: true;
                 text: root.core-demo
                     ? (root.lang == "en" ? "demo project · demonstration data, not from an engine and not a measurement" : "مشروع تجريبي · بيانات للعرض، مش من محرك ومش قياس")
                     : root.core-status;
-                color: root.core-demo ? #e9c46aff : root.dim; font-size: 10.5px;
+                color: root.core-demo ? #e9c46aff : root.dim; font-size: 12px;
                 horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap; overflow: clip;
             }
             // The reason: what the counters mean, and why a zero is a zero. It has its own line
@@ -3618,9 +3622,9 @@ slint::slint! {
             // the reason starts at 94 and everything under it moves by its own height.
             Text {
                 x: root.col-x; y: 94px; width: root.col-w; height: root.core-reason-h;
-                visible: false;
+                visible: true;
                 text: root.core-status-reason;
-                color: #ffffff8c; font-size: 9.5px; vertical-alignment: top;
+                color: #ffffff8c; font-size: 11px; vertical-alignment: top;
                 horizontal-alignment: root.is-rtl ? right : left; wrap: word-wrap; overflow: clip;
             }
 
