@@ -177,6 +177,18 @@ def main():
                     run([sys.executable, os.path.join(".github", "scripts", "core_shot.py"),
                          args.exe, "plan", drawing],
                         "the user's drawing could not be photographed")
+                    # The solid view of the same file: a plan that draws and a body that does not
+                    # is the case the user refuses, so the same open is photographed twice.
+                    try:
+                        run([sys.executable, os.path.join(".github", "scripts", "core_shot.py"),
+                             args.exe, "3d", drawing],
+                            "the user's drawing could not be photographed in 3d")
+                        solid = newest(args.runner_temp, "core-3d-window.png", started_user)
+                        if solid is not None:
+                            shutil.copyfile(solid, os.path.join(args.out, "gate-user-drawing-3d.png"))
+                            print(f"gate user drawing 3d: {os.path.basename(solid)} copied")
+                    except Failure as error:
+                        print(f"gate user drawing 3d: not photographed: {error}")
                     shot = newest(args.runner_temp, WINDOW, started_user)
                     if shot is None:
                         print(f"gate user drawing: no frame was written for {wanted}")
