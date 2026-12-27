@@ -3453,6 +3453,35 @@ def probe(reason, layer, segs, bodies, connected, extra):
           f"connected={connected} extra={extra}")
 
 
+def _touches(body, other, tol=50.0) -> bool:
+    """Whether an end of one wall body lands on the other, whichever way either runs.
+
+    A corner joins a horizontal body to a vertical one, and the two are one building. The
+    distance is from this body's end to the other body's span, so a wall that stops at another
+    wall's side counts, and so does one that runs past it.
+    """
+    for point in _ends(body):
+        if _distance_to_span(point, other) <= tol:
+            return True
+    return False
+
+
+def _ends(body):
+    if body["o"] == "H":
+        return ((body["a"], body["off"]), (body["b"], body["off"]))
+    return ((body["off"], body["a"]), (body["off"], body["b"]))
+
+
+def _distance_to_span(point, body) -> float:
+    (x1, y1), (x2, y2) = _ends(body)
+    dx, dy = x2 - x1, y2 - y1
+    length_sq = dx * dx + dy * dy
+    if length_sq <= 0.0:
+        return math.hypot(point[0] - x1, point[1] - y1)
+    t = max(0.0, min(1.0, ((point[0] - x1) * dx + (point[1] - y1) * dy) / length_sq))
+    return math.hypot(point[0] - (x1 + t * dx), point[1] - (y1 + t * dy))
+
+
 def _walls_by_geometry(building, known_walls, min_pairs=2):
     """Layers that carry walls but do not say so in their name.
 
@@ -3478,15 +3507,20 @@ def _walls_by_geometry(building, known_walls, min_pairs=2):
             if True:
                 # A wall joins other walls; furniture stands alone. Most of the layer's pairs
                 # have to meet another pair of the same layer for the layer to be structure.
+                #
+                # "Meet" used to mean a parallel body within 610 mm, which is a wall drawn as
+                # several parallel lines, not a building: a plan's walls meet at corners, and a
+                # corner joins a horizontal body to a vertical one. On Overall_Plan layer '0'
+                # that test found 144 of 495 real bodies connected and refused the layer - a
+                # drawing full of walls reported as having none. The test is now the one a
+                # person makes: an end of this body touches the other body, whichever way it
+                # runs.
                 connected = 0
                 for index, body in enumerate(bodies):
                     for other_index, other in enumerate(bodies):
-                        if other_index == index or other["o"] != body["o"]:
+                        if other_index == index:
                             continue
-                        if abs(other["off"] - body["off"]) > T_MAX:
-                            continue
-                        if (abs(other["a"] - body["a"]) <= 50.0 or abs(other["a"] - body["b"]) <= 50.0
-                                or abs(other["b"] - body["a"]) <= 50.0 or abs(other["b"] - body["b"]) <= 50.0):
+                        if _touches(body, other):
                             connected += 1
                             break
                 # Walls join other walls; a contour line that happens to run beside another
