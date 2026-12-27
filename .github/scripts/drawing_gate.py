@@ -588,7 +588,10 @@ def converter_report(cases, workdir, payload):
         print("converter: no dwg2dxf found (DWG2DXF unset and none in the payload), so nothing "
               "is converted here")
         return
-    dwgs = [case for case in cases if str(case.get("file", "")).lower().endswith(".dwg")][:2]
+    # Every DWG case, not the first two: the question is whether two of them come back the same,
+    # and the two that mattered on 26 December (example_2000 and example_2018) were neither first
+    # nor adjacent. Six conversions cost a few seconds and print a line each.
+    dwgs = [case for case in cases if str(case.get("file", "")).lower().endswith(".dwg")][:8]
     if not dwgs:
         print("converter: no DWG case in this manifest, so nothing is converted here")
         return
