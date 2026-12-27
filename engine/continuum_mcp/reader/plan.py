@@ -5157,7 +5157,13 @@ def _recognise(drawing, wall_height: float | None = None) -> dict:
     # two leaves - and the model says both so neither has to be guessed from the other.
     _door_symbols = [s for s in (named or []) if (s.get("kind") or "").lower() == "door"]
     _window_symbols = [s for s in (named or []) if (s.get("kind") or "").lower() == "window"]
-    _placed_ids = {sid for opening in openings for sid in (opening.get("symbol") or []) if sid}
+    # A symbol is placed when an opening names it, and an opening names its symbols in two
+    # fields: `symbol` is the symbol that made it, and `leaves` is the symbol that fills it. A
+    # gap between two walls is the opening, and the door standing in it is its leaf - so a
+    # drawing whose doors are all read as leaves counted 110 symbols, placed none, and called
+    # every one of them unmatched while every one of them was in a doorway.
+    _placed_ids = {sid for opening in openings for field in ("symbol", "leaves")
+                   for sid in (opening.get(field) or []) if sid}
     _door_placed = sum(1 for s in _door_symbols if s.get("id") in _placed_ids)
     _window_placed = sum(1 for s in _window_symbols if s.get("id") in _placed_ids)
     counts = {
