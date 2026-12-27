@@ -39,6 +39,13 @@ pub struct SheetCounts {
     pub layers: usize,
     /// Single points: block references and dimension dots, drawn as marks.
     pub marks: usize,
+    /// Hatch lines the reader counted, in the one bucket each of them falls in. A fill is not
+    /// drawn as lines on this page, so the page cannot count them from what it draws; these are
+    /// the reader's own census, carried so the screen can state them beside the drawn numbers.
+    pub hatch_lines: usize,
+    pub hatch_in_element: usize,
+    pub hatch_ambiguous: usize,
+    pub hatch_no_element: usize,
 }
 
 /// One drawing, read once.
@@ -517,6 +524,19 @@ impl Sheet {
         let mut names: Vec<&str> = ink.iter().map(|s| s.layer.as_str()).collect();
         names.sort_unstable();
         names.dedup();
+        // The reader's hatch census, by bucket. On 26-3 it is 13,022 lines: 12,749 inside an
+        // element, 273 ambiguous, none outside an element - and the three add up to the total,
+        // which is the check a bucket list is for.
+        let hatch = v
+            .get("counts")
+            .and_then(|c| c.get("hatch_fills"))
+            .or_else(|| model_value.get("counts").and_then(|c| c.get("hatch_fills")));
+        let h = |key: &str| -> usize {
+            hatch
+                .and_then(|x| x.get(key))
+                .and_then(Value::as_u64)
+                .unwrap_or(0) as usize
+        };
         let counts = SheetCounts {
             ink: ink.len(),
             plan: plan.len(),
@@ -525,6 +545,10 @@ impl Sheet {
             words,
             layers: names.len(),
             marks,
+            hatch_lines: h("lines"),
+            hatch_in_element: h("lines_in_element"),
+            hatch_ambiguous: h("ambiguous_lines"),
+            hatch_no_element: h("unclaimed_lines") + h("lines_without_region"),
         };
 
         // The role of each layer, from the reader. The engine writes it inside its `layers` map
