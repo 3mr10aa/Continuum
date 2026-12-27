@@ -653,6 +653,44 @@ def _facade_walls(segs, walls, roles, partner_segs):
                                 "named_truncated_to": 50 if len(unpaired) > 50 else None}}
     return facade, counts
 
+def _join_collinear(segs, tol=TOL):
+    """Pieces of one face, joined into the face.
+
+    A wall face is broken at every intersection, every opening and every node, and the two faces
+    of one wall are broken at different places. Pairing the pieces asks a short piece to overlap
+    another short piece, and on one real plan that alone refused 1,810,693 pairs on a single
+    layer: every pair whose thickness was a wall's thickness failed the overlap test, and the
+    layer came back with no walls at all.
+
+    Joined first, a face is as long as the wall it belongs to, and the pairing sees what the
+    drawing shows. The pieces keep their own primitives in `prims`, so nothing is lost that a
+    later rule might want.
+    """
+    groups = defaultdict(list)
+    for seg in segs:
+        groups[(seg["layer"], seg["o"], round(seg["off"], 1))].append(seg)
+    out = []
+    for _, pieces in groups.items():
+        pieces.sort(key=lambda seg: seg["a"])
+        current = None
+        for seg in pieces:
+            if current is None:
+                current = dict(seg)
+                current["prims"] = [seg["prim"]] if seg.get("prim") is not None else []
+                continue
+            if seg["a"] <= current["b"] + tol:
+                current["b"] = max(current["b"], seg["b"])
+                if seg.get("prim") is not None:
+                    current["prims"].append(seg["prim"])
+                continue
+            out.append(current)
+            current = dict(seg)
+            current["prims"] = [seg["prim"]] if seg.get("prim") is not None else []
+        if current is not None:
+            out.append(current)
+    return out
+
+
 def _bodies(segs, bands=None, allow_fallback=True, refused=None):
     """Wall bodies from parallel faces, and the pairs that were read and refused.
 
@@ -3395,7 +3433,7 @@ def _walls_by_geometry(building, known_walls, min_pairs=2):
     for name in building.layers:
         if name in known_walls:
             continue
-        segs = _segments(building, {name})
+        segs = _join_collinear(_segments(building, {name}))
         if len(segs) < 4:
             continue
         def acceptable(bodies, rule):
