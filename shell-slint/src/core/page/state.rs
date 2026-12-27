@@ -1043,8 +1043,10 @@ impl PageState {
         // and are named as one. Each line is in exactly one bucket, and the total is printed
         // beside them so the three can be added up on the screen.
         if c.hatch_lines > 0 {
+            // counted() already isolates its number: wrapping it again put two marks round
+            // every digit and the line read "\u{2066}\u{2066}960\u{2069}\u{2069}" in the log.
             parts.push(format!(
-                "\u{2066}{}\u{2069} خط تظليل (\u{2066}{}\u{2069} في عنصر · \u{2066}{}\u{2069} ملتبس · \u{2066}{}\u{2069} مش عنصر)",
+                "{} خط تظليل ({} في عنصر · {} ملتبس · {} مش عنصر)",
                 Self::counted(c.hatch_lines),
                 Self::counted(c.hatch_in_element),
                 Self::counted(c.hatch_ambiguous),
