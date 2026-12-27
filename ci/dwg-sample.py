@@ -68,6 +68,39 @@ def row_for(path: Path) -> dict:
             print(f"  segments: {path.name} {per_layer}")
         except Exception as error:  # noqa: BLE001 - a probe, never the verdict
             print(f"  segments: {path.name} {type(error).__name__}: {error}")
+        # What thickness this drawing actually draws. The wall rule pairs two parallel faces
+        # whose gap falls in a band, and on the ten samples every layer came back with thousands
+        # of pairs in the band and none of them overlapping: the pairs it was asked about are
+        # not the pairs a wall is made of. The histogram is of the nearest parallel face each
+        # segment runs alongside, which is the gap a wall's thickness would be - and its peak
+        # says whether the band is the wrong range (a drawing in centimetres peaks at 20, one in
+        # metres at 0.2) or whether the faces are simply not there.
+        try:
+            from collections import Counter  # noqa: PLC0415
+
+            from continuum_mcp.reader.plan import _segments  # noqa: PLC0415
+            for name in list(dict(sorted(((n, len(_segments(drawing, {n})))
+                                          for n in drawing.layers), key=lambda kv: -kv[1])))[:4]:
+                segs = _segments(drawing, {name})
+                gaps = Counter()
+                for axis in ("H", "V"):
+                    line = sorted((seg for seg in segs if seg["o"] == axis),
+                                  key=lambda seg: seg["off"])
+                    for index, first in enumerate(line):
+                        for second in line[index + 1:]:
+                            gap = second["off"] - first["off"]
+                            if gap > 2000.0:
+                                break
+                            if gap <= 0.0:
+                                continue
+                            if min(first["b"], second["b"]) - max(first["a"], second["a"]) < 300.0:
+                                continue
+                            gaps[round(gap, 1)] += 1
+                            break
+                print(f"  thicknesses: {path.name} layer={name!r} nearest_face_gaps="
+                      f"{dict(gaps.most_common(10))}")
+        except Exception as error:  # noqa: BLE001 - a probe, never the verdict
+            print(f"  thicknesses: {path.name} {type(error).__name__}: {error}")
         plan = recognise(drawing)
         counts = (plan or {}).get("counts") or {}
         walls = counts.get("walls", 0)
