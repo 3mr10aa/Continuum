@@ -181,7 +181,10 @@ def main():
                     if shot is None:
                         print(f"gate user drawing: no frame was written for {wanted}")
                     else:
-                        picture = os.path.join(args.out, "core-plan-user-drawing.png")
+                        # Named into the upload's own pattern: the gate-frames artifact takes
+                        # out/gate-*.png, and a picture written beside them under another name
+                        # stayed on the runner - the frame existed and nobody could look at it.
+                        picture = os.path.join(args.out, "gate-user-drawing.png")
                         shutil.copyfile(shot, picture)
                         with open(picture, "rb") as handle:
                             digest = hashlib.sha256(handle.read()).hexdigest()
