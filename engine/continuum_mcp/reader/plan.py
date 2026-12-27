@@ -3824,6 +3824,12 @@ def _axis_walls(segs):
             # y. A wall read as one line has no thickness, but it always has a direction.
             "angle_deg": 0.0 if body["o"] == "H" else 90.0,
             "form": "axis_only", "kind": "wall",
+            # One line, no thickness: the drawing's path without its faces. It is a wall this
+            # reader cannot measure, and it says so rather than being dropped or given a
+            # thickness nobody drew.
+            "wall_source": "axis",
+            "confidence": {"score": 0.3, "thickness_in_band": False, "faces_measured": 1,
+                           "layer_median_mm": None},
             "prims": [p.get("id") for p in body["faces"] if p.get("id")],
         })
     return walls
@@ -4260,6 +4266,9 @@ def _recognise(drawing, wall_height: float | None = None) -> dict:
     # no walls at all - that the geometry is asked, because then the names have already failed
     # and a zero with no reason is the worst answer available.
     by_geometry = {}
+    # The layers the drawing's own names claimed, kept apart from the ones geometry adds: a wall
+    # has to say which of the two found it, and after the union below the difference is gone.
+    named_only = set(cut_wall_layers)
     segs = _segments(building, cut_wall_layers)
     named_walls, _named_plates, _named_bodies = _walls(segs)
     named_layers_with_walls = {wall["layer"] for wall in named_walls}
@@ -4308,6 +4317,32 @@ def _recognise(drawing, wall_height: float | None = None) -> dict:
     partner_segs = _segments(building, partner_layers) if partner_layers else []
     facade_walls, facade_counts = _facade_walls(segs, walls, roles, partner_segs)
     walls = walls + facade_walls
+    # Every wall says where it came from and how much of its own evidence is present.
+    #
+    # The parent's decision, 07:35: recognition comes from the geometry, and a layer is a hint
+    # and not a condition. A wall therefore carries wall_source, one of three words, and a
+    # confidence that is a count of what is there rather than a feeling about it: a face pair
+    # whose thickness matches its layer's median thickness and that was measured from two faces
+    # is the drawing saying "wall" twice, and each missing piece is subtracted and named. The
+    # score never removes a wall - it is printed beside it, so a reader can see which walls rest
+    # on one line and which on two.
+    layer_medians = {}
+    for layer in sorted({wall["layer"] for wall in walls}):
+        values = sorted(wall["thickness"] for wall in walls
+                        if wall["layer"] == layer and wall.get("thickness"))
+        if values:
+            layer_medians[layer] = values[len(values) // 2]
+    for wall in walls:
+        thickness = wall.get("thickness")
+        median = layer_medians.get(wall["layer"])
+        in_band = bool(thickness and median
+                       and abs(thickness - median) <= 0.2 * max(median, 1.0))
+        two_faces = len(wall.get("prims") or []) >= 2
+        score = 1.0 - (0.0 if in_band else 0.4) - (0.0 if two_faces else 0.3)
+        wall["wall_source"] = "layer" if wall["layer"] in named_only else "geometry"
+        wall["confidence"] = {"score": round(score, 2), "thickness_in_band": in_band,
+                              "faces_measured": len(wall.get("prims") or []),
+                              "layer_median_mm": round(median, 1) if median else None}
     # The walls the layer-values rule removed, from this one reading. The same pairing runs again
     # with each layer's thicknesses as the range the reader used before `ed79538` (a band around
     # them), and the bodies that are not in this reading are the ones the rule took away. One

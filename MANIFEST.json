@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-27T07:57Z",
+ "generated_at": "2026-12-27T08:13Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -2183,8 +2183,8 @@
   },
   {
    "path": "engine/continuum_mcp/reader/plan.py",
-   "bytes": 311967,
-   "sha256": "83ffb80155f2c98ea86268fba231f1a665f6e88f61b058d6ec807a339b6a3015",
+   "bytes": 314293,
+   "sha256": "2ed4e264a164d156ad33a62445735f26b583bf930834537d52b4866591448485",
    "state": "unclassified"
   },
   {
@@ -3067,6 +3067,12 @@
    "path": "engine/tests/proof_stream_retry.py",
    "bytes": 2749,
    "sha256": "c23d7c9b601b1bd6a26aa4c12ea93327082c80f18db8258905175309687210d3",
+   "state": "unclassified"
+  },
+  {
+   "path": "engine/tests/test_a_face_is_joined_before_it_is_paired.py",
+   "bytes": 2480,
+   "sha256": "e877f39aadbb4b973d96ef7d76609b457c59a7a89d22b2e5b9a04c6914d717d4",
    "state": "unclassified"
   },
   {
@@ -10344,6 +10350,7 @@
   "engine/tests/guard_stub_old_matcher.py",
   "engine/tests/guard_stub_repair.py",
   "engine/tests/proof_stream_retry.py",
+  "engine/tests/test_a_face_is_joined_before_it_is_paired.py",
   "engine/tests/test_answered_providers.py",
   "engine/tests/test_app_commands.py",
   "engine/tests/test_app_surface.py",
