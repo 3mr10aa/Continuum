@@ -30,9 +30,23 @@ def row_for(path: Path) -> dict:
            "plan": "no", "solid": "no", "height_source": "none", "reason": ""}
     try:
         drawing = open_drawing(path)
+        # What the reader saw, before any question about walls: a file that answers "no wall was
+        # recognised" says nothing about whether it holds linework the recogniser could not
+        # pair, linework it never read, or no linework at all. The three are different answers
+        # and they have different fixes, so each row carries the counts behind it.
+        roles = {}
+        for prim in drawing.prims:
+            role = (drawing.layers.get(prim.get("layer")) or {}).get("role") or "none"
+            roles[role] = roles.get(role, 0) + 1
+        print(f"  read: {path.name} prims={len(drawing.prims)} layers={len(drawing.layers)} "
+              f"roles={roles}")
+        for key in ("read_by_kind", "unsupported", "expansion", "units_basis"):
+            if key in drawing.meta:
+                print(f"  read: {path.name} {key}={drawing.meta[key]}")
         plan = recognise(drawing)
         counts = (plan or {}).get("counts") or {}
         walls = counts.get("walls", 0)
+        print(f"  plan: {path.name} counts={counts}")
         row["plan"] = "yes" if walls else "no"
         row["walls"] = walls
         row["kind"] = classify(drawing, plan).get("kind")
