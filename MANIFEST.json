@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-27T10:59Z",
+ "generated_at": "2026-12-27T11:17Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -3793,6 +3793,12 @@
    "path": "engine/tests/test_test_runner.py",
    "bytes": 3326,
    "sha256": "4278bae06e4f4a3eedb8efb1cc42ca39002203bb3b398cb8f7e98abfc3a2bc66",
+   "state": "unclassified"
+  },
+  {
+   "path": "engine/tests/test_the_turn_is_measured_by_what_it_leaves.py",
+   "bytes": 4059,
+   "sha256": "ae0384d189fb3d3898487f33ff55c965e6233877de8ebbba49091e61641371cd",
    "state": "unclassified"
   },
   {
@@ -10471,6 +10477,7 @@
   "engine/tests/test_success_path_redaction.py",
   "engine/tests/test_terms_correct.py",
   "engine/tests/test_test_runner.py",
+  "engine/tests/test_the_turn_is_measured_by_what_it_leaves.py",
   "engine/tests/test_tool_call_from_text.py",
   "engine/tests/test_tool_classes.py",
   "engine/tests/test_tool_turn_budget.py",
