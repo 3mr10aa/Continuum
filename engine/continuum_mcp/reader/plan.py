@@ -3493,6 +3493,7 @@ def _walls_by_geometry(building, known_walls, min_pairs=2):
     """
     found = {}
     rules = {}
+    bands = {}
     for name in building.layers:
         if name in known_walls:
             continue
@@ -3567,7 +3568,16 @@ def _walls_by_geometry(building, known_walls, min_pairs=2):
         closed, rule = chosen
         found[name] = len(closed)
         rules[name] = rule
+        # The thicknesses this layer draws, measured from the bodies that were accepted. The
+        # pairing that builds the walls asks each layer for its own band, and a layer whose
+        # faces never repeat a gap in the band's own terms has none: Overall_Plan reads 495
+        # bodies here and would then be paired again with no band at all, which is a drawing
+        # accepted by one rule and emptied by the next.
+        values = sorted({round(body["t"], 1) for body in closed})
+        if values:
+            bands[name] = {"lo": min(values), "hi": max(values), "values": values}
     found["_rules"] = rules
+    found["_bands"] = bands
     return found
 
 
@@ -4390,13 +4400,19 @@ def _recognise(drawing, wall_height: float | None = None) -> dict:
     empty_named = {name for name in cut_wall_layers if name not in named_layers_with_walls
                    and _linework(name) >= 20}
     geometry_rules = {}
+    geometry_bands = {}
     if len(named_walls) < 4 or empty_named:
         by_geometry = _walls_by_geometry(building, cut_wall_layers)
         geometry_rules = by_geometry.pop("_rules", {})
+        geometry_bands = by_geometry.pop("_bands", {})
         if by_geometry:
             cut_wall_layers = set(cut_wall_layers) | set(by_geometry)
             segs = _segments(building, cut_wall_layers)
     thickness_bands = _bands_for(segs)
+    # A layer the shape recognised carries the thicknesses its own bodies measured, so the
+    # pairing that builds the walls reads the same bodies the shape was accepted on.
+    for _name, _band in geometry_bands.items():
+        thickness_bands.setdefault(_name, _band)
     # The fallback band may only guess where the file itself says it is a building: a dimension
     # is drawn on a plan and not on a table.
     # A threshold, not "any": example_r13 carries 9 dimension primitives on a table of slats and
