@@ -491,7 +491,10 @@ impl Core {
         // header keeps the first clause, which names the test that refused the read.
         let refusal = model.recogniser_rejected.as_ref().map(|(who, walls, why)| {
             let first = why.split(';').next().unwrap_or(why.as_str()).trim();
-            format!("{walls} حيطة مرشّحة من {who} اترفضت (مجموعة تانية، مش اللي في الموديل): {first}")
+            // The count is isolated: a Latin digit in an Arabic sentence takes the sentence's
+            // direction, and the page's own gate refused this line twenty-four times in one run
+            // because of it. A line the app writes is held to the rule the app enforces.
+            format!("\u{2066}{walls}\u{2069} حيطة مرشّحة من {who} اترفضت (مجموعة تانية، مش اللي في الموديل): {first}")
         });
         self.status = String::new();
         self.reason = String::new();

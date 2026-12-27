@@ -9177,6 +9177,31 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
     ui.set_core_history(slint::ModelRc::new(slint::VecModel::from(hist)));
     let dims = if c.details {
         let rows = c.dimension_rows();
+        // The page's display gate was applied to the strip and to the reason, and to nothing
+        // else: a table row, a history row and a detail field are lines the app generates too,
+        // and on Overall_Plan twenty-four of them were refused by the gate while the page kept
+        // drawing them. Every row is checked here. The failures are counted and the first five
+        // are named - a list of a thousand identical lines is not a report, and a count with
+        // no names is not one either.
+        let mut refused = 0usize;
+        let mut named: Vec<String> = Vec::new();
+        for row in &rows {
+            for text in [&row.a, &row.b, &row.c] {
+                if let Err(why) = crate::core::page::state::PageState::display_gate(text) {
+                    refused += 1;
+                    if named.len() < 5 {
+                        named.push(why);
+                    }
+                }
+            }
+        }
+        if refused > 0 {
+            eprintln!(
+                "GATE FAIL: {refused} table line(s) refused by the display gate, {} named: {}",
+                named.len(),
+                named.join(" | ")
+            );
+        }
         core_rows(&rows)
     } else {
         Vec::new()
@@ -9207,8 +9232,12 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
         (n, true) => format!(
             "dimensions · measured from the geometry · {n} rows ({wall_rows} walls · {opening_rows} openings)"
         ),
+        // The numbers are isolated: a Latin digit inside an Arabic sentence takes its
+        // direction from the sentence and renders in the wrong place. The app already fails a
+        // check on any line that leaves a number unisolated, and this heading must not be the
+        // exception it wrote itself.
         (n, false) => format!(
-            "جدول الأبعاد · مقاسة من الرسم · {n} صف ({wall_rows} حيطة · {opening_rows} فتحة)"
+            "جدول الأبعاد · مقاسة من الرسم · \u{2066}{n}\u{2069} صف (\u{2066}{wall_rows}\u{2069} حيطة · \u{2066}{opening_rows}\u{2069} فتحة)"
         ),
     };
     ui.set_core_dim_title(dim_title.into());
