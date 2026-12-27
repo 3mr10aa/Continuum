@@ -567,7 +567,7 @@ def selftest():
     return 0
 
 
-def converter_report(cases, workdir, payload):
+def converter_report(cases, workdir, payload, failures):
     """What the converter makes of two DWG cases, printed where the gate runs.
 
     Six DWG cases read as elements=0, walls=0, primitives=256 on 26 December - the same three
@@ -591,7 +591,12 @@ def converter_report(cases, workdir, payload):
     # Every DWG case, not the first two: the question is whether two of them come back the same,
     # and the two that mattered on 26 December (example_2000 and example_2018) were neither first
     # nor adjacent. Six conversions cost a few seconds and print a line each.
-    dwgs = [case for case in cases if str(case.get("file", "")).lower().endswith(".dwg")][:8]
+    every_dwg = [case for case in cases if str(case.get("file", "")).lower().endswith(".dwg")]
+    dwgs = every_dwg[:8]
+    # A case dropped by the ceiling is a case nobody looked at. It is said out loud even when
+    # the number is zero, so a manifest that grows past eight cannot lose one in silence.
+    print(f"converter: {len(every_dwg)} DWG case(s) in the manifest, {len(every_dwg) - len(dwgs)} "
+          f"dropped by the ceiling of 8")
     if not dwgs:
         print("converter: no DWG case in this manifest, so nothing is converted here")
         return
@@ -637,25 +642,55 @@ def converter_report(cases, workdir, payload):
         # of all of them. Counting the records inside each SECTION says whether the drawing is
         # in ENTITIES, where a reader that reads ENTITIES finds it, or inside BLOCKS, where it
         # does not.
+        #
+        # Four ways this count could print an answer that is not one, and each is handled:
+        # a blank line or a BOM before the first `0/SECTION` would shift every pair and name
+        # every section wrongly, so the scan starts at the first real `0/SECTION`; a binary DXF
+        # would decode to rubbish and print `{}`, which is not the same as "no sections", so the
+        # binary signature is named; `0/BLOCK` and `0/ENDBLK` both open a block, so blocks are
+        # counted by `0/BLOCK` alone and the line says so; and a file with no records in either
+        # section is a check that measured nothing, so it fails instead of printing zeroes.
         try:
-            raw = open(out, "rb").read().decode("utf-8", "replace").splitlines()
-            sections, current = {}, None
-            index = 0
-            while index + 1 < len(raw):
-                code, value = raw[index].strip(), raw[index + 1].strip()
-                if code == "0" and value == "SECTION":
-                    current = raw[index + 3].strip() if index + 3 < len(raw) else "?"
-                    sections.setdefault(current, 0)
-                    index += 4
-                    continue
-                if code == "0" and value == "ENDSEC":
-                    current = None
-                    index += 2
-                    continue
-                if current is not None and code == "0":
-                    sections[current] += 1
-                index += 2
-            print(f"sections: {os.path.basename(out)} -> {sections}")
+            data = open(out, "rb").read()
+            if data.startswith(b"AutoCAD Binary DXF"):
+                print(f"sections: {os.path.basename(out)} -> binary DXF, so this count does not "
+                      f"read it (the reader converts binary itself; this probe does not)")
+            else:
+                raw = data.decode("utf-8", "replace").splitlines()
+                start_at = None
+                for i in range(len(raw) - 1):
+                    if raw[i].strip() == "0" and raw[i + 1].strip() == "SECTION":
+                        start_at = i
+                        break
+                if start_at is None:
+                    print(f"sections: {os.path.basename(out)} -> no `0/SECTION` record at all, "
+                          f"so this file is not a DXF this probe can count")
+                    failures.append(f"converter: {os.path.basename(out)} has no SECTION record")
+                else:
+                    sections, blocks, current = {}, 0, None
+                    index = start_at
+                    while index + 1 < len(raw):
+                        code, value = raw[index].strip(), raw[index + 1].strip()
+                        if code == "0" and value == "SECTION":
+                            current = raw[index + 3].strip() if index + 3 < len(raw) else "?"
+                            sections.setdefault(current, 0)
+                            index += 4
+                            continue
+                        if code == "0" and value == "ENDSEC":
+                            current = None
+                            index += 2
+                            continue
+                        if current is not None and code == "0":
+                            sections[current] += 1
+                            if current == "BLOCKS" and value == "BLOCK":
+                                blocks += 1
+                        index += 2
+                    print(f"sections: {os.path.basename(out)} -> {sections} "
+                          f"(blocks counted by 0/BLOCK alone: {blocks})")
+                    if not sections.get("ENTITIES") and not sections.get("BLOCKS"):
+                        failures.append(
+                            f"converter: {os.path.basename(out)} has no records in ENTITIES and "
+                            f"none in BLOCKS, so this count measured nothing")
         except Exception as error:
             print(f"sections: {os.path.basename(out)} -> {type(error).__name__}: {error}")
 
@@ -745,7 +780,7 @@ def main():
         report.append(row)
     # Before the verdict: the converter's own numbers, so a run that reads nothing from a DWG
     # says why in the same log the drawing numbers are in.
-    converter_report(report, args.work, args.payload)
+    converter_report(report, args.work, args.payload, failures)
     if args.report:
         with open(args.report, "w", encoding="utf-8") as handle:
             json.dump({"passed": not failures, "routes": routes, "cases": report}, handle, indent=1)
