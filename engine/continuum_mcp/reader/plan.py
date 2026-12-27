@@ -30,6 +30,7 @@ from __future__ import annotations
 import bisect
 
 import math
+import os
 import re
 from collections import Counter, defaultdict
 
@@ -3353,6 +3354,19 @@ def _closed_pair(segs, body, tol=5.0, gap=MERGE_GAP * 2.0) -> bool:
     return closes == 2
 
 
+def probe(reason, layer, segs, bodies, connected, extra):
+    """One line per layer the geometric wall path examined, with what it decided and why.
+
+    A layer with fifteen thousand segments that comes back with no walls is a rule that refused
+    it, and the rule that refused it is not visible in any number the page prints. Set
+    PROTO_WALL_PROBE to see them; unset, this prints nothing and costs nothing.
+    """
+    if not os.environ.get("PROTO_WALL_PROBE"):
+        return
+    print(f"wall_probe: {reason} layer={layer!r} segments={segs} bodies={bodies} "
+          f"connected={connected} extra={extra}")
+
+
 def _walls_by_geometry(building, known_walls, min_pairs=2):
     """Layers that carry walls but do not say so in their name.
 
@@ -3373,6 +3387,7 @@ def _walls_by_geometry(building, known_walls, min_pairs=2):
         def acceptable(bodies, rule):
             """Whether a layer's pairs are structure: enough of them, joined, one thickness."""
             if len(bodies) < max(3, min_pairs):
+                probe("too_few_bodies", name, len(segs), len(bodies), 0, None)
                 return False
             if True:
                 # A wall joins other walls; furniture stands alone. Most of the layer's pairs
@@ -3394,12 +3409,14 @@ def _walls_by_geometry(building, known_walls, min_pairs=2):
                 # is furniture, or terrain, and not structure.
                 needed = 0.6 if rule == "closed_pairs" else 0.4
                 if connected < needed * len(bodies):
+                    probe("not_connected", name, len(segs), len(bodies), connected, needed)
                     return False
             # A building is drawn to a few thicknesses; a site plan's contour lines are not.
             # Terrain is thousands of short pieces with a handful of accidental pairs; a wall
             # layer is mostly wall. Eleven of eleven thousand segments pairing is a contour
             # drawing, not a plan, and it read as eleven walls on the museum sheet.
             if len(segs) >= 5000 and len(bodies) < 0.005 * len(segs):
+                probe("pairing_ratio", name, len(segs), len(bodies), 0, 0.005 * len(segs))
                 return False
             thicknesses = sorted(body["t"] for body in bodies)
             median = thicknesses[len(thicknesses) // 2]
@@ -3407,7 +3424,11 @@ def _walls_by_geometry(building, known_walls, min_pairs=2):
             # not a tenth: 375, 420, 445 and 491 mm are one wall thickness drawn by one hand,
             # and a tenth rejected the layer over the difference between 375 and 445.
             agree = sum(1 for t in thicknesses if abs(t - median) <= 0.2 * max(median, 1.0))
-            return agree >= 0.7 * len(thicknesses)
+            if agree < 0.7 * len(thicknesses):
+                probe("thickness_disagrees", name, len(segs), len(bodies), agree, median)
+                return False
+            probe("accepted", name, len(segs), len(bodies), agree, median)
+            return True
 
         closed = [body for body in _bodies(segs) if _closed_pair(segs, body)]
         closed = [body for body in closed if body["b"] - body["a"] >= MIN_WALL]

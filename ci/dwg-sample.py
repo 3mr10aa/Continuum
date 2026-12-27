@@ -14,6 +14,7 @@ height came from - declared, default (3000 mm, said out loud), or none.
 from __future__ import annotations
 
 import argparse
+import os
 import json
 import sys
 import traceback
@@ -105,6 +106,10 @@ def main() -> int:
     if not files:
         print(f"no files under {folder}", file=sys.stderr)
         return 1
+    # The geometric wall path's own decisions, layer by layer, on the files that matter: a layer
+    # with fifteen thousand segments and no walls is a rule that refused it, and which rule is
+    # the number this run exists for.
+    os.environ.setdefault("PROTO_WALL_PROBE", "1")
     rows = [row_for(p) for p in files]
     Path(args.out).write_text(json.dumps({"rows": rows}, indent=1, ensure_ascii=False), encoding="utf-8")
     both = sum(1 for r in rows if r["plan"] == "yes" and r["solid"] == "yes")
