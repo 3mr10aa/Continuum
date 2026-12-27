@@ -617,6 +617,21 @@ def converter_report(cases, workdir, payload):
         else:
             print(f"converter: {os.path.basename(source)} ({os.path.getsize(source)} bytes) -> "
                   f"no file written, exit {done.returncode}")
+            continue
+        # And what the reader makes of the converted file, on its own. The page route reads a
+        # 1.4 MB DXF out of this converter and answers primitives=256, elements=0, while a plain
+        # DXF on the same run answers 857 primitives and 296 elements. Reading the converted file
+        # here, with no app in the way, says which of the two is where the number is lost.
+        try:
+            if payload and payload not in sys.path:
+                sys.path.insert(0, payload)
+            from continuum_mcp.programs.unified.dxf_reader import read_dxf
+            got = read_dxf(out)
+            sizes = {key: (len(value) if isinstance(value, (list, dict)) else value)
+                     for key, value in got.items()}
+            print(f"reader: {os.path.basename(out)} -> {sizes}")
+        except Exception as error:
+            print(f"reader: {os.path.basename(out)} -> {type(error).__name__}: {error}")
 
 
 def main():
