@@ -196,6 +196,28 @@ def main() -> int:
             raise Failure(f"the window belongs to pid {owner}, not the app's pid {proc.pid}")
         print("window belongs to the app: pid", owner)
         time.sleep(9)  # the demo parse, the raster and the first paint land inside this
+        if drawing:
+            # A drawing the app has to convert first is not parsed in nine seconds: the page says
+            # "مفيش رسمة" until the load lands, and a frame taken then is a picture of nothing
+            # that looks exactly like a file that could not be opened. The wait is for the line
+            # the page prints when the drawing is in, not for more time: the moment has_drawing
+            # turns true, the frame is taken.
+            log.flush()
+            deadline = time.time() + 180
+            loaded = False
+            while time.time() < deadline:
+                try:
+                    with open(log.name, "r", encoding="utf-8", errors="replace") as handle:
+                        text = handle.read()
+                except OSError:
+                    text = ""
+                if "has_drawing=true" in text:
+                    loaded = True
+                    break
+                time.sleep(2)
+            print("drawing loaded:" if loaded else "drawing never loaded:", drawing)
+            if loaded:
+                time.sleep(4)  # the paint after the load, not another parse
         x, y, w, h = rect_of(hwnd)
         print("window rect:", x, y, w, h)
         print("screen:", user32.GetSystemMetrics(0), user32.GetSystemMetrics(1))
