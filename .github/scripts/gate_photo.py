@@ -133,8 +133,14 @@ def main():
     # tree, and only the picture leaves - the same road the sample step already takes.
     try:
         samples = os.path.join("ci", "dwg-sample-ids.json")
-        wanted = "Overall_Plan.dwg"
-        if os.path.exists(samples):
+        # Two of the user's drawings: the plan, and the one whose fills are real - the hatch
+        # census has four buckets and a total, and a drawing with no fill in it can show
+        # neither. Cross_Section.dwg carries 960 hatch lines, every one of them inside an
+        # element, which is what the buckets are for.
+        for wanted, out_name in (("Overall_Plan.dwg", "gate-user-drawing.png"),
+                                 ("Cross_Section.dwg", "gate-user-drawing-hatch.png")):
+            if not os.path.exists(samples):
+                break
             with open(samples, encoding="utf-8") as handle:
                 entries = json.load(handle).get("files") or []
             chosen = [entry for entry in entries if entry.get("name") == wanted]
@@ -196,7 +202,7 @@ def main():
                         # Named into the upload's own pattern: the gate-frames artifact takes
                         # out/gate-*.png, and a picture written beside them under another name
                         # stayed on the runner - the frame existed and nobody could look at it.
-                        picture = os.path.join(args.out, "gate-user-drawing.png")
+                        picture = os.path.join(args.out, out_name)
                         shutil.copyfile(shot, picture)
                         with open(picture, "rb") as handle:
                             digest = hashlib.sha256(handle.read()).hexdigest()
