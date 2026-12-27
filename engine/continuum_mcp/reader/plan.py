@@ -673,6 +673,11 @@ def _bodies(segs, bands=None, allow_fallback=True, refused=None):
     for index, seg in enumerate(segs):
         groups[(seg["layer"], seg["o"])].append(index)
     out = []
+    # Why a layer with fourteen thousand segments pairs into nothing. The counters are per
+    # layer and axis, and they say which of the four refusals took the pairs: no band, a
+    # thickness outside it, two faces at one offset, or two faces that do not overlap.
+    counts = defaultdict(lambda: {"pairs": 0, "no_band": 0, "outside_band": 0,
+                                  "same_offset": 0, "no_overlap": 0, "kept": 0})
     for key, index_list in groups.items():
         band = (bands or {}).get(key[0])
         if not band:
@@ -685,6 +690,7 @@ def _bodies(segs, bands=None, allow_fallback=True, refused=None):
             if not allow_fallback:
                 continue
             band = {"lo": T_MIN, "hi": T_MAX, "values": None}
+            counts[key]["no_band"] += 1
         index_list.sort(key=lambda i: segs[i]["off"])
         for pos, i in enumerate(index_list):
             first = segs[i]
@@ -703,20 +709,28 @@ def _bodies(segs, bands=None, allow_fallback=True, refused=None):
                     if refused is not None:
                         _refuse(refused, first, second, key)
                     continue
+                counts[key]["pairs"] += 1
                 if band.get("values"):
                     if not any(abs(thickness - value) <= value * BAND_TOL
                                for value in band["values"]):
+                        counts[key]["outside_band"] += 1
                         continue
                 elif thickness < band["lo"]:
+                    counts[key]["outside_band"] += 1
                     continue
                 a, b = max(first["a"], second["a"]), min(first["b"], second["b"])
                 if b - a < MIN_OVERLAP:
+                    counts[key]["no_overlap"] += 1
                     continue
+                counts[key]["kept"] += 1
                 out.append({"layer": first["layer"], "o": first["o"],
                             "off": round((first["off"] + second["off"]) / 2.0, 1),
                             "a": a, "b": b, "t": round(thickness, 1),
                             "f1": first["off"], "f2": second["off"],
                             "faces": [first["prim"], second["prim"]]})
+    if os.environ.get("PROTO_WALL_PROBE"):
+        for key, values in sorted(counts.items(), key=lambda kv: -kv[1]["pairs"])[:12]:
+            print(f"wall_bodies: layer={key[0]!r} axis={key[1]} {values}")
     return out
 
 
