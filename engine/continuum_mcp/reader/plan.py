@@ -716,7 +716,8 @@ def _bodies(segs, bands=None, allow_fallback=True, refused=None):
     # thickness outside it, two faces at one offset, or two faces that do not overlap.
     counts = defaultdict(lambda: {"pairs": 0, "no_band": 0, "outside_band": 0,
                                   "same_offset": 0, "no_overlap": 0, "kept": 0})
-    samples = defaultdict(lambda: {"rejected": [], "kept": []})
+    samples = defaultdict(lambda: {"rejected": [], "kept": [], "nine_inch": 0,
+                                   "nine_inch_pairs": []})
     for key, index_list in groups.items():
         band = (bands or {}).get(key[0])
         if not band:
@@ -749,6 +750,18 @@ def _bodies(segs, bands=None, allow_fallback=True, refused=None):
                         _refuse(refused, first, second, key)
                     continue
                 counts[key]["pairs"] += 1
+                if os.environ.get("PROTO_WALL_PROBE") and 200.0 <= thickness <= 260.0:
+                    # The nine-inch wall. On Overall_Plan the histogram outside this function
+                    # finds 307 faces with a partner 228.6 mm away that overlaps them, and this
+                    # function keeps none: either the pairs never arrive here, or they arrive
+                    # and are refused. These two numbers tell which.
+                    samples[key]["nine_inch"] += 1
+                    if samples[key]["nine_inch"] <= 3:
+                        samples[key]["nine_inch_pairs"].append(
+                            [round(first["off"], 1), round(first["a"], 1), round(first["b"], 1),
+                             round(second["off"], 1), round(second["a"], 1), round(second["b"], 1),
+                             round(thickness, 1),
+                             round(min(first["b"], second["b"]) - max(first["a"], second["a"]), 1)])
                 if band.get("values"):
                     if not any(abs(thickness - value) <= value * BAND_TOL
                                for value in band["values"]):
@@ -783,9 +796,10 @@ def _bodies(segs, bands=None, allow_fallback=True, refused=None):
     if os.environ.get("PROTO_WALL_PROBE"):
         for key, values in sorted(samples.items(),
                                   key=lambda kv: -len(kv[1]["rejected"]))[:6]:
-            if values["rejected"] or values["kept"]:
+            if values["rejected"] or values["kept"] or values["nine_inch"]:
                 print(f"wall_pair_sample: layer={key[0]!r} axis={key[1]} "
-                      f"rejected={values['rejected']} kept={values['kept']}")
+                      f"rejected={values['rejected']} kept={values['kept']} "
+                      f"nine_inch={values['nine_inch']} nine_inch_pairs={values['nine_inch_pairs']}")
     if os.environ.get("PROTO_WALL_PROBE"):
         for key, values in sorted(counts.items(), key=lambda kv: -kv[1]["pairs"])[:12]:
             print(f"wall_bodies: layer={key[0]!r} axis={key[1]} {values}")
