@@ -3085,6 +3085,33 @@ def _openings_from_gaps(walls, symbols, min_width=100.0, max_width=4000.0,
                     hinge_owner[(round(point[0], 1), round(point[1], 1))] = len(openings) - 1
             used_symbols.add(index)
             break
+    if os.environ.get("PROTO_WALL_PROBE"):
+        # Why a door symbol became no opening. The rule asks for a wall whose span holds the
+        # symbol and whose axis is within half the wall plus the leaf. A symbol that fails says
+        # which of the two it failed, with the numbers, so the next change is aimed.
+        shown = 0
+        for index, symbol in enumerate(symbols):
+            if shown >= 5 or index in used_symbols:
+                continue
+            if (symbol.get("kind") or "").lower() != "door":
+                continue
+            centre = symbol.get("center") or (0.0, 0.0)
+            best = None
+            for wall in walls:
+                start, end = wall.get("start") or (0, 0), wall.get("end") or (0, 0)
+                horizontal = abs(start[1] - end[1]) <= 1.0
+                along, across = (centre[0], centre[1]) if horizontal else (centre[1], centre[0])
+                lo, hi = (sorted((start[0], end[0])) if horizontal else sorted((start[1], end[1])))
+                axis = start[1] if horizontal else start[0]
+                distance = abs(across - axis)
+                if best is None or distance < best[0]:
+                    best = (round(distance, 1), wall.get("id"), round(wall.get("thickness") or 0.0, 1),
+                            round(lo, 1), round(hi, 1), round(along, 1),
+                            bool(lo - 1.0 <= along <= hi + 1.0))
+            print(f"door_symbol_probe: id={symbol.get('id')!r} layer={symbol.get('layer')!r} "
+                  f"points={len(symbol.get('pts') or [])} width={symbol.get('width')} "
+                  f"nearest_wall={best}")
+            shown += 1
     leaves = [dict(symbol, leaf=True, is_opening=False)
               for index, symbol in enumerate(symbols) if index not in used_symbols]
     # A symbol the wall rules did not reach is still a door or a window the drawing carries. The
