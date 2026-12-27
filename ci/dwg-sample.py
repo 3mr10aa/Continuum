@@ -108,6 +108,21 @@ def row_for(path: Path) -> dict:
         print(f"  rotation: {path.name} {(plan or {}).get('rotation')} "
               f"plot_scale={(plan or {}).get('plot_scale', {}).get('factor')}")
         counts = (plan or {}).get("counts") or {}
+        # Every wall says which of the three found it and how much of its own evidence is there,
+        # so the row carries the two answers beside the count: a drawing that reports walls from
+        # one line each is a different reading from one that reports them from paired faces.
+        _walls = (plan or {}).get("walls") or []
+        by_source = {}
+        scores = []
+        for _wall in _walls:
+            by_source[_wall.get("wall_source")] = by_source.get(_wall.get("wall_source"), 0) + 1
+            _score = (_wall.get("confidence") or {}).get("score")
+            if _score is not None:
+                scores.append(_score)
+        if _walls:
+            scores.sort()
+            print(f"  wall_source: {path.name} {by_source} "
+                  f"confidence_median={scores[len(scores) // 2] if scores else None}")
         walls = counts.get("walls", 0)
         print(f"  plan: {path.name} counts={counts}")
         row["plan"] = "yes" if walls else "no"
