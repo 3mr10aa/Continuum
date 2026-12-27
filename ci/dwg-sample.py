@@ -40,6 +40,12 @@ def row_for(path: Path) -> dict:
             roles[role] = roles.get(role, 0) + 1
         print(f"  read: {path.name} prims={len(drawing.prims)} layers={len(drawing.layers)} "
               f"roles={roles}")
+        # The layer names and the role each one was given. A drawing whose layers are read but
+        # land in `other` is a drawing whose wall layer is not a name the classifier knows, and
+        # the names are what says which rule is missing.
+        named = "; ".join(f"{name} -> {((info or {}).get('role') or 'none')}"
+                          for name, info in list(drawing.layers.items())[:40])
+        print(f"  layers: {path.name} {named}")
         for key in ("read_by_kind", "unsupported", "expansion", "units_basis"):
             if key in drawing.meta:
                 print(f"  read: {path.name} {key}={drawing.meta[key]}")
