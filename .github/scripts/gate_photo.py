@@ -125,6 +125,53 @@ def main():
     time.sleep(3)
     run([sys.executable, "-m", "pip", "install", "--quiet", "pillow"], "pillow did not install")
 
+    # The user's own drawing, photographed by the same call the page makes.
+    #
+    # Every other frame here is of a file this repository owns, and the rule the user set is
+    # that his drawings count as open only when one of them is drawn in a picture somebody can
+    # look at. The file is downloaded into the runner's temporary directory, never into the
+    # tree, and only the picture leaves - the same road the sample step already takes.
+    try:
+        samples = os.path.join("ci", "dwg-sample-ids.json")
+        wanted = "Overall_Plan.dwg"
+        if os.path.exists(samples):
+            with open(samples, encoding="utf-8") as handle:
+                entries = json.load(handle).get("files") or []
+            chosen = [entry for entry in entries if entry.get("name") == wanted]
+            if chosen:
+                entry = chosen[0]
+                target = os.path.join(args.runner_temp, wanted)
+                if not os.path.exists(target):
+                    import urllib.request
+
+                    url = "https://drive.google.com/uc?export=download&id=" + entry["id"]
+                    with urllib.request.urlopen(url, timeout=180) as response, open(target, "wb") as out:
+                        out.write(response.read())
+                size = os.path.getsize(target)
+                if entry.get("bytes") and size != entry["bytes"]:
+                    print(f"gate user drawing: {wanted} arrived {size} bytes, the list says {entry['bytes']}")
+                else:
+                    started_user = time.time()
+                    run([sys.executable, os.path.join(".github", "scripts", "core_shot.py"),
+                         args.exe, "plan", target],
+                        "the user's drawing could not be photographed")
+                    shot = newest(args.runner_temp, WINDOW, started_user)
+                    if shot is None:
+                        print(f"gate user drawing: no frame was written for {wanted}")
+                    else:
+                        picture = os.path.join(args.out, "core-plan-user-drawing.png")
+                        shutil.copyfile(shot, picture)
+                        with open(picture, "rb") as handle:
+                            digest = hashlib.sha256(handle.read()).hexdigest()
+                        print(f"gate user drawing: {wanted} {size} bytes sha256={digest} -> {picture}")
+                        for suffix in ("counters.txt", "plan.txt", "units.txt", "source.txt"):
+                            beside = shot.replace(WINDOW, "core-plan-" + suffix)
+                            if os.path.exists(beside):
+                                with open(beside, encoding="utf-8", errors="replace") as handle:
+                                    print(f"gate user drawing {suffix}: {handle.read().strip()[:400]}")
+    except Exception as error:  # noqa: BLE001 - a picture that cannot be taken is not the build's failure
+        print(f"gate user drawing: not photographed: {type(error).__name__}: {error}")
+
     # The empty canvas: the same app and build with a drawing this repository owns whose ENTITIES
     # section is empty. "No file at all" leaves the page's own sample plan on the screen, and a
     # frame measured against that is measured against another drawing.
