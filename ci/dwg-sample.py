@@ -38,8 +38,15 @@ def row_for(path: Path) -> dict:
         for prim in drawing.prims:
             role = (drawing.layers.get(prim.get("layer")) or {}).get("role") or "none"
             roles[role] = roles.get(role, 0) + 1
+        # Model space against paper space. The recogniser reads the building, not the printed
+        # sheet: a drawing whose 25,244 primitives are all on the sheet answers "no wall" with
+        # every primitive read, and that is a different defect from a drawing that was not read.
+        spaces = {}
+        for prim in drawing.prims:
+            key = prim.get("space") or "unstated"
+            spaces[key] = spaces.get(key, 0) + 1
         print(f"  read: {path.name} prims={len(drawing.prims)} layers={len(drawing.layers)} "
-              f"roles={roles}")
+              f"spaces={spaces} roles={roles}")
         # The layer names and the role each one was given. A drawing whose layers are read but
         # land in `other` is a drawing whose wall layer is not a name the classifier knows, and
         # the names are what says which rule is missing.
