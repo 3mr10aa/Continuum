@@ -151,9 +151,42 @@ def main():
                 if entry.get("bytes") and size != entry["bytes"]:
                     print(f"gate user drawing: {wanted} arrived {size} bytes, the list says {entry['bytes']}")
                 else:
+                    # The page opens a DWG through the converter the payload ships, and the
+                    # frame step does not set that path - the gate's own DWG cases are converted
+                    # before they reach a picture. The same road here: convert first, then
+                    # photograph the DXF the page can read, with the converter named on the
+                    # environment so the app can convert anything else it is handed.
+                    converter = os.environ.get("DWG2DXF") or ""
+                    if not converter or not os.path.exists(converter):
+                        for root in ("package", "installer"):
+                            for dirpath, _dirs, files in os.walk(root):
+                                if "dwg2dxf.exe" in files:
+                                    converter = os.path.join(dirpath, "dwg2dxf.exe")
+                                    break
+                            if converter and os.path.exists(converter):
+                                break
+                    drawing = target
+                    if converter and os.path.exists(converter):
+                        converted = os.path.join(args.runner_temp,
+                                                 os.path.splitext(wanted)[0] + ".converted.dxf")
+                        if os.path.exists(converted):
+                            os.remove(converted)
+                        done = subprocess.run([converter, "-y", "-o", converted, target],
+                                              capture_output=True, text=True, errors="replace")
+                        if os.path.exists(converted):
+                            drawing = converted
+                            print(f"gate user drawing: {wanted} -> {converted} "
+                                  f"({os.path.getsize(converted)} bytes, exit {done.returncode})")
+                        else:
+                            print(f"gate user drawing: {wanted} did not convert "
+                                  f"(exit {done.returncode}); photographing the DWG itself")
+                        os.environ["CONTINUUM_DWG2DXF_PATH"] = converter
+                        os.environ["DWG2DXF"] = converter
+                    else:
+                        print("gate user drawing: no dwg2dxf found, photographing the DWG itself")
                     started_user = time.time()
                     run([sys.executable, os.path.join(".github", "scripts", "core_shot.py"),
-                         args.exe, "plan", target],
+                         args.exe, "plan", drawing],
                         "the user's drawing could not be photographed")
                     shot = newest(args.runner_temp, WINDOW, started_user)
                     if shot is None:
