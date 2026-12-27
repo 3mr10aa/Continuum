@@ -9184,11 +9184,32 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
     // The panel says how many rows it holds, from the rows it was just given: a scroll showing
     // five of a hundred and eighty-seven is a table a person can read, and five with no number
     // beside it is a table that looks complete and is not.
+    // The panel holds walls, columns and openings, and the heading said only how many rows it
+    // had: on Overall_Plan that read "1075 صف" beside a header counting 740 walls, and 1075 is
+    // 740 walls and 335 openings added together - two numbers, one name. The heading now says
+    // what the rows are.
+    let wall_rows = dims
+        .iter()
+        .filter(|r| r.a.starts_with("حيطة ") || r.a.starts_with("wall "))
+        .count();
+    let opening_rows = dims
+        .iter()
+        .filter(|r| {
+            r.a.starts_with("باب ")
+                || r.a.starts_with("شباك ")
+                || r.a.starts_with("door ")
+                || r.a.starts_with("window ")
+        })
+        .count();
     let dim_title = match (dims.len(), en()) {
         (0, true) => "dimensions · measured from the geometry".to_string(),
         (0, false) => "جدول الأبعاد · مقاسة من الرسم".to_string(),
-        (n, true) => format!("dimensions · measured from the geometry · {n} rows"),
-        (n, false) => format!("جدول الأبعاد · مقاسة من الرسم · {n} صف"),
+        (n, true) => format!(
+            "dimensions · measured from the geometry · {n} rows ({wall_rows} walls · {opening_rows} openings)"
+        ),
+        (n, false) => format!(
+            "جدول الأبعاد · مقاسة من الرسم · {n} صف ({wall_rows} حيطة · {opening_rows} فتحة)"
+        ),
     };
     ui.set_core_dim_title(dim_title.into());
     ui.set_core_dim_rows(slint::ModelRc::new(slint::VecModel::from(dims)));
