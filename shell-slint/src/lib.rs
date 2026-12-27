@@ -1697,7 +1697,13 @@ slint::slint! {
         // the sheet, and the sheet does not move for them, so none of this is in the page's
         // geometry.
         in-out property <length> pal-px: root.is-rtl ? root.col-x + root.col-w - 204px : root.col-x + 4px;
-        in-out property <length> pal-py: 96px;
+        // Below the strip, not on it: the strip's reason line starts at 94 and is as tall as
+        // its sentence, so a window pinned at 96 was drawn across the words the file's
+        // explanation begins with - the sample_plan frame of 28 December showed the palette's
+        // own title sitting on top of them. The window moves down by exactly the reason's
+        // height, which is the height core_apply already gives it, so the two can never meet
+        // however long a file's explanation is.
+        in-out property <length> pal-py: 96px + root.core-reason-h;
         in-out property <length> pal-pw: 196px;
         in-out property <length> pal-ph: 560px;
         // 0 nothing, 1 moving the window, 2 resizing it from its corner.
