@@ -4023,6 +4023,13 @@ slint::slint! {
                 // bottom, so the drawing is never squeezed sideways to make room for numbers.
                 height: parent.height - root.head-h - 2 * root.gap - root.table-split;
                 background: transparent;
+                // Nothing the drawing says is drawn outside the drawing. The words are placed
+                // from the file's own coordinates, and a word whose point lands above the box
+                // was painted over the counters line and the reason: the plan frame of 28
+                // December carried his sheet's "N" on top of the numbers. The box is the page's
+                // own rectangle, so clipping to it is the boundary the drawing already has -
+                // a word outside it is a word outside the sheet, not a word over the strip.
+                clip: true;
                 changed width => { root.core_size(self.width / 1px, self.height / 1px); }
                 changed height => { root.core_size(self.width / 1px, self.height / 1px); }
                 // A box only reports a change, and the first frame is drawn before there is
