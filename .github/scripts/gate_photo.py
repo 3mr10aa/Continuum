@@ -137,8 +137,13 @@ def main():
         # census has four buckets and a total, and a drawing with no fill in it can show
         # neither. Cross_Section.dwg carries 960 hatch lines, every one of them inside an
         # element, which is what the buckets are for.
-        for wanted, out_name in (("Overall_Plan.dwg", "gate-user-drawing.png"),
-                                 ("Cross_Section.dwg", "gate-user-drawing-hatch.png")):
+        # One name per drawing, the solid view included: the 3D picture used to be written to a
+        # single name inside this loop, so the second drawing's solid view replaced the first's
+        # and the report called it "the 3D of his plan" when it was the cross section's. A frame
+        # under the wrong name is a claim nobody can check.
+        for wanted, out_name, solid_name in (
+                ("Overall_Plan.dwg", "gate-user-drawing.png", "gate-user-drawing-3d.png"),
+                ("Cross_Section.dwg", "gate-user-drawing-hatch.png", "gate-user-drawing-hatch-3d.png")):
             if not os.path.exists(samples):
                 break
             with open(samples, encoding="utf-8") as handle:
@@ -191,7 +196,7 @@ def main():
                             "the user's drawing could not be photographed in 3d")
                         solid = newest(args.runner_temp, "core-3d-window.png", started_user)
                         if solid is not None:
-                            shutil.copyfile(solid, os.path.join(args.out, "gate-user-drawing-3d.png"))
+                            shutil.copyfile(solid, os.path.join(args.out, solid_name))
                             print(f"gate user drawing 3d: {os.path.basename(solid)} copied")
                     except Failure as error:
                         print(f"gate user drawing 3d: not photographed: {error}")
@@ -220,7 +225,8 @@ def main():
     # into the one red that means "the gate did not close" - a green gate with no picture is the
     # lie this block exists to stop, and it is how run 52178370000 reported success while his
     # drawing had produced nothing.
-    missing = [name for name in ("gate-user-drawing.png", "gate-user-drawing-hatch.png")
+    missing = [name for name in ("gate-user-drawing.png", "gate-user-drawing-3d.png",
+                                 "gate-user-drawing-hatch.png", "gate-user-drawing-hatch-3d.png")
                if not os.path.exists(os.path.join(args.out, name))]
     if missing:
         line = ("GATE INCOMPLETE - frame not photographed: " + ", ".join(missing)

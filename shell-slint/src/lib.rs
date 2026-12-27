@@ -4099,7 +4099,13 @@ slint::slint! {
             // only the reading of it. Never an empty model in place of a reason.
             if root.core-note != "" : Rectangle {
                 x: root.lang == "en" ? root.col-x : root.col-x + root.col-w - 392px;
-                y: parent.height - 104px; width: 392px; height: root.core-note-detail == "" ? 56px : 78px;
+                // Above the command bar, not on it. The bar floats at height-126 and is 26 tall,
+                // so a card starting at height-104 was drawn across the bar's own words: the 3D
+                // frame of 28 December showed "اكتب أمر" sitting inside the sentence. The card
+                // is anchored to its own bottom edge, 130 above the bar's top, so a taller card
+                // grows upward instead of onto the bar.
+                y: parent.height - (root.core-note-detail == "" ? 56px : 78px) - 130px;
+                width: 392px; height: root.core-note-detail == "" ? 56px : 78px;
                 border-radius: 12px; background: #0c1117d9; border-width: 0px;
                 Text {
                     x: 12px; y: 8px; width: parent.width - 24px; height: 34px;
