@@ -56,6 +56,17 @@ def row_for(path: Path) -> dict:
         for key in ("read_by_kind", "unsupported", "expansion", "units_basis"):
             if key in drawing.meta:
                 print(f"  read: {path.name} {key}={drawing.meta[key]}")
+        # How many axis-aligned segments each layer holds. The geometric wall path examines a
+        # layer only when it has at least four, so a layer with thousands of primitives and no
+        # segments is a layer whose lines are not axis-aligned, and a layer with segments that
+        # still pairs into nothing is a thickness or a connection that the rule does not accept.
+        try:
+            from continuum_mcp.reader.plan import _segments  # noqa: PLC0415
+            per_layer = {name: len(_segments(drawing, {name})) for name in drawing.layers}
+            per_layer = {k: v for k, v in sorted(per_layer.items(), key=lambda kv: -kv[1])[:12]}
+            print(f"  segments: {path.name} {per_layer}")
+        except Exception as error:  # noqa: BLE001 - a probe, never the verdict
+            print(f"  segments: {path.name} {type(error).__name__}: {error}")
         plan = recognise(drawing)
         counts = (plan or {}).get("counts") or {}
         walls = counts.get("walls", 0)
