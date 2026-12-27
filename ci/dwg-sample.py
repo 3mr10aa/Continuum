@@ -102,6 +102,11 @@ def row_for(path: Path) -> dict:
         except Exception as error:  # noqa: BLE001 - a probe, never the verdict
             print(f"  thicknesses: {path.name} {type(error).__name__}: {error}")
         plan = recognise(drawing)
+        # The turn and the sheet scale the reader applied, with the number that chose the turn:
+        # a drawing read at the wrong angle loses every face to the half-millimetre axis test,
+        # and the loss is invisible in a wall count of zero.
+        print(f"  rotation: {path.name} {(plan or {}).get('rotation')} "
+              f"plot_scale={(plan or {}).get('plot_scale', {}).get('factor')}")
         counts = (plan or {}).get("counts") or {}
         walls = counts.get("walls", 0)
         print(f"  plan: {path.name} counts={counts}")

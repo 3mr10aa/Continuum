@@ -4230,6 +4230,27 @@ def _split_piers(walls: list) -> tuple:
     return [wall for wall in walls if id(wall) not in taken], piers, unmeasured
 
 
+def _pairable(drawing) -> int:
+    """How many wall bodies this drawing's ink pairs into, as it stands.
+
+    The reader turns a drawing into its own axes before pairing faces, because the rule pairs
+    horizontal and vertical faces and a survey arrives turned. The angle comes from a histogram
+    of every segment, and a drawing whose most of its ink is symbols or hatching has a dominant
+    angle that is not the building's: turning by it moves the walls off the axes the pairing
+    test allows, and every face is then dropped by a tolerance of half a millimetre.
+
+    So the turn is measured like everything else here: count the pairs before it and after it,
+    and take the one that leaves more. The two numbers travel with the answer.
+    """
+    building = _BuildingOnly(drawing)
+    total = 0
+    for name in building.layers:
+        segs = _segments(building, {name})
+        if len(segs) >= 4:
+            total += len(_bodies(segs))
+    return total
+
+
 def recognise(drawing, wall_height: float | None = None) -> dict:
     """A plan Drawing -> the model the page draws and the numbers it prints.
 
@@ -4272,10 +4293,29 @@ def recognise(drawing, wall_height: float | None = None) -> dict:
                            "applied": False}
         out["plot_scale"] = plot_scale
         return out
-    out = _recognise(_Rotated(drawing, -angle), wall_height)
+    # The angle is measured from every segment in the drawing, and a site plan's ink is mostly
+    # symbols, blocks and survey lines. Turning by that angle can move the building's own walls
+    # off the axes the pairing test allows, and the drawing then reports no wall at all with the
+    # turn recorded as applied. Both readings are counted, and the turn is kept only when it
+    # leaves more pairs - a measurement, not a preference - and both numbers are reported.
+    unrotated_pairs = _pairable(drawing)
+    turned = _Rotated(drawing, -angle)
+    turned_pairs = _pairable(turned)
+    if turned_pairs < unrotated_pairs:
+        out = _recognise(drawing, wall_height)
+        out["rotation"] = {"deg": round(angle, 3), "source": "segment_angle_histogram",
+                           "applied": False,
+                           "pairs_without_the_turn": unrotated_pairs,
+                           "pairs_with_the_turn": turned_pairs,
+                           "why": "the turn lost pairs, so the drawing is read as it was drawn"}
+        out["plot_scale"] = plot_scale
+        return out
+    out = _recognise(turned, wall_height)
     _turn_back(out, angle)
     out["rotation"] = {"deg": round(angle, 3), "source": "segment_angle_histogram",
-                       "applied": True}
+                       "applied": True,
+                       "pairs_without_the_turn": unrotated_pairs,
+                       "pairs_with_the_turn": turned_pairs}
     out["plot_scale"] = plot_scale
     return out
 

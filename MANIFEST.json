@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-27T10:13Z",
+ "generated_at": "2026-12-27T10:59Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -563,8 +563,8 @@
   },
   {
    "path": "ci/dwg-sample.py",
-   "bytes": 8753,
-   "sha256": "b37a761a7847b0a029d602baa63e94c8693c3b7be4dce3837d1fe3107859969b",
+   "bytes": 9158,
+   "sha256": "6ea21b32d3126baee41013c39b99c61b43fe411f27ff690d5a3ceb1239eddd11",
    "state": "unclassified"
   },
   {
@@ -2183,8 +2183,8 @@
   },
   {
    "path": "engine/continuum_mcp/reader/plan.py",
-   "bytes": 316984,
-   "sha256": "19ff523ec11802f47ed14c2188ae1e2e1e49ee617a54f0cefdb74b8811cf2bba",
+   "bytes": 319154,
+   "sha256": "34524a3d09bb332dab8f19e09d1b74ee35340fc3a9373e653ba7e2b98078eac7",
    "state": "unclassified"
   },
   {
