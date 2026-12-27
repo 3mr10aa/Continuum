@@ -9625,7 +9625,16 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
         _ => c.page_runtime.render_plan(c.view.0, c.view.1),
     };
     if page_render.is_none() && c.mode_3d {
-        eprintln!("GATE FAIL: the solid view is on and the page drew nothing - the canvas must not keep an older frame");
+        // "The page drew nothing" is a failure only when there was something to draw. The
+        // baseline frame is the same build with nothing opened on purpose, and the check
+        // fired on it ten times in one run: a gate that refuses the case it is measuring
+        // against is not a gate. With no drawing open the canvas is empty by design and says
+        // so; with a drawing open and nothing drawn it is the failure it was written for.
+        if c.page_runtime.page.has_drawing() {
+            eprintln!("GATE FAIL: the solid view is on and the page drew nothing - the canvas must not keep an older frame");
+        } else {
+            eprintln!("page_paint: no drawing is open, so the solid canvas is empty by design");
+        }
         eprintln!("page_paint: none - render_solid returned None in core_apply, so nothing is painted this frame");
         // And it must not keep it: the canvas is cleared and the strip is given the page's own
         // numbers and the reason the canvas is empty. Without this the picture and the line both
