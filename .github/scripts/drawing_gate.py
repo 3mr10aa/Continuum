@@ -632,6 +632,32 @@ def converter_report(cases, workdir, payload):
             print(f"reader: {os.path.basename(out)} -> {sizes}")
         except Exception as error:
             print(f"reader: {os.path.basename(out)} -> {type(error).__name__}: {error}")
+        # Where the lines are. The reader answers 258 entities and 16 blocks for six files of
+        # very different sizes, which is not a partial reading of each file but the same reading
+        # of all of them. Counting the records inside each SECTION says whether the drawing is
+        # in ENTITIES, where a reader that reads ENTITIES finds it, or inside BLOCKS, where it
+        # does not.
+        try:
+            raw = open(out, "rb").read().decode("utf-8", "replace").splitlines()
+            sections, current = {}, None
+            index = 0
+            while index + 1 < len(raw):
+                code, value = raw[index].strip(), raw[index + 1].strip()
+                if code == "0" and value == "SECTION":
+                    current = raw[index + 3].strip() if index + 3 < len(raw) else "?"
+                    sections.setdefault(current, 0)
+                    index += 4
+                    continue
+                if code == "0" and value == "ENDSEC":
+                    current = None
+                    index += 2
+                    continue
+                if current is not None and code == "0":
+                    sections[current] += 1
+                index += 2
+            print(f"sections: {os.path.basename(out)} -> {sections}")
+        except Exception as error:
+            print(f"sections: {os.path.basename(out)} -> {type(error).__name__}: {error}")
 
 
 def main():
