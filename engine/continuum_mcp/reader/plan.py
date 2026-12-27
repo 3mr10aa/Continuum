@@ -3453,16 +3453,24 @@ def probe(reason, layer, segs, bodies, connected, extra):
           f"connected={connected} extra={extra}")
 
 
-def _touches(body, other, tol=50.0) -> bool:
-    """Whether an end of one wall body lands on the other, whichever way either runs.
+def _near(body, other, tol=T_MAX) -> bool:
+    """Whether two wall bodies stand in the same building.
 
-    A corner joins a horizontal body to a vertical one, and the two are one building. The
-    distance is from this body's end to the other body's span, so a wall that stops at another
-    wall's side counts, and so does one that runs past it.
+    A building's walls are near each other: they meet at corners, they stop at openings, and the
+    pieces of one wall run within its own thickness of the next. Two things are not the same
+    building when they stand hundreds of metres apart - which is what a site plan of many
+    buildings looks like, and what a scatter of symbols looks like.
+
+    The first version of this asked each body for a parallel body within 610 mm, which is a wall
+    drawn as several parallel lines and not a building: on Overall_Plan that found 144 of 495.
+    The second asked for an end landing on the other body's span, and found 9 - the walls stop
+    at openings, so the ends do not land. The distance between the two bodies, ends to ends, is
+    the measurement that both cases share.
     """
     for point in _ends(body):
-        if _distance_to_span(point, other) <= tol:
-            return True
+        for other_point in _ends(other):
+            if math.hypot(point[0] - other_point[0], point[1] - other_point[1]) <= tol:
+                return True
     return False
 
 
@@ -3470,16 +3478,6 @@ def _ends(body):
     if body["o"] == "H":
         return ((body["a"], body["off"]), (body["b"], body["off"]))
     return ((body["off"], body["a"]), (body["off"], body["b"]))
-
-
-def _distance_to_span(point, body) -> float:
-    (x1, y1), (x2, y2) = _ends(body)
-    dx, dy = x2 - x1, y2 - y1
-    length_sq = dx * dx + dy * dy
-    if length_sq <= 0.0:
-        return math.hypot(point[0] - x1, point[1] - y1)
-    t = max(0.0, min(1.0, ((point[0] - x1) * dx + (point[1] - y1) * dy) / length_sq))
-    return math.hypot(point[0] - (x1 + t * dx), point[1] - (y1 + t * dy))
 
 
 def _walls_by_geometry(building, known_walls, min_pairs=2):
@@ -3521,7 +3519,7 @@ def _walls_by_geometry(building, known_walls, min_pairs=2):
                     for other_index, other in enumerate(bodies):
                         if other_index == index:
                             continue
-                        if _touches(body, other):
+                        if _near(body, other):
                             connected += 1
                             break
                 # Walls join other walls; a contour line that happens to run beside another
