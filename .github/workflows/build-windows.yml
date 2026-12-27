@@ -5999,6 +5999,16 @@ jobs:
           # manifest lists, the cases that drew, and the frames that were photographed. "10
           # frame(s)" on its own read as ten drawings when it was ten pictures of nine cases, and a
           # number that is not labelled is a number somebody will quote for something else.
+          # A green gate with no picture of his own drawing is the one green that is a lie: his
+          # rule is that his drawings count as open only when one of them is drawn in a picture
+          # somebody can look at. So the verdict is INCOMPLETE and the step ends red - the one
+          # red that means "the gate did not close"; a case that failed is the red above.
+          if (Test-Path out/gate-user-frame.missing) {
+            $incomplete = (Get-Content out/gate-user-frame.missing -Raw).Trim()
+            Write-Host $incomplete
+            $incomplete | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            throw $incomplete
+          }
           $drawnNames = @($drawn | ForEach-Object { Split-Path $_.file -Leaf })
           $verdict = ("GATE PASSED: {0} case(s) in the manifest, {1} case(s) drew a shape, {2} frame(s) photographed against the empty canvas of the same build - build {3}; the files drawn: {4}" -f `
             $rows.Count, $drawn.Count, $frames.Count, $env:CONTINUUM_VERSION, ($drawnNames -join ', '))

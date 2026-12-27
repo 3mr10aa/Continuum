@@ -212,8 +212,23 @@ def main():
                             if os.path.exists(beside):
                                 with open(beside, encoding="utf-8", errors="replace") as handle:
                                     print(f"gate user drawing {suffix}: {handle.read().strip()[:400]}")
-    except Exception as error:  # noqa: BLE001 - a picture that cannot be taken is not the build's failure
+    except Exception as error:  # noqa: BLE001 - the picture is recorded as missing, not thrown away
         print(f"gate user drawing: not photographed: {type(error).__name__}: {error}")
+    # The rule the user set: his drawings count as open only when one of them is drawn in a
+    # picture somebody can look at. So a gate that says PASSED cannot do it without these two
+    # files. A missing one is named here, in the step summary, and in a marker the workflow turns
+    # into the one red that means "the gate did not close" - a green gate with no picture is the
+    # lie this block exists to stop, and it is how run 52178370000 reported success while his
+    # drawing had produced nothing.
+    missing = [name for name in ("gate-user-drawing.png", "gate-user-drawing-hatch.png")
+               if not os.path.exists(os.path.join(args.out, name))]
+    if missing:
+        line = ("GATE INCOMPLETE - frame not photographed: " + ", ".join(missing)
+                + " - the gate above proves this repository's files, not his")
+        print(line)
+        summary(line)
+        with open(os.path.join(args.out, "gate-user-frame.missing"), "w", encoding="utf-8") as handle:
+            handle.write(line + "\n")
 
     # The empty canvas: the same app and build with a drawing this repository owns whose ENTITIES
     # section is empty. "No file at all" leaves the page's own sample plan on the screen, and a
