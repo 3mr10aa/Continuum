@@ -51,3 +51,25 @@ def test_two_faces_with_a_real_gap_between_them_stay_two():
             _seg("blocks", "H", 0.0, 1050.0, 2000.0, "p2")]
     joined = _join_collinear(segs)
     assert len(joined) == 2, joined
+
+
+def test_every_wall_the_page_draws_says_where_it_came_from():
+    """The model's wall dict is a hand-written list of keys, and a key it leaves out is a fact
+    the reader measured and the page never saw: `hatch_prims` went missing that way once.
+
+    The parent's decision, 07:35: recognition comes from the geometry and a layer is a hint, so
+    every wall carries the source that found it and a confidence beside it - on the model the
+    page draws, not only on the plan the reader built.
+    """
+    from pathlib import Path
+
+    from continuum_mcp.core_geometry import read_drawing
+
+    sample = (Path(__file__).resolve().parents[2] / "ci" / "drawings" / "synthetic-plan-187.dxf")
+    walls = read_drawing(str(sample))["model"]["walls"]
+    assert len(walls) == 187, f"the walled drawing has 187 walls, this reading found {len(walls)}"
+    for wall in walls:
+        assert wall["wall_source"] in ("geometry", "layer", "axis"), wall.get("wall_source")
+        confidence = wall.get("confidence") or {}
+        assert isinstance(confidence.get("score"), float), wall
+        assert "thickness_in_band" in confidence, wall

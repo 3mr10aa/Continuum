@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-27T08:13Z",
+ "generated_at": "2026-12-27T08:30Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -2177,8 +2177,8 @@
   },
   {
    "path": "engine/continuum_mcp/reader/model.py",
-   "bytes": 123100,
-   "sha256": "61c68c16ea055f667c999e6e6ee322a6d6b38c23f0d6bcb1705fb58adc9fbc6c",
+   "bytes": 123472,
+   "sha256": "b2f13996203be1a45e1014d34027315f105e4dabef1d52c7583888066c5a323e",
    "state": "unclassified"
   },
   {
@@ -3071,8 +3071,8 @@
   },
   {
    "path": "engine/tests/test_a_face_is_joined_before_it_is_paired.py",
-   "bytes": 2480,
-   "sha256": "e877f39aadbb4b973d96ef7d76609b457c59a7a89d22b2e5b9a04c6914d717d4",
+   "bytes": 3609,
+   "sha256": "0805b60be3d34a557928bcc94647c0e3bf51c3dd7840472627c7a88cdac663b9",
    "state": "unclassified"
   },
   {

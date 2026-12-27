@@ -1277,6 +1277,11 @@ def build_model(path, wall_height: float | None = None, svg_path: str | None = N
               # cover it any more, so the number that used to be hidden inside `length` is here,
               # on the wall it happened to, and on the opening that asked for it.
               "opening_overhang_mm": w.get("opening_overhang_mm"),
+              # Where the wall came from and how much of its own evidence is there. This list is
+              # hand-written, and a key left out of it is a fact the reader measured and the
+              # model threw away - the same way `hatch_prims` went missing above.
+              "wall_source": w.get("wall_source"),
+              "confidence": w.get("confidence"),
               "source": {"layer": w["layer"], "form": w["form"]}}
              for w in plan["walls"]]
     # The bodies taken out of the walls as piers, in the same shape as a wall: the page draws them
