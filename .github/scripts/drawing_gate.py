@@ -632,8 +632,16 @@ def converter_report(cases, workdir, payload, failures):
                 sys.path.insert(0, payload)
             from continuum_mcp.programs.unified.dxf_reader import read_dxf
             got = read_dxf(out)
-            sizes = {key: (len(value) if isinstance(value, (list, dict)) else value)
-                     for key, value in got.items()}
+            # Small lists and dicts are printed whole: `unsupported` names the record types the
+            # reader did not read, and a size alone says how many were skipped without saying
+            # which - which is the difference between "this file uses a table object" and "this
+            # reader does not read walls".
+            sizes = {}
+            for key, value in got.items():
+                if isinstance(value, (list, dict)):
+                    sizes[key] = value if len(value) <= 24 else f"{len(value)} entries"
+                else:
+                    sizes[key] = value
             print(f"reader: {os.path.basename(out)} -> {sizes}")
         except Exception as error:
             print(f"reader: {os.path.basename(out)} -> {type(error).__name__}: {error}")
