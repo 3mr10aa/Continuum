@@ -229,9 +229,15 @@ def read_drawing(path: str, wall_height: float | None = None, svg_path: str | No
     progress.publish(request, "convert" if suffix in (".dwg", ".dws", ".dwt") else "open",
                      note=("the DWG is being converted to DXF" if suffix in (".dwg", ".dws", ".dwt")
                            else "the file is being opened"))
+    # The read samples its own stack while it runs. His plan spends 97.5 of its 115 seconds
+    # inside the recognition and nothing so far has said which line; a read that finishes
+    # quickly prints nothing, so this costs a slow file one frame walk per 50 ms and a fast
+    # file nothing at all.
+    from .slowread import sampled
     try:
-        built, drawing, plan = build_model(named, wall_height=wall_height, svg_path=svg_path,
-                                           pdf_scale=pdf_scale, keep=True, progress=request)
+        with sampled(f"read {Path(named).name}"):
+            built, drawing, plan = build_model(named, wall_height=wall_height, svg_path=svg_path,
+                                               pdf_scale=pdf_scale, keep=True, progress=request)
     except Refusal as refusal:
         raise GeometryRefused(refusal.code, refusal.message) from refusal
     except FileNotFoundError as exc:

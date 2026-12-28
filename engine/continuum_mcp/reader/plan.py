@@ -3815,6 +3815,65 @@ def _concrete_areas(drawing):
     return areas
 
 
+# Grid cell in drawing units. A wall on a plan is metres long and a few hundred millimetres
+# thick, so a half-metre cell keeps a band to a few dozen cells however long the wall is.
+_FILL_CELL = 500.0
+# A fill whose box would land in more cells than this is kept in a list that every wall scans.
+# Only a fill that runs across the whole drawing does that, and there are a handful of those.
+_FILL_CELLS_MAX = 4096
+
+
+def _fill_grid(fills):
+    """Which fills touch which cell, and the fills too big to file under one box."""
+    grid: dict[tuple[int, int], list[int]] = {}
+    cell = _FILL_CELL
+    for index, prim in enumerate(fills):
+        points = prim.get("pts") or ()
+        if not points:
+            continue
+        xs = [p[0] for p in points]
+        ys = [p[1] for p in points]
+        x0, x1 = min(xs), max(xs)
+        y0, y1 = min(ys), max(ys)
+        cx0, cx1 = int(math.floor(x0 / cell)), int(math.floor(x1 / cell))
+        cy0, cy1 = int(math.floor(y0 / cell)), int(math.floor(y1 / cell))
+        if (cx1 - cx0 + 1) * (cy1 - cy0 + 1) > _FILL_CELLS_MAX:
+            grid.setdefault(("big",), []).append(index)
+            continue
+        for cx in range(cx0, cx1 + 1):
+            for cy in range(cy0, cy1 + 1):
+                grid.setdefault((cx, cy), []).append(index)
+    return grid, cell
+
+
+def _fills_near(grid, cell, fills, x1, y1, x2, y2, half):
+    """The fills whose box touches any cell the wall's band could reach, in drawing order.
+
+    A superset of what can be inside the band: the band's own box grown by `half` on both axes
+    is a rectangle that holds the rotated band, so no fill the old loop would have taken is
+    missed here. Nothing is decided in this function.
+    """
+    cell = cell or _FILL_CELL
+    big = grid.get(("big",), ())
+    x0, x1 = min(x1, x2) - half, max(x1, x2) + half
+    y0, y1 = min(y1, y2) - half, max(y1, y2) + half
+    cx0, cx1 = int(math.floor(x0 / cell)), int(math.floor(x1 / cell))
+    cy0, cy1 = int(math.floor(y0 / cell)), int(math.floor(y1 / cell))
+    if (cx1 - cx0 + 1) * (cy1 - cy0 + 1) > _FILL_CELLS_MAX:
+        return fills
+    seen = set(big)
+    picked = list(big)
+    for cx in range(cx0, cx1 + 1):
+        for cy in range(cy0, cy1 + 1):
+            for index in grid.get((cx, cy), ()):
+                if index in seen:
+                    continue
+                seen.add(index)
+                picked.append(index)
+    picked.sort()
+    return [fills[index] for index in picked]
+
+
 def _wall_hatches(drawing, walls):
     """The fill inside each wall, tied to the wall it fills.
 
@@ -3826,6 +3885,13 @@ def _wall_hatches(drawing, walls):
              if prim.get("fill") or prim.get("pattern") is not None]
     if not fills or not walls:
         return {}
+    # Every fill against every wall is what this cost before: 220 walls against 5,001 fills on
+    # 26-3, and 740 walls against a heavily hatched plan of 25,244 primitives is the minute and a
+    # half the read spends here (run 52222598630, step 96: the recognition opened at 04:46:27 and
+    # closed at 04:48:04). The fills are put in a grid once, so a wall only ever looks at the
+    # fills whose box touches the cells its own band runs through. The test below is unchanged
+    # and still decides; the grid only decides which fills it is asked about.
+    grid, cell = _fill_grid(fills)
     found = {}
     for wall in walls:
         (x1, y1), (x2, y2) = wall["start"], wall["end"]
@@ -3838,7 +3904,7 @@ def _wall_hatches(drawing, walls):
         ux, uy = (x2 - x1) / length, (y2 - y1) / length
         half = (wall.get("thickness") or 0.0) / 2.0 + 1.0
         inside = []
-        for prim in fills:
+        for prim in _fills_near(grid, cell, fills, x1, y1, x2, y2, half):
             points = prim.get("pts") or ()
             if not points:
                 continue

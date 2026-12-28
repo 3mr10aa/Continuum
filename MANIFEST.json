@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-28T05:04Z",
+ "generated_at": "2026-12-28T05:13Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -995,8 +995,8 @@
   },
   {
    "path": "engine/continuum_mcp/core_geometry.py",
-   "bytes": 50835,
-   "sha256": "5dab199842e7c12ae9628d854bc6ac4c4bddd11f2fb78a94757b352a4f8a84b0",
+   "bytes": 51228,
+   "sha256": "9fafef3d0fcd44b848d537265b1e33200dfd5c140d65c4a54318f48c98fbbbc2",
    "state": "unclassified"
   },
   {
@@ -2189,8 +2189,8 @@
   },
   {
    "path": "engine/continuum_mcp/reader/plan.py",
-   "bytes": 326705,
-   "sha256": "25525ee7c75a5a12671c75901db5817d4b2a62081e08364920dd4be10f730612",
+   "bytes": 329808,
+   "sha256": "fa6c21a92cb07239dbbe889045e717c9b95cca1668c3b34cba3fe0c89119d1c0",
    "state": "unclassified"
   },
   {
@@ -2428,6 +2428,12 @@
    "state": "unclassified"
   },
   {
+   "path": "engine/continuum_mcp/reader/tests/test_wall_hatch_index.py",
+   "bytes": 4530,
+   "sha256": "5027df3253197973875fc1c0838ea9ed5a2e7ad2bfd205ca361bcd254350dc71",
+   "state": "unclassified"
+  },
+  {
    "path": "engine/continuum_mcp/reader/tests/test_wall_lengths_add_up.py",
    "bytes": 3186,
    "sha256": "f6a8c806907850471b517da9b022df0b83b1ad0e17baadc6d1d8afb38bcfaed2",
@@ -2527,6 +2533,12 @@
    "path": "engine/continuum_mcp/server.py",
    "bytes": 63453,
    "sha256": "46b712796c1fa235c1d503ef008daa3760f21b223013f8b8ff80a96d96223bf0",
+   "state": "unclassified"
+  },
+  {
+   "path": "engine/continuum_mcp/slowread.py",
+   "bytes": 4136,
+   "sha256": "7e60d3549d7fddf35794bb94d923661471c22dd96c500e3fa2da8b0a08668c13",
    "state": "unclassified"
   },
   {
@@ -10267,6 +10279,7 @@
   "engine/continuum_mcp/reader/tests/test_units_declared.py",
   "engine/continuum_mcp/reader/tests/test_units_inferred.py",
   "engine/continuum_mcp/reader/tests/test_wall_handles_are_the_files.py",
+  "engine/continuum_mcp/reader/tests/test_wall_hatch_index.py",
   "engine/continuum_mcp/reader/tests/test_wall_lengths_add_up.py",
   "engine/continuum_mcp/reader/tests/test_wall_span.py",
   "engine/continuum_mcp/reader/tests/test_zero_is_named.py",
@@ -10284,6 +10297,7 @@
   "engine/continuum_mcp/security/runlog.py",
   "engine/continuum_mcp/security/token_store.py",
   "engine/continuum_mcp/server.py",
+  "engine/continuum_mcp/slowread.py",
   "engine/continuum_mcp/solid.py",
   "engine/continuum_mcp/terms.py",
   "engine/continuum_mcp/terms_correct.py",
