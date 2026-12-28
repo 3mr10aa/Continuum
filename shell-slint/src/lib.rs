@@ -4017,7 +4017,15 @@ slint::slint! {
                 // is a drawing with words printed across it. The top of the box is the bottom
                 // of the header, and the margins inside the box are then equal on all four
                 // sides - which is what "centred" means.
-                y: root.head-h + root.gap;
+                // Below the strip, not under it. The header ends at head-h, but the two lines
+                // of the strip run past it: the counters row is 40 to 70 and the reason starts
+                // at 94 and is as tall as its sentence. A box starting at head-h therefore sat
+                // under the words, and the drawing's own labels - the sheet's "N", "W", "S" -
+                // were painted across the counters line: the frame of 28 December, after the
+                // box was already clipping, still carried the N on the numbers, because a label
+                // inside the box is not clipped by it. The box now starts under the strip, and
+                // the page keeps the header's own furniture clear of its ink.
+                y: Math.max(root.head-h + root.gap, 94px + root.core-reason-h + 8px);
                 width: root.col-w;
                 // The drawing keeps the page's whole width; the table takes its height from the
                 // bottom, so the drawing is never squeezed sideways to make room for numbers.
