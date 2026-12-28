@@ -5992,6 +5992,16 @@ jobs:
             python .github/scripts/installed_shot.py --installed (Join-Path $env:LOCALAPPDATA 'Continuum') --report $report --out out --setup (Resolve-Path "out/Continuum-Setup-$env:CONTINUUM_VERSION.exe").Path
             if ($LASTEXITCODE -ne 0) { $gate = 1 }
           }
+          # The engine's own stderr, in the log. This step starts the engine with stderr
+          # redirected to a file, so every line the reader prints there - the one that says a
+          # geometry request arrived, the one that says a read started - was written and nobody
+          # could read it. A diagnostic that lands in a file the report never shows is not a
+          # diagnostic.
+          $engineErr = Join-Path $env:RUNNER_TEMP 'gate-engine.err'
+          if (Test-Path $engineErr) {
+            Write-Host "--- the engine's own log, last 120 lines ---"
+            Get-Content $engineErr -Tail 120 | ForEach-Object { Write-Host ("engine: " + $_) }
+          }
           if ($gate -ne 0) {
             throw "GATE FAILED for build $env:CONTINUUM_VERSION: the line above names the route, the version, the file and the source. This build does not go to him."
           }
