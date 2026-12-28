@@ -100,6 +100,16 @@ def expectation(case):
         "content is architectural - and the gate holds the case to that and nothing else.")
 
 
+class FetchFailed(Failure):
+    """A file the gate needs did not arrive. Not a verdict on this build.
+
+    `raw.githubusercontent.com` answered 503 Backend.max_conn reached 179 times in one run, and
+    that turned the gate red for a reason that says nothing about the code. A file that did not
+    arrive is a case that was not measured: the run says nothing about it, and saying nothing is
+    not the same as saying it failed.
+    """
+
+
 def fetch(url, expected_sha, expected_bytes, destination):
     """The file at url, verified against the sha the manifest pins it to.
 
@@ -131,7 +141,7 @@ def fetch(url, expected_sha, expected_bytes, destination):
                   f"{type(error).__name__}: {error}")
             time.sleep(2 * (attempt + 1))
     if payload is None:
-        raise Failure(f"could not fetch {url} after 4 attempts: {type(last).__name__}: {last}")
+        raise FetchFailed(f"could not fetch {url} after 4 attempts: {type(last).__name__}: {last}")
     print(f"fetch: {os.path.basename(destination)} {int((time.time() - started) * 1000)} ms downloaded")
     digest = hashlib.sha256(payload).hexdigest()
     if expected_sha and digest != expected_sha:
@@ -724,6 +734,18 @@ def converter_report(cases, workdir, payload, failures):
             print(f"sections: {os.path.basename(out)} -> {type(error).__name__}: {error}")
 
 
+def step_summary(line):
+    """The line in the step summary too, when the step has one."""
+    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if not path:
+        return
+    try:
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(line + "\n")
+    except OSError:
+        pass
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--selftest", action="store_true",
@@ -751,9 +773,18 @@ def main():
     drew = []
     proven = []
     report = []
+    unmeasured = []
     for case in cases:
         version = str(case.get("acad_version") or "unstated")
-        drawing, source = resolve(case, manifest, args.work, args.drawings_dir)
+        try:
+            drawing, source = resolve(case, manifest, args.work, args.drawings_dir)
+        except FetchFailed as missing:
+            # Named and set aside, not failed: the case was never read, so nothing is claimed.
+            print(f"  fetch  ----  {version} {case.get('file')}: {missing}")
+            unmeasured.append(f"{version} {case.get('file')}")
+            report.append({"acad_version": version, "file": case.get("file"),
+                           "source": case.get("source"), "measured": False, "why": str(missing)})
+            continue
         name = os.path.basename(drawing)
         print(f"--- {version} {name} (source: {source})")
         row = {"acad_version": version, "file": drawing, "source": source}
@@ -816,6 +847,11 @@ def main():
     if not failures and not drew:
         failures.append("no version band drew a shape: every file read as blocks_only or as nothing, "
                         "so this gate proved nothing about drawing")
+    if unmeasured:
+        line = ("gate: fixtures not fetched: " + ", ".join(unmeasured)
+                + " - those cases were not measured, so this run says nothing about them")
+        print(line)
+        step_summary(line)
     if failures:
         for line in failures:
             print(f"GATE FAILED: {line}", file=sys.stderr)

@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-28T07:28Z",
+ "generated_at": "2026-12-28T07:31Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -677,8 +677,8 @@
   },
   {
    "path": ".github/scripts/drawing_gate.py",
-   "bytes": 48947,
-   "sha256": "527b6ac985e1594b35f5550da0705281bc3bd353e60cc4044dc977194e03ec9c",
+   "bytes": 50439,
+   "sha256": "3f5e62543ac59a7470a9acafe64ee07aed0334c68c41c21d78eeaf8329f7e5e8",
    "state": "unclassified"
   },
   {
