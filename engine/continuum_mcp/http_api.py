@@ -1803,6 +1803,16 @@ class ApiServer:
                     # A refusal carries its reason, because a page that draws nothing for a
                     # DWG it cannot read is the defect this route exists to end.
                     named = (query.get("path") or [""])[0]
+                    # The moment the request reached the server, printed before any work. Three
+                    # different faults wear one sentence on the page - "cannot reach the engine"
+                    # - and they need three different fixes:
+                    #   no line here at all      the connection never arrived (port, process)
+                    #   this line, no "reading"  the request arrived and no worker took it
+                    #   both lines               the read started, and the wait is the read's
+                    # The page cannot tell them apart; this line can, and it costs one print.
+                    import sys as _sys, time as _time
+                    print(f"geometry: arrived path={named!r} request={(query.get('request') or [''])[0]!r} "
+                          f"at={_time.time():.3f}", file=_sys.stderr, flush=True)
                     try:
                         return self._send(200, app.geometry(named, (query.get("request") or [""])[0]))
                     except GeometryRefused as refused:

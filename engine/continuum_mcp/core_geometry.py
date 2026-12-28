@@ -220,6 +220,12 @@ def read_drawing(path: str, wall_height: float | None = None, svg_path: str | No
     if suffix in NOT_READ_HERE:
         code, message = NOT_READ_HERE[suffix]
         raise GeometryRefused(code, message)
+    # The moment a worker took this read, after the arrival line the route printed. Between the
+    # two, a request that arrives and waits for a thread is visible as a gap; with the read's own
+    # closing line, a read that started and stalled is visible as the second gap.
+    import sys as _sys, time as _time
+    print(f"geometry: reading path={named!r} request={request!r} at={_time.time():.3f}",
+          file=_sys.stderr, flush=True)
     progress.publish(request, "convert" if suffix in (".dwg", ".dws", ".dwt") else "open",
                      note=("the DWG is being converted to DXF" if suffix in (".dwg", ".dws", ".dwt")
                            else "the file is being opened"))
