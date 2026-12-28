@@ -44,3 +44,32 @@ def test_nothing_set_aside_when_every_file_is_usable():
         _msg(), [{"kind": "text", "name": "a.txt", "text": "x"}])
     assert set_aside == []
     assert isinstance(messages[-1]["content"], list)
+
+
+def _picture():
+    return {"kind": "image", "name": "plan.png", "mime": "image/png", "data_b64": "aGk="}
+
+
+def test_an_image_for_a_model_that_states_it_takes_no_images_is_not_sent():
+    """The provider said the model takes no images, so the picture never leaves the engine.
+
+    Not "sent and dropped": the file is set aside before the request is built, with a sentence
+    naming it, and the person's question still goes.
+    """
+    messages, set_aside = _with_attachments(_msg(), [_picture()], vision=False)
+    assert [row["reason"] for row in set_aside] == ["model_cannot_see_images"]
+    assert "plan.png" in set_aside[0]["said"]
+    assert messages == _msg(), "nothing of the picture reached the message"
+
+
+def test_the_same_image_is_sent_when_the_model_states_it_takes_images():
+    messages, set_aside = _with_attachments(_msg(), [_picture()], vision=True)
+    assert set_aside == []
+    assert any(part.get("type") == "image_url" for part in messages[-1]["content"])
+
+
+def test_a_provider_that_states_nothing_is_not_read_as_a_refusal():
+    """None is not False: silence about a model's inputs is not a "no"."""
+    messages, set_aside = _with_attachments(_msg(), [_picture()], vision=None)
+    assert set_aside == []
+    assert any(part.get("type") == "image_url" for part in messages[-1]["content"])

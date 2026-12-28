@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-28T10:55Z",
+ "generated_at": "2026-12-28T12:13Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -1931,8 +1931,8 @@
   },
   {
    "path": "engine/continuum_mcp/http_api.py",
-   "bytes": 251465,
-   "sha256": "a974750da5065fff35f1e8a8a0c6c7ae9b81e9e851611925b1060279314e4ef1",
+   "bytes": 254276,
+   "sha256": "b5578c56203e9ff4937603b74422318b3c0563633e401111ea4e9bd78308917e",
    "state": "unclassified"
   },
   {
@@ -2063,8 +2063,8 @@
   },
   {
    "path": "engine/continuum_mcp/model_listing.py",
-   "bytes": 9296,
-   "sha256": "56db61272e59c53089ffdb27263fa67c279a4584c0f7e405d126039498b9f1fa",
+   "bytes": 10224,
+   "sha256": "5e4d583fd805c9093e13c184734d81a58cd5e021777003d3c5e8e342ea2e322d",
    "state": "unclassified"
   },
   {
@@ -3761,8 +3761,8 @@
   },
   {
    "path": "engine/tests/test_attachments_set_aside.py",
-   "bytes": 2021,
-   "sha256": "55cc1650c20091df86fe6bbd75a0eea2cfb0a529fc2d3332982b1e0c975d0d39",
+   "bytes": 3337,
+   "sha256": "357767cc2b514eee15e7a8fe746dd7f15f46cc8a6a8fa934f09b68f5852236ab",
    "state": "unclassified"
   },
   {
@@ -4177,6 +4177,12 @@
    "path": "engine/tests/test_model_health_lock.py",
    "bytes": 3149,
    "sha256": "f414d6d021d8e4c27458a74ff9eba3e0af401c01e3ae85605c375a5a624ce2fe",
+   "state": "unclassified"
+  },
+  {
+   "path": "engine/tests/test_model_listing_vision.py",
+   "bytes": 1495,
+   "sha256": "ededd04a3cc8433dd84ad996bdf5bee7e66238c4d667009b2a735ff834dd584c",
    "state": "unclassified"
   },
   {
@@ -9455,8 +9461,8 @@
   },
   {
    "path": "shell-slint/src/lib.rs",
-   "bytes": 1232084,
-   "sha256": "ce6c5dc5a152bad72c7747923931a983124c43b66dec01aa7e719539814ed6e2",
+   "bytes": 1233142,
+   "sha256": "d8494c108a3a5d7f50fdee6c9c0872422e6775b88b18f38047f2bb969865bedd",
    "state": "unclassified"
   },
   {
@@ -11195,6 +11201,7 @@
   "engine/tests/test_model_candidates.py",
   "engine/tests/test_model_capability.py",
   "engine/tests/test_model_health_lock.py",
+  "engine/tests/test_model_listing_vision.py",
   "engine/tests/test_model_rollover.py",
   "engine/tests/test_module_behaviour_inventory.py",
   "engine/tests/test_no_duplicate_dict_keys.py",

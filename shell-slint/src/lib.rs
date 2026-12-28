@@ -20581,6 +20581,10 @@ fn aside_line(items: &[serde_json::Value]) -> String {
             "ifc_needs_cloud" => format!("«{name}»: الـIFC بيتقرا عن طريق Autodesk على السحابة، مش على الجهاز، فاتساب بره الرسالة."),
             "rvt_needs_product" => format!("«{name}»: ملف ريفيت محتاج ريفيت متثبّت، فاتساب بره الرسالة."),
             "no_reader" => format!("«{name}»: البيلد ده مفيهوش قارئ للصيغة دي، فاتساب بره الرسالة."),
+            // The model said it takes no images, so the picture was not sent at all. The
+            // sentence says that, and not "the model could not read it": nothing was sent
+            // for it to read.
+            "model_cannot_see_images" => format!("«{name}»: الموديل اللي الرسالة رايحة له بيقول إنه مابيشوفش صور، فالصورة ماتبعتتش واتسابت بره الرسالة."),
             _ => row.get("said").and_then(|x| x.as_str()).unwrap_or("").to_string(),
         }
     }).filter(|l| !l.is_empty()).collect();
@@ -21612,6 +21616,18 @@ mod chat_log_tests {
         let (saved, _) = load_chat_at(&path);
         assert_eq!(saved.len(), 1, "a note is not a message of its own");
         assert!(saved[0]["note"].as_str().unwrap_or("").contains("plan.dxf"));
+    }
+
+    #[test]
+    fn an_image_for_a_model_that_states_it_cannot_see_says_it_was_not_sent() {
+        let line = aside_line(&[serde_json::json!({
+            "name": "خطة.png", "kind": "image", "reason": "model_cannot_see_images",
+            "said": "خطة.png: the model this message goes to states that it does not take images"
+        })]);
+        assert!(line.contains("خطة.png"), "{line}");
+        assert!(line.contains("مابيشوفش صور"), "{line}");
+        // Not "it could not read it": nothing was sent for it to read.
+        assert!(line.contains("ماتبعتتش"), "{line}");
     }
 
     #[test]

@@ -106,6 +106,24 @@ def context_of(entry: dict) -> dict:
     return {"context_window": None, "context_source": "not_reported"}
 
 
+def vision_of(entry: dict):
+    """True or False when the provider states what the model takes, None when it says nothing.
+
+    OpenRouter's list carries `architecture.input_modalities` (`["text", "image"]`); most other
+    providers state nothing at all. None is not False: a provider that is silent about a model's
+    inputs has not said it cannot see, and reading silence as a refusal would take a picture away
+    from a model that can read it. Only what the provider states is used, and only that is
+    reported.
+    """
+    architecture = entry.get("architecture") if isinstance(entry, dict) else None
+    if not isinstance(architecture, dict):
+        return None
+    stated = architecture.get("input_modalities") or architecture.get("input")
+    if not isinstance(stated, list) or not stated:
+        return None
+    return "image" in [str(word).lower() for word in stated]
+
+
 def normalise(payload, provider: str = "") -> list:
     """Every model in the provider's answer, in the provider's order, with no cap applied."""
     if isinstance(payload, dict):
@@ -131,6 +149,7 @@ def normalise(payload, provider: str = "") -> list:
             continue
         verdict = classify(model_id, row)
         item = {"id": str(model_id), "kind": verdict["kind"], "chat_capable": verdict["chat_capable"],
+                "vision": vision_of(row),
                 "why": verdict["why"], "owned_by": row.get("owned_by") or row.get("owner")}
         item.update(context_of(row))
         if provider:

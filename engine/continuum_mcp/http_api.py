@@ -2564,8 +2564,23 @@ class ApiServer:
                 attachment_names = [str(a.get("name") or "") for a in attachments if isinstance(a, dict)]
                 set_aside = []
                 if attachments:
+                    # What the model says it takes, asked only when an image is in the message:
+                    # the listing is a network call at most once every five minutes, and a
+                    # message with no picture in it must not pay for it.
+                    vision = None
+                    if any(isinstance(a, dict) and str(a.get("kind") or "").lower() == "image"
+                           for a in attachments):
+                        vision = model_vision(app, model)
+                        if vision is None:
+                            app.run_log.append({
+                                "event": "vision_unstated",
+                                "model": f"{model.get('provider')}/{model.get('model')}",
+                                "note": "the provider states nothing about this model's inputs, so "
+                                        "the image was sent as it always was",
+                            })
                     messages, set_aside = _with_attachments(
-                        messages, attachments, session_id=str(body.get("session_id") or ""))
+                        messages, attachments, session_id=str(body.get("session_id") or ""),
+                        vision=vision)
                 # The chat route is not an MCP client, so it never receives the server's
                 # instructions. The same contract is prepended here: ours first, the caller's own
                 # system message after it, and theirs is never overwritten or dropped.
@@ -3701,6 +3716,10 @@ SET_ASIDE_SAID = {
     "ifc_needs_cloud": "{name}: an IFC is read through Autodesk Model Derivative, not on this machine, so it was left out",
     "rvt_needs_product": "{name}: a Revit model needs Revit installed, so it was left out",
     "no_reader": "{name}: this build has no reader for that drawing format, so it was left out",
+    # The model's own statement, not our guess: a provider that says its model does not take
+    # images is believed before the request is built, so the picture is never sent and then
+    # dropped by a model that could not read it.
+    "model_cannot_see_images": "{name}: the model this message goes to states that it does not take images, so the image was left out",
 }
 
 # What the chat accepts as a drawing. The same reader dwg.inspect uses reads it: a drawing is
@@ -3785,7 +3804,31 @@ def _safe_file_name(name: str, index: int, ext: str) -> str:
     return f"{index}-{stem}"
 
 
-def _with_attachments(messages: list, attachments: list, session_id: str = "") -> tuple[list, list]:
+def model_vision(app, model: dict):
+    """Whether the model this request names states that it takes images: True, False, or None.
+
+    None is not False. A provider that states nothing about a model's inputs has not said the
+    model cannot see, and a guard that read silence as a refusal would take the picture away from
+    a model that can read it. Only a provider that states its model's inputs is believed, and
+    what it states is what the request is built from.
+    """
+    provider = str((model or {}).get("provider") or "")
+    name = str((model or {}).get("model") or "")
+    if not provider or not name:
+        return None
+    try:
+        listed = app.provider_models(provider)
+    except Exception:  # noqa: BLE001 - a listing that cannot be read is not a refusal
+        return None
+    for entry in (listed.get("models") or []):
+        if str(entry.get("id") or "") == name:
+            stated = entry.get("vision")
+            return stated if isinstance(stated, bool) else None
+    return None
+
+
+def _with_attachments(messages: list, attachments: list, session_id: str = "",
+                      vision=None) -> tuple[list, list]:
     """Turn the contract's `attachments` into content the model receives.
 
     The request, for anyone who has to send one: POST /v1/chat with
@@ -3822,6 +3865,12 @@ def _with_attachments(messages: list, attachments: list, session_id: str = "") -
         kind = str(item.get("kind") or "").lower()
         name = str(item.get("name") or f"attachment-{index}")
         if kind == "image":
+            # A model the provider says takes no images is not sent one. The file is set aside
+            # with its own reason before anything leaves this process, so the person is told
+            # which file stayed behind and why, and no picture is sent and then dropped.
+            if vision is False:
+                put_aside(name, kind, "model_cannot_see_images")
+                continue
             mime = str(item.get("mime") or "image/png")
             raw = item.get("data_b64")
             if not mime.startswith("image/") or not raw:
