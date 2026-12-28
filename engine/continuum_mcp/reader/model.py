@@ -1457,7 +1457,13 @@ def build_model(path, wall_height: float | None = None, svg_path: str | None = N
     stairs_unlinked = [{"id": stair["id"], "reason": stair["rise_reason"]}
                        for stair in stairs if stair.get("rise_mm") is None]
 
+    # `hatch_prims` is carried here for the same reason it is carried on a wall: this dict is a
+    # hand-written list of keys, and a key left out is a fact the reader measured and the model
+    # threw away. A plate rebuilt without its fill was a plate the fill belonged to and could not
+    # name - 39 lines on 26-3 were counted as inside an element and carried by none.
     plates = [{"id": p["id"], "kind": p.get("kind", "slab_edge"), "prims": p.get("prims") or [],
+               "hatch_prims": p.get("hatch_prims") or [],
+               "hatched": bool(p.get("hatch_prims")),
                "certainty": "observed",
                "start": p["start"],
                "end": p["end"], "thickness": p["thickness"], "length": p["length"],

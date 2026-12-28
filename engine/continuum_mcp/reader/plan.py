@@ -1198,6 +1198,7 @@ def _fills(drawing, walls, plates, columns, slabs):
                                      if w.startswith("placed:") or w.startswith("fill:"))
     report["lines_in_placed_elements"] = sum(1 for w in home.values() if w.startswith("placed:"))
     report["lines_in_fill_elements"] = sum(1 for w in home.values() if w.startswith("fill:"))
+    report["_home"] = dict(home)
     report["ambiguous_lines"] = sum(1 for w in home.values() if w == "split")
     report["unclaimed_lines"] = sum(1 for w in home.values() if w == "unclaimed")
     report["lines_without_region"] = sum(1 for w in home.values() if w == "no_region")
@@ -5072,8 +5073,9 @@ def _recognise(drawing, wall_height: float | None = None) -> dict:
     rooms = _rooms_bound_by(rooms, walls)
     # A hatch that closes a region and sits in no element is a plate: concrete that carries load
     # has to be an element before its fill can belong to anything, and a building with no slabs
-    # is not a building. The fills are given homes here, after the walls and columns exist.
-    fills = _fills(drawing, walls, plates, columns, slabs)
+    # is not a building. The fills are given their homes further down, once the walls this model
+    # actually ships are the ones standing: a line given to a wall that the pier split then
+    # replaced was counted as inside an element and present in none - 113 of them on 26-3.
     grid = _grid(drawing, axis_layers)
     level_annotations = _level_annotations(drawing)
     storeys = sorted({m["elevation_mm"] for m in level_annotations})
@@ -5089,10 +5091,6 @@ def _recognise(drawing, wall_height: float | None = None) -> dict:
     for prim in drawing.prims:
         if prim.get("id") in dimension_ids:
             used[id(prim)] = "dimension"
-    hatches = _wall_hatches(drawing, walls)
-    for wall in walls:
-        wall["hatch_prims"] = hatches.get(wall["id"], [])
-        wall["hatched"] = bool(wall["hatch_prims"])
     # The filled regions the drawing closes. The fill inside them belongs to something, and that
     # something was not in the model: 5,001 lines on 26-3 sat on no body for it.
     concrete_areas = _concrete_areas(drawing)
@@ -5140,6 +5138,35 @@ def _recognise(drawing, wall_height: float | None = None) -> dict:
     # reason, the accepted band in design is 2 to 3, and 2 is the one that catches the
     # near-square element; what it takes out is listed by name rather than dropped.
     walls, piers, unmeasured = _split_piers(walls)
+    # One source for a fill's home, and the second one kept as a check instead of a decision.
+    #
+    # `_fills` gives every hatch line exactly one owner: the innermost footprint that holds both
+    # of its ends. A second attribution used to run after it - the wall's own band - and it
+    # overwrote what `_fills` decided, so one line could sit in two walls at once: two walls'
+    # bands can both hold the same line, and P15924 was in W001 and W026 together. An element
+    # measuring another element's fill is a wrong number that looks reasonable, which is the
+    # kind that costs somebody a take-off.
+    #
+    # It runs here, after the split, because the homes belong to the walls this model ships.
+    fills = _fills(drawing, walls, plates, columns, slabs)
+    # The band is not deleted, because it is a real question about the drawing. It is asked
+    # here as a check: what it would have claimed, and every line it would have given to two
+    # walls, is counted and printed. The home stays the one `_fills` decided.
+    band = _wall_hatches(drawing, walls)
+    band_owners = {}
+    for wall_id, ids in band.items():
+        for pid in ids:
+            band_owners.setdefault(pid, []).append(wall_id)
+    band_conflicts = {pid: owners for pid, owners in band_owners.items() if len(owners) > 1}
+    fills["wall_band_lines"] = len(band_owners)
+    fills["wall_band_conflicts"] = len(band_conflicts)
+    fills["wall_band_conflict_examples"] = [
+        {"line": pid, "walls": sorted(owners)}
+        for pid, owners in sorted(band_conflicts.items())[:10]]
+    fills["wall_band_why"] = (
+        "a wall's band is half its thickness plus 1 mm either side of its axis, so two walls "
+        "that meet or overlap can both hold one line; the home is the innermost footprint that "
+        "holds both of that line's ends, and the band decides nothing")
     # The form was decided before this split, so its sentence counted the walls as they stood
     # then: on 08-.dwg it said "118 walls, each paired from two faces" beside a list of 109, and
     # the sentence was false about the nine that left. Two numbers for one thing, in one output.
@@ -5577,6 +5604,27 @@ def _recognise(drawing, wall_height: float | None = None) -> dict:
     counts["wall_length_through_openings_mm"] = round(counts["walls_total_length_mm"]
                                                       + _through
                                                       + counts["facade_corner_zone"]["length_mm"], 1)
+    # The homes, applied to the elements the model ships, by id. A plate rebuilt after the
+    # attribution is a different dict with the same id, so a line given to the old one was
+    # counted as inside an element and carried by none: 39 of them on 26-3. The map is applied
+    # once, here, where every list is final, and then dropped - it is a working map, not a
+    # number the page needs.
+    homes = fills.pop("_home", {})
+    by_id = {}
+    for group in (walls, plates, columns, slabs):
+        for element in group:
+            if element.get("id"):
+                by_id[element["id"]] = element
+    for pid, where in homes.items():
+        if not (where.startswith("placed:") or where.startswith("fill:")):
+            continue
+        element = by_id.get(where.split(":", 1)[1])
+        if element is None:
+            continue
+        hatched = element.setdefault("hatch_prims", [])
+        if pid not in hatched:
+            hatched.append(pid)
+        element["hatched"] = True
     out = {
         "walls": walls,
         "axis_walls": axis_walls,

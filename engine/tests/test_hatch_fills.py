@@ -89,3 +89,26 @@ def test_a_split_fill_is_given_to_nobody(model):
             + fills["lines_without_region"]) == fills["lines"]
     assert fills["lines_repeated"] == 0, (
         f"{fills['lines_repeated']} fill lines were met twice and kept the first home")
+
+def test_one_fill_line_has_one_home_and_the_band_check_says_what_it_would_duplicate(model):
+    """The second attribution is a check, not a source.
+
+    A wall's own band (half its thickness plus a millimetre either side of its axis) was a
+    second attribution that ran after the fills and overwrote them, so one line could be given
+    to two walls: P15924 sat in W001 and W026 at once. What the band would claim is now counted
+    and printed instead, with the lines it would have duplicated, and no line is in two
+    elements' `hatch_prims`.
+    """
+    fills = model["hatch_fills"]
+    assert "wall_band_conflicts" in fills, fills.keys()
+    assert fills["wall_band_conflicts"] >= 0
+    examples = fills["wall_band_conflict_examples"]
+    assert len(examples) <= 10, len(examples)
+    for example in examples:
+        assert len(example["walls"]) >= 2, example
+    held = {}
+    for element in model["walls"] + model["plates"] + model["columns"] + model["slabs"]:
+        for prim_id in element.get("hatch_prims") or ():
+            held.setdefault(prim_id, set()).add(element.get("id"))
+    for example in examples:
+        assert len(held.get(example["line"], ())) <= 1, (example, held.get(example["line"]))
