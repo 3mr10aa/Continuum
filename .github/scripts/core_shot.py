@@ -240,8 +240,15 @@ def main() -> int:
         if not drew_something(window):
             raise Failure(f"the window drew nothing: {w}x{h} came back as "
                           f"{len(window.getcolors(maxcolors=64) or [])} colour(s)")
-        window.save(os.path.join(outdir, f"core-{view}-window.png"))
-        ImageGrab.grab().save(os.path.join(outdir, f"core-{view}-desktop.png"))
+        # A frame taken during the read is written under its own name. It used to be written as
+        # `core-plan-window.png` like every other frame, in a directory of its own that was
+        # newer than the real one, and the gate's search for the newest frame of that name then
+        # found THIS one - so the picture the gate proved was the page before the drawing opened,
+        # byte for byte the same file as the loading frame. Two names is what makes the two
+        # frames two facts.
+        stamp = "-loading" if during_load else ""
+        window.save(os.path.join(outdir, f"core-{view}-window{stamp}.png"))
+        ImageGrab.grab().save(os.path.join(outdir, f"core-{view}-desktop{stamp}.png"))
         if drawing and baseline_mode:
             # The baseline is a drawing with nothing in it: the same page, the same build, the
             # same open path, and a file whose ENTITIES section is empty. It has no journal row
@@ -326,10 +333,17 @@ def main() -> int:
                 # A size that came from a rule must never read as if the file had said it, so the
                 # line travels with the frame it belongs to.
                 units = line.strip()
+    # The sidecar is written either way. Written only when the app said the line, a read that
+    # never got to print it leaves no file, and the gate then says nothing at all about the
+    # duration - which reads exactly like a read that was quick. `not_measured` is the honest
+    # value: the app did not print a duration, so there is no duration to report.
     if open_ms:
         print("open:", open_ms)
-        with open(os.path.join(outdir, f"core-{view}-open.txt"), "w", encoding="utf-8") as handle:
-            handle.write(open_ms + "\n")
+    else:
+        open_ms = "core open: not_measured (the app printed no read duration)"
+        print("open:", open_ms)
+    with open(os.path.join(outdir, f"core-{view}-open.txt"), "w", encoding="utf-8") as handle:
+        handle.write(open_ms + "\n")
     with open(os.path.join(outdir, f"core-{view}-counters.txt"), "w", encoding="utf-8") as handle:
         handle.write(counters + "\n")
     with open(os.path.join(outdir, f"core-{view}-plan.txt"), "w", encoding="utf-8") as handle:

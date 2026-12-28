@@ -104,3 +104,18 @@ def test_the_grid_is_a_superset_for_a_rotated_band():
         if max(along) < -1.0 or min(along) > length + 1.0:
             continue
         assert id(prim) in near, prim["id"]
+
+
+def test_a_fill_that_starts_before_the_wall_and_runs_into_it_is_the_walls():
+    """The cell a fill is filed under is not the cell it ends in.
+
+    A hatch line can start outside the wall and run into its band: the old loop took it,
+    because it asked for an overlap with the wall's length and not for both ends inside it.
+    A grid that files a fill under the cell of its first point only loses it - and the
+    equality test above cannot see that, because every fill in `_case()` starts inside the
+    wall's own box.
+    """
+    drawing, walls = _case()
+    drawing.prims.append(_line("arrives-from-outside", -3000.0, -90.0, 5000.0, -90.0))
+    assert _wall_hatches(drawing, walls) == _slow(drawing, walls)
+    assert "arrives-from-outside" in _wall_hatches(drawing, walls)["w1"]

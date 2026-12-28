@@ -210,7 +210,9 @@ def main():
                         run([sys.executable, os.path.join(".github", "scripts", "core_shot.py"),
                              args.exe, "plan", drawing, "--during-load"],
                             "the loading frame could not be taken")
-                        loading = newest(args.runner_temp, WINDOW, started_loading)
+                        # Its own name, not the gate's: the frame taken during the read is
+                        # evidence beside the gate's picture, never the picture itself.
+                        loading = newest(args.runner_temp, "core-plan-window-loading.png", started_loading)
                         if loading is not None:
                             shutil.copyfile(loading, os.path.join(args.out, out_name.replace(".png", "-loading.png")))
                             print(f"gate user drawing loading: {out_name.replace('.png', '-loading.png')} copied")
@@ -238,10 +240,30 @@ def main():
                         # The read's own duration, into the step summary: a gate that closes on a
                         # read five seconds under its wait has to say so where the verdict is
                         # read. A number that only exists in a log line is a number nobody sees.
+                        # Always, in every case: a duration nobody printed is reported as not
+                        # measured, because a silent line reads as a fast read.
                         beside = shot.replace(WINDOW, "core-plan-open.txt")
+                        duration = "core open: not_measured (no sidecar beside the frame)"
                         if os.path.exists(beside):
                             with open(beside, encoding="utf-8", errors="replace") as handle:
-                                summary(f"his drawing: {wanted} {handle.read().strip()}")
+                                duration = handle.read().strip() or duration
+                        summary(f"his drawing: {wanted} {duration}")
+                        # And the one check that settles whether the gate proved the drawing or
+                        # the loading screen: the two pictures must not be the same picture.
+                        loading_picture = os.path.join(args.out, out_name.replace(".png", "-loading.png"))
+                        if os.path.exists(loading_picture):
+                            with open(loading_picture, "rb") as handle:
+                                loading_digest = hashlib.sha256(handle.read()).hexdigest()
+                            print(f"gate user drawing loading sha256={loading_digest}")
+                            if loading_digest == digest:
+                                line = (f"GATE INCOMPLETE - frame not photographed: {out_name} is the "
+                                        f"loading frame byte for byte (sha256 {digest[:16]}), so the "
+                                        "gate would prove a page with no drawing on it")
+                                print(line)
+                                summary(line)
+                                with open(os.path.join(args.out, "gate-user-frame.missing"), "w",
+                                          encoding="utf-8") as handle:
+                                    handle.write(line + "\n")
     except Exception as error:  # noqa: BLE001 - the picture is recorded as missing, not thrown away
         print(f"gate user drawing: not photographed: {type(error).__name__}: {error}")
     # The rule the user set: his drawings count as open only when one of them is drawn in a
