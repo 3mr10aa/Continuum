@@ -2034,11 +2034,12 @@ jobs:
         # as skipped, which is exactly what it is.
         id: route
         if: ${{ always() && inputs.chain }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $serves = (python .github/scripts/engine_serves.py "${{ inputs.toolchoice_model }}").Trim()
-          Write-Host ("engine route for {0}: {1}" -f "${{ inputs.toolchoice_model }}", $serves)
-          "serves=$serves" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8NoBOM
+        # The value travels in the environment: GitHub substitutes `${{ }}` before the shell sees
+        # an inline script and cannot substitute inside a file, so a script that needs a value is
+        # handed it here instead of quoting an expression the shell would receive as text.
+        env:
+          CONTINUUM_TOOLCHOICE_MODEL: ${{ inputs.toolchoice_model }}
+        run: ./.github/scripts/108-does-the-engine-have-a-tier-for-the-model-under-test.ps1
 
       - name: The weights, the footprint, and the arms - on llama-server with the app's own flags
         # The weights, hash-checked, and the two things measured on them: what the model costs in

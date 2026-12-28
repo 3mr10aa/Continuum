@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-28T07:31Z",
+ "generated_at": "2026-12-28T07:34Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -79,6 +79,12 @@
    "path": ".github/scripts/100-what-out-holds-before-anything-asks-for-it.ps1",
    "bytes": 708,
    "sha256": "1d3c8fa7d8b33f3d3d20fc22b65fdcda96c2be16672c1e00e18a9280abccff75",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/108-does-the-engine-have-a-tier-for-the-model-under-test.ps1",
+   "bytes": 486,
+   "sha256": "b58431afd7ed710f91c7130f3800f8006093689d3b5dcf34f02538b94ec5fca8",
    "state": "unclassified"
   },
   {
@@ -857,8 +863,8 @@
   },
   {
    "path": ".github/workflows/build-windows.yml",
-   "bytes": 166272,
-   "sha256": "e359232ccc3a8f8b8195da648f14387a15d4ac16918f202ab717850dde6ebf0e",
+   "bytes": 166383,
+   "sha256": "ad5c81cf5142f2765479b1a44b226bf567dcc3a1fbdd7440e5555fe31725128b",
    "state": "unclassified"
   },
   {
@@ -10488,6 +10494,7 @@
   ".github/scripts/09-remove-the-key-from-the-machine.ps1",
   ".github/scripts/10-preflight-the-version-the-binary-name-and-the-engine-package.ps1",
   ".github/scripts/100-what-out-holds-before-anything-asks-for-it.ps1",
+  ".github/scripts/108-does-the-engine-have-a-tier-for-the-model-under-test.ps1",
   ".github/scripts/11-the-mark-record-adds-up.ps1",
   ".github/scripts/12-build-the-second-interface-release-msvc.ps1",
   ".github/scripts/13-the-rust-test-suite.ps1",
