@@ -320,6 +320,19 @@ def _caps_for(segs):
         faces = {"H": [], "V": []}
         for seg in items:
             faces[seg["o"]].append(seg)
+        # The faces are filed by where they sit across the layer, so a cap's end asks about the
+        # faces within one tolerance of it instead of every face in the layer. Every cap against
+        # every face is 22.4% of the read on his plan (run 52236527412, step 96, the profile at
+        # line 26536: `_caps_for  plan.py:332`), and the question a cap asks is local by
+        # definition - the face has to be within CAP_END_TOL of its end. The test is unchanged.
+        # A layer of a few hundred segments does not need the index: building it costs more
+        # than the loop it replaces (5 ms to 8 ms on 26-3). The index is for the layers that
+        # make a read slow, and those are the ones with thousands of faces.
+        indexed = len(items) >= 400
+        bands = {"H": defaultdict(list), "V": defaultdict(list)}
+        if indexed:
+            for seg in items:
+                bands[seg["o"]][int(math.floor(seg["off"] / CAP_END_TOL))].append(seg)
         counts = {}
         for cap in items:
             length = round(cap["b"] - cap["a"], 1)
@@ -328,7 +341,14 @@ def _caps_for(segs):
             other = "V" if cap["o"] == "H" else "H"
             on_a_face = 0
             for end in (cap["a"], cap["b"]):
-                for face in faces[other]:
+                if indexed:
+                    key = int(math.floor(end / CAP_END_TOL))
+                    near = list(bands[other].get(key - 1) or ())
+                    near += list(bands[other].get(key) or ())
+                    near += list(bands[other].get(key + 1) or ())
+                else:
+                    near = faces[other]
+                for face in near:
                     if (abs(face["off"] - end) <= CAP_END_TOL
                             and face["a"] - CAP_END_TOL <= cap["off"] <= face["b"] + CAP_END_TOL):
                         on_a_face += 1
