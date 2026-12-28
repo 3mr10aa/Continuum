@@ -749,6 +749,12 @@ def _bodies(segs, bands=None, allow_fallback=True, refused=None):
     """
     if refused is not None:
         refused["analyses"] = refused.get("analyses", 0) + 1
+    # Asked once, not once per pair. This was read inside the pair loop, and on his plan the
+    # profile puts `os.environ.get` and the encoding work under it at 7.3% + 2.7% + 6.3% of the
+    # whole read (run 52236527412, step 96: `__getitem__ <frozen os>:714`, `encodekey`, `get`) -
+    # sixteen percent of a two-minute read spent looking up an environment variable that never
+    # changes while the function runs.
+    probe = bool(os.environ.get("PROTO_WALL_PROBE"))
     groups = defaultdict(list)
     for index, seg in enumerate(segs):
         groups[(seg["layer"], seg["o"])].append(index)
@@ -792,7 +798,7 @@ def _bodies(segs, bands=None, allow_fallback=True, refused=None):
                         _refuse(refused, first, second, key)
                     continue
                 counts[key]["pairs"] += 1
-                if os.environ.get("PROTO_WALL_PROBE") and 200.0 <= thickness <= 260.0:
+                if probe and 200.0 <= thickness <= 260.0:
                     # The nine-inch wall. On Overall_Plan the histogram outside this function
                     # finds 307 faces with a partner 228.6 mm away that overlaps them, and this
                     # function keeps none: either the pairs never arrive here, or they arrive
@@ -815,7 +821,7 @@ def _bodies(segs, bands=None, allow_fallback=True, refused=None):
                 a, b = max(first["a"], second["a"]), min(first["b"], second["b"])
                 if b - a < MIN_OVERLAP:
                     counts[key]["no_overlap"] += 1
-                    if os.environ.get("PROTO_WALL_PROBE") and len(samples[key]["rejected"]) < 3:
+                    if probe and len(samples[key]["rejected"]) < 3:
                         # The pair the rule refused, with every number that decided it. A count
                         # of 498,538 says the pairs are not walls; it does not say whether the
                         # two faces are 228 mm apart and short, or metres apart and long.
@@ -825,7 +831,7 @@ def _bodies(segs, bands=None, allow_fallback=True, refused=None):
                              round(thickness, 1), round(b - a, 1)])
                     continue
                 counts[key]["kept"] += 1
-                if os.environ.get("PROTO_WALL_PROBE") and len(samples[key]["kept"]) < 3:
+                if probe and len(samples[key]["kept"]) < 3:
                     samples[key]["kept"].append(
                         [round(first["off"], 1), round(first["a"], 1), round(first["b"], 1),
                          round(second["off"], 1), round(second["a"], 1), round(second["b"], 1),

@@ -22,6 +22,7 @@ import json
 import math
 import os
 import statistics
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -241,6 +242,9 @@ def read_drawing(path: str, wall_height: float | None = None, svg_path: str | No
     # quickly prints nothing, so this costs a slow file one frame walk per 50 ms and a fast
     # file nothing at all.
     from .slowread import sampled
+    # The read's own time, apart from the fetch and apart from the request: the file is already
+    # on disk when this starts, so this is the number that says what the reader costs.
+    read_started = time.time()
     try:
         with sampled(f"read {Path(named).name}"), progress.heartbeat(request):
             built, drawing, plan = build_model(named, wall_height=wall_height, svg_path=svg_path,
@@ -254,6 +258,8 @@ def read_drawing(path: str, wall_height: float | None = None, svg_path: str | No
         # answers must not be waiting for the next drawing to ask the same question.
         from .reader.plan import _caps_forget
         _caps_forget()
+    print(f"geometry: read {Path(named).name} {int((time.time() - read_started) * 1000)} ms",
+          file=sys.stderr, flush=True)
 
     # A wall parked far from the plan is not part of it: it is dropped here, before any count
     # is taken, so the number on the frame is the number of walls the page draws.

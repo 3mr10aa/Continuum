@@ -41,6 +41,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 import tempfile
 import urllib.error
 import urllib.parse
@@ -100,18 +101,38 @@ def expectation(case):
 
 
 def fetch(url, expected_sha, expected_bytes, destination):
-    """The file at url, verified against the sha the manifest pins it to."""
+    """The file at url, verified against the sha the manifest pins it to.
+
+    A download is not the gate's subject. `raw.githubusercontent.com` answered `503 Backend.max_conn
+    reached` 179 times in one run (52237437461), and that turned a run red for a reason that says
+    nothing about this build. So: a copy already on disk with the right sha is used and the time it
+    took is printed as `fetch: ... cached`; a download is tried four times with a short backoff,
+    because a 503 is the server asking for a moment; and what the read costs is printed apart from
+    what the fetch cost, so a slow network can never be read as a slow reader.
+    """
+    started = time.time()
     if os.path.exists(destination):
         with open(destination, "rb") as handle:
             digest = hashlib.sha256(handle.read()).hexdigest()
         if digest == expected_sha:
+            print(f"fetch: {os.path.basename(destination)} 0 ms cached")
             return destination
-    request = urllib.request.Request(url, headers={"User-Agent": "continuum-gate"})
-    try:
-        with urllib.request.urlopen(request, timeout=300) as answer:
-            payload = answer.read()
-    except Exception as error:
-        raise Failure(f"could not fetch {url}: {type(error).__name__}: {error}")
+    payload = None
+    last = None
+    for attempt in range(4):
+        request = urllib.request.Request(url, headers={"User-Agent": "continuum-gate"})
+        try:
+            with urllib.request.urlopen(request, timeout=300) as answer:
+                payload = answer.read()
+            break
+        except Exception as error:  # noqa: BLE001 - retried below, and named if it never works
+            last = error
+            print(f"fetch: {os.path.basename(destination)} attempt {attempt + 1} failed: "
+                  f"{type(error).__name__}: {error}")
+            time.sleep(2 * (attempt + 1))
+    if payload is None:
+        raise Failure(f"could not fetch {url} after 4 attempts: {type(last).__name__}: {last}")
+    print(f"fetch: {os.path.basename(destination)} {int((time.time() - started) * 1000)} ms downloaded")
     digest = hashlib.sha256(payload).hexdigest()
     if expected_sha and digest != expected_sha:
         raise Failure(f"{url} hashes to {digest}, and the manifest pins {expected_sha}; the file changed under the gate")

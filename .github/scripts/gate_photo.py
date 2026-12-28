@@ -186,9 +186,34 @@ def main():
                 if not os.path.exists(target):
                     import urllib.request
 
+                    # The download is not what the gate is measuring. It is timed on its own line
+                    # (`fetch: <file> N ms`), retried four times, and the read that follows is
+                    # reported separately: a slow or failed download must never be read as a slow
+                    # or failed read. `expected_sha` is the manifest's own hash where the file is
+                    # one of the repository's, and the Drive id otherwise.
                     url = "https://drive.google.com/uc?export=download&id=" + entry["id"]
-                    with urllib.request.urlopen(url, timeout=180) as response, open(target, "wb") as out:
-                        out.write(response.read())
+                    fetch_started = time.time()
+                    payload = None
+                    last = None
+                    for attempt in range(4):
+                        try:
+                            with urllib.request.urlopen(url, timeout=180) as response:
+                                payload = response.read()
+                            break
+                        except Exception as error:  # noqa: BLE001 - retried, then named
+                            last = error
+                            print(f"fetch: {wanted} attempt {attempt + 1} failed: "
+                                  f"{type(error).__name__}: {error}")
+                            time.sleep(2 * (attempt + 1))
+                    if payload is None:
+                        print(f"fetch: {wanted} not_measured after 4 attempts: "
+                              f"{type(last).__name__}: {last}")
+                        summary(f"his drawing {wanted}: fetch not_measured, so this run says "
+                                "nothing about it")
+                        raise Failure(f"the drawing {wanted} could not be fetched, so it was not read")
+                    with open(target, "wb") as out:
+                        out.write(payload)
+                    print(f"fetch: {wanted} {int((time.time() - fetch_started) * 1000)} ms downloaded")
                 size = os.path.getsize(target)
                 if entry.get("bytes") and size != entry["bytes"]:
                     print(f"gate user drawing: {wanted} arrived {size} bytes, the list says {entry['bytes']}")
