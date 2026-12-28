@@ -49,3 +49,20 @@ def test_the_preflight_exits_zero_so_only_its_throw_decides_failure():
     # for the statement and not for the spaces in front of it.
     assert any(line.strip() == "exit 0" for line in tail.splitlines()), (
         "the step inherits python's exit code (2 for drift) without an explicit exit 0")
+
+
+def test_the_converter_s_files_are_named_in_the_manifest_and_nowhere_else():
+    """One list of the converter's files, and it is `ci/drawings/manifest.json`'s.
+
+    The five names existed twice - once in the step that copies and hashes them from the
+    manifest, once typed into the step that checks the payload carries them - so a file added to
+    the manifest was copied and never checked, and a name edited in one place and not the other
+    failed a build that was correct. The build reads `converter.files` in both places now, and
+    this is what keeps a third copy from being typed.
+    """
+    text = build_text()
+    for name in ("dwg2dxf.exe", "libredwg-0.dll", "libiconv-2.dll",
+                 "libpcre2-8-0.dll", "libpcre2-16-0.dll"):
+        assert f"'dwg/{name}'" not in text, (
+            f"dwg/{name} is typed again in the build: the manifest's converter.files is the one "
+            "list, and a second one goes stale")

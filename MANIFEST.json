@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-28T10:03Z",
+ "generated_at": "2026-12-28T10:55Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -191,8 +191,8 @@
   },
   {
    "path": ".github/scripts/28-the-dwg-converter-goes-into-the-payload-libredwg-s-dwg2dxf-p.ps1",
-   "bytes": 4590,
-   "sha256": "63d83781704a5a2d742b1bcaa5033cff94edec077226eaefc7ce2bfa0c7890a3",
+   "bytes": 5000,
+   "sha256": "4c051a7f39ead8c1d92599403b2b6bceca4d916df673cb83fa948830113e42b0",
    "state": "unclassified"
   },
   {
@@ -305,8 +305,8 @@
   },
   {
    "path": ".github/scripts/47-clean-the-payload-nothing-of-this-build-machine-travels.ps1",
-   "bytes": 2918,
-   "sha256": "5f88a5512d406a995a85c772b9657376b2fc2680c8ce9cd16dfab6626ba81329",
+   "bytes": 3309,
+   "sha256": "12ae485cd8144ead906428918fc216a0cd03a1b70dd1ba2628de392f91c0ca17",
    "state": "unclassified"
   },
   {
@@ -863,8 +863,8 @@
   },
   {
    "path": ".github/workflows/build-windows.yml",
-   "bytes": 167457,
-   "sha256": "20d9585b96bfa49ac0ea3164893ad5c66f43b3aa9e4b15813af175744a5492c1",
+   "bytes": 167576,
+   "sha256": "ba292cfaa737cd98dc6f919fa581e4e8d2fe8046a2042887795ec8cbc76edd95",
    "state": "unclassified"
   },
   {
@@ -3791,8 +3791,8 @@
   },
   {
    "path": "engine/tests/test_build_workflow_contract.py",
-   "bytes": 2456,
-   "sha256": "99e13333fe7a63633891b1ca844b2c1768456ac5c83c2d8834647ba6292d6d62",
+   "bytes": 3402,
+   "sha256": "81da4c945aea95fc92399d3a60b745d17d66ff79c0c640cdbebeb34bf684681d",
    "state": "unclassified"
   },
   {

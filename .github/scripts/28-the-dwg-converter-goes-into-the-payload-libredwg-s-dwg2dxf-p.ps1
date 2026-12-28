@@ -28,7 +28,13 @@ foreach ($f in $conv.files) {
   Write-Host ("converter: {0} {1} bytes, sha256 {2}" -f $f.name, $bytes, $hash)
 }
 $lines -join "`n" | Out-File -FilePath (Join-Path $dest 'PROVENANCE.txt') -Encoding utf8NoBOM
-foreach ($rel in @('dwg/dwg2dxf.exe','dwg/libredwg-0.dll','dwg/libiconv-2.dll','dwg/libpcre2-8-0.dll','dwg/libpcre2-16-0.dll','dwg/COPYING','dwg/SOURCE-OFFER.txt','dwg/PROVENANCE.txt')) {
+# The names come from the manifest's own `converter.files`, not from a second list typed here.
+# They were typed here, and the five names existed twice: a file added to the manifest would be
+# copied and hashed above and then never checked, and a name edited in one place and not the
+# other fails a build that is correct. COPYING, SOURCE-OFFER.txt and PROVENANCE.txt are the
+# payload's own and are not the archive's list, so they stay named.
+$needed = @($conv.files | ForEach-Object { "dwg/$($_.name)" }) + @('dwg/COPYING','dwg/SOURCE-OFFER.txt','dwg/PROVENANCE.txt')
+foreach ($rel in $needed) {
   if (-not (Test-Path (Join-Path 'package' $rel))) { throw "the payload is missing $rel" }
 }
 # The hashes say the files are the ones the manifest pins. They do not say the program runs: a

@@ -20,7 +20,12 @@ if ($pyc -gt 0) { throw "$pyc .pyc files are still in the payload" }
 # engine\scripts\voice_smoke.py was never installed because no [Files] line names it.
 Remove-Item 'package/engine' -Recurse -Force -ErrorAction SilentlyContinue
 if (Test-Path 'package/engine') { throw 'the payload still carries engine\scripts\voice_smoke.py, a build harness that must not ship' }
-foreach ($rel in @('shell/continuum-ui.exe','shell/msvcp140.dll','shell/vcruntime140.dll','shell/vcruntime140_1.dll','py/python.exe','py/pythonw.exe','Continuum.vbs','Continuum.bat','launcher.ps1','update.ps1','version.txt','py/Lib/site-packages/win32/win32api.pyd','py/pywintypes312.dll','dwg/dwg2dxf.exe','dwg/libredwg-0.dll','dwg/COPYING','dwg/SOURCE-OFFER.txt','dwg/PROVENANCE.txt')) {
+# The converter's five names are the manifest's, not a copy of them: this list and the step that
+# copies the files both named them, so a file added to the manifest was copied and never checked
+# here. The rest are the payload's own and have no other list to come from.
+$conv = (Get-Content ci/drawings/manifest.json -Raw | ConvertFrom-Json).converter
+$needed = @($conv.files | ForEach-Object { "dwg/$($_.name)" }) + @('dwg/COPYING','dwg/SOURCE-OFFER.txt','dwg/PROVENANCE.txt') + @('shell/continuum-ui.exe','shell/msvcp140.dll','shell/vcruntime140.dll','shell/vcruntime140_1.dll','py/python.exe','py/pythonw.exe','Continuum.vbs','Continuum.bat','launcher.ps1','update.ps1','version.txt','py/Lib/site-packages/win32/win32api.pyd','py/pywintypes312.dll')
+foreach ($rel in $needed) {
   if (-not (Test-Path (Join-Path 'package' $rel))) { throw "the payload is missing $rel" }
 }
 Write-Host "payload cleaned: no session, no secrets, no bytecode, and every file the shortcuts need is there"

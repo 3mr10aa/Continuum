@@ -1912,6 +1912,10 @@ jobs:
           name: gate-frames
           path: |
             out/gate-*.png
+            out/gate-*.counters
+            out/gate-*.plan
+            out/gate-*.units
+            out/gate-*.source
             ${{ runner.temp }}/version-band-cases.json
           if-no-files-found: warn
           retention-days: 7
