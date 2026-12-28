@@ -10635,8 +10635,31 @@ fn gate_plan(c: &core::Core) {
                 .collect()
         })
         .unwrap_or_default();
+    // Every wall's length, not the first four: four numbers out of 740 answer nothing about
+    // whether those 740 are walls or fragments, and "is 740 real?" was a question the frame
+    // could not answer either. The shortest, the median, the longest and the count under half a
+    // metre are printed with the rest, so a drawing that came out in pieces says so in numbers.
+    let mut lengths: Vec<f32> = c
+        .model
+        .as_ref()
+        .map(|m| {
+            m.walls
+                .iter()
+                .map(|w| {
+                    let dx = w.end[0] - w.start[0];
+                    let dy = w.end[1] - w.start[1];
+                    (dx * dx + dy * dy).sqrt()
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    lengths.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let shortest = lengths.first().copied().unwrap_or(0.0);
+    let median = lengths.get(lengths.len() / 2).copied().unwrap_or(0.0);
+    let longest = lengths.last().copied().unwrap_or(0.0);
+    let under_half_metre = lengths.iter().filter(|l| **l < 500.0).count();
     println!(
-        "gate plan: plan_span={:.0} plan_center=({:.0},{:.0}) plan_box={}..{} plan_box_size={} walls=[{}] shapes={}",
+        "gate plan: plan_span={:.0} plan_center=({:.0},{:.0}) plan_box={}..{} plan_box_size={} walls=[{}] shapes={} wall_lengths=count:{} min:{:.0} median:{:.0} max:{:.0} under_500mm:{}",
         c.plan_span,
         c.plan_center[0],
         c.plan_center[1],
@@ -10644,7 +10667,12 @@ fn gate_plan(c: &core::Core) {
         box_max,
         box_size,
         walls.join(","),
-        c.plan.len()
+        c.plan.len(),
+        lengths.len(),
+        shortest,
+        median,
+        longest,
+        under_half_metre
     );
 }
 
