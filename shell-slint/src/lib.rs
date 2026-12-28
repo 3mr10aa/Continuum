@@ -10715,15 +10715,34 @@ fn core_open(ui: slint::Weak<AppWindow>, st: std::sync::Arc<std::sync::Mutex<cor
         let poll_ui = ui.clone();
         let poll_request = request_id.clone();
         std::thread::spawn(move || {
+            // The stage is read from the file the engine writes, not asked for over HTTP. A
+            // request every second for two minutes is 120 more requests on the one engine that
+            // is already reading a 25,000-primitive drawing, and whether that costs the read
+            // anything was a guess either way. A file on the same disk costs nothing and cannot
+            // queue behind the read: zero requests, and the page stops polling the instant the
+            // read returns.
+            let mut unreadable = 0;
             while !read_finished.load(std::sync::atomic::Ordering::Relaxed) {
-                std::thread::sleep(std::time::Duration::from_millis(250));
+                std::thread::sleep(std::time::Duration::from_millis(1000));
                 if read_finished.load(std::sync::atomic::Ordering::Relaxed) {
                     break;
                 }
-                let route = format!("/v1/geometry/progress?id={}", query_escape(&poll_request));
-                let Ok((200, Some(v))) = http_with_timeout("GET", &route, None, 5) else {
+                let Some(file) = progress_path(&poll_request) else { break };
+                let Ok(text) = std::fs::read_to_string(&file) else {
+                    // No file yet is the normal state before the read starts, not a failure.
                     continue;
                 };
+                let parsed = serde_json::from_str::<serde_json::Value>(&text);
+                let Ok(v) = parsed else {
+                    // A half-written file is possible once; twice in a row is a file this page
+                    // cannot read, and polling it for another two minutes helps nobody.
+                    unreadable += 1;
+                    if unreadable >= 2 {
+                        break;
+                    }
+                    continue;
+                };
+                unreadable = 0;
                 let stage = v.get("stage").and_then(|x| x.as_str()).unwrap_or("");
                 if stage.is_empty() || stage == "unknown" {
                     continue;
@@ -18767,6 +18786,22 @@ fn http(method: &str, path: &str, body: Option<&serde_json::Value>) -> Result<(u
 
 /// The same call with its own ceiling, so the next slow route does not inherit the wrong
 /// number by sitting on the generic one.
+/// Where the engine writes what a read is doing: the data directory's `progress` folder, the
+/// same directory the journal and the session file live in.
+fn progress_path(request: &str) -> Option<std::path::PathBuf> {
+    let journal = crate::core::journal_path()?;
+    let folder = journal.parent()?.join("progress");
+    let safe: String = request
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(80)
+        .collect();
+    if safe.is_empty() {
+        return None;
+    }
+    Some(folder.join(format!("{safe}.json")))
+}
+
 /// What a read's stage says on the page, in the words the person reads.
 ///
 /// The count is the reader's own number - records taken, elements counted - and it is isolated
