@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-28T08:36Z",
+ "generated_at": "2026-12-28T09:06Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -941,8 +941,8 @@
   },
   {
    "path": "CREDITS.md",
-   "bytes": 23199,
-   "sha256": "ec864fa469a9b4cba4aa5cbad80045c4f2c2d4810657839dfe35cd5e2e354738",
+   "bytes": 23892,
+   "sha256": "a6849e02c8f6366b2fe18e7f988d126525c194605e06635bf6b9932ca346c0f5",
    "state": "unclassified"
   },
   {
@@ -995,8 +995,8 @@
   },
   {
    "path": "NOTICE",
-   "bytes": 4390,
-   "sha256": "44e9ab7cf14fc6fc14f6e860cdbe378bafe05d118636690763844e27b7da5160",
+   "bytes": 5067,
+   "sha256": "93879c70dd8695d000fa70ded2541de25e61041d3628f012d795befa8ffd9580",
    "state": "unclassified"
   },
   {
@@ -10187,8 +10187,8 @@
   },
   {
    "path": "tools/check-licences.py",
-   "bytes": 11395,
-   "sha256": "164f7ebcd1a19ec2e6aab1b078fa3da88174505d877375df30fc52ec107ddf5c",
+   "bytes": 12021,
+   "sha256": "01d32a76165e59f571f777af67e0d2851fb4704023c29bf533963c0439a429f7",
    "state": "unclassified"
   },
   {

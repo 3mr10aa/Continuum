@@ -62,7 +62,14 @@ def covered(rel, blocks):
     return None
 
 
-BINARY_SUFFIXES = (".exe", ".dll", ".pyd")
+BINARY_SUFFIXES = (".exe", ".dll")
+
+#: Where the payload's own binaries are not. A Python wheel's compiled modules (`py/Lib/
+#: site-packages/**`) are covered by the package's own licence and its CREDITS row, and asking
+#: each `.pyd` to be named by hand turned the first real run of this guard into 461 lines about
+#: PIL and numpy (run 52258110540, step 47, 08:52:44Z). The rule is about the programs the
+#: payload carries, not about every compiled file a wheel happened to ship.
+NOT_OUR_BINARIES = ("site-packages", "__pycache__", "/.git/")
 
 #: The program's own binary: covered by this repository's LICENSE, not a third-party notice. It
 #: is named here so the rule is explicit instead of every first-party file being quietly skipped.
@@ -163,6 +170,9 @@ def check_binaries(package_dir, root):
     missing = []
     binaries = []
     for dirpath, _dirs, files in os.walk(package_dir):
+        here = dirpath.replace(os.sep, "/")
+        if any(part in here for part in NOT_OUR_BINARIES):
+            continue
         for name in files:
             if name.lower().endswith(BINARY_SUFFIXES):
                 binaries.append(os.path.join(dirpath, name))

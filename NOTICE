@@ -11,6 +11,18 @@ program.
 Third-party notices that travel with the program
 ================================================
 
+Microsoft Visual C++ Redistributable (the runtime beside the interface: shell\msvcp140.dll,
+shell\vcruntime140.dll, shell\vcruntime140_1.dll)
+
+  Copyright (C) Microsoft Corporation. All rights reserved.
+
+  These files are Microsoft's redistributable C++ runtime, shipped unmodified so that the
+  interface starts on a machine that has never had Visual Studio installed. They are
+  redistributed under the Microsoft Software License Terms for the Microsoft Visual C++
+  Redistributable, which permit redistribution with an application; the terms are Microsoft's
+  and are not reproduced here. They are at
+  https://learn.microsoft.com/visualstudio/releases/2022/redistribution
+
 GNU LibreDWG 0.15.9622 (the DWG converter: dwg\dwg2dxf.exe with libredwg-0.dll,
 libiconv-2.dll, libpcre2-8-0.dll and libpcre2-16-0.dll)
 
