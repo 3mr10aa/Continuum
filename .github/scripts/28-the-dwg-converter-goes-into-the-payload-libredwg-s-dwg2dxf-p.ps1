@@ -31,4 +31,16 @@ $lines -join "`n" | Out-File -FilePath (Join-Path $dest 'PROVENANCE.txt') -Encod
 foreach ($rel in @('dwg/dwg2dxf.exe','dwg/libredwg-0.dll','dwg/libiconv-2.dll','dwg/libpcre2-8-0.dll','dwg/libpcre2-16-0.dll','dwg/COPYING','dwg/SOURCE-OFFER.txt','dwg/PROVENANCE.txt')) {
   if (-not (Test-Path (Join-Path 'package' $rel))) { throw "the payload is missing $rel" }
 }
+# The hashes say the files are the ones the manifest pins. They do not say the program runs: a
+# missing DLL beside the exe passes every hash check and fails the moment a person opens a DWG.
+# So the program is started here, once, and its exit code is the check.
+$exe = Join-Path $dest $conv.exe
+$version = & $exe --version 2>&1 | Select-Object -First 1
+$code = $LASTEXITCODE
+if ($code -ne 0) {
+  throw ("the converter in the payload does not run: {0} --version exited {1} and said: {2}. The files hash to what the manifest pins, so this is the set being incomplete or the machine missing a runtime - the check exists because a hash cannot answer this." -f $conv.exe, $code, ($version -join ' '))
+}
+$said = ("converter: LibreDWG {0}, {1}" -f $conv.version, ($version -join ' ').Trim())
+Write-Host $said
+$said | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 "converter: LibreDWG $($conv.version) dwg2dxf ships in the payload with its licence, its source offer and its hashes" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8

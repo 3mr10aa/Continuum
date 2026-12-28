@@ -191,8 +191,8 @@
   },
   {
    "path": ".github/scripts/28-the-dwg-converter-goes-into-the-payload-libredwg-s-dwg2dxf-p.ps1",
-   "bytes": 2221,
-   "sha256": "6e9dfebc6f7820306a2be9dbe88f3761ef23216036149041b4df82f63f7d0d32",
+   "bytes": 3099,
+   "sha256": "002589cdc22356ea765ad634df736315446ac3964256946681bced8df2ff544d",
    "state": "unclassified"
   },
   {
