@@ -11,6 +11,35 @@ program.
 Third-party notices that travel with the program
 ================================================
 
+GNU LibreDWG 0.15.9622 (the DWG converter: dwg\dwg2dxf.exe with libredwg-0.dll,
+libiconv-2.dll, libpcre2-8-0.dll and libpcre2-16-0.dll)
+
+  GNU GENERAL PUBLIC LICENSE
+  Version 3, 29 June 2007
+
+  Copyright (C) 2007 Free Software Foundation, Inc. <https://fsf.org/>
+
+  Everyone is permitted to copy and distribute verbatim copies of this license document,
+  but changing it is not allowed.
+
+  This program is free software: you can redistribute it and/or modify it under the terms
+  of the GNU General Public License as published by the Free Software Foundation, either
+  version 3 of the License, or (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful, but WITHOUT ANY
+  WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+  PARTICULAR PURPOSE.  See the GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License along with this
+  program.  If not, see <https://www.gnu.org/licenses/>.
+
+  Copyright (C) the LibreDWG authors, GNU Project.
+  Source: https://github.com/LibreDWG/libredwg/tree/0.15.9622
+  The complete licence text ships in the payload as dwg\COPYING, the offer of source as
+  dwg\SOURCE-OFFER.txt, and the version, archive hash and the hash of every shipped file
+  in dwg\PROVENANCE.txt. The archive is LibreDWG's own Windows build, unmodified; it is
+  pinned in ci/drawings/manifest.json and verified by hash at build time.
+
 whisper.cpp (the speech runner: voice\whisper-cli.exe, whisper.dll, ggml.dll, ggml-base.dll
 and the ggml-cpu-*.dll family)
 

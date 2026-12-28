@@ -1,5 +1,12 @@
 # The DWG round trip, as a CI step
 
+> **UNUSED — superseded by ci/drawings/manifest.json. Do not update; do not import.**
+>
+> Written and measured against the 0.13.4 archive that `local_runtime/libredwg.py` pinned. The
+> payload now pins 0.15.9622 in `ci/drawings/manifest.json` and step 28 of the build assembles it.
+> The numbers below are the ones that were measured, not numbers for the pinned archive: measure
+> them again against it before this step is used. Kept for the record, dated 28 December 2026.
+
 `dxf2dwg` from the LibreDWG build this product already pins can write a DWG from the DXF
 the exporter writes. That is 671,710 bytes on disk and no new download: the two programs
 sit inside `libredwg-0.13.4-win64.zip`, which `local_runtime/libredwg.py` pins by size and

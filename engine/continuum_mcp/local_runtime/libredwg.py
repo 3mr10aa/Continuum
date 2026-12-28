@@ -1,4 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+# UNUSED — superseded by ci/drawings/manifest.json. Do not update; do not import.
+#
+# 28 December 2026: the payload's DWG converter is pinned in ci/drawings/manifest.json
+# (`converter`: version, archive, hash of every file) and assembled by step 28 of the build, and
+# the reader finds it at `dwg\dwg2dxf.exe` through `dxf_reader._converter()` and
+# `reader.drawing.converter()`. Nothing imports this module. It stays for the record - it is the
+# downloader that came first - and it says 0.13.4 while the payload ships 0.15.9622, which is
+# exactly why it may not be updated and why tools/check-licences.py fails the build if a second
+# version is written anywhere without this header.
 """LibreDWG, shipped as three programs and never as a library.
 
 The licence reason is stated here, where the code is, because it decides the shape of

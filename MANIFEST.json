@@ -305,8 +305,8 @@
   },
   {
    "path": ".github/scripts/47-clean-the-payload-nothing-of-this-build-machine-travels.ps1",
-   "bytes": 2362,
-   "sha256": "438effa80fc1746e910249381e808b9c3fd519b4715508d2bb6e21043234bd11",
+   "bytes": 2918,
+   "sha256": "5f88a5512d406a995a85c772b9657376b2fc2680c8ce9cd16dfab6626ba81329",
    "state": "unclassified"
   },
   {
@@ -995,8 +995,8 @@
   },
   {
    "path": "NOTICE",
-   "bytes": 2918,
-   "sha256": "3827296943a2ae82bf9bf2122fd4a24ca22c60c566a2f93b2740ec5aaa8618bf",
+   "bytes": 4390,
+   "sha256": "44e9ab7cf14fc6fc14f6e860cdbe378bafe05d118636690763844e27b7da5160",
    "state": "unclassified"
   },
   {
@@ -1313,8 +1313,8 @@
   },
   {
    "path": "docs/dwg-roundtrip.md",
-   "bytes": 2307,
-   "sha256": "2efec5292db799b1ebaa05f83627610f1b19f09730047333c8ada4f600454529",
+   "bytes": 2784,
+   "sha256": "d183d45c621b352eb23d9311cd7f4330a045e3fdc24a9f4184f0932607450ec2",
    "state": "unclassified"
   },
   {
@@ -2039,8 +2039,8 @@
   },
   {
    "path": "engine/continuum_mcp/local_runtime/libredwg.py",
-   "bytes": 6379,
-   "sha256": "b51e54bcb80033c0d8cbc1058c02a859750d73cf6ce187d44df1566bf3441860",
+   "bytes": 7068,
+   "sha256": "6a7ead6e05f315ddf5c78074489725ad54758909213f584f03866de5366d0b43",
    "state": "unclassified"
   },
   {
@@ -10187,8 +10187,8 @@
   },
   {
    "path": "tools/check-licences.py",
-   "bytes": 4221,
-   "sha256": "c6610f75385338750222f13818769340cd4873698105b3db8f8fca965b1c0a50",
+   "bytes": 11395,
+   "sha256": "164f7ebcd1a19ec2e6aab1b078fa3da88174505d877375df30fc52ec107ddf5c",
    "state": "unclassified"
   },
   {

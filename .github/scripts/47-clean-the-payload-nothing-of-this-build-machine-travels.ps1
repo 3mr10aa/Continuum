@@ -24,3 +24,10 @@ foreach ($rel in @('shell/continuum-ui.exe','shell/msvcp140.dll','shell/vcruntim
   if (-not (Test-Path (Join-Path 'package' $rel))) { throw "the payload is missing $rel" }
 }
 Write-Host "payload cleaned: no session, no secrets, no bytecode, and every file the shortcuts need is there"
+
+# Every binary in the payload is named in NOTICE and in CREDITS.md. It is asked here, after the
+# staging steps and not in the licence gate that runs before anything is built, because this is
+# the first moment the binaries exist: a DLL that ships without a notice is a licence obligation
+# nobody wrote down, and the licence gate cannot see a folder that has not been assembled yet.
+& python tools/check-licences.py --binaries package
+if ($LASTEXITCODE -ne 0) { throw "a binary in the payload is not named in NOTICE and CREDITS.md - the list is above" }
