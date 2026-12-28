@@ -10693,9 +10693,77 @@ fn core_open(ui: slint::Weak<AppWindow>, st: std::sync::Arc<std::sync::Mutex<cor
     // the binary's own timestamp, was a cache of the same answer with a weaker key - and it
     // answered every run for two and a half hours while the reader was being fixed underneath
     // it. One cache, in the place that knows what the answer depends on.
+    // The one wait for a read, named here instead of sitting inside a call as a bare number.
+    // A drawing of 25,000 primitives reads in 71 to 120 seconds on the machine this is built
+    // for, so this cap is the number that used to be there - it is not raised for a bigger
+    // file, because a cap that grows to fit the file hides the read instead of showing it. What
+    // the page does while it waits is the fix: it says which stage the read has reached, and a
+    // wait that runs out names that stage instead of saying nothing.
+    const GEOMETRY_WAIT_SECS: u64 = 120;
+    // The page's own name for this read. The progress route is keyed by it, so two reads cannot
+    // read each other's stage - and a stale record from a read that finished is never shown as
+    // this one's.
+    let request_id = format!("read-{}", std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0));
+    let stage_now = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    let read_finished = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    {
+        // The reader says what it is doing; this is the only thing that asks. It stops as soon
+        // as the read returns, so a page that has its drawing stops polling the same instant.
+        let stage_now = stage_now.clone();
+        let read_finished = read_finished.clone();
+        let poll_ui = ui.clone();
+        let poll_request = request_id.clone();
+        std::thread::spawn(move || {
+            while !read_finished.load(std::sync::atomic::Ordering::Relaxed) {
+                std::thread::sleep(std::time::Duration::from_millis(250));
+                if read_finished.load(std::sync::atomic::Ordering::Relaxed) {
+                    break;
+                }
+                let route = format!("/v1/geometry/progress?id={}", query_escape(&poll_request));
+                let Ok((200, Some(v))) = http_with_timeout("GET", &route, None, 5) else {
+                    continue;
+                };
+                let stage = v.get("stage").and_then(|x| x.as_str()).unwrap_or("");
+                if stage.is_empty() || stage == "unknown" {
+                    continue;
+                }
+                let count = v.get("count").and_then(|x| x.as_i64());
+                let line = read_progress_line(stage, count);
+                if line.is_empty() {
+                    continue;
+                }
+                if let Ok(mut held) = stage_now.lock() {
+                    *held = line.clone();
+                }
+                let poll_ui = poll_ui.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = poll_ui.upgrade() {
+                        ui.set_core_status_reason(line.into());
+                    }
+                });
+            }
+        });
+    }
     std::thread::spawn(move || {
-        let route = format!("/v1/geometry?path={}", query_escape(&path));
-        let answer = http_with_timeout("GET", &route, None, 120);
+        let route = format!("/v1/geometry?path={}&request={}",
+                            query_escape(&path), query_escape(&request_id));
+        let answer = http_with_timeout("GET", &route, None, GEOMETRY_WAIT_SECS);
+        read_finished.store(true, std::sync::atomic::Ordering::Relaxed);
+        // A wait that ran out says where it stopped: the last stage the reader recorded, named
+        // on the same line as the failure. "The engine is slow" with no stage is the sentence
+        // that made this frame a coin toss twice.
+        let answer = match answer {
+            Ok(pair) => Ok(pair),
+            Err(error) => {
+                let last = stage_now.lock().map(|held| held.clone()).unwrap_or_default();
+                if last.is_empty() {
+                    Err(error)
+                } else {
+                    Err(format!("{error} — {last}"))
+                }
+            }
+        };
         let _ = slint::invoke_from_event_loop(move || {
             core_show_answer(ui, st, answer, started, Some(path.clone()));
         });
@@ -18699,6 +18767,36 @@ fn http(method: &str, path: &str, body: Option<&serde_json::Value>) -> Result<(u
 
 /// The same call with its own ceiling, so the next slow route does not inherit the wrong
 /// number by sitting on the generic one.
+/// What a read's stage says on the page, in the words the person reads.
+///
+/// The count is the reader's own number - records taken, elements counted - and it is isolated
+/// with the marks the strip uses for every number, so an Arabic sentence does not reorder it.
+fn read_progress_line(stage: &str, count: Option<i64>) -> String {
+    let number = count
+        .map(|c| crate::core::page::state::PageState::isolated(&digits(&format!("{c}"))))
+        .unwrap_or_default();
+    match stage {
+        "convert" => tr("بحوّل الـDWG إلى DXF…", "converting the DWG to DXF…"),
+        "open" => tr("بفتح الملف…", "opening the file…"),
+        "read" => {
+            if number.is_empty() {
+                tr("بقرا الرسمة…", "reading the drawing…")
+            } else {
+                trf(format!("بقرا الرسمة: {number} سجل"), format!("reading the drawing: {number} records"))
+            }
+        }
+        "walls" => {
+            if number.is_empty() {
+                tr("بعدّ العناصر…", "counting the elements…")
+            } else {
+                trf(format!("بعدّ العناصر: {number} عنصر"), format!("counting the elements: {number}"))
+            }
+        }
+        "model" => tr("النموذج جاهز، بصفحه…", "the model is ready, laying out the page…"),
+        _ => String::new(),
+    }
+}
+
 fn http_with_timeout(method: &str, path: &str, body: Option<&serde_json::Value>, seconds: u64)
     -> Result<(u16, Option<serde_json::Value>), String> {
     let (end, tok) = session()?;
