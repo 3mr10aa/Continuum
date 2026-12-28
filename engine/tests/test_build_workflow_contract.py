@@ -7,7 +7,24 @@ file is where a line goes missing, so the contract is written down here instead 
 """
 from pathlib import Path
 
-WORKFLOW = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "build-windows.yml"
+ROOT = Path(__file__).resolve().parents[2]
+WORKFLOW = ROOT / ".github" / "workflows" / "build-windows.yml"
+SCRIPTS = ROOT / ".github" / "scripts"
+
+
+def build_text():
+    """Everything the build runs, wherever it lives.
+
+    The steps were moved out of the workflow and into `.github/scripts/` - 5,681 lines of
+    PowerShell against a 512,000-byte ceiling - and these two tests went on reading only the
+    workflow, so they failed on a build that had not lost anything: the lines they look for are
+    in the files the workflow now calls. What the contract is about is that the build still
+    writes what the steps behind it read, not which file those lines are typed in.
+    """
+    parts = [WORKFLOW.read_text(encoding="utf-8")]
+    for script in sorted(SCRIPTS.glob("*.ps1")):
+        parts.append(script.read_text(encoding="utf-8", errors="replace"))
+    return "\n".join(parts)
 
 REQUIRED = [
     '"CONTINUUM_VERSION=$ver" | Out-File -FilePath $env:GITHUB_ENV',
@@ -18,15 +35,17 @@ REQUIRED = [
 
 
 def test_the_preflight_still_exports_what_the_later_steps_read():
-    text = WORKFLOW.read_text(encoding="utf-8")
+    text = build_text()
     missing = [line for line in REQUIRED if line not in text]
     assert not missing, (
         "the preflight no longer writes what the steps behind it read: %s" % missing)
 
 
 def test_the_preflight_exits_zero_so_only_its_throw_decides_failure():
-    text = WORKFLOW.read_text(encoding="utf-8")
+    text = build_text()
     assert "if ($providersExit -eq 1) { throw " in text, "the malformed table no longer stops the build"
     tail = text.split("if ($providersExit -eq 1) { throw ", 1)[1]
-    assert "\n          exit 0\n" in tail, (
+    # The indentation was the YAML's. In a file the line starts at the margin, so the check is
+    # for the statement and not for the spaces in front of it.
+    assert any(line.strip() == "exit 0" for line in tail.splitlines()), (
         "the step inherits python's exit code (2 for drift) without an explicit exit 0")

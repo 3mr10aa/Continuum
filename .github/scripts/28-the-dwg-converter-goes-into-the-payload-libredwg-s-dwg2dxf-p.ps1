@@ -40,6 +40,12 @@ $code = $LASTEXITCODE
 if ($code -ne 0) {
   throw ("the converter in the payload does not run: {0} --version exited {1} and said: {2}. The files hash to what the manifest pins, so this is the set being incomplete or the machine missing a runtime - the check exists because a hash cannot answer this." -f $conv.exe, $code, ($version -join ' '))
 }
+# Running is not the same as being the version the manifest pins: a converter that says 0.13.4
+# while the manifest says 0.15.9622 passes a hash check on files it no longer matches and runs
+# happily. The program's own words are the only place that difference is visible.
+if (-not (($version -join ' ') -match [regex]::Escape($conv.version))) {
+  throw ("the converter runs, but it says '{0}' and the manifest pins {1}" -f ($version -join ' ').Trim(), $conv.version)
+}
 $said = ("converter: LibreDWG {0}, {1}" -f $conv.version, ($version -join ' ').Trim())
 Write-Host $said
 $said | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
