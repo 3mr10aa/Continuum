@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-28T06:05Z",
+ "generated_at": "2026-12-28T06:11Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -119,8 +119,8 @@
   },
   {
    "path": ".github/scripts/gate_photo.py",
-   "bytes": 26431,
-   "sha256": "7032fbd01d67afdbd49d812648c3f973ab1ce63ab1ba60ff47471994c154fb62",
+   "bytes": 29631,
+   "sha256": "fc10a586724dc62598f57250a338a90c81278f3c75ef00d425e59f5651a05b5a",
    "state": "unclassified"
   },
   {
@@ -995,8 +995,8 @@
   },
   {
    "path": "engine/continuum_mcp/core_geometry.py",
-   "bytes": 51257,
-   "sha256": "8e5b9bc046fe4cf917a857c83590e99acff2b0e507e38f8ae6256ca9908b9686",
+   "bytes": 52047,
+   "sha256": "a4ea1b09ee1b008f34ed47573ab691181e7059a0dd8e3efa537b11883cb9e3ca",
    "state": "unclassified"
   },
   {

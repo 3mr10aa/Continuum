@@ -32,6 +32,37 @@ class Failure(Exception):
     """A photograph that did not happen, with the reason the person reading the log needs."""
 
 
+def frame_ink(frame_path, baseline_path):
+    """How many pixels in the canvas differ from the empty page of the same build.
+
+    The window is the whole application, so counting "not background" counts the toolbar, the
+    layer panel and the counters line as drawing. The empty page - a frame of the same build with
+    a drawing open and nothing in it - carries all of that too, so the difference between the two
+    pictures in the canvas area is what the drawing itself added. Measured on run 733's own
+    frames: his plan 71,117, its body 66,567, the section 11,080, and the section's body 0 -
+    zero, which is the frame the gate had called photographed.
+    """
+    try:
+        from PIL import Image, ImageChops
+    except ImportError:
+        return None, 0
+    if not (os.path.exists(frame_path) and os.path.exists(baseline_path)):
+        return None, 0
+    try:
+        frame = Image.open(frame_path).convert("RGB")
+        baseline = Image.open(baseline_path).convert("RGB")
+    except Exception:  # noqa: BLE001 - an unreadable picture is not a measured one
+        return None, 0
+    if frame.size != baseline.size:
+        baseline = baseline.resize(frame.size)
+    width, height = frame.size
+    box = (int(width * 0.20), int(height * 0.25), int(width * 0.80), int(height * 0.75))
+    difference = ImageChops.difference(frame.crop(box), baseline.crop(box))
+    pixels = list(difference.getdata())
+    ink = sum(1 for pixel in pixels if pixel[0] > 16 or pixel[1] > 16 or pixel[2] > 16)
+    return ink, len(pixels)
+
+
 def newest(root, name, after):
     """The newest file called `name` under `root` that was written after `after`.
 
@@ -278,6 +309,34 @@ def main():
     # into the one red that means "the gate did not close" - a green gate with no picture is the
     # lie this block exists to stop, and it is how run 52178370000 reported success while his
     # drawing had produced nothing.
+    # A frame that exists is not a frame with a drawing in it. `gate-user-drawing-hatch-3d.png`
+    # was a completely empty canvas and the gate called it photographed: the file was there, so
+    # the check passed. Each frame is now measured against the empty page of the same build -
+    # the pixels that differ from it in the canvas area - and a frame that added nothing is
+    # named here, in the summary, and in the same marker the missing ones use.
+    ink_floor = 500
+    blank = []
+    for name in ("gate-user-drawing.png", "gate-user-drawing-3d.png",
+                 "gate-user-drawing-hatch.png", "gate-user-drawing-hatch-3d.png"):
+        frame_path = os.path.join(args.out, name)
+        if not os.path.exists(frame_path):
+            continue
+        ink, region = frame_ink(frame_path, os.path.join(args.out, "gate-baseline.png"))
+        if ink is None:
+            print(f"gate frame ink: {name} not_measured (no baseline to compare against)")
+            summary(f"frame {name}: ink not_measured, no baseline frame in this run")
+            continue
+        print(f"gate frame ink: {name} ink_px={ink} of {region}")
+        summary(f"frame {name}: ink_px={ink} of {region}")
+        if ink < ink_floor:
+            blank.append(f"{name} (ink_px={ink})")
+    if blank:
+        line = ("GATE INCOMPLETE - frame shows no drawing: " + ", ".join(blank)
+                + " - the canvas is the empty page, so the gate proves a picture was taken, not a drawing drawn")
+        print(line)
+        summary(line)
+        with open(os.path.join(args.out, "gate-user-frame.missing"), "w", encoding="utf-8") as handle:
+            handle.write(line + "\n")
     missing = [name for name in ("gate-user-drawing.png", "gate-user-drawing-3d.png",
                                  "gate-user-drawing-hatch.png", "gate-user-drawing-hatch-3d.png")
                if not os.path.exists(os.path.join(args.out, name))]

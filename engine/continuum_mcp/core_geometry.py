@@ -249,6 +249,18 @@ def read_drawing(path: str, wall_height: float | None = None, svg_path: str | No
     if dropped.get("count"):
         built["counts"]["walls"] = len(built.get("walls") or [])
         built["counts"]["openings"] = len(built.get("openings") or [])
+    # What the drawing is made of, by type and by the layers each type sits on. The page said
+    # `columns=0` on a plan with a column grid drawn in the middle of it, and nothing in the log
+    # said what those columns are made of - an INSERT of a block, a CIRCLE, a closed LWPOLYLINE.
+    # A census answers it with the file's own names instead of a guess, once per read.
+    _ledger = built.get("ledger") or {}
+    _types = _ledger.get("types") or {}
+    if _types:
+        census = {name: {"read": value.get("read"),
+                         "layers": (value.get("layers") or [])[:4]}
+                  for name, value in sorted(_types.items())}
+        print("geometry: types " + json.dumps(census, ensure_ascii=False)[:1500],
+              file=__import__("sys").stderr, flush=True)
     counts = dict(built["counts"])
     progress.publish(request, "walls", count=counts.get("walls", 0),
                      note="the elements have been counted")
