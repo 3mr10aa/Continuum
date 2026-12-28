@@ -304,6 +304,25 @@ CAP_MAX_MM = 1000.0      # mm: above this a cap closes on a room, not a wall
 CAP_END_TOL = 25.0       # mm: how far a cap's end may sit from the face it lands on
 
 
+#: The last answers of `_caps_for`, keyed by what the segments are. One `recognise` asks the
+#: same question more than once - measured on 26-3: 11 calls, 9 distinct inputs, and calls 6, 7
+#: and 8 handed over the same 1,337 segments (hash d1b2ddd615) three times. The biggest layer is
+#: the most expensive one, so the same answer was computed three times for nothing. The memo
+#: lives for one `recognise` and is emptied by it, so it is not a cache that grows with the
+#: process or hands an old answer to a new drawing.
+_CAPS_MEMO: dict = {}
+
+
+def _caps_forget() -> None:
+    """Empty the memo: called when a read ends, so nothing outlives the drawing it came from."""
+    _CAPS_MEMO.clear()
+
+
+def _caps_key(segs) -> int:
+    """What the segments are, as one number: the layer, the direction and the three extents."""
+    return hash(tuple((seg["layer"], seg["o"], seg["off"], seg["a"], seg["b"]) for seg in segs))
+
+
 def _caps_for(segs):
     """The thicknesses each layer closes on with a cap, counted, with a sample handle.
 
@@ -312,6 +331,12 @@ def _caps_for(segs):
     what a wall is: it measures, counts, and keeps the handle of the first caps that closed, so
     every thickness in the list can be looked at in the drawing by name.
     """
+    # Named apart from the loop's own `key`, which the counts use: the first version stored the
+    # answer under whatever `key` held when the loop finished - 0 - so the memo never hit.
+    memo_key = _caps_key(segs)
+    remembered = _CAPS_MEMO.get(memo_key)
+    if remembered is not None:
+        return remembered
     by_layer = defaultdict(list)
     for seg in segs:
         by_layer[seg["layer"]].append(seg)
@@ -325,14 +350,13 @@ def _caps_for(segs):
         # every face is 22.4% of the read on his plan (run 52236527412, step 96, the profile at
         # line 26536: `_caps_for  plan.py:332`), and the question a cap asks is local by
         # definition - the face has to be within CAP_END_TOL of its end. The test is unchanged.
-        # A layer of a few hundred segments does not need the index: building it costs more
-        # than the loop it replaces (5 ms to 8 ms on 26-3). The index is for the layers that
-        # make a read slow, and those are the ones with thousands of faces.
-        indexed = len(items) >= 400
+        # Every size takes the index. A floor was tried here - layers under 400 segments kept the
+        # flat loop - and it was a guess: measured at 35, 88, 90, 200, 399, 400, 1,000, 5,000 and
+        # 15,000 segments the index is never the more expensive one (399: 7.6 ms -> 0.8 ms), and
+        # a threshold nobody measured makes the code change behaviour at an arbitrary number.
         bands = {"H": defaultdict(list), "V": defaultdict(list)}
-        if indexed:
-            for seg in items:
-                bands[seg["o"]][int(math.floor(seg["off"] / CAP_END_TOL))].append(seg)
+        for seg in items:
+            bands[seg["o"]][int(math.floor(seg["off"] / CAP_END_TOL))].append(seg)
         counts = {}
         for cap in items:
             length = round(cap["b"] - cap["a"], 1)
@@ -341,13 +365,10 @@ def _caps_for(segs):
             other = "V" if cap["o"] == "H" else "H"
             on_a_face = 0
             for end in (cap["a"], cap["b"]):
-                if indexed:
-                    key = int(math.floor(end / CAP_END_TOL))
-                    near = list(bands[other].get(key - 1) or ())
-                    near += list(bands[other].get(key) or ())
-                    near += list(bands[other].get(key + 1) or ())
-                else:
-                    near = faces[other]
+                key = int(math.floor(end / CAP_END_TOL))
+                near = list(bands[other].get(key - 1) or ())
+                near += list(bands[other].get(key) or ())
+                near += list(bands[other].get(key + 1) or ())
                 for face in near:
                     if (abs(face["off"] - end) <= CAP_END_TOL
                             and face["a"] - CAP_END_TOL <= cap["off"] <= face["b"] + CAP_END_TOL):
@@ -369,6 +390,7 @@ def _caps_for(segs):
             if len(seen["handles"]) < 3:
                 seen["handles"].append(handle)
         out[layer] = counts
+    _CAPS_MEMO[memo_key] = out
     return out
 
 
@@ -4414,6 +4436,9 @@ def recognise(drawing, wall_height: float | None = None, progress: str = "") -> 
     rules below read horizontal and vertical faces, so the angle is measured first and the
     whole pipeline runs on the turned geometry.
     """
+    # One recognise, one memo: it is emptied here as well as at the end of the read, so a memo
+    # can never answer a new drawing with an old drawing's caps.
+    _CAPS_MEMO.clear()
     # The sheet is not the building. A printed sheet carries its own copies of the plan, the
     # grid and the elevations, and a reader that classifies them with the model's linework
     # counts a slab printed on the sheet as a slab in the building, a sheet's grid as the
@@ -5778,6 +5803,9 @@ def _recognise(drawing, wall_height: float | None = None, progress: str = "") ->
                         "stair": sorted(stair_layers), "axis": sorted(axis_layers)},
     }
     _name_by_handle(out, drawing)
+    # The memo is emptied where the drawing's recognition ends, so nothing it learned
+    # waits here for the next drawing to ask the same question.
+    _CAPS_MEMO.clear()
     return out
 
 

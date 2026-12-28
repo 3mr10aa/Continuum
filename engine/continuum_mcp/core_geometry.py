@@ -249,6 +249,11 @@ def read_drawing(path: str, wall_height: float | None = None, svg_path: str | No
         raise GeometryRefused(refusal.code, refusal.message) from refusal
     except FileNotFoundError as exc:
         raise GeometryRefused("not_found", str(exc)) from exc
+    finally:
+        # The cap memo is emptied when the read ends, not when the process does: a drawing's
+        # answers must not be waiting for the next drawing to ask the same question.
+        from .reader.plan import _caps_forget
+        _caps_forget()
 
     # A wall parked far from the plan is not part of it: it is dropped here, before any count
     # is taken, so the number on the frame is the number of walls the page draws.

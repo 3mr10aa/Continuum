@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-28T07:06Z",
+ "generated_at": "2026-12-28T07:19Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -995,8 +995,8 @@
   },
   {
    "path": "engine/continuum_mcp/core_geometry.py",
-   "bytes": 52609,
-   "sha256": "aced4545e4125ac912837263b7f236d9f463efa94f7056a23ec34b16ca5777fd",
+   "bytes": 52869,
+   "sha256": "50e02ce86580f3d6088dc38a51a3584970edc5acf6246b612500caa2a686e7f7",
    "state": "unclassified"
   },
   {
@@ -2189,8 +2189,8 @@
   },
   {
    "path": "engine/continuum_mcp/reader/plan.py",
-   "bytes": 331698,
-   "sha256": "0efac3796193f517af85b968af261c1e7cd27d14d7cf2cd76ac76fddbf99f06c",
+   "bytes": 333278,
+   "sha256": "2660b2c677c3fb7b80d2a0f35d53c1278dc09aca7ed0c6fe1820310ce97c859a",
    "state": "unclassified"
   },
   {
