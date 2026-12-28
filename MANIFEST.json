@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-28T06:32Z",
+ "generated_at": "2026-12-28T07:03Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -2117,8 +2117,8 @@
   },
   {
    "path": "engine/continuum_mcp/progress.py",
-   "bytes": 6083,
-   "sha256": "1c146942080f64f35b2d6b96e6ff2704d190095871dc4929042c47b111ce666c",
+   "bytes": 8189,
+   "sha256": "ed0970abe062401f352774be1f8cae4fd39f64f756f5e8d37d467303e132137b",
    "state": "unclassified"
   },
   {

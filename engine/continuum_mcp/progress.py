@@ -32,6 +32,10 @@ from pathlib import Path
 #: movement every couple of seconds, large enough that the reporting is not the work.
 EVERY = 2000
 
+#: The first write failure is said out loud, once: a report is not the work, but a report that
+#: cannot be written and says nothing is worse than no report at all.
+_said_why = False
+
 
 def _directory() -> Path:
     """Where the records live: the data directory, beside the journal and the session."""
@@ -54,18 +58,43 @@ def publish(request: str, stage: str, count: int | None = None,
         return
     record = {"request": request, "stage": stage, "count": count, "total": total,
               "note": note, "at": round(time.time(), 3)}
+    global _said_why
     try:
         handle = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False,
                                              dir=str(_directory()), encoding="utf-8")
         try:
             json.dump(record, handle, ensure_ascii=False)
             handle.flush()
-            os.replace(handle.name, _path(request))
+            # A rename onto a file another process has open fails on Windows, and the page polls
+            # this very file once a second: the atomic write lost that race and the record was
+            # never replaced, so the read reported `stage=unknown` for its whole 124 seconds
+            # (run 52236527412, step 96). Three tries over a third of a second, then the file is
+            # written in place: the page already treats an unparsable record as unreadable, so a
+            # single half-written read is survivable and a record that never lands is not.
+            placed = False
+            for attempt in range(3):
+                try:
+                    os.replace(handle.name, _path(request))
+                    placed = True
+                    break
+                except OSError:
+                    if attempt == 2:
+                        break
+                    time.sleep(0.1)
+            if not placed:
+                with open(_path(request), "w", encoding="utf-8") as direct:
+                    direct.write(json.dumps(record, ensure_ascii=False))
         finally:
             if not handle.closed:
                 handle.close()
-    except OSError:
-        pass
+    except OSError as error:
+        # Silence here is how a page shows a blank strip for a whole read and nobody can say why.
+        # The engine's heartbeat said `stage=unknown` for 124 seconds of a real read (run
+        # 52236527412, step 96) because this write had failed and the failure was swallowed.
+        if not _said_why:
+            _said_why = True
+            print(f"geometry: progress could not be written to {_directory()}: {error}",
+                  file=sys.stderr, flush=True)
 
 
 def read(request: str) -> dict:
@@ -142,3 +171,8 @@ class heartbeat:
             said = "none" if count is None else str(count)
             print(f"geometry: progress stage={stage} {name}={said} elapsed={elapsed}ms",
                   file=sys.stderr, flush=True)
+            if stage == "unknown" and elapsed <= int(self.every * 2000):
+                # Said once, early: `unknown` means no record could be read, and the reader of
+                # the log needs the folder to know whether the read is silent or the page is
+                # looking somewhere else.
+                print(f"geometry: progress folder {_directory()}", file=sys.stderr, flush=True)
