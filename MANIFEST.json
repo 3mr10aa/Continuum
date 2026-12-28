@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-28T00:52Z",
+ "generated_at": "2026-12-28T01:41Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -1883,8 +1883,8 @@
   },
   {
    "path": "engine/continuum_mcp/programs/unified/dxf_reader.py",
-   "bytes": 89924,
-   "sha256": "63f23ca9ebd8e4912425c2cf3773e2f84f0b2a3e9a34fc649762715e660338b6",
+   "bytes": 90372,
+   "sha256": "0279219db68590877cb48d49ca2a4277bb9397c0b468e33f872075b38fd10094",
    "state": "unclassified"
   },
   {
@@ -2165,8 +2165,8 @@
   },
   {
    "path": "engine/continuum_mcp/reader/hatch.py",
-   "bytes": 10506,
-   "sha256": "cc6242e7a13b068c917ccca623bde2dc4c9c91a7e33c4c958375a597e3bf37b2",
+   "bytes": 15179,
+   "sha256": "6c537112739e4677da3f2538e6b440c655f05e362e6f5ec3932550eea262db0e",
    "state": "unclassified"
   },
   {
@@ -3343,6 +3343,12 @@
    "path": "engine/tests/test_glossary_guard.py",
    "bytes": 3375,
    "sha256": "922fcdc27f648b407c6cebe9b52574d21f3f0314bccdd0349a99f33039e30e5d",
+   "state": "unclassified"
+  },
+  {
+   "path": "engine/tests/test_hatch_boundary_forms.py",
+   "bytes": 3093,
+   "sha256": "af19f3ff6f24f03fc482c5c6532954f26b2605a7f5d3d876081fdd290fa5edcb",
    "state": "unclassified"
   },
   {
@@ -10402,6 +10408,7 @@
   "engine/tests/test_format_refusals.py",
   "engine/tests/test_geometry_route.py",
   "engine/tests/test_glossary_guard.py",
+  "engine/tests/test_hatch_boundary_forms.py",
   "engine/tests/test_hatch_fills.py",
   "engine/tests/test_header_names_its_sets.py",
   "engine/tests/test_height_default.py",

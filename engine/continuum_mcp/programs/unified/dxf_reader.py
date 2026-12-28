@@ -652,13 +652,20 @@ class _Expander:
                 if pending is not None:
                     continue
                 if not seen_first:
+                    # The first 10/20 of a HATCH is its elevation point, not a vertex. The skip
+                    # has to end at that point's own 20: left standing, it swallowed every later
+                    # 10 as well, so this fallback answered an empty list for every record it
+                    # was written for - a rescue that could never fire.
                     seen_first = True
                     pending = "skip"
                     continue
                 pending = float(value)
-            elif code == 20 and pending not in (None, "skip"):
-                pairs.append((pending, float(value)))
-                pending = None
+            elif code == 20:
+                if pending == "skip":
+                    pending = None
+                elif pending is not None:
+                    pairs.append((pending, float(value)))
+                    pending = None
         return [pairs] if len(pairs) >= 3 else []
 
     def _referenced_loops(self, record):
