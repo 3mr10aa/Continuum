@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-28T07:49Z",
+ "generated_at": "2026-12-28T08:34Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -191,8 +191,8 @@
   },
   {
    "path": ".github/scripts/28-the-dwg-converter-goes-into-the-payload-libredwg-s-dwg2dxf-p.ps1",
-   "bytes": 3568,
-   "sha256": "be0693321a3c465af350dd615645b1ce63aceef769356e578b077bcfb7eb696e",
+   "bytes": 4590,
+   "sha256": "63d83781704a5a2d742b1bcaa5033cff94edec077226eaefc7ce2bfa0c7890a3",
    "state": "unclassified"
   },
   {
