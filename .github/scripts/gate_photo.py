@@ -63,6 +63,39 @@ def frame_ink(frame_path, baseline_path):
     return ink, len(pixels)
 
 
+def frame_ink_report(args):
+    """Every frame the gate carries, measured against the empty page of the same build.
+
+    A frame that exists is not a frame with a drawing in it: `gate-user-drawing-hatch-3d.png` was
+    a completely empty canvas and the gate called it photographed, because the file was there. The
+    pixels that differ from the baseline in the canvas area are what the drawing added, and a
+    frame that added nothing is named in the summary and in the marker the missing frames use.
+    """
+    ink_floor = 500
+    blank = []
+    for name in ("gate-user-drawing.png", "gate-user-drawing-3d.png",
+                 "gate-user-drawing-hatch.png", "gate-user-drawing-hatch-3d.png"):
+        frame_path = os.path.join(args.out, name)
+        if not os.path.exists(frame_path):
+            continue
+        ink, region = frame_ink(frame_path, os.path.join(args.out, "gate-baseline.png"))
+        if ink is None:
+            print(f"gate frame ink: {name} not_measured (no baseline to compare against)")
+            summary(f"frame {name}: ink not_measured, no baseline frame in this run")
+            continue
+        print(f"gate frame ink: {name} ink_px={ink} of {region}")
+        summary(f"frame {name}: ink_px={ink} of {region}")
+        if ink < ink_floor:
+            blank.append(f"{name} (ink_px={ink})")
+    if blank:
+        line = ("GATE INCOMPLETE - frame shows no drawing: " + ", ".join(blank)
+                + " - the canvas is the empty page, so the gate proves a picture was taken, not a drawing drawn")
+        print(line)
+        summary(line)
+        with open(os.path.join(args.out, "gate-user-frame.missing"), "w", encoding="utf-8") as handle:
+            handle.write(line + "\n")
+
+
 def newest(root, name, after):
     """The newest file called `name` under `root` that was written after `after`.
 
@@ -335,34 +368,6 @@ def main():
     # into the one red that means "the gate did not close" - a green gate with no picture is the
     # lie this block exists to stop, and it is how run 52178370000 reported success while his
     # drawing had produced nothing.
-    # A frame that exists is not a frame with a drawing in it. `gate-user-drawing-hatch-3d.png`
-    # was a completely empty canvas and the gate called it photographed: the file was there, so
-    # the check passed. Each frame is now measured against the empty page of the same build -
-    # the pixels that differ from it in the canvas area - and a frame that added nothing is
-    # named here, in the summary, and in the same marker the missing ones use.
-    ink_floor = 500
-    blank = []
-    for name in ("gate-user-drawing.png", "gate-user-drawing-3d.png",
-                 "gate-user-drawing-hatch.png", "gate-user-drawing-hatch-3d.png"):
-        frame_path = os.path.join(args.out, name)
-        if not os.path.exists(frame_path):
-            continue
-        ink, region = frame_ink(frame_path, os.path.join(args.out, "gate-baseline.png"))
-        if ink is None:
-            print(f"gate frame ink: {name} not_measured (no baseline to compare against)")
-            summary(f"frame {name}: ink not_measured, no baseline frame in this run")
-            continue
-        print(f"gate frame ink: {name} ink_px={ink} of {region}")
-        summary(f"frame {name}: ink_px={ink} of {region}")
-        if ink < ink_floor:
-            blank.append(f"{name} (ink_px={ink})")
-    if blank:
-        line = ("GATE INCOMPLETE - frame shows no drawing: " + ", ".join(blank)
-                + " - the canvas is the empty page, so the gate proves a picture was taken, not a drawing drawn")
-        print(line)
-        summary(line)
-        with open(os.path.join(args.out, "gate-user-frame.missing"), "w", encoding="utf-8") as handle:
-            handle.write(line + "\n")
     missing = [name for name in ("gate-user-drawing.png", "gate-user-drawing-3d.png",
                                  "gate-user-drawing-hatch.png", "gate-user-drawing-hatch-3d.png")
                if not os.path.exists(os.path.join(args.out, name))]
@@ -401,6 +406,11 @@ def main():
         empty_units_line = read(os.path.join(args.out, "gate-baseline.units"))
     print(f"gate baseline: gate-baseline.png {os.path.getsize(baseline)} bytes - the same build "
           f"with nothing open, counters: {empty_line}, units: {empty_units_line}")
+    # After the baseline, not before it: the first version of this check ran above the baseline and
+    # reported `not_measured (no baseline to compare against)` for all four frames of run
+    # 52252972961 - a guard that could not run, saying so in a line nobody had asked for. A frame
+    # is measured against the empty page, so the empty page has to exist first.
+    frame_ink_report(args)
 
     frames = []
     # The md5 of every frame this run has written, so a second frame with the same bytes is

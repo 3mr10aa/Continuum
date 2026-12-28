@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-28T08:34Z",
+ "generated_at": "2026-12-28T08:36Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -725,8 +725,8 @@
   },
   {
    "path": ".github/scripts/gate_photo.py",
-   "bytes": 31350,
-   "sha256": "44e382f64a1d4e89651aabb7767dd77f5f118f95d303847e040a876bc5875dac",
+   "bytes": 31801,
+   "sha256": "5315588fa6e8e16244807a62c1e123baf89402f9b908731a7d2b1319700afd56",
    "state": "unclassified"
   },
   {
