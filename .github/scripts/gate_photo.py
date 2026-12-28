@@ -15,6 +15,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -63,30 +64,104 @@ def frame_ink(frame_path, baseline_path):
     return ink, len(pixels)
 
 
+#: The frames the gate carries of his own drawings, grouped by the file each one is a picture of.
+#: The two names in a group are the plan view and the solid view of one drawing, which is why a
+#: group is the unit that decides the third state below: a solid view with nothing in it is only
+#: believable next to a plan view of the same file that drew.
+DRAWINGS = (
+    ("Overall_Plan.dwg", ("gate-user-drawing.png", "gate-user-drawing-3d.png")),
+    ("Cross_Section.dwg", ("gate-user-drawing-hatch.png", "gate-user-drawing-hatch-3d.png")),
+)
+
+#: Below this many pixels of difference from the empty page, a frame has drawn nothing.
+INK_FLOOR = 500
+
+
+def counters_of(out, stem):
+    """The counters line the app printed beside a frame, or "" when it printed none."""
+    path = os.path.join(out, stem + ".counters")
+    if not os.path.exists(path):
+        return ""
+    return read(path)
+
+
+def counter_value(line, key):
+    """`walls=740` out of `gate counters: walls=740 ...`, or None when the line does not say."""
+    found = re.search(r"\b" + key + r"=(\d+)\b", line or "")
+    return int(found.group(1)) if found else None
+
+
+def classify_frame(ink, region, counters, sibling_ink, ink_floor=INK_FLOOR):
+    """DRAWN, EMPTY-NO-SOLIDS, BLANK or NOT-MEASURED, from what was measured and what the app said.
+
+    The rule the user set on 28 December, and all three parts are needed together for the third
+    state: the drawing's own counters say walls=0 and columns=0, another frame of the same drawing
+    put ink on the page above the floor, and the counters are not unknown. Then the frame is empty
+    because the file has no solids to show, and it says so by name instead of counting as a pass or
+    a failure. A frame with no ink whose counters name walls is a failure, always - that is the
+    case the guard was written for, and `gate-user-drawing-hatch-3d.png` is the case it found: a
+    canvas of nothing that the gate had called photographed.
+    """
+    if ink is None or not region:
+        return "NOT-MEASURED"
+    if ink >= ink_floor:
+        return "DRAWN"
+    walls = counter_value(counters, "walls") if counters else None
+    columns = counter_value(counters, "columns") if counters else None
+    if walls == 0 and columns == 0 and (sibling_ink or 0) >= ink_floor:
+        return "EMPTY-NO-SOLIDS"
+    return "BLANK"
+
+
 def frame_ink_report(args):
     """Every frame the gate carries, measured against the empty page of the same build.
 
     A frame that exists is not a frame with a drawing in it: `gate-user-drawing-hatch-3d.png` was
     a completely empty canvas and the gate called it photographed, because the file was there. The
     pixels that differ from the baseline in the canvas area are what the drawing added, and a
-    frame that added nothing is named in the summary and in the marker the missing frames use.
+    frame that added nothing is named in the summary and in the marker the missing frames use -
+    unless it is empty because its own file has nothing to show, which is a state of its own and
+    is printed as one.
     """
-    ink_floor = 500
-    blank = []
-    for name in ("gate-user-drawing.png", "gate-user-drawing-3d.png",
-                 "gate-user-drawing-hatch.png", "gate-user-drawing-hatch-3d.png"):
-        frame_path = os.path.join(args.out, name)
-        if not os.path.exists(frame_path):
-            continue
-        ink, region = frame_ink(frame_path, os.path.join(args.out, "gate-baseline.png"))
-        if ink is None:
-            print(f"gate frame ink: {name} not_measured (no baseline to compare against)")
-            summary(f"frame {name}: ink not_measured, no baseline frame in this run")
-            continue
-        print(f"gate frame ink: {name} ink_px={ink} of {region}")
-        summary(f"frame {name}: ink_px={ink} of {region}")
-        if ink < ink_floor:
-            blank.append(f"{name} (ink_px={ink})")
+    blank, empty_by_file = [], []
+    for drawing, names in DRAWINGS:
+        measured = {}
+        for name in names:
+            frame_path = os.path.join(args.out, name)
+            if not os.path.exists(frame_path):
+                continue
+            measured[name] = frame_ink(frame_path, os.path.join(args.out, "gate-baseline.png"))
+        # The counters belong to the file, not to the picture: the solid view prints none of its
+        # own, so the group takes them from whichever frame of it printed them.
+        counters = ""
+        for name in names:
+            counters = counters_of(args.out, os.path.splitext(name)[0]) or counters
+        drew = max((ink for ink, _region in measured.values() if ink is not None), default=0)
+        for name in names:
+            if name not in measured:
+                continue
+            ink, region = measured[name]
+            if ink is None:
+                print(f"gate frame ink: {name} not_measured (no baseline to compare against)")
+                summary(f"frame {name}: ink not_measured, no baseline frame in this run")
+                continue
+            state = classify_frame(ink, region, counters, drew)
+            print(f"gate frame ink: {name} ink_px={ink} of {region} - {state}")
+            summary(f"frame {name}: ink_px={ink} of {region} - {state} ({drawing})")
+            if state == "EMPTY-NO-SOLIDS":
+                empty_by_file.append(
+                    f"{name} (ink_px={ink}; {drawing} counters say walls=0 columns=0, and the same "
+                    f"file's other frame drew {drew})")
+            elif state == "BLANK":
+                blank.append(f"{name} (ink_px={ink})")
+    if empty_by_file:
+        line = ("EMPTY-NO-SOLIDS - a frame with nothing to draw, not a frame that failed: "
+                + ", ".join(empty_by_file))
+        print(line)
+        summary(line)
+        with open(os.path.join(args.out, "gate-user-frame.empty-no-solids"), "w",
+                  encoding="utf-8") as handle:
+            handle.write(line + "\n")
     if blank:
         line = ("GATE INCOMPLETE - frame shows no drawing: " + ", ".join(blank)
                 + " - the canvas is the empty page, so the gate proves a picture was taken, not a drawing drawn")
@@ -321,6 +396,15 @@ def main():
                         with open(picture, "rb") as handle:
                             digest = hashlib.sha256(handle.read()).hexdigest()
                         print(f"gate user drawing: {wanted} {size} bytes sha256={digest} -> {picture}")
+                        # The counters beside the frame, in the artifact: the solid view of a
+                        # drawing prints none of its own, and whether a frame that drew nothing is
+                        # empty or broken is decided from the counters of the file it belongs to.
+                        # A decision whose evidence stays on the runner is a decision nobody can
+                        # check.
+                        beside_counters = shot.replace(WINDOW, "core-plan-counters.txt")
+                        if os.path.exists(beside_counters):
+                            shutil.copyfile(beside_counters,
+                                            os.path.splitext(picture)[0] + ".counters")
                         for suffix in ("counters.txt", "plan.txt", "units.txt", "source.txt"):
                             beside = shot.replace(WINDOW, "core-plan-" + suffix)
                             if os.path.exists(beside):

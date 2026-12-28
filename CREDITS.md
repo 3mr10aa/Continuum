@@ -111,10 +111,21 @@ Every entry here must also appear in section F once the build inventory lands.
 The inventory is taken from the shipped installer of 0.3.3 and is being folded in here. What it
 found, in summary, so this file does not read as if the shipped side were empty:
 
-- Python 3.12.10 embeddable runtime, PSF-2.0, `py\LICENSE.txt` ships. It also carries OpenSSL 3
-  (Apache-2.0), SQLite (public domain), libffi (MIT), expat (MIT), Unicode data (Unicode-3.0) and
-  mpdecimal (BSD-2), and its own licence file names only the PSF terms, libffi and bzip2. OpenSSL's
-  Apache-2.0 text is the one with a written obligation to travel and does not ship yet.
+- Python 3.12.10 embeddable runtime, PSF-2.0: `py\python.exe`, `py\pythonw.exe`, `py\python3.dll`
+  and `py\python312.dll`. `py\LICENSE.txt` ships - the archive's own file, unedited. It also
+  carries OpenSSL 3 (`py\libcrypto-3.dll`, `py\libssl-3.dll`, Apache-2.0), SQLite
+  (`py\sqlite3.dll`, public domain), libffi (`py\libffi-8.dll`, MIT), expat (MIT), Unicode data
+  (Unicode-3.0) and mpdecimal (BSD-2), and its own licence file names only the PSF terms, libffi
+  and bzip2. OpenSSL's Apache-2.0 text is the one with a written obligation to travel, and since
+  28 December it does: the build copies `LICENSES/Apache-2.0.txt` into the payload as
+  `py\LICENSE-OpenSSL.txt`.
+- pywin32 312, PSF-2.0: `py\pywintypes312.dll`, copied beside `python.exe` so the DLL search
+  finds it, and shipped a second time inside the wheel at
+  `py\Lib\site-packages\pywin32_system32\pywintypes312.dll`. Pinned in
+  `engine/requirements-lock-win.txt` as `pywin32==312 ; sys_platform == "win32"`, because a lock
+  generated on Linux cannot see a Windows-only requirement.
+- ONNX Runtime 1.20.1, MIT: `voice\metro\onnxruntime.dll`, the package's own
+  `runtimes\win-x64\native` file, unmodified, pinned by sha256 in the voice step.
 - 50 Python packages from `engine/requirements-lock-win.txt`. All permissive except certifi and fqdn,
   which are MPL-2.0 (file-level, unmodified, notices ship in their `dist-info`). Every one of the 50
   ships its licence text.
@@ -149,13 +160,32 @@ unmodified:
 - **Sculta v0.4.7**, GPL-3.0-or-later. Upstream: https://github.com/wrong-nebula/sculta
 - Commit `72f85d57e766fcaab7cf7d23e638c77cd653566a`, asset `sculta-windows-x86_64.zip`,
   sha256 `e3219806d314595138a8cba5ab9cbee6c8dc3f2d212ceaa5bbff75808eb30eea`.
-- Installed at `{app}\sculta\sculta.exe`, with upstream's `LICENSE` beside it and `SOURCE.md` naming
-  the version, the commit, the asset and its digest.
+- Installed at `{app}\sculta\sculta.exe` and `{app}\sculta\sculta-mcp.exe` - both are upstream's
+  files, expanded from the one archive - with upstream's `LICENSE` beside them and `SOURCE.md`
+  naming the version, the commit, the asset and its digest.
 - The corresponding source is the upstream repository at that tag. Because the binary is upstream's
   artifact with no modification, there is no diff to publish; if that ever changes, the diff ships
   with this file and `native/sculta/SOURCE.md` says where.
 - The About page names the kernel, its version and its licence, and carries a control that opens the
   upstream repository.
+
+## F3. The Arabic engine in the payload
+
+Metro, the Arabic speech engine, is built from this repository's own source in `native/metro`
+(`ctc.cpp`, `mel.cpp`, `mel_main.cpp`, `main.cpp`) and ships as `voice\metro\metro.exe`. It is
+first-party: it carries this program's licence, and `NOTICE` names it because every binary in the
+payload is named there.
+
+What it loads and reads beside itself: `voice\metro\onnxruntime.dll` (ONNX Runtime 1.20.1, MIT,
+section F), the weights `voice\metro\metro_fp16.onnx` (2,766,617 bytes, sha256
+`956c95f5ae74c03448852e6a492fe14f8f61f7eea5585a029d19955a09bb5c2f`) and `metro_fp16.data`
+(169,554,448 bytes, sha256 `fdeb7845a2c146d3234680ed969abb0b69b97fcbc78695b555a2855c4f8a93cc`),
+fetched from this repository's own `voice-bundle-0.4.2` release by hash and checked against those
+numbers by the build.
+
+The weights' upstream provenance and licence are **not recorded in this tree yet**. That is a gap
+in this file, not a permission: a row naming the source model, its card and its licence is owed
+before the next release, and it is written down here rather than left to be discovered.
 
 ## G. Corrections this file has made to itself
 

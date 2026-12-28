@@ -89,6 +89,13 @@ $zip = 'py-embed.zip'
 Invoke-WebRequest -Uri "https://www.python.org/ftp/python/$env:PY_VER/python-$env:PY_VER-embed-amd64.zip" -OutFile $zip
 Expand-Archive -Path $zip -DestinationPath "$app/py" -Force
 if (-not (Test-Path "$app/py/python.exe")) { throw "the embeddable Python archive did not contain python.exe" }
+# The archive carries libcrypto-3.dll and libssl-3.dll and does not carry the terms they are
+# distributed under: its LICENSE.txt names the PSF, libffi and bzip2, and stops. Apache-2.0
+# section 4(a) asks for the licence to reach every recipient, so it goes into the payload beside
+# the two DLLs. A notice that stays in this repository is not a notice: the machine the program
+# is installed on never sees this repository.
+Copy-Item 'LICENSES/Apache-2.0.txt' "$app/py/LICENSE-OpenSSL.txt" -Force
+if (-not (Test-Path "$app/py/LICENSE-OpenSSL.txt")) { throw "OpenSSL's licence text did not reach the payload" }
 
 $pth = Get-ChildItem "$app/py/python*._pth" | Select-Object -First 1
 if (-not $pth) { throw "no python*._pth in the embeddable runtime" }

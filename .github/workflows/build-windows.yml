@@ -1769,7 +1769,10 @@ jobs:
           # that, because every manifest here has tool cases in it too.
           python .github/scripts/drawing_gate.py --selftest
           if ($LASTEXITCODE -ne 0) { throw "the gate's own counting failed its self-test, so no verdict it prints can be trusted" }
-          $report = Join-Path $env:RUNNER_TEMP 'gate-report.json'
+          # Named for what it is. It was `gate-report.json`, which read as the gate's verdict when
+          # it is the version-band cases' own report: on 28 December the artifact carried
+          # `"passed": true` inside it while the step it came from was red.
+          $report = Join-Path $env:RUNNER_TEMP 'version-band-cases.json'
           $gate = 0
           & (Join-Path $app 'py\python.exe') .github/scripts/drawing_gate.py --manifest $manifestPath `
             --session $session --payload $app --work (Join-Path $env:RUNNER_TEMP 'gate-drawings') --report $report
@@ -1862,9 +1865,20 @@ jobs:
             $incomplete | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
             throw $incomplete
           }
+          # The third state, and it is neither a pass nor a failure: a frame that drew nothing
+          # because the file it belongs to has no solids to draw. It is named in the line a reader
+          # reads, with the numbers it was decided from - a state that exists only in a log nobody
+          # opens is a state nobody knows about.
+          $emptyNoSolids = ''
+          if (Test-Path out/gate-user-frame.empty-no-solids) {
+            $emptyNoSolids = (Get-Content out/gate-user-frame.empty-no-solids -Raw).Trim()
+            Write-Host $emptyNoSolids
+            $emptyNoSolids | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          }
           $drawnNames = @($drawn | ForEach-Object { Split-Path $_.file -Leaf })
           $verdict = ("GATE PASSED: {0} case(s) in the manifest, {1} case(s) drew a shape, {2} frame(s) photographed against the empty canvas of the same build - build {3}; the files drawn: {4}" -f `
             $rows.Count, $drawn.Count, $frames.Count, $env:CONTINUUM_VERSION, ($drawnNames -join ', '))
+          if ($emptyNoSolids) { $verdict = $verdict + ' | ' + $emptyNoSolids }
           Write-Host $verdict
           $verdict | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
@@ -1898,7 +1912,7 @@ jobs:
           name: gate-frames
           path: |
             out/gate-*.png
-            ${{ runner.temp }}/gate-report.json
+            ${{ runner.temp }}/version-band-cases.json
           if-no-files-found: warn
           retention-days: 7
 

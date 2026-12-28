@@ -82,11 +82,15 @@ Whisper large-v3-turbo, q5_0 quantised (the speech model: models\ggml-large-v3-t
   ("license: mit"). The conversion code carries the notice above, Copyright (c) 2023-2026
   The ggml authors.
 
-OpenSSL 3 (libcrypto-3.dll and libssl-3.dll, shipped inside the Python runtime)
+OpenSSL 3 (py\libcrypto-3.dll and py\libssl-3.dll, shipped inside the Python runtime)
 
-  Apache License 2.0. A copy of the licence is the one Apache-2.0 section 4(a) asks to be
-  given to every recipient, and it is carried in CREDITS.md's record; the runtime it comes
-  from is the python.org Windows embeddable build of 3.12.10.
+  Apache License 2.0. Copyright (c) 1998-2026 The OpenSSL Project Authors. Apache-2.0 section
+  4(a) asks for the licence to be given to every recipient, so the full text travels in the
+  payload beside the two DLLs as py\LICENSE-OpenSSL.txt. It is not only in this repository's
+  CREDITS.md: the machine the program is installed on never sees this repository, and a notice
+  that stays behind is not a notice. The runtime it comes from is the python.org Windows
+  embeddable build of 3.12.10, whose own LICENSE.txt names only the PSF terms, libffi and
+  bzip2 - which is why this entry exists at all.
 
 ------------------------------------------------------------------------------
 rvt-rs — open reader for Autodesk Revit files
@@ -95,3 +99,75 @@ Copyright 2026 Griffin Long
 Licensed under the Apache License, Version 2.0. The full text is in the wheel's own
 dist-info and in CREDITS.md; upstream's NOTICE also carries a trademark and
 attribution section that travels with it.
+
+------------------------------------------------------------------------------
+CPython 3.12.10, the embeddable Windows runtime
+(py\python.exe, py\pythonw.exe, py\python3.dll, py\python312.dll)
+
+  PYTHON SOFTWARE FOUNDATION LICENSE VERSION 2. The terms and the history of the software are
+  the ones in the archive's own LICENSE.txt, which travels in the payload as py\LICENSE.txt;
+  the copyright line is in that file, in its own words, and is not retyped here. Source:
+  https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip
+
+  The archive also carries two libraries whose notices its LICENSE.txt does state, and one it
+  does not name at all:
+
+  libffi (py\libffi-8.dll)
+
+    MIT. "libffi - Copyright (c) 1996-2022  Anthony Green, Red Hat, Inc and others." - the
+    notice in the archive's LICENSE.txt. The MIT text is the one reproduced above for
+    whisper.cpp.
+
+  SQLite (py\sqlite3.dll)
+
+    Public domain. No notice is required; it is named here so that a reader counting the
+    payload's binaries does not have to guess what this one is.
+
+  OpenSSL 3 (py\libcrypto-3.dll, py\libssl-3.dll)
+
+    Apache License 2.0, named in the entry above with the text that travels beside it.
+
+------------------------------------------------------------------------------
+pywin32 312 (py\pywintypes312.dll)
+
+  The native loader behind pywintypes, copied beside python.exe so the DLL search finds it;
+  the same file also ships inside the wheel at
+  py\Lib\site-packages\pywin32_system32\pywintypes312.dll.
+
+  Released under the Python Software Foundation License, the same terms as CPython above. The
+  wheel's own dist-info, which ships inside the payload, carries the text and the copyright
+  line. Pinned in engine/requirements-lock-win.txt as `pywin32==312 ; sys_platform == "win32"`,
+  because the lock is generated on Linux and a Windows-only requirement has to say so.
+
+------------------------------------------------------------------------------
+ONNX Runtime 1.20.1 (voice\metro\onnxruntime.dll)
+
+  MIT License. Copyright (c) Microsoft Corporation. All rights reserved. The MIT text is the
+  one reproduced above for whisper.cpp.
+
+  Package: https://www.nuget.org/api/v2/package/Microsoft.ML.OnnxRuntime/1.20.1, sha256
+  9c32108e9a1c78b090a95c2a219f244dd5f067d4caf68fb0f967103f3f20839c, pinned and checked in
+  .github/scripts/23-the-voice-runtime-s-decoder-built-with-its-self-test-run.ps1. The file that
+  ships is the package's runtimes\win-x64\native\onnxruntime.dll, unmodified.
+
+------------------------------------------------------------------------------
+Metro, the Arabic speech engine (voice\metro\metro.exe)
+
+  Built by this build from this repository's own source in native/metro - ctc.cpp, mel.cpp,
+  mel_main.cpp and main.cpp - and part of this program, so it carries this program's licence
+  rather than a third party's. It is named here because every binary in the payload has to be
+  accounted for, not because someone else has a claim on it. The ONNX Runtime it loads is the
+  entry above; the model files beside it are recorded in CREDITS.md section F3.
+
+------------------------------------------------------------------------------
+Sculta v0.4.7 (sculta\sculta.exe and sculta\sculta-mcp.exe)
+
+  GNU GENERAL PUBLIC LICENSE, Version 3, 29 June 2007 - the text reproduced above for GNU
+  LibreDWG, which is the same licence.
+
+  Copyright (C) the Sculta authors. Upstream: https://github.com/wrong-nebula/sculta, tag
+  v0.4.7, commit 72f85d57e766fcaab7cf7d23e638c77cd653566a, asset sculta-windows-x86_64.zip,
+  sha256 e3219806d314595138a8cba5ab9cbee6c8dc3f2d212ceaa5bbff75808eb30eea. Both programs are
+  upstream's artifact, unmodified, expanded into the payload together; upstream's licence text
+  ships beside them as sculta\LICENSE, and native/sculta/SOURCE.md records the version, the
+  commit, the asset and its digest.

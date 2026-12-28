@@ -8,6 +8,14 @@ A file is licensed if either:
 Every SPDX identifier used must have a text in LICENSES/<id>.txt, or be a
 LicenseRef-* whose text is LICENSES/<id>.txt.
 
+What counts as "a file in the tree": the files git tracks, when the root is a git checkout, and
+every file on disk only when it is not one. A file this build made is not a file this tree
+carries. On 28 December this check ran in the step that assembles the payload, over a working
+tree that also held `build-mel-port/` (CMake's own output, 281 files) and the downloaded
+`py-embed.zip`, and it reported 283 files with no licence - not one of them ours to license, and
+every one of them in `.gitignore`. The payload's own contents are checked separately, by
+`--binaries`, which is where what actually ships is measured.
+
 Usage: python3 tools/check-licences.py [--root .]
 Exit: 0 when every file is covered, 1 with a list of the uncovered ones.
 """
@@ -16,6 +24,7 @@ import fnmatch
 import json
 import os
 import re
+import subprocess
 import sys
 
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "dist", "build", "bin", "obj"}
@@ -51,6 +60,29 @@ def read_reuse(root):
     if cur:
         blocks.append(cur)
     return blocks
+
+
+def tracked_files(root):
+    """The files git tracks under root, relative and slash-separated; None when it is not a repo."""
+    try:
+        done = subprocess.run(["git", "-C", root, "ls-files", "-z"],
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True)
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    names = [name for name in done.stdout.decode("utf-8", "replace").split("\0") if name]
+    return names or None
+
+
+def files_on_disk(root):
+    """Every file under root, relative, for a tree that is not a git checkout."""
+    names = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+        for name in filenames:
+            if name in SKIP_FILES:
+                continue
+            names.append(os.path.relpath(os.path.join(dirpath, name), root).replace(os.sep, "/"))
+    return names
 
 
 def covered(rel, blocks):
@@ -204,29 +236,24 @@ def main():
     root = os.path.abspath(args.root)
     blocks = read_reuse(root)
     declared, uncovered = {}, []
-
-    for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
-        for name in filenames:
-            if name in SKIP_FILES:
-                continue
-            full = os.path.join(dirpath, name)
-            rel = os.path.relpath(full, root).replace(os.sep, "/")
-            if rel == "REUSE.toml" or rel.startswith("LICENSES/"):
-                continue
-            lic = covered(rel, blocks)
-            if not lic:
-                try:
-                    with open(full, encoding="utf-8", errors="ignore") as fh:
-                        head = fh.read(4096)
-                    m = SPDX_RE.search(head)
-                    lic = m.group(1).strip() if m else None
-                except OSError:
-                    lic = None
-            if lic:
-                declared[rel] = lic
-            else:
-                uncovered.append(rel)
+    tracked = tracked_files(root)
+    checked_from = "git tracks" if tracked else "on disk (not a git checkout)"
+    for rel in (tracked or files_on_disk(root)):
+        if rel == "REUSE.toml" or rel.startswith("LICENSES/"):
+            continue
+        lic = covered(rel, blocks)
+        if not lic:
+            try:
+                with open(os.path.join(root, rel), encoding="utf-8", errors="ignore") as fh:
+                    head = fh.read(4096)
+                m = SPDX_RE.search(head)
+                lic = m.group(1).strip() if m else None
+            except OSError:
+                lic = None
+        if lic:
+            declared[rel] = lic
+        else:
+            uncovered.append(rel)
 
     def texts_for(identifier):
         # "A WITH B" needs a text for A and a text for B.
@@ -235,7 +262,8 @@ def main():
     missing_texts = sorted({part for l in declared.values() for part in texts_for(l)
                             if not os.path.exists(os.path.join(root, "LICENSES", part + ".txt"))})
 
-    print(f"checked {len(declared) + len(uncovered)} files, {len(declared)} declared, {len(uncovered)} not")
+    print(f"checked {len(declared) + len(uncovered)} files {checked_from}, {len(declared)} "
+          f"declared, {len(uncovered)} not")
     for rel in uncovered[:40]:
         print(f"  NO LICENCE: {rel}")
     if len(uncovered) > 40:

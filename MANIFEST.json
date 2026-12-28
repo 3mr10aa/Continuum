@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-28T09:06Z",
+ "generated_at": "2026-12-28T10:03Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -179,8 +179,8 @@
   },
   {
    "path": ".github/scripts/26-assemble-the-app-folder.ps1",
-   "bytes": 9352,
-   "sha256": "a97a83c35e0f057c2df774b635b142cd9caa17de1fe4f258a91120494faac408",
+   "bytes": 9962,
+   "sha256": "142207e864590dca44ae4d47eb82f0fc12bbc39295256561711193fef7fd25d6",
    "state": "unclassified"
   },
   {
@@ -725,8 +725,8 @@
   },
   {
    "path": ".github/scripts/gate_photo.py",
-   "bytes": 31801,
-   "sha256": "5315588fa6e8e16244807a62c1e123baf89402f9b908731a7d2b1319700afd56",
+   "bytes": 36211,
+   "sha256": "1a566a588f45fd04e0f96c5d177f9ec59fcc795796ea370fd95624dccc236899",
    "state": "unclassified"
   },
   {
@@ -863,8 +863,8 @@
   },
   {
    "path": ".github/workflows/build-windows.yml",
-   "bytes": 166427,
-   "sha256": "913879a511fdb6f9867b9d9b779874c975f75608aea05ec4e64354ee68f98821",
+   "bytes": 167457,
+   "sha256": "20d9585b96bfa49ac0ea3164893ad5c66f43b3aa9e4b15813af175744a5492c1",
    "state": "unclassified"
   },
   {
@@ -941,8 +941,8 @@
   },
   {
    "path": "CREDITS.md",
-   "bytes": 23892,
-   "sha256": "a6849e02c8f6366b2fe18e7f988d126525c194605e06635bf6b9932ca346c0f5",
+   "bytes": 25941,
+   "sha256": "5e37cff326bb48582f71638e5b11ba0b70825b6f468bd23277898ee6a819c7cb",
    "state": "unclassified"
   },
   {
@@ -995,8 +995,8 @@
   },
   {
    "path": "NOTICE",
-   "bytes": 5067,
-   "sha256": "93879c70dd8695d000fa70ded2541de25e61041d3628f012d795befa8ffd9580",
+   "bytes": 9301,
+   "sha256": "b761702bd480e4ffb4d176f87c0ab119ec22e79d2721a731a0185b51adea90d1",
    "state": "unclassified"
   },
   {
@@ -3964,6 +3964,12 @@
    "state": "unclassified"
   },
   {
+   "path": "engine/tests/test_frame_ink_states.py",
+   "bytes": 3089,
+   "sha256": "0bb5f63fb0664f47700675d7704dea613679c2b03423de370402e113779df2b6",
+   "state": "unclassified"
+  },
+  {
    "path": "engine/tests/test_geometry_progress.py",
    "bytes": 3025,
    "sha256": "0588c0b184bfd15d80e1c3a4a944fbe220a91c1a275b9b128925d59c7f6302df",
@@ -4099,6 +4105,12 @@
    "path": "engine/tests/test_keyless.py",
    "bytes": 8279,
    "sha256": "06022a523d3b5a1e3636a28f38dcb904ef62c6c040d08cc791c07a512f31864c",
+   "state": "unclassified"
+  },
+  {
+   "path": "engine/tests/test_licence_scan_counts_git.py",
+   "bytes": 2818,
+   "sha256": "23dff4d188d4db138e6dc792a13e9c8ffbb353400625da901d8acfd1c0791b71",
    "state": "unclassified"
   },
   {
@@ -10187,8 +10199,8 @@
   },
   {
    "path": "tools/check-licences.py",
-   "bytes": 12021,
-   "sha256": "01d32a76165e59f571f777af67e0d2851fb4704023c29bf533963c0439a429f7",
+   "bytes": 13419,
+   "sha256": "dd7d6d19571c3bc1d72008a6ef1e6f32bae177c41004a0999d0ae3e00763ff07",
    "state": "unclassified"
   },
   {
@@ -11147,6 +11159,7 @@
   "engine/tests/test_facade_numbers_on_the_real_drawing.py",
   "engine/tests/test_fix_landed.py",
   "engine/tests/test_format_refusals.py",
+  "engine/tests/test_frame_ink_states.py",
   "engine/tests/test_geometry_progress.py",
   "engine/tests/test_geometry_route.py",
   "engine/tests/test_glossary_guard.py",
@@ -11170,6 +11183,7 @@
   "engine/tests/test_intent_stated_geometry.py",
   "engine/tests/test_key_lifecycle.py",
   "engine/tests/test_keyless.py",
+  "engine/tests/test_licence_scan_counts_git.py",
   "engine/tests/test_local_agent.py",
   "engine/tests/test_local_dirs.py",
   "engine/tests/test_local_fallback.py",
