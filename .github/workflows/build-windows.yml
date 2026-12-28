@@ -663,7 +663,7 @@ jobs:
         # this run is photographing, and only when the tree actually declares it: an older tree
         # has the hooks unconditionally and would fail on an unknown feature.
         working-directory: shell-slint
-        run: ./.github/scripts/12-build-the-second-interface-release-msvc.ps1
+        run: pwsh -NoProfile -File "$env:GITHUB_WORKSPACE/.github/scripts/12-build-the-second-interface-release-msvc.ps1"
 
       - name: The Rust test suite
         # The tests of the crate that ships run here, on the build that just compiled the code,
