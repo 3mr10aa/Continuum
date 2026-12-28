@@ -1146,7 +1146,12 @@ def build_model(path, wall_height: float | None = None, svg_path: str | None = N
         model_only.sheet_prims = on_sheet
     else:
         model_only = drawing
-    plan = recognise(model_only, wall_height=wall_height)
+    # The lines are read and the elements are still being found: said out loud, because the
+    # progress record otherwise keeps the last count of the record loop and a page - or the
+    # engine's own heartbeat - reports a read that has stopped moving while it is recognising.
+    from .. import progress as _progress
+    _progress.publish(progress, "recognise", note="the lines are read; the elements are being found")
+    plan = recognise(model_only, wall_height=wall_height, progress=progress)
     # The height a 3D body needs, decided before anything is built: the fallback recogniser
     # below builds walls too. A file that states one is read from the file. A plan with walls
     # and no stated height is still a building - refusing it left a drawing that opens in 2D

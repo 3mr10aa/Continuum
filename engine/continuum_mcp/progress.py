@@ -22,7 +22,9 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -87,3 +89,56 @@ def clear(request: str) -> None:
         os.unlink(_path(request))
     except OSError:
         pass
+
+
+#: How often a read that is still going says so in the engine's own log. Five seconds is short
+#: enough that a read which is climbing and a read which has stopped look different in one run,
+#: and long enough that the line is not the work.
+HEARTBEAT = 5.0
+
+
+class heartbeat:
+    """Print the read's stage and count every few seconds while it runs.
+
+    The page gave up at 120 seconds on his plan and the engine had never said whether it was
+    still reading or had stopped: `arrived` and `reading` were 58 ms apart and the next line was
+    the answer. A count that climbs says the read is working and slow; a count frozen at one
+    number says it is stuck, and the two need different fixes. This is the line that tells them
+    apart, in the engine's own log, without asking the page to wait for anything.
+    """
+
+    def __init__(self, request: str, every: float | None = None):
+        self.request = request
+        self.every = HEARTBEAT if every is None else every
+        self.started = time.time()
+        self._done = threading.Event()
+        self.thread: threading.Thread | None = None
+
+    def __enter__(self):
+        if not self.request or self.every <= 0:
+            return self
+        self.thread = threading.Thread(target=self._run, daemon=True, name="geometry-heartbeat")
+        self.thread.start()
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self._done.set()
+        if self.thread is not None:
+            self.thread.join(timeout=1.0)
+        return False
+
+    def _run(self) -> None:
+        while not self._done.wait(self.every):
+            elapsed = int((time.time() - self.started) * 1000)
+            record = read(self.request)
+            stage = record.get("stage") or "unknown"
+            count = record.get("count")
+            # The name of the count, so the number can be read without knowing the stages: the
+            # record loop counts primitives, the model stage counts walls.
+            name = "prims" if stage in ("convert", "open", "read") else (
+                "walls" if stage == "walls" else "count")
+            if stage == "recognise":
+                name = "walls"
+            said = "none" if count is None else str(count)
+            print(f"geometry: progress stage={stage} {name}={said} elapsed={elapsed}ms",
+                  file=sys.stderr, flush=True)

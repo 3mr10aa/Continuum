@@ -4387,7 +4387,7 @@ def _pairable(drawing) -> int:
     return total
 
 
-def recognise(drawing, wall_height: float | None = None) -> dict:
+def recognise(drawing, wall_height: float | None = None, progress: str = "") -> dict:
     """A plan Drawing -> the model the page draws and the numbers it prints.
 
     A drawing turned against the world is read in its own axes and reported in the file's: the
@@ -4424,7 +4424,7 @@ def recognise(drawing, wall_height: float | None = None) -> dict:
     # floor is now the angle whose displacement a face cannot feel: 0.05 degrees moves a
     # one-metre face by 0.87 mm, just under the tolerance the reader already grants.
     if abs(angle) <= NOISE_DEG:
-        out = _recognise(drawing, wall_height)
+        out = _recognise(drawing, wall_height, progress)
         out["rotation"] = {"deg": round(angle, 3), "source": "segment_angle_histogram",
                            "applied": False}
         out["plot_scale"] = plot_scale
@@ -4438,7 +4438,7 @@ def recognise(drawing, wall_height: float | None = None) -> dict:
     turned = _Rotated(drawing, -angle)
     turned_pairs = _pairable(turned)
     if turned_pairs < unrotated_pairs:
-        out = _recognise(drawing, wall_height)
+        out = _recognise(drawing, wall_height, progress)
         out["rotation"] = {"deg": round(angle, 3), "source": "segment_angle_histogram",
                            "applied": False,
                            "pairs_without_the_turn": unrotated_pairs,
@@ -4446,7 +4446,7 @@ def recognise(drawing, wall_height: float | None = None) -> dict:
                            "why": "the turn lost pairs, so the drawing is read as it was drawn"}
         out["plot_scale"] = plot_scale
         return out
-    out = _recognise(turned, wall_height)
+    out = _recognise(turned, wall_height, progress)
     _turn_back(out, angle)
     out["rotation"] = {"deg": round(angle, 3), "source": "segment_angle_histogram",
                        "applied": True,
@@ -4456,7 +4456,7 @@ def recognise(drawing, wall_height: float | None = None) -> dict:
     return out
 
 
-def _recognise(drawing, wall_height: float | None = None) -> dict:
+def _recognise(drawing, wall_height: float | None = None, progress: str = "") -> dict:
     """The pipeline itself, on geometry already aligned to the drawing's own axes."""
     roles = {name: state.get("role") for name, state in drawing.layers.items()}
     wall_layers = {n for n, r in roles.items() if r == "wall"}
@@ -5142,6 +5142,13 @@ def _recognise(drawing, wall_height: float | None = None) -> dict:
     # is not a building. The fills are given their homes further down, once the walls this model
     # actually ships are the ones standing: a line given to a wall that the pier split then
     # replaced was counted as inside an element and present in none - 113 of them on 26-3.
+    # The walls are found; the fills and the rooms still have to be placed. Said out loud for the
+    # same reason as the recognise stage above it: a page that shows one frozen number cannot tell
+    # a read that is working from a read that has stopped, and the two need different fixes.
+    if progress:
+        from .. import progress as _progress
+        _progress.publish(progress, "recognise", count=len(walls),
+                          note="the walls are found; the fills and rooms are being placed")
     grid = _grid(drawing, axis_layers)
     level_annotations = _level_annotations(drawing)
     storeys = sorted({m["elevation_mm"] for m in level_annotations})

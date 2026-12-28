@@ -235,7 +235,7 @@ def read_drawing(path: str, wall_height: float | None = None, svg_path: str | No
     # file nothing at all.
     from .slowread import sampled
     try:
-        with sampled(f"read {Path(named).name}"):
+        with sampled(f"read {Path(named).name}"), progress.heartbeat(request):
             built, drawing, plan = build_model(named, wall_height=wall_height, svg_path=svg_path,
                                                pdf_scale=pdf_scale, keep=True, progress=request)
     except Refusal as refusal:
