@@ -214,7 +214,13 @@ def main() -> int:
                 # Long enough for the engine to have said its first stage, short enough that the
                 # read of a 25,000-primitive drawing is still running: his plan takes 71 seconds.
                 time.sleep(8)
-                print("during load: the frame is taken while the drawing is still being read")
+                # The engine's cache is on disk and shared by every process, so the second run of
+                # the same file was answered from the first run's cache in 57.8 ms and this frame
+                # - meant to be the page during a read - showed a finished drawing. With the cache
+                # out of the way the read is really running when the picture is taken.
+                env["CONTINUUM_NO_CACHE"] = "1"
+                print("during load: the frame is taken while the drawing is still being read, "
+                      "with the answer cache bypassed")
             deadline = time.time() + 180
             loaded = False
             while (not during_load) and time.time() < deadline:

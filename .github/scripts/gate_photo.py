@@ -278,6 +278,7 @@ def main():
                         if os.path.exists(beside):
                             with open(beside, encoding="utf-8", errors="replace") as handle:
                                 duration = handle.read().strip() or duration
+                        print(f"his drawing: {wanted} {duration}")
                         summary(f"his drawing: {wanted} {duration}")
                         # And the one check that settles whether the gate proved the drawing or
                         # the loading screen: the two pictures must not be the same picture.

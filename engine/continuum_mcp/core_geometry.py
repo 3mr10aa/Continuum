@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import statistics
 import tempfile
 import time
@@ -206,7 +207,13 @@ def read_drawing(path: str, wall_height: float | None = None, svg_path: str | No
         raise GeometryRefused("not_found", f"there is no file at {named}")
     if not file.is_file():
         raise GeometryRefused("not_a_file", f"{named} is not a file")
-    cached = _cache_get(named, wall_height, include_svg)
+    # A frame of the page while it is still reading has to be a frame of a read that is still
+    # running. The cache is on disk and shared by every process on the machine, so the loading
+    # shot - a second run of the same file - was answered from the first run's cache in 57.8 ms
+    # and the "during load" picture showed a finished drawing. With this set the answer is read
+    # again and the frame is of a read that is actually going.
+    fresh = (os.environ.get("CONTINUUM_NO_CACHE") or "").strip() in ("1", "true", "yes")
+    cached = None if fresh else _cache_get(named, wall_height, include_svg)
     if cached is not None:
         return cached
 
