@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-28T07:24Z",
+ "generated_at": "2026-12-28T07:28Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -13,6 +13,606 @@
    "path": ".githooks/pre-push",
    "bytes": 753,
    "sha256": "6dd2eb81b3eec64200800e81775aac7df2da116590173ff860a82d060a78a88c",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/01-both-scripts-parse.ps1",
+   "bytes": 2026,
+   "sha256": "01c2a54f7ec733840bd0faafa0149b9e09c9269e6caaf317d5b8eb104b2e568d",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/02-a-child-s-exit-code-survives-the-hand-back-to-its-caller.ps1",
+   "bytes": 678,
+   "sha256": "9fcda1ed03399b5ad1b99a2b698cc62f3700e45f6185299f2f68f9881749f8e9",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/03-every-step-of-the-build-s-own-script-parses.ps1",
+   "bytes": 918,
+   "sha256": "57f19b14280960fe78ee642206897f2adbb482a01d3ca7cb9cf39ad44dc3fa19",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/04-install-the-signing-library.ps1",
+   "bytes": 152,
+   "sha256": "588bd8602e18306df58a766a4f60137cd2562422a9e6549e08f1390c72db1938",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/05-the-key-is-in-the-repository-secrets-and-it-is-rsa-2048.ps1",
+   "bytes": 680,
+   "sha256": "83c51c61d4eb27017ce632024f64f56338ecc175e0edffb2618bf6dc8e140f4a",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/06-sign-a-manifest-and-prove-the-shipped-verifier-accepts-it.ps1",
+   "bytes": 799,
+   "sha256": "905de42e41fa3a978cfed43a1c0036a830f469d589e8c9506d41f00f019f71f6",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/07-the-same-verifier-must-refuse-a-manifest-that-changed-by-one.ps1",
+   "bytes": 922,
+   "sha256": "3214c5e67def2c4806ae73a93bac8c85d2bf830e904c1fbaffceb88921878226",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/08-the-local-manifest-option-does-not-widen-where-a-feed-may-po.ps1",
+   "bytes": 187,
+   "sha256": "80f9ab636e85fdedde6ac4b7c3b38452889529ebff774ef65b03b1be7e17deda",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/09-remove-the-key-from-the-machine.ps1",
+   "bytes": 164,
+   "sha256": "40cd6de28eff911ac6e3ad4a77246953e68fdeb8080aa48573d119a37d145a93",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/10-preflight-the-version-the-binary-name-and-the-engine-package.ps1",
+   "bytes": 6239,
+   "sha256": "7ba6155c3b2cf74a007683f2426ab6a9a736acb1e58eab7524af77494951069b",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/100-what-out-holds-before-anything-asks-for-it.ps1",
+   "bytes": 708,
+   "sha256": "1d3c8fa7d8b33f3d3d20fc22b65fdcda96c2be16672c1e00e18a9280abccff75",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/11-the-mark-record-adds-up.ps1",
+   "bytes": 73,
+   "sha256": "ad45ae23dc8466558c75e6a515dced73aa85abce489889ee16fca1c6a27d2db8",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/12-build-the-second-interface-release-msvc.ps1",
+   "bytes": 1154,
+   "sha256": "bedd21f3bb8cbc0acdc4b146d3c3d6f20d096d7663b7761b07d1f494b929e9aa",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/13-the-rust-test-suite.ps1",
+   "bytes": 2546,
+   "sha256": "487c3199553ec592ff4dead051f9c07ee1673b2252581470110ff97860673d93",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/14-the-windows-half-of-the-storage-controls-a-stop-that-stops-a.ps1",
+   "bytes": 7489,
+   "sha256": "423cd007fa133edba28007e2b6a2a75c0d498e9ac3a97c235d97d47984ac9d2f",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/15-the-clear-clears-local-data-and-leaves-the-program-alone.ps1",
+   "bytes": 7239,
+   "sha256": "cb1e66f70813057e218a72c4d3b46913b6bd46dff8c88bd1de7d899de60e4271",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/16-the-full-wipe-takes-the-program-s-files-and-says-what-it-lef.ps1",
+   "bytes": 7076,
+   "sha256": "53ae6bb83b9e2760604e847abe77ecd2e82c39d84183f71c5f551bdab8796e00",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/17-check-the-frame-hooks-are-in-the-binary-this-run-photographs.ps1",
+   "bytes": 1221,
+   "sha256": "da9024eb33a97b5d87c593d597f109ed75ac2dd1004a9f24a934f0a297b2d68c",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/18-check-1-the-binary-is-a-real-pe32-x86-64-windows-executable.ps1",
+   "bytes": 1335,
+   "sha256": "9823fd47996ab29eb0ead641be0c4b2725b6dcf35fac52972a74d672403da593",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/19-the-shipped-lock-and-the-measured-lock-agree-on-what-the-app.ps1",
+   "bytes": 286,
+   "sha256": "09f2f0ef3d2657f133c1280a644aad98969a623139e7a56339c25e3c6fc6b8c1",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/20-numpy-pinned-installed-once-above-everything-that-compares-f.ps1",
+   "bytes": 167,
+   "sha256": "bc53c3e8c8b08614eb30c57004c527b2cb053554acae1cb0b9f2c3dd62092f25",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/21-the-c-mel-front-end-matches-the-same-five-references.ps1",
+   "bytes": 1083,
+   "sha256": "7f9652729924f111cbe9659e36de7f5b609243da8c471716f7882bba3e92f2f1",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/22-the-mel-front-end-still-matches-its-references.ps1",
+   "bytes": 825,
+   "sha256": "d396fd709dd0b979bb9cd3e438325cf59e8902469bef414cf24438ee87766549",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/23-the-voice-runtime-s-decoder-built-with-its-self-test-run.ps1",
+   "bytes": 2914,
+   "sha256": "f2514d7431f84232dbdbd9bf3c1872c6c5e62042cc5e1649e9d4edaa66b144cd",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/24-the-self-test-can-fail-one-expectation-flipped-and-the-step.ps1",
+   "bytes": 2431,
+   "sha256": "390276d9a553f35b02d6fbe89550837b5af8a68d5cb70f3edee9c56217b998bb",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/25-the-geometry-kernel-the-pinned-upstream-build-checked-agains.ps1",
+   "bytes": 2207,
+   "sha256": "02cef338122ab4fa283533814ee99bfd8efa8c5f87ac686b77a0cc8879462702",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/26-assemble-the-app-folder.ps1",
+   "bytes": 9352,
+   "sha256": "a97a83c35e0f057c2df774b635b142cd9caa17de1fe4f258a91120494faac408",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/27-the-payload-says-which-version-it-is-and-it-is-the-one-being.ps1",
+   "bytes": 882,
+   "sha256": "be56fe4a97cf328562ef992c0c9b7c7d6a35864f5ab5b136ab10c2f77186ed14",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/28-the-dwg-converter-goes-into-the-payload-libredwg-s-dwg2dxf-p.ps1",
+   "bytes": 2221,
+   "sha256": "6e9dfebc6f7820306a2be9dbe88f3761ef23216036149041b4df82f63f7d0d32",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/29-check-every-import-the-payload-needs-is-in-the-payload.ps1",
+   "bytes": 705,
+   "sha256": "6c5b1c781c10d92be3bfabcf9cb4a75c78a793f0e3eb4bac17f404df203853cb",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/30-check-ezdxf-answers-from-inside-the-payload-and-the-wheel-is.ps1",
+   "bytes": 1104,
+   "sha256": "224279e4c8c36d92732d4e35adfa283ed0e088414fe30f1a9ad6ae65430e4ab5",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/31-check-2-the-packaged-interpreter-imports-what-the-engine-nee.ps1",
+   "bytes": 1764,
+   "sha256": "ae4fe6a8b8706e1ddb57cb4083578b6e84a3d11f060505fb995a07e28c7ebb90",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/32-check-8-the-payload-reads-a-real-ifc-through-its-own-reader.ps1",
+   "bytes": 686,
+   "sha256": "04c26bffe0fb06de1f8abdf0448360fb416d200b3497ab90ec9d97b600161e37",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/33-the-settings-screen-photographed-with-no-mouse.ps1",
+   "bytes": 2782,
+   "sha256": "a05822f81493635e217c4efd35a2e95b8361ab7749094085a0812d065c7e9793",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/34-the-keys-page-photographed-with-no-mouse.ps1",
+   "bytes": 7120,
+   "sha256": "c74e267e326cc56494c1f5bd4c7adc831261908d9a4ec3bf36e61e3a682da181",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/35-the-core-page-its-plan-and-its-solid-view-photographed-with.ps1",
+   "bytes": 4371,
+   "sha256": "28f80614731f7b603751d6386ba14b7142327d687a7e6b3a60f72a409eaf1ddf",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/36-the-about-page-photographed-with-no-mouse-and-checked-where.ps1",
+   "bytes": 2144,
+   "sha256": "a85bd825aa3c984ae1f6f08c15b71bf616128a6c9ce2ab09bcb7ac5840636d49",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/37-the-head-row-closed-and-open-photographed-with-no-mouse.ps1",
+   "bytes": 1307,
+   "sha256": "b0464c5201ef859f25251eab8efdb689dfe54f963cfaa220e3a9b1654a94bee0",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/38-the-chat-transcript-on-windows-day-and-night-photographed-wi.ps1",
+   "bytes": 2789,
+   "sha256": "bcdf62ac0e2621ff15055c984274c06d05009f78f31ed5cb8569b98b42af6f91",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/39-the-update-prompt-over-a-real-waiting-state-file-with-no-mou.ps1",
+   "bytes": 1646,
+   "sha256": "692440bd778c13a63f0999832901744a1c10d0306ad7aeecdabc7b3c6cd2a413",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/40-the-arena-open-and-after-the-swap-photographed-with-no-mouse.ps1",
+   "bytes": 1519,
+   "sha256": "b03dbd4274d9791a0ed4390739bf8268625e6b6814ee58ea34416df4b4211334",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/41-check-3-and-4-the-engine-answers-and-the-shell-starts-and-st.ps1",
+   "bytes": 3330,
+   "sha256": "771625b33af9dadaba2af675112afc3db568183510f55135fe128e221568386b",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/42-check-6-the-voice-path-driven-from-a-file-instead-of-the-mic.ps1",
+   "bytes": 6369,
+   "sha256": "3fedad031315b63a1017126db5c14d1b46c54170030d5d2fb9617718f63337ee",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/43-check-7-the-runner-and-the-model-that-ship-through-the-engin.ps1",
+   "bytes": 1362,
+   "sha256": "e20f2509b7972ab603b39e5e8e7a7e9c47410a866713140f7636ed9e71cf4c41",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/44-the-terms-list-reaches-the-decoder-the-same-clip-with-it-and.ps1",
+   "bytes": 1890,
+   "sha256": "5f8505ec2ca327544f8c2f0abc3759c65dff312d3a2ebd1076d95a188823ef1c",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/45-the-glossary-on-his-own-clips-term-recall-with-it-and-withou.ps1",
+   "bytes": 3023,
+   "sha256": "959b14b2f305adc5aa2d52e9f9c97c823a714648c8b09debbaf9541e4f870440",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/46-each-voice-route-is-proved-separately-on-the-payload-that-is.ps1",
+   "bytes": 1895,
+   "sha256": "3a15ea6e72f233e91b939eeea76f8bdc686d9a71278f93b5cf7158ea160f3abe",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/47-clean-the-payload-nothing-of-this-build-machine-travels.ps1",
+   "bytes": 2362,
+   "sha256": "438effa80fc1746e910249381e808b9c3fd519b4715508d2bb6e21043234bd11",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/48-check-5-every-model-that-ships-is-a-model-the-app-loads.ps1",
+   "bytes": 2761,
+   "sha256": "c04ee5e958a4d15fb680d132d811243e21b507efcd3eab9a1d748fe602bde860",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/49-install-inno-setup.ps1",
+   "bytes": 358,
+   "sha256": "3fe5f1ddc22bc1c68b9726ae5bf114d25d333a5b9e09c83b1420de2ebd1558e1",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/50-llama-cpp-goes-into-the-payload-the-server-its-dlls-and-noth.ps1",
+   "bytes": 5524,
+   "sha256": "92bd9530a8d90fa44761be6ee5133e92656fb0d406f707fb503695a00af725d5",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/51-the-vulkan-llama-cpp-build-goes-in-beside-the-cpu-one.ps1",
+   "bytes": 6721,
+   "sha256": "f213c9372b5c2895062e5189b32fa8980d4d1056fde98465895a0d7c0f582c26",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/52-check-the-engine-finds-the-vulkan-build-in-the-payload-and-c.ps1",
+   "bytes": 1139,
+   "sha256": "fd7e69be42df3b6c06e26e61d6661818f7aab8cfa98fcf2dad62ba4fd7ef8f67",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/53-what-the-payload-is-one-hash-per-file-for-the-setup-to-check.ps1",
+   "bytes": 3414,
+   "sha256": "38e0e1f7ff32132adfad2047762738eb86ae73423318078cf4cbd9a67d146114",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/54-build-the-installer.ps1",
+   "bytes": 526,
+   "sha256": "eb95683bcfc727e34a0b29d3805fa3ee7b52a80ad3b1d1cd8698b685274caaee",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/55-the-installer-is-named-after-the-version-and-its-size-and-sh.ps1",
+   "bytes": 466,
+   "sha256": "63fbb666388b1cb11528e1dd4f4e30f3dc457d34bfdd2fba55c5d815348935a5",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/56-the-setup-installs-exactly-the-files-the-payload-manifest-na.ps1",
+   "bytes": 3419,
+   "sha256": "271c93367890cc102760a91981b132da6283d3b83b9c459b2e5eef6ba63c38e8",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/57-install-it-silently-the-way-a-person-s-machine-would-get-it.ps1",
+   "bytes": 6204,
+   "sha256": "79592e091a069d16fc9399cafc43800b935fc536115768abb28665eac8067c0c",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/58-the-portable-folder-the-same-install-zipped-for-a-machine-th.ps1",
+   "bytes": 3751,
+   "sha256": "7a2835c34f51efa256b9e7702308c14a4777b6f91c5a5ba3daf452066b37437e",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/59-dwg-round-trip-dxf2dwg-must-return-the-same-drawing.ps1",
+   "bytes": 352,
+   "sha256": "81e61b13be70baf9a51849fbc851acb817d5260b0f308fc437a0aa38ed3c8add",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/60-a-setup-that-finds-a-file-it-did-not-write-says-so-once-and.ps1",
+   "bytes": 3044,
+   "sha256": "d5b9c405eff7c8c72a93f6ef9972406476b223a6ece2b7dbc072bae59a0177be",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/61-launch-it-the-way-the-shortcut-does-and-wait-for-its-window.ps1",
+   "bytes": 4522,
+   "sha256": "cf202dfd96da267e12ebd35e6933dc8ef8f48e720e980bdba3b81077a24e7d7d",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/62-check-the-window-is-running.ps1",
+   "bytes": 2569,
+   "sha256": "cf0ebe98ea09af77caece0ebb3410d0189ebfb5a299b521c4f6d0fddb4952e8a",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/63-check-no-console-window-appeared-while-it-started.ps1",
+   "bytes": 771,
+   "sha256": "c5f2faff8b916fcbe7cfe8bfb64f03ab075d83f71da8271daafd9c08605a4290",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/64-check-the-shipped-kernel-makes-a-solid-through-the-installed.ps1",
+   "bytes": 4292,
+   "sha256": "7884847692991b7e08a3682381ba54cf15f177e8f0b4d7a84ab0a1084036876a",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/65-the-tick-log-read-out-of-the-event-log-the-app-writes.ps1",
+   "bytes": 5617,
+   "sha256": "3207433f5beb11729917bad0d6c563ebecc4700d4249bf4544a4dc3582cfd8ea",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/66-check-a-key-saved-on-the-installed-build-reaches-the-store-a.ps1",
+   "bytes": 3401,
+   "sha256": "ac849fdab5ca40a1ed93feb5169b03c8189450bc486204f63c810a945599d29d",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/67-check-the-engine-behind-the-window-answers-and-it-is-the-ins.ps1",
+   "bytes": 3049,
+   "sha256": "52804339adbf43940c83d99578d3237c9202521187eb6537e6ba1b96974f01c7",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/68-the-installed-app-s-settings-screen-photographed-with-no-mou.ps1",
+   "bytes": 3316,
+   "sha256": "59127f6f3bc9148fbe992dc4bfcea01420789e383947f04a5cbc34f37dbb7dfb",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/69-the-storage-card-with-the-wipe-list-open-photographed.ps1",
+   "bytes": 3989,
+   "sha256": "e54da3abedcd86290d6d29d9206d484c6e2e8508ae001e0613af9cc1e1d4cf72",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/70-the-glossary-leaves-correct-arabic-alone-the-shipped-matcher.ps1",
+   "bytes": 1331,
+   "sha256": "b688a9d25b12d3e391579f8e30887538a4a9c4832870e2eee044fe359d2fd53d",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/71-the-pill-s-start-works-from-the-installed-app-without-the-sh.ps1",
+   "bytes": 4882,
+   "sha256": "84e0240efe468445a6185c988a7f65ccc298b4a8ab0488bf10ee10aa283cf3b0",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/72-the-installed-app-answers-the-microphone-with-the-words-in-t.ps1",
+   "bytes": 7311,
+   "sha256": "b942308e4a76d60df6d77599ccf0f7970c19bd21645ee439f9f11a4cda1b787f",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/73-the-installed-app-asks-the-release-feed-what-the-latest-vers.ps1",
+   "bytes": 1044,
+   "sha256": "96635693819caf05d1b748d5afe84776f381a79acd994c90c45fcff0a012f2d2",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/74-every-failure-says-what-failed-in-one-sentence.ps1",
+   "bytes": 3835,
+   "sha256": "b1e338d0b4770e6d4d1b8389e75ccf226cfd14f79b1944bcfc8a572eaac5523d",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/75-write-and-sign-the-update-feed.ps1",
+   "bytes": 2197,
+   "sha256": "ceae36d5817f812edc721e5e86f77bc6337733c385586076115527dc1a0a60c4",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/76-the-drawing-tests-run-and-one-failure-is-one-red-step.ps1",
+   "bytes": 2320,
+   "sha256": "456e7b2276ded770b8dbf7d3c5602052e9e8cf33a675a786b59479bdb7018843",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/77-the-installed-app-now-asks-the-published-feed-again.ps1",
+   "bytes": 482,
+   "sha256": "51ee8deaa85e0c780d722d749f15eb3861ca10933d45f514960df25cfad6fcd1",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/78-the-updater-s-own-folder-check-can-say-no.ps1",
+   "bytes": 195,
+   "sha256": "1d1ef181c8dc5f765e36c665f85f6cbadb8fe78639e9e7f3ed3384649c635991",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/79-the-update-downloads-and-stops-there-nothing-installs-and-no.ps1",
+   "bytes": 13456,
+   "sha256": "08dd18f6c739e9cac49f62ce498192311f226adc1487871a8cec5408487741d9",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/80-a-cut-install-is-not-believed-one-updater-runs-at-a-time-and.ps1",
+   "bytes": 7857,
+   "sha256": "093c3f1fb55ea8b733b5032a9edd07a20b56e7d95ce035d346c9d7fd9acb8d6f",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/81-the-portable-folder-repairs-a-folder-the-setup-would-have-to.ps1",
+   "bytes": 2859,
+   "sha256": "a8cd25d0f06ed2eff04dc9abe5b2990573362bc11325166910739d8b8ecf3347",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/82-prove-the-update-path-install-the-previous-release-let-it-up.ps1",
+   "bytes": 193,
+   "sha256": "5e8b2a78f8dd787afc246c609f176ecd8fae129469539f91a66ecfd0e0655f24",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/83-this-build-s-setup-over-an-existing-install-with-the-app-run.ps1",
+   "bytes": 16549,
+   "sha256": "38dabd949809419d1bcd47d210656f47474fc4e31aa664f742f2bbb3cfefab65",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/84-the-upgraded-install-opens-and-its-engine-answers.ps1",
+   "bytes": 3742,
+   "sha256": "d6411a8573e976d26a627014ca25ba58b251fd244012a63d33feb19452ed646e",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/85-the-network-is-taken-away-from-the-two-programs-that-answer.ps1",
+   "bytes": 3148,
+   "sha256": "5c8c818b12570b2406e49012df8c3b3f15644fcf705dde5f8225e8ff7895311b",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/86-the-upgraded-install-s-own-runtime-answers-the-local-model-w.ps1",
+   "bytes": 7668,
+   "sha256": "6d53e57ef4a2870d9eda19b6c12aa1b6773863e4e0e7c2685bd99882bbd250a3",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/87-the-network-is-given-back.ps1",
+   "bytes": 1906,
+   "sha256": "aa80d25cf54ddd9ae2c2b9fd2683e06a8be4bf8a216fa26574c62e18a826cfd1",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/88-the-update-s-third-case-a-stored-pick-the-new-build-no-longe.ps1",
+   "bytes": 1610,
+   "sha256": "7bb86206cd969f4547f0ac0ecf8204c91fd0ef4e0b7c66cfa94486096713b56e",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/89-promote-the-release-only-on-an-explicit-word-and-only-after.ps1",
+   "bytes": 4756,
+   "sha256": "ce95d2f013b3be8e8e2d26d8d45d9b6901f0a53cc7985c5133996abf0dd4d966",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/90-uninstall-it-the-way-settings-apps-does.ps1",
+   "bytes": 1668,
+   "sha256": "a1fe1d6d64c43a8ae48200aa9f371d6d2d4db3bda247263e538a094ead4d804f",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/91-the-pictures-the-artifact-must-carry-are-there.ps1",
+   "bytes": 882,
+   "sha256": "1028456125ff339b48291787020c588d998646438a52110974f80bcedab26242",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/92-the-stock-previous-release-upgrades-itself-to-this-build-wit.ps1",
+   "bytes": 10608,
+   "sha256": "d719d3f12ddca2bc2884e3e3d64835a778a9c1e6ca3ab821ff59ca10632ccbdb",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/93-gate-a-walled-plan-comes-back-with-walls.ps1",
+   "bytes": 879,
+   "sha256": "b8c88de02a914f3496e14536c702ce470ef17faeca003bfca371f9b9b3b1fd00",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/94-frames-in-the-log-as-base64.ps1",
+   "bytes": 305,
+   "sha256": "af269f98ee46cecf370df09ae934f25717298d40989208132a6a099ee4551bd4",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/95-the-chain-one-message-a-drawing-read-the-page-showing-it.ps1",
+   "bytes": 4023,
+   "sha256": "fd9375900955d9e18817dd77fbf545c4c2088983fb5f7b92679b3fcd9e745a6b",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/96-a-drawing-attached-to-a-chat-is-read-by-the-drawing-reader-a.ps1",
+   "bytes": 7155,
+   "sha256": "12bdad04a98b5a0ef3346432a8b2f783c4fb2677c227d8bda422db6f227b60dd",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/97-the-attachment-s-lifetime-tests-and-the-callable-file-inside.ps1",
+   "bytes": 4638,
+   "sha256": "96bf61392d894c8fbe266d70b4f13bd9b4de2b8c4356d834cf89edff1d3866ae",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/98-the-ticket-gate-a-write-the-chat-asks-for-and-the-person-s-y.ps1",
+   "bytes": 3737,
+   "sha256": "97f3780eed8291584c59dd247bd52893bf08e10c154a2313158ebae3248f831c",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/99-the-local-model-answers-offline-the-runtime-from-the-payload.ps1",
+   "bytes": 5971,
+   "sha256": "ba694a2a9e44bb3f8cd00213c7a41ff333db55a807cfecf1769b5160b91172d1",
    "state": "unclassified"
   },
   {
@@ -197,8 +797,8 @@
   },
   {
    "path": ".github/scripts/steps_parse.py",
-   "bytes": 3068,
-   "sha256": "93b8d9eec7fdd0de29c60beb25996f5a48654c5c615084032678635612cbf357",
+   "bytes": 3948,
+   "sha256": "7a3062126e3f40ad9bbaaf9878a645d4d0171fdbebf41f81085b31464aaf9032",
    "state": "unclassified"
   },
   {
@@ -257,8 +857,8 @@
   },
   {
    "path": ".github/workflows/build-windows.yml",
-   "bytes": 511971,
-   "sha256": "6f029aba7d95a20bce00053935e3f3ddf22dc43293f83a83e522e0295c32401d",
+   "bytes": 166272,
+   "sha256": "e359232ccc3a8f8b8195da648f14387a15d4ac16918f202ab717850dde6ebf0e",
    "state": "unclassified"
   },
   {
@@ -9877,6 +10477,106 @@
  "unclassified": [
   ".gitattributes",
   ".githooks/pre-push",
+  ".github/scripts/01-both-scripts-parse.ps1",
+  ".github/scripts/02-a-child-s-exit-code-survives-the-hand-back-to-its-caller.ps1",
+  ".github/scripts/03-every-step-of-the-build-s-own-script-parses.ps1",
+  ".github/scripts/04-install-the-signing-library.ps1",
+  ".github/scripts/05-the-key-is-in-the-repository-secrets-and-it-is-rsa-2048.ps1",
+  ".github/scripts/06-sign-a-manifest-and-prove-the-shipped-verifier-accepts-it.ps1",
+  ".github/scripts/07-the-same-verifier-must-refuse-a-manifest-that-changed-by-one.ps1",
+  ".github/scripts/08-the-local-manifest-option-does-not-widen-where-a-feed-may-po.ps1",
+  ".github/scripts/09-remove-the-key-from-the-machine.ps1",
+  ".github/scripts/10-preflight-the-version-the-binary-name-and-the-engine-package.ps1",
+  ".github/scripts/100-what-out-holds-before-anything-asks-for-it.ps1",
+  ".github/scripts/11-the-mark-record-adds-up.ps1",
+  ".github/scripts/12-build-the-second-interface-release-msvc.ps1",
+  ".github/scripts/13-the-rust-test-suite.ps1",
+  ".github/scripts/14-the-windows-half-of-the-storage-controls-a-stop-that-stops-a.ps1",
+  ".github/scripts/15-the-clear-clears-local-data-and-leaves-the-program-alone.ps1",
+  ".github/scripts/16-the-full-wipe-takes-the-program-s-files-and-says-what-it-lef.ps1",
+  ".github/scripts/17-check-the-frame-hooks-are-in-the-binary-this-run-photographs.ps1",
+  ".github/scripts/18-check-1-the-binary-is-a-real-pe32-x86-64-windows-executable.ps1",
+  ".github/scripts/19-the-shipped-lock-and-the-measured-lock-agree-on-what-the-app.ps1",
+  ".github/scripts/20-numpy-pinned-installed-once-above-everything-that-compares-f.ps1",
+  ".github/scripts/21-the-c-mel-front-end-matches-the-same-five-references.ps1",
+  ".github/scripts/22-the-mel-front-end-still-matches-its-references.ps1",
+  ".github/scripts/23-the-voice-runtime-s-decoder-built-with-its-self-test-run.ps1",
+  ".github/scripts/24-the-self-test-can-fail-one-expectation-flipped-and-the-step.ps1",
+  ".github/scripts/25-the-geometry-kernel-the-pinned-upstream-build-checked-agains.ps1",
+  ".github/scripts/26-assemble-the-app-folder.ps1",
+  ".github/scripts/27-the-payload-says-which-version-it-is-and-it-is-the-one-being.ps1",
+  ".github/scripts/28-the-dwg-converter-goes-into-the-payload-libredwg-s-dwg2dxf-p.ps1",
+  ".github/scripts/29-check-every-import-the-payload-needs-is-in-the-payload.ps1",
+  ".github/scripts/30-check-ezdxf-answers-from-inside-the-payload-and-the-wheel-is.ps1",
+  ".github/scripts/31-check-2-the-packaged-interpreter-imports-what-the-engine-nee.ps1",
+  ".github/scripts/32-check-8-the-payload-reads-a-real-ifc-through-its-own-reader.ps1",
+  ".github/scripts/33-the-settings-screen-photographed-with-no-mouse.ps1",
+  ".github/scripts/34-the-keys-page-photographed-with-no-mouse.ps1",
+  ".github/scripts/35-the-core-page-its-plan-and-its-solid-view-photographed-with.ps1",
+  ".github/scripts/36-the-about-page-photographed-with-no-mouse-and-checked-where.ps1",
+  ".github/scripts/37-the-head-row-closed-and-open-photographed-with-no-mouse.ps1",
+  ".github/scripts/38-the-chat-transcript-on-windows-day-and-night-photographed-wi.ps1",
+  ".github/scripts/39-the-update-prompt-over-a-real-waiting-state-file-with-no-mou.ps1",
+  ".github/scripts/40-the-arena-open-and-after-the-swap-photographed-with-no-mouse.ps1",
+  ".github/scripts/41-check-3-and-4-the-engine-answers-and-the-shell-starts-and-st.ps1",
+  ".github/scripts/42-check-6-the-voice-path-driven-from-a-file-instead-of-the-mic.ps1",
+  ".github/scripts/43-check-7-the-runner-and-the-model-that-ship-through-the-engin.ps1",
+  ".github/scripts/44-the-terms-list-reaches-the-decoder-the-same-clip-with-it-and.ps1",
+  ".github/scripts/45-the-glossary-on-his-own-clips-term-recall-with-it-and-withou.ps1",
+  ".github/scripts/46-each-voice-route-is-proved-separately-on-the-payload-that-is.ps1",
+  ".github/scripts/47-clean-the-payload-nothing-of-this-build-machine-travels.ps1",
+  ".github/scripts/48-check-5-every-model-that-ships-is-a-model-the-app-loads.ps1",
+  ".github/scripts/49-install-inno-setup.ps1",
+  ".github/scripts/50-llama-cpp-goes-into-the-payload-the-server-its-dlls-and-noth.ps1",
+  ".github/scripts/51-the-vulkan-llama-cpp-build-goes-in-beside-the-cpu-one.ps1",
+  ".github/scripts/52-check-the-engine-finds-the-vulkan-build-in-the-payload-and-c.ps1",
+  ".github/scripts/53-what-the-payload-is-one-hash-per-file-for-the-setup-to-check.ps1",
+  ".github/scripts/54-build-the-installer.ps1",
+  ".github/scripts/55-the-installer-is-named-after-the-version-and-its-size-and-sh.ps1",
+  ".github/scripts/56-the-setup-installs-exactly-the-files-the-payload-manifest-na.ps1",
+  ".github/scripts/57-install-it-silently-the-way-a-person-s-machine-would-get-it.ps1",
+  ".github/scripts/58-the-portable-folder-the-same-install-zipped-for-a-machine-th.ps1",
+  ".github/scripts/59-dwg-round-trip-dxf2dwg-must-return-the-same-drawing.ps1",
+  ".github/scripts/60-a-setup-that-finds-a-file-it-did-not-write-says-so-once-and.ps1",
+  ".github/scripts/61-launch-it-the-way-the-shortcut-does-and-wait-for-its-window.ps1",
+  ".github/scripts/62-check-the-window-is-running.ps1",
+  ".github/scripts/63-check-no-console-window-appeared-while-it-started.ps1",
+  ".github/scripts/64-check-the-shipped-kernel-makes-a-solid-through-the-installed.ps1",
+  ".github/scripts/65-the-tick-log-read-out-of-the-event-log-the-app-writes.ps1",
+  ".github/scripts/66-check-a-key-saved-on-the-installed-build-reaches-the-store-a.ps1",
+  ".github/scripts/67-check-the-engine-behind-the-window-answers-and-it-is-the-ins.ps1",
+  ".github/scripts/68-the-installed-app-s-settings-screen-photographed-with-no-mou.ps1",
+  ".github/scripts/69-the-storage-card-with-the-wipe-list-open-photographed.ps1",
+  ".github/scripts/70-the-glossary-leaves-correct-arabic-alone-the-shipped-matcher.ps1",
+  ".github/scripts/71-the-pill-s-start-works-from-the-installed-app-without-the-sh.ps1",
+  ".github/scripts/72-the-installed-app-answers-the-microphone-with-the-words-in-t.ps1",
+  ".github/scripts/73-the-installed-app-asks-the-release-feed-what-the-latest-vers.ps1",
+  ".github/scripts/74-every-failure-says-what-failed-in-one-sentence.ps1",
+  ".github/scripts/75-write-and-sign-the-update-feed.ps1",
+  ".github/scripts/76-the-drawing-tests-run-and-one-failure-is-one-red-step.ps1",
+  ".github/scripts/77-the-installed-app-now-asks-the-published-feed-again.ps1",
+  ".github/scripts/78-the-updater-s-own-folder-check-can-say-no.ps1",
+  ".github/scripts/79-the-update-downloads-and-stops-there-nothing-installs-and-no.ps1",
+  ".github/scripts/80-a-cut-install-is-not-believed-one-updater-runs-at-a-time-and.ps1",
+  ".github/scripts/81-the-portable-folder-repairs-a-folder-the-setup-would-have-to.ps1",
+  ".github/scripts/82-prove-the-update-path-install-the-previous-release-let-it-up.ps1",
+  ".github/scripts/83-this-build-s-setup-over-an-existing-install-with-the-app-run.ps1",
+  ".github/scripts/84-the-upgraded-install-opens-and-its-engine-answers.ps1",
+  ".github/scripts/85-the-network-is-taken-away-from-the-two-programs-that-answer.ps1",
+  ".github/scripts/86-the-upgraded-install-s-own-runtime-answers-the-local-model-w.ps1",
+  ".github/scripts/87-the-network-is-given-back.ps1",
+  ".github/scripts/88-the-update-s-third-case-a-stored-pick-the-new-build-no-longe.ps1",
+  ".github/scripts/89-promote-the-release-only-on-an-explicit-word-and-only-after.ps1",
+  ".github/scripts/90-uninstall-it-the-way-settings-apps-does.ps1",
+  ".github/scripts/91-the-pictures-the-artifact-must-carry-are-there.ps1",
+  ".github/scripts/92-the-stock-previous-release-upgrades-itself-to-this-build-wit.ps1",
+  ".github/scripts/93-gate-a-walled-plan-comes-back-with-walls.ps1",
+  ".github/scripts/94-frames-in-the-log-as-base64.ps1",
+  ".github/scripts/95-the-chain-one-message-a-drawing-read-the-page-showing-it.ps1",
+  ".github/scripts/96-a-drawing-attached-to-a-chat-is-read-by-the-drawing-reader-a.ps1",
+  ".github/scripts/97-the-attachment-s-lifetime-tests-and-the-callable-file-inside.ps1",
+  ".github/scripts/98-the-ticket-gate-a-write-the-chat-asks-for-and-the-person-s-y.ps1",
+  ".github/scripts/99-the-local-model-answers-offline-the-runtime-from-the-payload.ps1",
   ".github/scripts/about_shot.py",
   ".github/scripts/app_prompt_spec.py",
   ".github/scripts/arena_frame_shot.py",

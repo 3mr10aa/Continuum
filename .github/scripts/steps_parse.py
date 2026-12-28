@@ -18,6 +18,11 @@ import sys
 EXPR = re.compile(r"\$\{\{.*?\}\}", re.S)
 STEP = re.compile(r"^(\s*)- name: (.*)$")
 RUN = re.compile(r"^(\s*)run: \|\s*$")
+# A step whose script lives in `.github/scripts/` is one line of YAML and a file. The check has to
+# follow that line, or it parses nothing and passes: the workflow was emptied into 108 files to get
+# it off its 512 KB ceiling, and a check that stopped at the YAML would have gone on reporting
+# "0 step script(s)" as success.
+RUN_FILE = re.compile(r"^(\s*)run: \./(\.github/scripts/[A-Za-z0-9._/-]+\.ps1)\s*$")
 JOB = re.compile(r"^  [A-Za-z0-9_-]+:$")
 
 
@@ -42,6 +47,16 @@ def scripts(path, job):
         m = STEP.match(lines[i])
         if m:
             name = m.group(2).strip()
+        found_file = RUN_FILE.match(lines[i])
+        if found_file:
+            target = pathlib.Path(found_file.group(2))
+            if not target.exists():
+                raise SystemExit("%s runs %s, and that file is not in the repository"
+                                 % (name, found_file.group(2)))
+            body = EXPR.sub("GITHUB_EXPR", target.read_text(encoding="utf-8"))
+            found.append((name, body))
+            i += 1
+            continue
         m = RUN.match(lines[i])
         if not m:
             i += 1

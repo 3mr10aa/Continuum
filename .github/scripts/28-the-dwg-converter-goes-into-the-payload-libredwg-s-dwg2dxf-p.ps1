@@ -1,0 +1,34 @@
+$ErrorActionPreference = 'Stop'
+$manifest = Get-Content ci/drawings/manifest.json -Raw | ConvertFrom-Json
+$conv = $manifest.converter
+$zip = Join-Path $env:RUNNER_TEMP 'libredwg-payload.zip'
+curl.exe -sSL -o $zip $conv.url
+if ($LASTEXITCODE -ne 0) { throw "the LibreDWG build could not be fetched from $($conv.url)" }
+$got = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+if ($got -ne $conv.sha256) { throw "the LibreDWG archive hashes to $got, and the manifest pins $($conv.sha256)" }
+$staging = Join-Path $env:RUNNER_TEMP 'libredwg-payload'
+Remove-Item $staging -Recurse -Force -ErrorAction SilentlyContinue
+Expand-Archive -Path $zip -DestinationPath $staging -Force
+$dest = 'package/dwg'
+New-Item -ItemType Directory -Force -Path $dest | Out-Null
+$lines = @("LibreDWG $($conv.version) - dwg2dxf for Windows x64",
+           "downloaded from $($conv.url)",
+           "archive sha256 $($conv.sha256)",
+           "licence $($conv.licence); source $($conv.source)",
+           "",
+           "file sha256 bytes")
+foreach ($f in $conv.files) {
+  $src = Get-ChildItem -Path $staging -Recurse -Filter $f.name | Select-Object -First 1
+  if (-not $src) { throw "the LibreDWG archive carries no $($f.name), which the payload needs" }
+  $hash = (Get-FileHash $src.FullName -Algorithm SHA256).Hash.ToLower()
+  if ($hash -ne $f.sha256) { throw "$($f.name) hashes to $hash, and the manifest pins $($f.sha256)" }
+  Copy-Item $src.FullName (Join-Path $dest $f.name) -Force
+  $bytes = (Get-Item (Join-Path $dest $f.name)).Length
+  $lines += ("{0} {1} {2}" -f $f.name, $hash, $bytes)
+  Write-Host ("converter: {0} {1} bytes, sha256 {2}" -f $f.name, $bytes, $hash)
+}
+$lines -join "`n" | Out-File -FilePath (Join-Path $dest 'PROVENANCE.txt') -Encoding utf8NoBOM
+foreach ($rel in @('dwg/dwg2dxf.exe','dwg/libredwg-0.dll','dwg/libiconv-2.dll','dwg/libpcre2-8-0.dll','dwg/libpcre2-16-0.dll','dwg/COPYING','dwg/SOURCE-OFFER.txt','dwg/PROVENANCE.txt')) {
+  if (-not (Test-Path (Join-Path 'package' $rel))) { throw "the payload is missing $rel" }
+}
+"converter: LibreDWG $($conv.version) dwg2dxf ships in the payload with its licence, its source offer and its hashes" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
