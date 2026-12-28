@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-28T01:50Z",
+ "generated_at": "2026-12-28T02:44Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -995,8 +995,8 @@
   },
   {
    "path": "engine/continuum_mcp/core_geometry.py",
-   "bytes": 49428,
-   "sha256": "0d61222aeccb6df193760ed366e82ac64f920f39ead6d7f0dcb994f4b9ac0d2b",
+   "bytes": 50392,
+   "sha256": "7d1f0ba415105cda611323b2d1b79fda569e6098270721a54352f99a50666513",
    "state": "unclassified"
   },
   {
@@ -1325,8 +1325,8 @@
   },
   {
    "path": "engine/continuum_mcp/http_api.py",
-   "bytes": 249645,
-   "sha256": "6734cb3e556eab27871072ed9d8ff77d60f4105378b287414b79a759c00afa62",
+   "bytes": 250593,
+   "sha256": "d3e76464fb5a8d6d4bcd3a31a84e0f54cbe9822ee03c227811e172776cda86ba",
    "state": "unclassified"
   },
   {
@@ -1883,8 +1883,8 @@
   },
   {
    "path": "engine/continuum_mcp/programs/unified/dxf_reader.py",
-   "bytes": 90372,
-   "sha256": "0279219db68590877cb48d49ca2a4277bb9397c0b468e33f872075b38fd10094",
+   "bytes": 91020,
+   "sha256": "a8655561a1fa79b4521fc61abc3810b2aa4a939935d47689ec30e2e1b3606781",
    "state": "unclassified"
   },
   {
@@ -2116,6 +2116,12 @@
    "state": "unclassified"
   },
   {
+   "path": "engine/continuum_mcp/progress.py",
+   "bytes": 3703,
+   "sha256": "da3050206059f16956b276d1f0b8c8aebb2b29d8249631ee58ab17bccdec7f2e",
+   "state": "unclassified"
+  },
+  {
    "path": "engine/continuum_mcp/progress_bridge.py",
    "bytes": 4601,
    "sha256": "9e1e5f6309f904da83e0ae66549534f6883702408a7537731af31f93e30daef9",
@@ -2147,8 +2153,8 @@
   },
   {
    "path": "engine/continuum_mcp/reader/drawing.py",
-   "bytes": 64163,
-   "sha256": "7780acc4de5151124026599f4d91bd6fd4db26ad7e2a3893e89cab99739a2931",
+   "bytes": 64299,
+   "sha256": "e60e74ffa7761a8fefc4b3df66de106238871ab426f3e056e25992c77fa2ad99",
    "state": "unclassified"
   },
   {
@@ -2177,8 +2183,8 @@
   },
   {
    "path": "engine/continuum_mcp/reader/model.py",
-   "bytes": 123959,
-   "sha256": "5b896fe0ea4de8760efa7c6467108c256dee1cf1e681037158b5b37dc8b984df",
+   "bytes": 123998,
+   "sha256": "187df59331229314f061a9662c0feff239457b73f3833b170fa314b17f4bc77a",
    "state": "unclassified"
   },
   {
@@ -3331,6 +3337,12 @@
    "path": "engine/tests/test_format_refusals.py",
    "bytes": 1730,
    "sha256": "86f5d3349b08862961471c1d235595f988766000154a461c3bf6029d613c9aec",
+   "state": "unclassified"
+  },
+  {
+   "path": "engine/tests/test_geometry_progress.py",
+   "bytes": 3025,
+   "sha256": "0588c0b184bfd15d80e1c3a4a944fbe220a91c1a275b9b128925d59c7f6302df",
    "state": "unclassified"
   },
   {
@@ -10203,6 +10215,7 @@
   "engine/continuum_mcp/programs/unified/tests/test_ezdxf_worker.py",
   "engine/continuum_mcp/programs/unified/tests/test_text_codepage.py",
   "engine/continuum_mcp/programs/unified/version.py",
+  "engine/continuum_mcp/progress.py",
   "engine/continuum_mcp/progress_bridge.py",
   "engine/continuum_mcp/reader/VERSION",
   "engine/continuum_mcp/reader/__init__.py",
@@ -10406,6 +10419,7 @@
   "engine/tests/test_facade_numbers_on_the_real_drawing.py",
   "engine/tests/test_fix_landed.py",
   "engine/tests/test_format_refusals.py",
+  "engine/tests/test_geometry_progress.py",
   "engine/tests/test_geometry_route.py",
   "engine/tests/test_glossary_guard.py",
   "engine/tests/test_hatch_boundary_forms.py",

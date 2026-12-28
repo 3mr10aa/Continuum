@@ -1126,9 +1126,9 @@ def _wall_lengths(walls, openings, facades=None):
 
 def build_model(path, wall_height: float | None = None, svg_path: str | None = None,
                 pdf_scale: float | None = None, keep: bool = False,
-                svg3d_path: str | None = None):
+                svg3d_path: str | None = None, progress: str = ""):
     """A drawing's path -> the model, the counts, the ledger and (optionally) the SVG file."""
-    drawing = open_drawing(path, pdf_scale=pdf_scale)
+    drawing = open_drawing(path, pdf_scale=pdf_scale, progress=progress)
     # A printed sheet is read and drawn, but it is not the building: the same plan printed at
     # 1:100 has its own frame, its own title block and its own copies of the walls, and a wall
     # read off the sheet is a wall on a sheet. The model is recognised from model space alone,

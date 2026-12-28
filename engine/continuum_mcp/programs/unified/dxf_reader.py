@@ -1210,7 +1210,7 @@ def _infer_units(entities, extents, fallback):
     return scale, basis, "high" if best[0] == len(best[4]) else "medium"
 
 
-def read_dxf(path, unitless_mm: float = 1.0) -> dict:
+def read_dxf(path, unitless_mm: float = 1.0, progress: str = "") -> dict:
     path = Path(path)
     if path.stat().st_size > MAX_BYTES:
         raise Unreadable("file larger than 200 MB")
@@ -1269,7 +1269,17 @@ def read_dxf(path, unitless_mm: float = 1.0) -> dict:
     # Pass one: the header's units, the blocks, and (for a DWG) the converter's own record
     # counts. The blocks are what an INSERT is drawn by, so they have to be in hand before
     # the entities that reference them are read - and they are small next to the entities.
+    # Every record the reader takes, counted and published: this is the phase that costs the
+    # seconds on a 25,000-primitive drawing, and a page waiting on it can say how far in it is
+    # instead of showing a blank canvas. The report is a file write every 2,000 records, which
+    # is nothing next to reading them.
+    seen_records = 0
     for r in _records(text):
+        seen_records += 1
+        if progress and seen_records % 2000 == 0:
+            from ... import progress as progress_module
+            progress_module.publish(progress, "read", count=seen_records,
+                                    note="records of the file have been read")
         if r.kind == "SECTION":
             section = r.first(2, "").strip()
             if section == "HEADER":

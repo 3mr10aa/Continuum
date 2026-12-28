@@ -176,13 +176,20 @@ def read_revit(path: Path) -> dict:
 
 
 def read_drawing(path: str, wall_height: float | None = None, svg_path: str | None = None,
-                 pdf_scale: float | None = None, include_svg: bool = False) -> dict:
+                 pdf_scale: float | None = None, include_svg: bool = False,
+                 request: str = "") -> dict:
     """A drawing's path -> {model, verify, counts, layers, kind, plan}. Raises GeometryRefused.
 
     One reader for every format: the same call the MCP tools make (`reader.build_model`), so
     the Core page and a tool cannot report two different numbers for one file. A format this
     build cannot open is a refusal that names what would open it, never a blank page.
+
+    `request` is the page's own id for this read. When it is given, the read says what it is
+    doing as it goes - `convert`, `read` with a count of the records it has taken, `walls`,
+    `model` - so a page waiting on a 25,000-primitive drawing can show the stage instead of a
+    blank canvas, and so a wait that runs out can name where it stopped.
     """
+    from . import progress
     from .reader import Refusal, build_model
     from .reader.render import plan_svg
     from .reader.drawing import open_drawing
@@ -213,9 +220,12 @@ def read_drawing(path: str, wall_height: float | None = None, svg_path: str | No
     if suffix in NOT_READ_HERE:
         code, message = NOT_READ_HERE[suffix]
         raise GeometryRefused(code, message)
+    progress.publish(request, "convert" if suffix in (".dwg", ".dws", ".dwt") else "open",
+                     note=("the DWG is being converted to DXF" if suffix in (".dwg", ".dws", ".dwt")
+                           else "the file is being opened"))
     try:
         built, drawing, plan = build_model(named, wall_height=wall_height, svg_path=svg_path,
-                                           pdf_scale=pdf_scale, keep=True)
+                                           pdf_scale=pdf_scale, keep=True, progress=request)
     except Refusal as refusal:
         raise GeometryRefused(refusal.code, refusal.message) from refusal
     except FileNotFoundError as exc:
@@ -228,6 +238,8 @@ def read_drawing(path: str, wall_height: float | None = None, svg_path: str | No
         built["counts"]["walls"] = len(built.get("walls") or [])
         built["counts"]["openings"] = len(built.get("openings") or [])
     counts = dict(built["counts"])
+    progress.publish(request, "walls", count=counts.get("walls", 0),
+                     note="the elements have been counted")
     counts.setdefault("levels", len(built.get("levels") or []))
     counts.setdefault("beams", 0)
     counts.setdefault("foundations", 0)
@@ -388,6 +400,8 @@ def read_drawing(path: str, wall_height: float | None = None, svg_path: str | No
     model["unit_rule"] = detail
     answer["unit_rule"] = detail
     _cache_put(named, wall_height, include_svg, answer)
+    progress.publish(request, "model", count=counts.get("walls", 0),
+                     note="the model is ready and the page is being given it")
     return answer
 
 # A drawing is read once. The second open of the same file is the same answer, and re-reading

@@ -571,12 +571,12 @@ def _dxf_size_guard(path: Path) -> None:
             f"file is read.")
 
 
-def _from_dxf(path: Path) -> Drawing:
+def _from_dxf(path: Path, progress: str = "") -> Drawing:
     from ..programs.unified import dxf_reader as dxf
 
     _dxf_size_guard(path)
     try:
-        read = dxf.read_dxf(str(path))
+        read = dxf.read_dxf(str(path), progress=progress)
     except dxf.DxfError as exc:
         raise Refusal("read_failed", f"{path.name} could not be read: {exc}") from exc
     prims = read["entities"]
@@ -913,7 +913,7 @@ def converter(name: str = "dwg2dxf", env_var: str = "DWG2DXF",
 DWG_MAX_BYTES = _limit_mb("CONTINUUM_MAX_DWG_MB", 6.0)
 
 
-def _from_dwg(path: Path) -> Drawing:
+def _from_dwg(path: Path, progress: str = "") -> Drawing:
     import os
 
     size = path.stat().st_size
@@ -940,7 +940,7 @@ def _from_dwg(path: Path) -> Drawing:
     # on PATH: the folder it was found in goes on PATH for the length of this read, so both are
     # true without either of them being told about the other.
     os.environ["PATH"] = str(tool.parent) + os.pathsep + os.environ.get("PATH", "")
-    return _from_dxf(path)
+    return _from_dxf(path, progress=progress)
 
 
 def _from_ifc(path: Path) -> Drawing:
@@ -1019,7 +1019,7 @@ def _ifc_role(ifc_type: str) -> str:
     return "other"
 
 
-def open_drawing(path, pdf_scale: float | None = None) -> Drawing:
+def open_drawing(path, pdf_scale: float | None = None, progress: str = "") -> Drawing:
     """Open a drawing of any supported type. Raises Refusal with the reason.
 
     `pdf_scale` is the drawing scale a vector PDF was plotted at (100 for 1:100). A PDF
@@ -1035,9 +1035,9 @@ def open_drawing(path, pdf_scale: float | None = None) -> Drawing:
         raise Refusal("not_a_file", f"{file} is not a file")
     suffix = file.suffix.lower()
     if suffix == ".dxf":
-        return _from_dxf(file)
+        return _from_dxf(file, progress=progress)
     if suffix in DWG_SUFFIXES:
-        return _from_dwg(file)
+        return _from_dwg(file, progress=progress)
     if suffix == ".ifc":
         return _from_ifc(file)
     if suffix == ".rvt":

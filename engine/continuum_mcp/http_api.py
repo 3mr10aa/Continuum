@@ -1117,7 +1117,17 @@ class ApiApp:
         return extrude(body.get("points") or [], body.get("holes") or [],
                        float(body.get("z0", 0.0)), float(body.get("z1", 3000.0)))
 
-    def geometry(self, path: str) -> dict:
+    def progress(self, request: str) -> dict:
+        """What a read with this id is doing: its stage, its count, and when it last spoke.
+
+        The page polls this while its geometry request is still open. The answer says nothing
+        about whether the read will succeed - it says where the read is, which is the question a
+        blank canvas cannot answer.
+        """
+        from . import progress as progress_module
+        return progress_module.read(request)
+
+    def geometry(self, path: str, request: str = "") -> dict:
         """The Core page's one read: a drawing file -> canonical model + verify.
 
         The path is remembered here, because it is the answer to the question «ارسم موديل» would
@@ -1125,7 +1135,7 @@ class ApiApp:
         asking which one when it is already on the screen is a question with one answer. Only a
         read that worked is remembered - a refused path leaves the previous drawing standing.
         """
-        got = read_drawing(path)
+        got = read_drawing(path, request=request)
         # The path that arrived and what came back with it, printed where the answer is handed
         # over: the shell read four sheets while the same function read five in process, and the
         # only place that difference can be seen is here.
@@ -1783,13 +1793,18 @@ class ApiServer:
                         return self._send(200, app.preview(named))
                     except GeometryRefused as refused:
                         return self._fail(422, refused.code, refused.message)
+                if rest == ["geometry", "progress"]:
+                    # What the read is doing, while the read is still open: the page polls this
+                    # and shows the stage. Without it a two-minute read is a blank canvas, and a
+                    # wait that runs out cannot say where it stopped.
+                    return self._send(200, app.progress((query.get("id") or [""])[0]))
                 if rest == ["geometry"]:
                     # One drawing on this machine -> the canonical model the Core page draws.
                     # A refusal carries its reason, because a page that draws nothing for a
                     # DWG it cannot read is the defect this route exists to end.
                     named = (query.get("path") or [""])[0]
                     try:
-                        return self._send(200, app.geometry(named))
+                        return self._send(200, app.geometry(named, (query.get("request") or [""])[0]))
                     except GeometryRefused as refused:
                         return self._fail(422, refused.code, refused.message)
                 if rest == ["local-model"]:
