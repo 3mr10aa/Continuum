@@ -174,7 +174,10 @@ def photograph(installed, drawing, work, setup=""):
     if done.returncode != 0:
         raise Failure(f"the installed app did not draw {os.path.basename(drawing)} "
                       f"(core_shot.py exited {done.returncode}); the lines above are its own")
-    frame = newest(work or tempfile.gettempdir(), WINDOW, started)
+    # `work` and nothing else: the folder this run made. Falling back to the machine's temp
+    # folder meant the frame was found by time - the newest file of that name anywhere - which
+    # holds only while nothing else writes one. A path is a fact; a window of time is a guess.
+    frame = newest(work, WINDOW, started)
     if not frame:
         raise Failure("the installed app wrote no frame, so there is nothing to measure")
     return frame

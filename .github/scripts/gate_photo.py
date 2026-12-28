@@ -264,6 +264,12 @@ def main():
                                 with open(os.path.join(args.out, "gate-user-frame.missing"), "w",
                                           encoding="utf-8") as handle:
                                     handle.write(line + "\n")
+                        else:
+                            # No loading frame means the guard did not run. Said out loud, because
+                            # a silent line reads as a guard that ran and passed.
+                            print("gate user drawing loading: not_measured, the two frames were not compared")
+                            summary(f"his drawing: loading frame not_measured, so {out_name} was not "
+                                    "checked against it")
     except Exception as error:  # noqa: BLE001 - the picture is recorded as missing, not thrown away
         print(f"gate user drawing: not photographed: {type(error).__name__}: {error}")
     # The rule the user set: his drawings count as open only when one of them is drawn in a
