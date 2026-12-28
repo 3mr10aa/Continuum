@@ -235,6 +235,13 @@ def main():
                             if os.path.exists(beside):
                                 with open(beside, encoding="utf-8", errors="replace") as handle:
                                     print(f"gate user drawing {suffix}: {handle.read().strip()[:400]}")
+                        # The read's own duration, into the step summary: a gate that closes on a
+                        # read five seconds under its wait has to say so where the verdict is
+                        # read. A number that only exists in a log line is a number nobody sees.
+                        beside = shot.replace(WINDOW, "core-plan-open.txt")
+                        if os.path.exists(beside):
+                            with open(beside, encoding="utf-8", errors="replace") as handle:
+                                summary(f"his drawing: {wanted} {handle.read().strip()}")
     except Exception as error:  # noqa: BLE001 - the picture is recorded as missing, not thrown away
         print(f"gate user drawing: not photographed: {type(error).__name__}: {error}")
     # The rule the user set: his drawings count as open only when one of them is drawn in a

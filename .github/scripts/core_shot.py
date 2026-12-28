@@ -305,10 +305,17 @@ def main() -> int:
     plan = ""
     units = ""
     applied = ""
+    # How long the open took, in the app's own words: `core open: 114963 ms`. It is the number
+    # that says whether the frame was five seconds from the page's wait or a minute from it, and
+    # a gate that closes on a 115-second read with a 120-second cap has to say so where the
+    # verdict is read, not only in a log line nobody opens.
+    open_ms = ""
     with open(os.path.join(outdir, "app.log"), "r", encoding="utf-8", errors="replace") as handle:
         for line in handle:
             print("app:", line.rstrip())
-            if line.strip().startswith("gate counters:"):
+            if line.strip().startswith("core open:"):
+                open_ms = line.strip()
+            elif line.strip().startswith("gate counters:"):
                 counters = line.strip()
             elif line.strip().startswith("page: applied"):
                 applied = line.strip()
@@ -319,6 +326,10 @@ def main() -> int:
                 # A size that came from a rule must never read as if the file had said it, so the
                 # line travels with the frame it belongs to.
                 units = line.strip()
+    if open_ms:
+        print("open:", open_ms)
+        with open(os.path.join(outdir, f"core-{view}-open.txt"), "w", encoding="utf-8") as handle:
+            handle.write(open_ms + "\n")
     with open(os.path.join(outdir, f"core-{view}-counters.txt"), "w", encoding="utf-8") as handle:
         handle.write(counters + "\n")
     with open(os.path.join(outdir, f"core-{view}-plan.txt"), "w", encoding="utf-8") as handle:
