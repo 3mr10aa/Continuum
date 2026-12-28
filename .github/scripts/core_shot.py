@@ -152,6 +152,13 @@ def main() -> int:
     # and the same build with nothing opened at all. The demo is not used for it either, because
     # a frame that is meant to be the baseline cannot have a drawing of its own in it.
     baseline_mode = "--baseline" in sys.argv[3:]
+    # A frame of the page WHILE the drawing is still being read. The wait below is for the line
+    # the page prints when the drawing is in, so every frame this script takes is a frame after
+    # the read - which means the progress line the page shows during the read had never been
+    # photographed at all, and a feature nobody has seen is a feature nobody can call done.
+    # With this flag the wait is skipped, the picture is taken a few seconds in, and the journal
+    # and ink checks are skipped with it: there is no drawing yet, which is the whole point.
+    during_load = "--during-load" in sys.argv[3:]
     argument = sys.argv[3].strip() if len(sys.argv) > 3 else ""
     empty = argument.lower() == "none"
     drawing = "" if empty else (os.path.abspath(argument) if argument else "")
@@ -203,9 +210,14 @@ def main() -> int:
             # the page prints when the drawing is in, not for more time: the moment has_drawing
             # turns true, the frame is taken.
             log.flush()
+            if during_load:
+                # Long enough for the engine to have said its first stage, short enough that the
+                # read of a 25,000-primitive drawing is still running: his plan takes 71 seconds.
+                time.sleep(8)
+                print("during load: the frame is taken while the drawing is still being read")
             deadline = time.time() + 180
             loaded = False
-            while time.time() < deadline:
+            while (not during_load) and time.time() < deadline:
                 try:
                     with open(log.name, "r", encoding="utf-8", errors="replace") as handle:
                         text = handle.read()
@@ -236,7 +248,7 @@ def main() -> int:
             # worth asserting on and no elements to find - the picture and the counters line are
             # the whole point, and both are still taken below.
             print("baseline: the page has a drawing open and nothing in it")
-        if drawing and not baseline_mode:
+        if drawing and not baseline_mode and not during_load:
             # The journal the page keeps beside its data. An open that draws a picture but
             # writes no row is the exact defect this check was written for, so it is read
             # here rather than assumed from the picture.

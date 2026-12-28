@@ -200,6 +200,24 @@ def main():
                             print(f"gate user drawing 3d: {os.path.basename(solid)} copied")
                     except Failure as error:
                         print(f"gate user drawing 3d: not photographed: {error}")
+                    # The page while the drawing is still being read: the progress line is on
+                    # the strip only during the read, so a frame taken after the load can never
+                    # show it. This one is taken eight seconds in, on the same file, and it is
+                    # not required - a read served from the engine's cache is over before the
+                    # frame - but when it exists it is the only proof the line is drawn.
+                    try:
+                        started_loading = time.time()
+                        run([sys.executable, os.path.join(".github", "scripts", "core_shot.py"),
+                             args.exe, "plan", drawing, "--during-load"],
+                            "the loading frame could not be taken")
+                        loading = newest(args.runner_temp, WINDOW, started_loading)
+                        if loading is not None:
+                            shutil.copyfile(loading, os.path.join(args.out, out_name.replace(".png", "-loading.png")))
+                            print(f"gate user drawing loading: {out_name.replace('.png', '-loading.png')} copied")
+                        else:
+                            print("gate user drawing loading: no frame was written while it read")
+                    except Failure as error:
+                        print(f"gate user drawing loading: not photographed: {error}")
                     shot = newest(args.runner_temp, WINDOW, started_user)
                     if shot is None:
                         print(f"gate user drawing: no frame was written for {wanted}")
