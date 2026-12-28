@@ -920,15 +920,20 @@ def _converter_version(tool: str) -> str:
     return "version not reported"
 
 
-def _dwg2dxf_path() -> str | None:
-    """Where dwg2dxf is: the packaged LibreDWG first, then the person's own PATH.
+def _converter() -> str | None:
+    """Where dwg2dxf is: the copy that ships beside the program, then the person's own PATH.
 
-    The packaged copy is the one the product downloaded and verified against a pinned hash
-    (`local_runtime/libredwg.py`). PATH is honoured second, so a person who installed LibreDWG
-    themselves keeps working exactly as before. This lookup was lost when the reader was merged -
-    the file went back to `shutil.which` alone - so a packaged install was ignored and a DWG read
-    failed with "needs dwg2dxf on PATH" while the program sat in the tools folder.
+    The bundled copy is looked for at `dwg\dwg2dxf.exe` under the program's own directory, because
+    that is where the payload puts it - an ordinary person installs the program and opens a DWG,
+    and a converter that is only on PATH is a converter they do not have. The order is: this
+    program's own `dwg` folder, the folder the local runtime downloaded into, then PATH, which is
+    how a person who installed LibreDWG themselves keeps working exactly as before.
     """
+    for folder in (Path.cwd() / "dwg", Path.cwd().parent / "dwg"):
+        for name in ("dwg2dxf.exe", "dwg2dxf"):
+            candidate = folder / name
+            if candidate.is_file():
+                return str(candidate)
     packaged = os.environ.get("CONTINUUM_LIBREDWG_DIR", "")
     if packaged:
         for name in ("dwg2dxf.exe", "dwg2dxf"):
@@ -939,14 +944,29 @@ def _dwg2dxf_path() -> str | None:
                 sorted(Path(packaged).rglob("dwg2dxf")):
             if candidate.is_file():
                 return str(candidate)
-    return shutil.which("dwg2dxf")
+    # `shutil.which` appends PATHEXT on Windows only, and a PATH entry can carry the name with
+    # the extension on any system, so both spellings are asked for.
+    return shutil.which("dwg2dxf") or shutil.which("dwg2dxf.exe")
+
+
+def _dwg2dxf_path() -> str | None:
+    """Where dwg2dxf is: the packaged LibreDWG first, then the person's own PATH.
+
+    The packaged copy is the one the product downloaded and verified against a pinned hash
+    (`local_runtime/libredwg.py`). PATH is honoured second, so a person who installed LibreDWG
+    themselves keeps working exactly as before. This lookup was lost when the reader was merged -
+    the file went back to `shutil.which` alone - so a packaged install was ignored and a DWG read
+    failed with "needs dwg2dxf on PATH" while the program sat in the tools folder.
+    """
+    return _converter()
 
 
 def _dwg_to_dxf(path: Path) -> bytes:
     tool = _dwg2dxf_path()
     if not tool:
-        raise ReaderMissing("DWG needs LibreDWG's dwg2dxf on PATH or in the packaged tools "
-                            "directory (or save the drawing as ASCII DXF)")
+        raise ReaderMissing("DWG needs LibreDWG's dwg2dxf: neither the program's own "
+                            "dwg\\dwg2dxf.exe nor a dwg2dxf on PATH was found "
+                            "(or save the drawing as ASCII DXF)")
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "out.dxf"
         try:
@@ -1624,7 +1644,7 @@ def read_dxf(path, unitless_mm: float = 1.0, progress: str = "") -> dict:
             # DWG container's: the container declares no per-type count of its own.
             "records": dict(sorted(counted.items())) if counted is not None else None,
             "text_decoder": text_decoder,
-            "records_source": (f"converted DXF from dwg2dxf ({_converter_version(shutil.which('dwg2dxf') or 'dwg2dxf')})"
+            "records_source": (f"converted DXF from dwg2dxf ({_converter_version(_converter() or 'dwg2dxf')})"
                                if converted else "the file itself"),
             "expansion": {"max_depth": expander.max_depth, "blocks_expanded": expander.expanded,
                           "distinct_blocks": len(expander.block_names)},
