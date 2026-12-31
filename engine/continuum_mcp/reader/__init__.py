@@ -6,7 +6,7 @@ and one set of numbers. What this package does, in order:
 
 1. `drawing.open_drawing` turns a file of any supported type into primitives with their
    layer, or refuses with a code and a sentence that names what is missing.
-2. `classify.classify` says what the drawing *is* before anything is drawn from it:
+2. `classify_plan.classify` says what the drawing *is* before anything is drawn from it:
    an architectural plan, a slab/foundation plan, a section, a detail, or unknown with
    the evidence that made it unknown.
 3. `plan.recognise` reads a plan into wall bodies, openings, columns, stairs, curved
@@ -28,7 +28,7 @@ and one set of numbers. What this package does, in order:
 _LAZY = {
     "Drawing": ".drawing", "Refusal": ".drawing", "open_drawing": ".drawing",
     "SUPPORTED_SUFFIXES": ".drawing", "REFUSED_SUFFIXES": ".drawing",
-    "classify": ".classify",
+    "classify": ".classify_plan",
     "recognise": ".plan",
     "plan_svg": ".render",
     "build_model": ".model", "SCHEMA": ".model",

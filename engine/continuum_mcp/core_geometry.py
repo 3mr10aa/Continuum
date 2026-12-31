@@ -113,7 +113,7 @@ def read_drawing(path: str, wall_height: float | None = None, svg_path: str | No
     from .reader.render import plan_svg
     from .reader.drawing import open_drawing
     from .reader.plan import recognise
-    from .reader.classify import classify
+    from .reader.classify_plan import classify
 
     named = (path or "").strip()
     if not named:

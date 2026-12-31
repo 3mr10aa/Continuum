@@ -12,7 +12,7 @@ import math
 import statistics
 from collections import defaultdict
 
-from .classify import classify
+from .classify_plan import classify
 from .drawing import open_drawing
 from .plan import recognise
 from .render import plan_svg

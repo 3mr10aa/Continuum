@@ -21,7 +21,7 @@ from __future__ import annotations
 import pytest
 
 from continuum_mcp.reader import drawing, limits
-from continuum_mcp.reader.classify import classify as classify_drawing
+from continuum_mcp.reader.classify_plan import classify as classify_drawing
 from continuum_mcp.programs.unified import dxf_reader
 
 

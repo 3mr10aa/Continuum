@@ -44,3 +44,21 @@ def test_every_exported_name_still_resolves():
     missing = [name for name in reader.__all__ if getattr(reader, name, None) is None]
     assert missing == []
     assert set(reader.__all__) == set(reader._LAZY)
+
+def test_the_name_classify_is_the_function_not_the_module_that_holds_it():
+    # `continuum_mcp.reader.classify` was at once the function the package hands out and the file
+    # name of the module holding it. Python binds an imported submodule onto the package attribute
+    # of the same name, so any import of the module replaced the function with the module and
+    # `classify(drawing, plan)` raised `TypeError: 'module' object is not callable` - for every
+    # caller in the process, not only the one that imported the module. The module is now
+    # `classify_plan`; this asserts the shape that keeps it that way.
+    root = str(Path(__file__).resolve().parents[3])
+    code = (
+        "import sys\n"
+        f"sys.path.insert(0, {root!r})\n"
+        "import continuum_mcp.reader.classify_plan\n"
+        "from continuum_mcp.reader import classify\n"
+        "print(type(classify).__name__, callable(classify))\n"
+    )
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == "function True", out.stdout + out.stderr
