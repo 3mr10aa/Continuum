@@ -3062,12 +3062,21 @@ def _turn_back(plan: dict, deg: float) -> None:
         ys = [c[1] for c in corners]
         return [round(min(xs), 1), round(min(ys), 1), round(max(xs), 1), round(max(ys), 1)]
 
+    # Every coordinate an element reports, not only its two ends. Turning back `start` and
+    # `end` alone left `axis`, `face_left`, `face_right` and `path` in the turned space, so one
+    # wall carried its ends in the file's coordinates and its axis in the model's - on a plan
+    # turned 30 degrees the same wall read 3414 mm one way and 4000 mm the other. Anything that
+    # uses the axis (drawing, export, a door placed on its wall) put the element somewhere else.
+    _POINTS = ("start", "end", "center", "mid", "insertion")
+    _POINT_LISTS = ("axis", "face_left", "face_right", "path", "faces")
     for key in ("walls", "plates", "curved_walls"):
         for element in plan.get(key) or ():
-            if "start" in element:
-                element["start"] = turn(element["start"])
-            if "end" in element:
-                element["end"] = turn(element["end"])
+            for name in _POINTS:
+                if element.get(name):
+                    element[name] = turn(element[name])
+            for name in _POINT_LISTS:
+                if element.get(name):
+                    element[name] = [turn(point) for point in element[name]]
             if element.get("path"):
                 element["path"] = [turn(point) for point in element["path"]]
     for key in ("openings", "columns", "legend_items"):
