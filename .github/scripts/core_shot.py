@@ -32,6 +32,9 @@ MIN_WIDTH = 1000
 MIN_HEIGHT = 600
 
 
+from gate_log import gate_failure_count, gate_failures_in
+
+
 class Failure(Exception):
     """A check that did not pass, with the reason a person needs to fix it."""
 
@@ -323,9 +326,15 @@ def main() -> int:
     # a gate that closes on a 115-second read with a 120-second cap has to say so where the
     # verdict is read, not only in a log line nobody opens.
     open_ms = ""
+    gate_failures = []
+    gate_count = None
     with open(os.path.join(outdir, "app.log"), "r", encoding="utf-8", errors="replace") as handle:
         for line in handle:
             print("app:", line.rstrip())
+            gate_failures = gate_failures_in([line]) + gate_failures
+            counted = gate_failure_count([line])
+            if counted is not None:
+                gate_count = counted
             if line.strip().startswith("core open:"):
                 open_ms = line.strip()
             elif line.strip().startswith("gate counters:"):
@@ -339,6 +348,14 @@ def main() -> int:
                 # A size that came from a rule must never read as if the file had said it, so the
                 # line travels with the frame it belongs to.
                 units = line.strip()
+    if gate_count not in (None, 0) or gate_failures:
+        print(f"FAILED: the app's own gates failed on this frame: "
+              f"{gate_count if gate_count is not None else len(gate_failures)} failure(s)",
+              file=sys.stderr)
+        for line in gate_failures:
+            print(f"  gate: {line}", file=sys.stderr)
+        print("the frame is not evidence while the app says its own gate failed", file=sys.stderr)
+        return 1
     # The sidecar is written either way. Written only when the app said the line, a read that
     # never got to print it leaves no file, and the gate then says nothing at all about the
     # duration - which reads exactly like a read that was quick. `not_measured` is the honest

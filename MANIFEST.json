@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-31T05:48Z",
+ "generated_at": "2026-12-31T07:54Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -677,8 +677,8 @@
   },
   {
    "path": ".github/scripts/core_shot.py",
-   "bytes": 21507,
-   "sha256": "6d74dd50d4c34099e20fbb5503e529532d37d6b00fa71eb411d5cf3559265685",
+   "bytes": 22252,
+   "sha256": "b007398c17034a3e4c37038d07b783231c6ad8bbd7571253ff25d736f645ffa7",
    "state": "unclassified"
   },
   {
@@ -721,6 +721,12 @@
    "path": ".github/scripts/gate.sh",
    "bytes": 986,
    "sha256": "45639e49e9456729b7232aeeee063b8a0c7aa72bd1cc4b0a9c8d245d373579d9",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/gate_log.py",
+   "bytes": 1499,
+   "sha256": "ce07edd7b324ba3c4ceed4f1f018b2126ee1b250901d9334113435b4f771a458",
    "state": "unclassified"
   },
   {
@@ -3715,6 +3721,12 @@
    "path": "engine/tests/test_a_face_is_joined_before_it_is_paired.py",
    "bytes": 3609,
    "sha256": "0805b60be3d34a557928bcc94647c0e3bf51c3dd7840472627c7a88cdac663b9",
+   "state": "unclassified"
+  },
+  {
+   "path": "engine/tests/test_a_gate_failure_in_the_app_fails_the_frame.py",
+   "bytes": 1818,
+   "sha256": "b841418d2c8c3d07c3e83f01d07704c46b12867f573b5548f5e3e29d1b38296e",
    "state": "unclassified"
   },
   {
@@ -9485,14 +9497,14 @@
   },
   {
    "path": "shell-slint/src/lib.rs",
-   "bytes": 1243607,
-   "sha256": "188ede0ccdf94d6763e4a70a5b033a491dea572da5a864e1aecac2ed7a25a05d",
+   "bytes": 1247926,
+   "sha256": "b0954c1005a920884fa8a56ceed4476ed1cf0a4865eeabfb110a146745f87f5f",
    "state": "unclassified"
   },
   {
    "path": "shell-slint/src/main.rs",
-   "bytes": 428,
-   "sha256": "f584116e0205d553947bf99a8a378e67d5e5977ef3d389f461d5a2dae048a51c",
+   "bytes": 671,
+   "sha256": "4b21e178db6a786abd02555c2ec9a8c473413e39b23a5c0518bbd7d25a7879fc",
    "state": "unclassified"
   },
   {
@@ -10649,6 +10661,7 @@
   ".github/scripts/folder-check-proof.ps1",
   ".github/scripts/frame_gate.py",
   ".github/scripts/gate.sh",
+  ".github/scripts/gate_log.py",
   ".github/scripts/gate_photo.py",
   ".github/scripts/handback-child.ps1",
   ".github/scripts/handback-outer.ps1",
@@ -11148,6 +11161,7 @@
   "engine/tests/proof_stream_retry.py",
   "engine/tests/test_a_backup_restores_what_it_copied.py",
   "engine/tests/test_a_face_is_joined_before_it_is_paired.py",
+  "engine/tests/test_a_gate_failure_in_the_app_fails_the_frame.py",
   "engine/tests/test_a_write_keeps_the_version_it_replaces.py",
   "engine/tests/test_answered_providers.py",
   "engine/tests/test_app_commands.py",

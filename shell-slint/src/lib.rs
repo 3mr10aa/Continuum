@@ -8385,7 +8385,7 @@ fn storey_height_from_text(text: &str) -> Option<f32> {
 
 /// Keep the height, or clear it when `mm` is `None`. Written whole and renamed into place: a
 /// half-written store is a project that lost its measurement.
-fn project_set_storey_height(path: &str, mm: Option<f32>) {
+fn project_set_storey_height(path: &str, mm: Option<f32>) -> Result<(), String> {
     let key = project_key(path);
     let mut store = projects_json();
     if !store.is_object() {
@@ -8402,11 +8402,15 @@ fn project_set_storey_height(path: &str, mm: Option<f32>) {
         }
     }
     let path_out = projects_path();
-    copy_before_write(&path_out);
+    copy_before_write(&path_out)?;
     let tmp = format!("{}.tmp", path_out.to_string_lossy());
-    if std::fs::write(&tmp, serde_json::to_string_pretty(&store).unwrap_or_default()).is_ok() {
-        let _ = std::fs::rename(&tmp, &path_out);
-    }
+    std::fs::write(&tmp, serde_json::to_string_pretty(&store).unwrap_or_default()).map_err(|why| trf(
+        format!("مقدرتش أكتب القياسات {tmp}: {why}"),
+        format!("could not write the measurements {tmp}: {why}")).to_string())?;
+    std::fs::rename(&tmp, &path_out).map_err(|why| trf(
+        format!("مقدرتش أحط القياسات في مكانها {}: {why}", path_out.display()),
+        format!("could not put the measurements in place {}: {why}", path_out.display())).to_string())?;
+    Ok(())
 }
 
 /// The folder this shell writes one report into per arena turn, beside the prefs.
@@ -9263,11 +9267,11 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
             }
         }
         if refused > 0 {
-            eprintln!(
-                "GATE FAIL: {refused} table line(s) refused by the display gate, {} named: {}",
+            gate_failed(&format!(
+                "{refused} table line(s) refused by the display gate, {} named: {}",
                 named.len(),
                 named.join(" | ")
-            );
+            ));
         }
         core_rows(&rows)
     } else {
@@ -9587,10 +9591,10 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
     // The counters: a line that needs more room than its row has is refused here, before the
     // frame is taken, instead of being elided on screen where nobody sees what was lost.
     if let Err(e) = crate::core::page::state::PageState::strip_fits(&status_line, strip_w, 10.5, 30.0) {
-        eprintln!("GATE FAIL: {e}");
+        gate_failed(&format!("{e}"));
     }
     if let Err(e) = crate::core::page::state::PageState::display_gate(&status_line) {
-        eprintln!("GATE FAIL: {e}");
+        gate_failed(&format!("{e}"));
     }
     // The reason is as tall as it reads. Two lines is 30 px; the row gets the height the
     // sentence asks for, and the card below it moves by the same amount, so the two can never
@@ -9601,13 +9605,13 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
         match crate::core::page::state::PageState::strip_fits(&reason, strip_w, 9.5, 300.0) {
             Ok(lines) => lines as f32 * 13.0 + 4.0,
             Err(e) => {
-                eprintln!("GATE FAIL: {e}");
+                gate_failed(&format!("{e}"));
                 0.0
             }
         }
     };
     if let Err(e) = crate::core::page::state::PageState::display_gate(&reason) {
-        eprintln!("GATE FAIL: {e}");
+        gate_failed(&format!("{e}"));
     }
     ui.set_core_reason_h(reason_h);
     ui.set_core_status_reason(reason.into());
@@ -9698,7 +9702,7 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
         // against is not a gate. With no drawing open the canvas is empty by design and says
         // so; with a drawing open and nothing drawn it is the failure it was written for.
         if c.page_runtime.page.has_drawing() {
-            eprintln!("GATE FAIL: the solid view is on and the page drew nothing - the canvas must not keep an older frame");
+            gate_failed("the solid view is on and the page drew nothing - the canvas must not keep an older frame");
         } else {
             eprintln!("page_paint: no drawing is open, so the solid canvas is empty by design");
         }
@@ -11057,7 +11061,7 @@ fn core_open_set(
             eprintln!("texts_height_missing_ids: {}", height_missing_ids.join(","));
         }
         if words > 0 && height_mm_n == 0 && height_old_n == 0 {
-            eprintln!("GATE FAIL: {words} words arrived and not one carried a height (no `height_mm`, no `height`) - a field that is gone is not zero");
+            gate_failed(&format!("{words} words arrived and not one carried a height (no `height_mm`, no `height`) - a field that is gone is not zero"));
         }
     }
     // The solids arrive as one file of groups, one group per element, and each group's name
@@ -11461,9 +11465,9 @@ fn core_show_answer(
                                     println!("page-tab: none");
                                 }
                             }
-                            Err(e) => eprintln!(
-                                "GATE FAIL: the page did not take the drawing ({e:?}) - the canvas must not keep an older frame"
-                            ),
+                            Err(e) => gate_failed(&format!(
+                                "the page did not take the drawing ({e:?}) - the canvas must not keep an older frame"
+                            )),
                         }
                         let mut model_shapes: Vec<core::geom::SheetShape> = Vec::new();
                         // The frame is the sheet's own border where the file draws one: the
@@ -12826,6 +12830,34 @@ fn prefs_json() -> serde_json::Value {
 // for "this content is already kept" - the fingerprint a restore checks is the sha256 the engine
 // writes into a backup's manifest, which this is not standing in for.
 
+/// How many gate failures this process has printed.
+///
+/// A gate that only prints is a gate nobody reads: the run comes back zero and the sentence is
+/// in a log. The count is printed at the end of the process and read by the shot script, and
+/// with `CONTINUUM_GATE_STRICT=1` the process itself comes back non-zero - which covers every
+/// run, not only the job that reads the log.
+static GATE_FAILURES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+fn gate_failed(why: &str) {
+    GATE_FAILURES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    eprintln!("GATE FAIL: {why}");
+}
+
+fn gate_failure_count() -> usize {
+    GATE_FAILURES.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Says how many gate failures this process printed, and - under `CONTINUUM_GATE_STRICT=1` -
+/// comes back non-zero when there were any. Called once, at the end of the process.
+pub fn gate_verdict() {
+    let failures = gate_failure_count();
+    println!("gate failures: {failures}");
+    if failures > 0 && std::env::var("CONTINUUM_GATE_STRICT").is_ok() {
+        eprintln!("GATE STRICT: {failures} gate failure(s) this run; the process exits non-zero");
+        std::process::exit(3);
+    }
+}
+
 fn content_tag(bytes: &[u8]) -> String {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for byte in bytes {
@@ -12835,24 +12867,44 @@ fn content_tag(bytes: &[u8]) -> String {
     format!("{:016x}", hash)
 }
 
-fn copy_before_write(path: &std::path::Path) {
-    let Ok(bytes) = std::fs::read(path) else { return };
+fn copy_before_write(path: &std::path::Path) -> Result<Option<String>, String> {
+    let data = engine_data_dir().ok_or_else(|| {
+        tr("مش عارف ألاقي مجلد البيانات، فمش هكتب على الملف من غير نسخة.",
+           "the data folder is not known, so nothing is written without a copy first").to_string()
+    })?;
+    copy_before_write_at(path, &data.join("backups").join("before-write"))
+}
+
+/// The same copy, into a folder named by the caller - which is what makes it testable without an
+/// environment variable deciding where the app's data folder is.
+///
+/// `Ok(Some(name))` is the copy holding the content, whether it was written now or was already
+/// there. `Ok(None)` is a file with nothing to keep: it does not exist yet, or it is empty. `Err`
+/// is a copy that could not be taken, and the caller must not write over the file when it gets
+/// one - the old content is worth more than the new.
+fn copy_before_write_at(path: &std::path::Path, folder: &std::path::Path)
+    -> Result<Option<String>, String> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(why) if why.kind() == std::io::ErrorKind::NotFound => return Ok(None), // a first write
+        Err(why) => return Err(trf(
+            format!("مقدرتش أقرا {} عشان أعمل نسخة قبل الكتابة: {why}", path.display()),
+            format!("could not read {} to copy it before writing: {why}", path.display())).to_string()),
+    };
     if bytes.is_empty() {
-        return; // an empty file has no content to lose
+        return Ok(None); // an empty file has no content to lose
     }
-    let Some(data) = engine_data_dir() else { return };
-    let folder = data.join("backups").join("before-write");
-    if std::fs::create_dir_all(&folder).is_err() {
-        return;
-    }
+    std::fs::create_dir_all(folder).map_err(|why| trf(
+        format!("مقدرتش أعمل مجلد النسخ {}: {why}", folder.display()),
+        format!("could not make the copy folder {}: {why}", folder.display())).to_string())?;
     let tag = content_tag(&bytes);
-    if let Ok(entries) = std::fs::read_dir(&folder) {
+    if let Ok(entries) = std::fs::read_dir(folder) {
         for entry in entries.flatten() {
             if !entry.file_name().to_string_lossy().contains(&tag) {
                 continue;
             }
             if std::fs::read(entry.path()).map(|kept| kept == bytes).unwrap_or(false) {
-                return; // this exact content is already kept
+                return Ok(Some(entry.file_name().to_string_lossy().to_string()));
             }
         }
     }
@@ -12861,12 +12913,16 @@ fn copy_before_write(path: &std::path::Path) {
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs()).unwrap_or(0);
     let target = folder.join(format!("{stamp}-{tag}-{name}.bak"));
-    let _ = std::fs::copy(path, &target);
+    std::fs::copy(path, &target).map_err(|why| trf(
+        format!("مقدرتش أنسخ {} قبل الكتابة: {why}", path.display()),
+        format!("could not copy {} before writing it: {why}", path.display())).to_string())?;
+    Ok(Some(target.file_name().map(|n| n.to_string_lossy().to_string())
+        .unwrap_or(name)))
 }
 
 /// Set one key in the prefs and keep everything else: the page's own settings and the
 /// voice's are in the same file.
-fn prefs_set(key: &str, value: serde_json::Value) {
+fn prefs_set(key: &str, value: serde_json::Value) -> Result<(), String> {
     let mut v = prefs_json();
     if !v.is_object() {
         v = serde_json::json!({});
@@ -12876,13 +12932,20 @@ fn prefs_set(key: &str, value: serde_json::Value) {
     }
     let path = prefs_path();
     if path.as_os_str().is_empty() {
-        return;
+        return Ok(());
     }
     if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
+        std::fs::create_dir_all(dir).map_err(|why| trf(
+            format!("مقدرتش أعمل مجلد الإعدادات {}: {why}", dir.display()),
+            format!("could not make the settings folder {}: {why}", dir.display())).to_string())?;
     }
-    copy_before_write(&path);
-    let _ = std::fs::write(path, serde_json::to_string_pretty(&v).unwrap_or_default());
+    // The copy first, and a copy that failed stops the write: the settings on disk are the only
+    // copy of the settings.
+    copy_before_write(&path)?;
+    std::fs::write(&path, serde_json::to_string_pretty(&v).unwrap_or_default()).map_err(|why| trf(
+        format!("مقدرتش أكتب الإعدادات {}: {why}", path.display()),
+        format!("could not write the settings {}: {why}", path.display())).to_string())?;
+    Ok(())
 }
 
 fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>) {
@@ -13216,7 +13279,11 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
             }
             ui.set_pal_docked(docked);
             ui.set_bar_fixed(bar_fixed);
-            prefs_set("core_look", look.to_json());
+            if let Err(why) = prefs_set("core_look", look.to_json()) {
+                // The look did not reach the disk, and the copy is why. Said where the person is
+                // looking rather than left as a press that seemed to work.
+                ui.set_storage_status(why.into());
+            }
             // The column moved, so the page has to draw itself at its new width.
             let mut c = lock_core(&st);
             core_apply(&ui, &mut c);
@@ -13302,7 +13369,10 @@ fn core_wire(ui: &AppWindow, state: std::sync::Arc<std::sync::Mutex<core::Core>>
             if path.is_empty() {
                 return;
             }
-            project_set_storey_height(&path, mm);
+            if let Err(why) = project_set_storey_height(&path, mm) {
+                ui.set_storage_status(why.into());
+                return;
+            }
             if c.page_runtime.page.set_storey_height(mm) {
                 core_apply(&ui, &mut c);
             }

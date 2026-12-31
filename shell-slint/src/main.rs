@@ -4,5 +4,9 @@
 // hundred lines no longer costs the whole interface a second compile, and the tests are
 // the library's own.
 fn main() -> Result<(), slint::PlatformError> {
-    continuum_ui::run()
+    let out = continuum_ui::run();
+    // Said once, at the end, so a run whose gates failed cannot come back as a green run: the
+    // count is printed for the shot script, and CONTINUUM_GATE_STRICT makes it the exit code.
+    continuum_ui::gate_verdict();
+    out
 }
