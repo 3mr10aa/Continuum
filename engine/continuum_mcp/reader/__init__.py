@@ -15,11 +15,33 @@ and one set of numbers. What this package does, in order:
 4. `render.plan_svg` draws the plan the reader understood, with the counts printed on
    the frame, so the drawing can be checked against a reference by eye.
 """
-from .drawing import Drawing, Refusal, open_drawing, SUPPORTED_SUFFIXES, REFUSED_SUFFIXES
-from .classify import classify
-from .plan import recognise
-from .render import plan_svg
-from .model import build_model, SCHEMA
+# Nothing is imported here until it is asked for. `import continuum_mcp.reader` used to pull in
+# drawing, classify, plan, render and model - 89 modules, 17 ms - for a caller that wanted one of
+# them, and a package that loads its whole self to hand out a name is a package whose import cost
+# is paid by every tool that touches it. The names are the same; they arrive on first use.
+_LAZY = {
+    "Drawing": ".drawing", "Refusal": ".drawing", "open_drawing": ".drawing",
+    "SUPPORTED_SUFFIXES": ".drawing", "REFUSED_SUFFIXES": ".drawing",
+    "classify": ".classify",
+    "recognise": ".plan",
+    "plan_svg": ".render",
+    "build_model": ".model", "SCHEMA": ".model",
+}
 
-__all__ = ["Drawing", "Refusal", "open_drawing", "SUPPORTED_SUFFIXES", "REFUSED_SUFFIXES", "classify",
-           "recognise", "plan_svg", "build_model", "SCHEMA"]
+__all__ = list(_LAZY)
+
+
+def __getattr__(name):
+    """Load the module that owns `name` the first time it is asked for."""
+    import importlib
+
+    module = _LAZY.get(name)
+    if module is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    value = getattr(importlib.import_module(module, __name__), name)
+    globals()[name] = value
+    return value
+
+
+def __dir__():
+    return sorted(__all__)
