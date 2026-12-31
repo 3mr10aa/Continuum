@@ -5112,10 +5112,20 @@ def _recognise(drawing, wall_height: float | None = None) -> dict:
         opening["wall_linework_nearby"] = near
         if nearest is None:
             opening["host_absent_reason"] = "the drawing has no wall to host it"
+        elif not wall_linework:
+            # Not one line in this drawing sits on a layer the reader took as a wall - eval2-13
+            # draws all 13 of its walls on layer 0 - so counting linework near an opening answers
+            # 0 for every opening in the file. Written as 0 it read as a measurement, and the
+            # sentence said "no wall linework within 2500 mm" beside a wall 206 mm away.
+            opening["wall_linework_nearby"] = None
+            opening["host_absent_reason"] = (
+                f"the nearest wall ({nearest}) is {distance:.0f} mm away and this opening is not "
+                "drawn in it; no line in this drawing is on a layer the reader took as a wall, so "
+                "the linework count is not measured")
         elif near == 0:
             opening["host_absent_reason"] = (
-                f"no wall linework within {UNHOSTED_LINEWORK_MM:g} mm of it: the nearest wall "
-                f"({nearest}) is {distance:.0f} mm away")
+                f"no line on a wall layer is within {UNHOSTED_LINEWORK_MM:g} mm of it: the nearest "
+                f"wall ({nearest}) is {distance:.0f} mm away")
         else:
             opening["host_absent_reason"] = (
                 f"the nearest wall ({nearest}) is {distance:.0f} mm away and this opening is not "
