@@ -1011,8 +1011,13 @@ impl PageState {
                 continue;
             }
             if c == '\u{2069}' {
-                depth = depth.saturating_sub(1);
-                out.push(c);
+                // A close with nothing open closes nothing: keeping it would make the next
+                // token come out as "\u{2069}\u{2066}W001\u{2069}", a string whose meaning
+                // depends on damage in its input.
+                if depth > 0 {
+                    depth -= 1;
+                    out.push(c);
+                }
                 i += 1;
                 continue;
             }
@@ -1034,6 +1039,13 @@ impl PageState {
                 out.push_str(&token);
             }
             i = end;
+        }
+        // A run this pass opened is closed before it returns. An unclosed LRI would leave every
+        // later number on the line inside it - and the gate counts depth too, so a line with one
+        // missing close mark would pass any number after it. One missing mark must not be able
+        // to turn the gate green, so the pass never returns with an open run.
+        for _ in 0..depth {
+            out.push('\u{2069}');
         }
         out
     }
@@ -1071,6 +1083,12 @@ impl PageState {
             if ch.is_ascii_digit() && depth == 0 {
                 return Err(format!("رقم في سطر عربي من غير عزل: {line}"));
             }
+        }
+        // A run left open covers every number after it, so a line can read as isolated while
+        // nothing after the missing mark is. One missing close mark is a green gate over the
+        // rest of the line; it is a defect of its own and it is named.
+        if depth != 0 {
+            return Err(format!("عزل مفتوح من غير قفل ({}): {line}", Self::isolated(depth)));
         }
         Ok(())
     }
@@ -1254,6 +1272,80 @@ mod tests {
 
     /// The gate against its own output: a grouped count inside an isolated run is one number,
     /// not a number that starts after the comma. It refused every strip line this page printed.
+    /// The gate asks where the digit is, not what character stands before it. Reading the
+    /// character refused every identifier and every file name once they had been isolated
+    /// correctly, because the mark sits before the letter, not before the first digit.
+    #[test]
+    fn the_gate_accepts_an_identifier_isolated_as_a_whole_and_refuses_a_split_number() {
+        for line in ["\u{2066}W001\u{2069} حيطة", "\u{2066}26-3.dwg\u{2069}", "\u{2066}-29.70\u{2069} م"] {
+            assert!(PageState::display_gate(line).is_ok(), "{line}");
+        }
+        assert!(PageState::display_gate("227 حيطة").is_err());
+        // The isolation closed at the comma and the rest of the number is outside it.
+        assert!(PageState::display_gate("\u{2066}27\u{2069},028").is_err());
+    }
+
+    /// The isolation and the gate agree: what the pass writes, the gate accepts.
+    #[test]
+    fn what_the_isolation_writes_the_gate_accepts() {
+        for raw in ["حيطة W001", "26-3.dwg", "227 حيطة", "40.31 × 0.23 × 3.00 م", "-29.70 م"] {
+            let line = PageState::isolate_numbers(raw);
+            assert!(PageState::display_gate(&line).is_ok(), "{raw} -> {line:?}");
+        }
+    }
+
+    /// One pass, and a second pass over its own output changes nothing: the page rebuilds some
+    /// lines from lines it has already isolated, and every rebuild added another pair of marks.
+    #[test]
+    fn the_isolation_is_one_pass_and_a_comma_belongs_to_its_number() {
+        assert_eq!(PageState::isolate_numbers("حيطة W001"), "حيطة \u{2066}W001\u{2069}");
+        assert_eq!(PageState::isolate_numbers("27,028 عنصر"), "\u{2066}27,028\u{2069} عنصر");
+        // A comma between two counts is a separator, not part of either number.
+        let separated = "\u{2066}22909\u{2069}, \u{2066}359\u{2069}";
+        assert_eq!(PageState::isolate_numbers(separated), separated);
+        for raw in ["حيطة W001", "27,028 عنصر", separated, "26-3.dwg · 40.31 × 0.23"] {
+            let once = PageState::isolate_numbers(raw);
+            assert_eq!(PageState::isolate_numbers(&once), once, "{raw}");
+        }
+        // The typographic minus is a sign, so it travels inside the same run.
+        assert_eq!(PageState::isolate_numbers("-29.70 م"), "\u{2066}-29.70\u{2069} م");
+    }
+
+    /// The isolation marks are not drawn, so they cost no width. Counting them made every
+    /// isolated line half again as wide as the line it came from, and the height gate refused
+    /// lines that had fitted before the isolation was added.
+    #[test]
+    fn the_isolation_marks_cost_no_width() {
+        let plain = "22909 عنصر · 359 كلمة · 5 طبقة";
+        let marked = PageState::isolate_numbers(plain);
+        assert!((PageState::word_px(plain, 10.5) - PageState::word_px(&marked, 10.5)).abs() < 0.01);
+        assert_eq!(
+            PageState::wrapped_lines(plain, 200.0, 10.5),
+            PageState::wrapped_lines(&marked, 200.0, 10.5)
+        );
+    }
+
+    /// One missing close mark used to be able to turn the gate green for the rest of the line:
+    /// the depth stayed above zero, so every number after the mark counted as isolated.
+    #[test]
+    fn an_isolation_that_was_never_closed_is_its_own_refusal() {
+        let line = "\u{2066}W001 حيطة 227 م";
+        assert!(PageState::display_gate(line).is_err());
+        let repaired = PageState::isolate_numbers(line);
+        assert!(PageState::display_gate(&repaired).is_ok(), "{repaired:?}");
+        assert_eq!(repaired.matches('\u{2066}').count(), repaired.matches('\u{2069}').count());
+    }
+
+    /// A close with nothing open closes nothing, and keeping it put the next number outside a
+    /// run that had already ended: "\u{2069}\u{2066}W001\u{2069}".
+    #[test]
+    fn a_close_with_nothing_open_is_dropped_and_the_next_number_is_still_isolated() {
+        let fixed = PageState::isolate_numbers("\u{2069}W001");
+        assert_eq!(fixed, "\u{2066}W001\u{2069}");
+        assert!(PageState::display_gate(&fixed).is_ok());
+        assert_eq!(PageState::isolate_numbers(&fixed), fixed);
+    }
+
     #[test]
     fn a_grouped_count_inside_its_own_run_passes_the_gate() {
         let line = format!("{} خط · {} عنصر", PageState::counted(27028usize), PageState::counted(497usize));

@@ -50,5 +50,35 @@ def test_a_run_that_was_terminated_still_reports_its_failures():
     lines = ["app: GATE FAIL: رقم في سطر عربي من غير عزل: 12.2 م",
              "app: GATE FAIL: حيطة W001"]
     assert script.gate_verdict_failures(lines) == 2
-    assert script.gate_verdict_failures(["app: gate failures: 0", "app: GATE FAIL: x"]) == 0
     assert script.gate_verdict_failures(["app: gate failures: 4"]) == 4
+    # The count and the lines disagreeing is a broken wire, not a tie. A count of zero over a
+    # line that says a gate failed used to pass, which made the counter able to hide its own
+    # evidence: the larger of the two keeps the frame refused.
+    assert script.gate_verdict_failures(["app: gate failures: 0", "app: GATE FAIL: x"]) == 1
+    assert script.gate_verdict_failures(["app: gate failures: 5", "app: GATE FAIL: x"]) == 5
+
+
+def test_a_frame_without_its_log_is_refused_rather_than_read_as_clean(tmp_path):
+    # Absence of evidence is not zero: an app that never wrote a log may have died before it
+    # drew anything, and a frame it left behind is not a photograph of a drawing.
+    # gate_photo imports its sibling gate_log, and it runs from that directory in CI.
+    import sys
+    if str(SCRIPT.parent) not in sys.path:
+        sys.path.insert(0, str(SCRIPT.parent))
+    spec = importlib.util.spec_from_file_location(
+        "gate_photo_under_test", SCRIPT.parent / "gate_photo.py")
+    photo = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(photo)
+    import pytest
+    with pytest.raises(photo.Failure):
+        photo.app_gate_failures(str(tmp_path))
+
+    # A log that never reached the drawing is refused for the same reason, with its own words.
+    (tmp_path / "app.log").write_text("app: starting\n", encoding="utf-8")
+    with pytest.raises(photo.Failure):
+        photo.app_gate_failures(str(tmp_path))
+
+    # A log that drew and reported no failures passes, and the count is read from it.
+    (tmp_path / "app.log").write_text(
+        "app: page: applied \"نموذج\" path C:/d/a.dwg\napp: gate failures: 0\n", encoding="utf-8")
+    assert photo.app_gate_failures(str(tmp_path)) == 0

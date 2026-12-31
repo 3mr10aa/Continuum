@@ -46,6 +46,11 @@ def gate_verdict_failures(lines):
     no count, the lines the app printed while it ran are the evidence.
     """
     count = gate_failure_count(lines)
-    if count is not None:
-        return count
-    return len(gate_failures_in(lines))
+    seen = len(gate_failures_in(lines))
+    if count is None:
+        return seen
+    # The count is the app's last word and the lines are what it printed while it ran. They can
+    # only disagree when the wiring between them is broken - a gate that counted one thing and
+    # printed another - and a broken wire is a failure, not a tie to settle in favour of the
+    # nicer number. The larger of the two is the one that keeps the frame refused.
+    return max(count, seen)

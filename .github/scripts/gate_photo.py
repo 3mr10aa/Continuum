@@ -232,16 +232,31 @@ def app_gate_failures(out):
     says something on it is wrong. A frame is not evidence then - and the count the app prints on
     its way out is read when it is there, with the lines as the evidence when the harness
     terminated it instead.
+
+    Missing evidence is not a pass. No log, no reader to read it, or no line saying the app got
+    as far as applying a drawing are each a refusal: a frame from an app that fell over before it
+    drew anything has no failures to report and is not a photograph of anything.
     """
     path = os.path.join(out, "app.log")
     if not os.path.exists(path):
-        return 0
+        raise Failure(
+            f"the app wrote no log beside the frames ({path}), so there is no evidence that it "
+            f"drew anything or that its gates ran; a frame without its log is not evidence")
     try:
         from gate_log import gate_verdict_failures
-    except ImportError:
-        return 0
+    except ImportError as why:
+        raise Failure(f"the gate's log reader could not be imported ({why}), so the app's own "
+                      f"verdict cannot be read and these frames are not evidence")
     with open(path, encoding="utf-8", errors="replace") as handle:
-        return gate_verdict_failures(handle.readlines())
+        lines = handle.readlines()
+    # The app prints this once, from the one place that gives the strip its numbers, and only
+    # after the page holds a drawing. Without it the app never reached the drawing, and zero
+    # gate failures would mean "it never got far enough to fail".
+    if not any("page: applied" in line for line in lines):
+        raise Failure(
+            f"the app never printed `page: applied` in {path}: it did not get as far as drawing a "
+            f"file, so its silence about gate failures says nothing about these frames")
+    return gate_verdict_failures(lines)
 
 
 def main():

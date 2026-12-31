@@ -12348,7 +12348,15 @@ fn core_show_answer(
                             let as_mm = detail.get("size_as_millimetres_m").and_then(|x| x.as_f64());
                             let as_m = detail.get("size_as_metres_m").and_then(|x| x.as_f64());
                             let sizes = match (as_mm, as_m) {
-                                (Some(a), Some(b)) => format!("{} م لو قريتها {}، و{} م لو قريتها {}", num(a), if unit_name.is_empty() { "الوحدة المعلنة" } else { &unit_name }, num(b), if candidates.is_empty() { "غيرها" } else { &candidates }),
+                                // The two sizes are numbers on a line the app writes, so they are
+                                // isolated here, where the sentence is built: the page's gate
+                                // refused this line in run 52911182620 with "12.2" and "12200"
+                                // bare inside the Arabic sentence.
+                                (Some(a), Some(b)) => format!("{} م لو قريتها {}، و{} م لو قريتها {}",
+                                    crate::core::page::state::PageState::isolated(num(a)),
+                                    if unit_name.is_empty() { "الوحدة المعلنة" } else { &unit_name },
+                                    crate::core::page::state::PageState::isolated(num(b)),
+                                    if candidates.is_empty() { "غيرها" } else { &candidates }),
                                 _ => "(المقاسين مش مبلّغين)".to_string(),
                             };
                             format!("الملف بيقول {}. بس الأرقام: {}. مش محسومة. — {}",

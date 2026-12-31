@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-31T08:00Z",
+ "generated_at": "2026-12-31T08:05Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -725,14 +725,14 @@
   },
   {
    "path": ".github/scripts/gate_log.py",
-   "bytes": 2123,
-   "sha256": "6593365ef0d81df4db87365ade740a736d312ec27a52f5030dcb659bfe9d8433",
+   "bytes": 2513,
+   "sha256": "9c9d036a304e1afa55be0caa6852e1e1cf63a72dce5459d4069ce510fa5e0c65",
    "state": "unclassified"
   },
   {
    "path": ".github/scripts/gate_photo.py",
-   "bytes": 37416,
-   "sha256": "e1c7feedc5c2391c933a84370cb06f9f3cf12ab8fb98981839c52f606a3983f3",
+   "bytes": 38599,
+   "sha256": "27f6fce5577d5a0ef41bd5fe76d8a9c369d35976fcb8a0999c95cae39e87307e",
    "state": "unclassified"
   },
   {
@@ -3725,8 +3725,8 @@
   },
   {
    "path": "engine/tests/test_a_gate_failure_in_the_app_fails_the_frame.py",
-   "bytes": 2450,
-   "sha256": "0801a827e8fb47c27740f5dee5d602502a00f4908ff7c478a40b3424c36a4eef",
+   "bytes": 4090,
+   "sha256": "2a6ae0e2357764b0d26528361e344041c3fee1fc764c65cf520c58ffd5b5e7d9",
    "state": "unclassified"
   },
   {
@@ -9359,8 +9359,8 @@
   },
   {
    "path": "shell-slint/src/core/mod.rs",
-   "bytes": 96798,
-   "sha256": "8fd4ec861ae6475c44bda7b38b6ff35ea5848b6e2b41fc345ce5e8ff99914d32",
+   "bytes": 98386,
+   "sha256": "2b74d1449838ac9c900ef6bc62e9a29ade0b0b446e75591861808a3f736a7974",
    "state": "unclassified"
   },
   {
@@ -9461,8 +9461,8 @@
   },
   {
    "path": "shell-slint/src/core/page/state.rs",
-   "bytes": 65934,
-   "sha256": "29b7ea57bcc58c377685cbbd32633ac28e406fb36f34e6ebbf909798cc0104b7",
+   "bytes": 71170,
+   "sha256": "54319026ed07402ed4fcede66e4abc4d456f75708043fd4a0c9ca82499deead3",
    "state": "unclassified"
   },
   {
@@ -9497,8 +9497,8 @@
   },
   {
    "path": "shell-slint/src/lib.rs",
-   "bytes": 1249247,
-   "sha256": "0f40921cbce82fb05653109b4268eebb0d48a231c37973ad96ac1c65880bf872",
+   "bytes": 1249843,
+   "sha256": "f725b2cc1eb4fe613c3f19fefd48b0f6e95060d8b1e9675cf61b783c73c8c25b",
    "state": "unclassified"
   },
   {

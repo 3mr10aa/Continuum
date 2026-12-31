@@ -494,7 +494,16 @@ impl Core {
             // The count is isolated: a Latin digit in an Arabic sentence takes the sentence's
             // direction, and the page's own gate refused this line twenty-four times in one run
             // because of it. A line the app writes is held to the rule the app enforces.
-            format!("\u{2066}{walls}\u{2069} حيطة مرشّحة من {who} اترفضت (مجموعة تانية، مش اللي في الموديل): {first}")
+            // The engine's own sentence and the name of the reader that wrote it are Latin text
+            // inside an Arabic line, and they carry numbers: "15 of 24 walls agree on a
+            // thickness (median 369.3 mm)" was the one bare run left in the header of
+            // example_2000, and the page's gate refused it on every frame. Each is one
+            // left-to-right run of its own, so the line reads in the order it was written.
+            format!(
+                "\u{2066}{walls}\u{2069} حيطة مرشّحة من {} اترفضت (مجموعة تانية، مش اللي في الموديل): {}",
+                crate::core::page::state::PageState::isolated(who),
+                crate::core::page::state::PageState::isolated(first)
+            )
         });
         self.status = String::new();
         self.reason = String::new();
@@ -903,8 +912,21 @@ impl Core {
         let level = self.plan_level.clone();
         let mut out: Vec<Row> = Vec::new();
         let m2 = |v: f32| v / 1000.0;
+        // Every cell of every row is isolated where the row is built. A table row is a line the
+        // app writes, and on Overall_Plan two thousand and twenty-two of them were refused by
+        // the gate while the page kept drawing them: "حيطة W001" and "40.31 × 0.23 × 3.00 م"
+        // were built here with nothing round their numbers. The pass over the rows on the way
+        // to the window stays as the net, and it is idempotent, so a row isolated here is not
+        // isolated twice.
+        let iso = crate::core::page::state::PageState::isolate_numbers;
         let mut push = |kind: &str, id: &str, text: String, note: String| {
-            out.push(Row { kind: 1, a: format!("{kind} {id}"), b: text, c: note, tint: 0 });
+            out.push(Row {
+                kind: 1,
+                a: iso(&format!("{kind} {id}")),
+                b: iso(&text),
+                c: iso(&note),
+                tint: 0,
+            });
         };
         for w in m.walls.iter().filter(|w| w.level == level) {
             let len = ((w.end[0] - w.start[0]).powi(2) + (w.end[1] - w.start[1]).powi(2)).sqrt();
@@ -979,11 +1001,14 @@ impl Core {
     pub fn detail_rows(&self) -> Vec<Row> {
         let Some(id) = self.picked.as_deref() else { return Vec::new() };
         let Some(e) = self.element(id) else { return Vec::new() };
+        // A detail row is a line on the screen too, and its id carries a number: "حيطة W001" is
+        // the first thing the panel says about a wall. It is isolated where the row is built.
+        let iso = crate::core::page::state::PageState::isolate_numbers;
         let mut out = vec![Row {
             kind: 0,
-            a: format!("{} {}", e.kind_ar, e.id),
-            b: e.level.clone(),
-            c: e.kind_en.clone(),
+            a: iso(&format!("{} {}", e.kind_ar, e.id)),
+            b: iso(&e.level),
+            c: iso(&e.kind_en),
             tint: tint_of(&e.kind_en),
         }];
         if let Some(obj) = e.data.as_object() {
@@ -1006,8 +1031,8 @@ impl Core {
                 };
                 out.push(Row {
                     kind: 2,
-                    a: key_label(k),
-                    b: text,
+                    a: iso(&key_label(k)),
+                    b: iso(&text),
                     c: String::new(),
                     tint: 0,
                 });
