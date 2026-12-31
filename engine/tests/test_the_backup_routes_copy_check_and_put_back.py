@@ -29,7 +29,7 @@ from continuum_mcp.orchestration import Panel
 
 ENGINE = Path(__file__).resolve().parents[1]
 REAL_DXF = ENGINE / "continuum_mcp/reader/tests/data/glued-cells.dxf"
-REAL_HEALTH = ENGINE / "data/model_health.json"
+REAL_RECORD = ENGINE / "continuum_mcp/data/providers.json"
 PROVIDERS = ENGINE / "continuum_mcp/data/providers.json"
 
 
@@ -46,7 +46,7 @@ class BackupRouteTests(unittest.TestCase):
         (self.data / "attachments").mkdir(parents=True)
         (self.data / "secrets").mkdir()
         shutil.copy2(REAL_DXF, self.data / "attachments" / "glued-cells.dxf")
-        shutil.copy2(REAL_HEALTH, self.data / "model_health.json")
+        shutil.copy2(REAL_RECORD, self.data / "providers.json")
         (self.data / "settings.json").write_text(json.dumps({"language": "ar"}), encoding="utf-8")
         (self.data / "secrets" / "providers.json").write_text(
             json.dumps({"providers": {"openai": "sk-" + "0" * 40}}), encoding="utf-8")
