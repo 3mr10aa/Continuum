@@ -72,6 +72,8 @@ UNHOSTED_LINEWORK_MM = 2500.0
 # a room between them, and nobody is asked anything. If it is ever changed, it changes here.
 THICKNESS_DECISION_RATIO = 2.0
 MIN_WALL = 450.0     # mm: shortest wall body
+STRUCTURE_SPAN = 2500.0  # mm: a wall network reaches at least this far each way;
+                         # a bed drawn with a double border reaches 2,000 x 1,600
 MERGE_GAP = 20.0     # mm: collinear bodies this close are one wall
 
 # A curtain wall is drawn as a stack, not as two faces: glazing, mullion, steel, insulation and
@@ -2432,7 +2434,7 @@ def _labels(drawing, text_layers, limit=400):
 
 
 # ------------------------------------------------------------------ ledger
-def _ledger(drawing, used_prims, segments_report=None):
+def _ledger(drawing, used_prims, segments_report=None, walls=(), refused_layers=None):
     """Every primitive either took part in something or is named here. No "unknown" bucket.
 
     Amr's rule: nothing passes unread or unnamed. A type is read when a rule claims it; when
@@ -2538,6 +2540,42 @@ def _ledger(drawing, used_prims, segments_report=None):
     primitive_buckets = sum(named.values())
     _lost_linework = {k: v for k, v in (segments_report or {}).items()
                       if k.startswith("dropped_") and v}
+    # No wall layer at all is the loudest loss there is: the drawing has linework and nothing
+    # in the reading was asked to be a wall. A plan whose walls sit on layer 0 - the default
+    # every export leaves them on - read as zero walls and reported `complete: true`, which is
+    # the worst answer available. Counted by name, so the number that follows is not trusted.
+    _roles = {name: (state or {}).get("role") for name, state in (drawing.layers or {}).items()}
+    _cut_walls = {n for n, r in _roles.items() if r == "wall" and _is_cut(n)}
+    _wall_prims = {str(prim) for wall in (walls or ())
+                   for prim in (wall.get("prims") or ())}
+    # The counter is about a drawing whose walls were never asked for: no layer carries the
+    # wall role, so the reading never looked for a wall and the linework on those layers
+    # entered nothing. On a drawing that has a wall layer the unused ink is annotation, hatch
+    # and furniture, and counting it here flooded 26-3 with 6,655 lines that are not walls.
+    _unclaimed = {}
+    for prim in (drawing.prims if not _cut_walls else ()):
+        if prim.get("type") not in ("line", "poly"):
+            continue
+        if prim.get("fill") or prim.get("pattern") is not None:
+            continue
+        if prim.get("id") in used_prims or str(prim.get("id")) in _wall_prims:
+            continue
+        if _roles.get(prim.get("layer")) == "wall":
+            continue
+        layer = prim.get("layer")
+        _unclaimed[layer] = _unclaimed.get(layer, 0) + 1
+    if _unclaimed and sum(_unclaimed.values()) >= 8:
+        _lost_linework["no_wall_layer"] = sum(_unclaimed.values())
+        _lost_linework["no_wall_layer_by_name"] = dict(
+            sorted(_unclaimed.items(), key=lambda kv: -kv[1]))
+    if refused_layers:
+        # Every layer that carries pairs and was not accepted as walls, by name and with the
+        # reason it was refused. The name of a layer is a hint; a layer the geometry looked at
+        # and turned down has to be visible with its reason, or it disappears and the drawing
+        # reads as complete when it is not.
+        _lost_linework["layers_refused_by_geometry"] = {
+            name: reason for name, reason in sorted(refused_layers.items())
+            if not name.startswith("_")}
     return {
         "types": types,
         "named": dict(sorted(named.items(), key=lambda kv: -kv[1])),
@@ -3145,7 +3183,13 @@ def _closed_pair(segs, body, tol=5.0, gap=MERGE_GAP * 2.0) -> bool:
                 continue
             if abs(seg["off"] - end) > gap:
                 continue
-            if low - gap <= seg["a"] <= high + gap and low - gap <= seg["b"] <= high + gap:
+            # The face that closes a wall's end runs ACROSS the thickness, so it starts at or
+            # before the near face and ends at or past the far one. Asking for the closing face
+            # to sit inside the thickness band rejected every real corner: the perpendicular
+            # wall's face is 4,000 mm long and 230 mm wide, and it was refused for being longer
+            # than the wall it closes.
+            near, far = sorted((seg["a"], seg["b"]))
+            if near <= low + gap and far >= high - gap:
                 closes += 1
                 break
     return closes == 2
@@ -3157,74 +3201,109 @@ def _walls_by_geometry(building, known_walls, min_pairs=2):
     A layer called Paredes can hold 60 short marks and no wall at all while the building stands
     on a layer called 1. The name is a hint, not the evidence: a layer whose own segments pair
     into closed, equal-length faces inside the thickness band carries walls, whatever it is
-    called. Only layers the names did not already claim are examined here, so a drawing whose
-    layers are named correctly reads exactly as it did before.
+    called.
+
+    The judgement is made on each connected network of pairs, not on the layer's pile of them.
+    A room's four walls join each other at their corners; a bed drawn with a double border joins
+    only itself. Judged as one pile, a bed beside a room either drags the room down or rides in
+    on it as a fifth wall - both measured. Judged as networks, the room is structure and the bed
+    is recorded as a network that is too small to be one.
     """
     found = {}
     rules = {}
+    refused = {}
+    faces = {}
     for name in building.layers:
         if name in known_walls:
             continue
         segs = _segments(building, {name})
         if len(segs) < 4:
             continue
-        def acceptable(bodies, rule):
-            """Whether a layer's pairs are structure: enough of them, joined, one thickness."""
-            if len(bodies) < max(3, min_pairs):
-                return False
-            if True:
-                # A wall joins other walls; furniture stands alone. Most of the layer's pairs
-                # have to meet another pair of the same layer for the layer to be structure.
-                connected = 0
-                for index, body in enumerate(bodies):
-                    for other_index, other in enumerate(bodies):
-                        if other_index == index or other["o"] != body["o"]:
-                            continue
-                        if abs(other["off"] - body["off"]) > T_MAX:
-                            continue
-                        if (abs(other["a"] - body["a"]) <= 50.0 or abs(other["a"] - body["b"]) <= 50.0
-                                or abs(other["b"] - body["a"]) <= 50.0 or abs(other["b"] - body["b"]) <= 50.0):
-                            connected += 1
+
+        def _ends(body):
+            """The four corners of a pair's two faces: where it can meet another pair."""
+            points = []
+            for face in body.get("faces") or ():
+                pts = (face or {}).get("pts") or []
+                if pts:
+                    points.append(tuple(pts[0]))
+                    points.append(tuple(pts[-1]))
+            return points
+
+        def _network(bodies):
+            """The largest set of pairs that meet each other end to end."""
+            ends = [_ends(body) for body in bodies]
+            join = MERGE_GAP * 2.0
+            parent = list(range(len(bodies)))
+
+            def find(i):
+                while parent[i] != i:
+                    parent[i] = parent[parent[i]]
+                    i = parent[i]
+                return i
+
+            for i in range(len(bodies)):
+                for j in range(i + 1, len(bodies)):
+                    meets = False
+                    for p in ends[i]:
+                        for q in ends[j]:
+                            if abs(p[0] - q[0]) <= join and abs(p[1] - q[1]) <= join:
+                                meets = True
+                                break
+                        if meets:
                             break
-                # Walls join other walls; a contour line that happens to run beside another
-                # one does not. The threshold is lower for uncapped pairs because they were
-                # never claimed to be joined at the ends, but a layer whose pairs stand alone
-                # is furniture, or terrain, and not structure.
-                needed = 0.6 if rule == "closed_pairs" else 0.4
-                if connected < needed * len(bodies):
-                    return False
-            # A building is drawn to a few thicknesses; a site plan's contour lines are not.
-            # Terrain is thousands of short pieces with a handful of accidental pairs; a wall
-            # layer is mostly wall. Eleven of eleven thousand segments pairing is a contour
-            # drawing, not a plan, and it read as eleven walls on the museum sheet.
-            if len(segs) >= 5000 and len(bodies) < 0.005 * len(segs):
-                return False
-            thicknesses = sorted(body["t"] for body in bodies)
+                    if meets:
+                        a, b = find(i), find(j)
+                        if a != b:
+                            parent[b] = a
+            groups = {}
+            for index in range(len(bodies)):
+                groups.setdefault(find(index), []).append(bodies[index])
+            if not groups:
+                return []
+            return max(groups.values(), key=len)
+
+        def acceptable(network):
+            """Whether one network of pairs is structure. Returns the reason it is not."""
+            if len(network) < max(3, min_pairs):
+                return "network_too_small"
+            # A wall run reaches across the drawing it walls; furniture is drawn at furniture
+            # size. A bed's double border joins at its four corners exactly as a room's walls
+            # do, and only its size separates it from a room.
+            xs = [p[0] for body in network for p in _ends(body)]
+            ys = [p[1] for body in network for p in _ends(body)]
+            if not xs:
+                return "no_geometry"
+            if (max(xs) - min(xs)) < STRUCTURE_SPAN or (max(ys) - min(ys)) < STRUCTURE_SPAN:
+                return "spans_less_than_%g_mm" % STRUCTURE_SPAN
+            if len(segs) >= 5000 and len(network) < 0.005 * len(segs):
+                return "too_few_pairs_for_a_survey"
+            thicknesses = sorted(body["t"] for body in network)
             median = thicknesses[len(thicknesses) // 2]
             # A building is drawn to a few thicknesses. The window is a fifth of the median,
             # not a tenth: 375, 420, 445 and 491 mm are one wall thickness drawn by one hand,
             # and a tenth rejected the layer over the difference between 375 and 445.
             agree = sum(1 for t in thicknesses if abs(t - median) <= 0.2 * max(median, 1.0))
-            return agree >= 0.7 * len(thicknesses)
+            if agree < 0.7 * len(thicknesses):
+                return "thicknesses_disagree"
+            return None
 
-        closed = [body for body in _bodies(segs) if _closed_pair(segs, body)]
-        closed = [body for body in closed if body["b"] - body["a"] >= MIN_WALL]
-        # A wall drawn without caps is still a wall. The capped pair is tried first because it
-        # is the stronger evidence; when it is not there - or is there but does not join up and
-        # agree on a thickness - the uncapped pairs are asked instead of the layer being
-        # written off. Falling through only when the capped count was zero left every layer
-        # with a couple of capped pairs and no walls at all.
-        chosen = (closed, "closed_pairs") if acceptable(closed, "closed_pairs") else None
-        if chosen is None:
-            open_pairs = [body for body in _bodies(segs) if body["b"] - body["a"] >= MIN_WALL]
-            if acceptable(open_pairs, "open_pairs"):
-                chosen = (open_pairs, "open_pairs")
-        if chosen is None:
+        bodies = [body for body in _bodies(segs) if body["b"] - body["a"] >= MIN_WALL]
+        network = _network(bodies)
+        why = acceptable(network)
+        if why is not None:
+            refused[name] = {"reason": why, "pairs": len(bodies), "network": len(network),
+                             "segments": len(segs)}
             continue
-        closed, rule = chosen
-        found[name] = len(closed)
-        rules[name] = rule
+        found[name] = len(network)
+        rules[name] = "network"
+        faces[name] = sorted({str(face.get("id")) for body in network
+                              for face in (body.get("faces") or ())})
     found["_rules"] = rules
+    if faces:
+        found["_faces"] = faces
+    if refused:
+        found["_refused"] = refused
     return found
 
 
@@ -4344,6 +4423,8 @@ def _recognise(drawing, wall_height: float | None = None) -> dict:
     # no walls at all - that the geometry is asked, because then the names have already failed
     # and a zero with no reason is the worst answer available.
     by_geometry = {}
+    geometry_refused = {}
+    geometry_faces = {}
     _segments_report = {}
     segs = _segments(building, cut_wall_layers, report=_segments_report)
     named_walls, _named_plates, _named_bodies = _walls(segs)
@@ -4361,6 +4442,8 @@ def _recognise(drawing, wall_height: float | None = None) -> dict:
     if len(named_walls) < 4 or empty_named:
         by_geometry = _walls_by_geometry(building, cut_wall_layers)
         geometry_rules = by_geometry.pop("_rules", {})
+        geometry_refused = by_geometry.pop("_refused", {})
+        geometry_faces = by_geometry.pop("_faces", {})
         if by_geometry:
             cut_wall_layers = set(cut_wall_layers) | set(by_geometry)
             segs = _segments(building, cut_wall_layers)
@@ -4377,6 +4460,30 @@ def _recognise(drawing, wall_height: float | None = None) -> dict:
     merge_counts = {}
     walls, plates, bodies = _walls(segs, thickness_bands, refused=refused_face_pairs,
                                    duplicates=duplicate_walls, merge=merge_counts)
+    # A layer the geometry claimed carries one network of walls; anything else drawn on that
+    # layer is furniture, and a bed's double border joins at its corners exactly as a room's
+    # walls do. The network that earned the claim is the only thing on that layer that is a
+    # wall; the rest is counted by name, not built.
+    if geometry_faces:
+        kept, dropped_networks = [], []
+        for wall in walls:
+            accepted = geometry_faces.get(wall.get("layer"))
+            if accepted is None:
+                kept.append(wall)
+                continue
+            if set(str(prim) for prim in (wall.get("prims") or ())) & set(accepted):
+                kept.append(wall)
+                continue
+            dropped_networks.append(wall.get("layer"))
+        if dropped_networks:
+            counted = {}
+            for name in dropped_networks:
+                counted[name] = counted.get(name, 0) + 1
+            geometry_refused.setdefault("_not_in_the_wall_network", {}).update(counted)
+            geometry_refused["_not_in_the_wall_network_reason"] = (
+                "pairs on a layer the geometry claimed that are not in the network that "
+                "earned the claim: furniture drawn with a double border")
+        walls = kept
     # A facade's second face is not on a wall layer. On 26-3 the outer face of the curtain wall
     # sits on `a_bu_drywall_s` and its partner 200 mm inside on `a_bu_steel_e` (and the glass 280
     # mm inside on `a_bu_glass_s`). The pairing above only joins faces on wall layers, so the
@@ -5633,7 +5740,8 @@ def _recognise(drawing, wall_height: float | None = None) -> dict:
         "thickness_not_a_wall_count": sum(1 for w in thickness_excluded if w.get("not_a_wall")),
         "hatch_records": hatch_records,
         "slabs": slabs,
-        "ledger": _ledger(drawing, used, segments_report=counts.get("segments_report")),
+        "ledger": _ledger(drawing, used, segments_report=counts.get("segments_report"),
+                           walls=walls, refused_layers=geometry_refused),
         "wall_height": wall_height,
         "walls_by_geometry": by_geometry,
         "walls_by_geometry_rule": geometry_rules,
