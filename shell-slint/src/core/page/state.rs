@@ -992,7 +992,17 @@ impl PageState {
         // (U+2212) as its sign because a size can be written with one.
         let token_char = |c: char| c.is_ascii_alphanumeric() || digit(c)
             || matches!(c, '.' | '_' | '-' | '/' | '+' | '\u{2212}');
-        let chars: Vec<char> = line.chars().collect();
+        // The marks this line already carries are removed before the pass reads it, and the
+        // pass puts them back where they belong. Running over its own output is what makes
+        // the pass idempotent, but reading through the marks it meets is what lets it repair
+        // an expression that arrived split: "\u{2066}40.31\u{2069} × \u{2066}0.23\u{2069}" has a
+        // close mark between the number and the operator, and a merge that stopped there
+        // could not join it into the one run the gate accepts. A damaged line - an open with
+        // no close, a close with nothing open - is rebuilt from its own characters rather
+        // than repaired in place, so the pass still never returns with an open run.
+        let chars: Vec<char> = line.chars()
+            .filter(|c| *c != '\u{2066}' && *c != '\u{2069}')
+            .collect();
         // A comma is part of a number only between two digits: "27,028" is one number, and the
         // comma that separates two counts is a separator. Reading every comma as part of the
         // token put the separator inside a left-to-right run, and reading none of them split
@@ -1008,27 +1018,9 @@ impl PageState {
         // The isolation this line already has. Running the pass over its own output used to give
         // "W001" -> "W001", and a line the page rebuilt from a line it had already
         // isolated grew a second pair of marks every time.
-        let mut depth = 0usize;
         let mut i = 0usize;
         while i < chars.len() {
             let c = chars[i];
-            if c == '\u{2066}' {
-                depth += 1;
-                out.push(c);
-                i += 1;
-                continue;
-            }
-            if c == '\u{2069}' {
-                // A close with nothing open closes nothing: keeping it would make the next
-                // token come out as "\u{2069}\u{2066}W001\u{2069}", a string whose meaning
-                // depends on damage in its input.
-                if depth > 0 {
-                    depth -= 1;
-                    out.push(c);
-                }
-                i += 1;
-                continue;
-            }
             if !(token_char(c) || joins(i)) {
                 out.push(c);
                 i += 1;
@@ -1072,7 +1064,7 @@ impl PageState {
                 stop = e2;
             }
             let token: String = chars[i..stop].iter().collect();
-            if token.chars().any(digit) && depth == 0 {
+            if token.chars().any(digit) {
                 out.push('\u{2066}');
                 out.push_str(&token);
                 out.push('\u{2069}');
@@ -1081,13 +1073,9 @@ impl PageState {
             }
             i = stop;
         }
-        // A run this pass opened is closed before it returns. An unclosed LRI would leave every
-        // later number on the line inside it - and the gate counts depth too, so a line with one
-        // missing close mark would pass any number after it. One missing mark must not be able
-        // to turn the gate green, so the pass never returns with an open run.
-        for _ in 0..depth {
-            out.push('\u{2069}');
-        }
+        // Every run this pass opens is closed on the same line, so it never returns with an
+        // open mark. An unclosed LRI would leave every later number inside it, and the gate
+        // counts depth, so one missing close would turn the rest of the line green.
         out
     }
 
