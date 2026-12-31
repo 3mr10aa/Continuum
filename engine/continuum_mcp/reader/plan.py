@@ -2415,7 +2415,7 @@ def _labels(drawing, text_layers, limit=400):
 
 
 # ------------------------------------------------------------------ ledger
-def _ledger(drawing, used_prims):
+def _ledger(drawing, used_prims, segments_report=None):
     """Every primitive either took part in something or is named here. No "unknown" bucket.
 
     Amr's rule: nothing passes unread or unnamed. A type is read when a rule claims it; when
@@ -2519,6 +2519,8 @@ def _ledger(drawing, used_prims):
                     + [f"UNREAD {name} (a file record no rule reads)"
                        for name, count in unread_types.items() if count > 0])
     primitive_buckets = sum(named.values())
+    _lost_linework = {k: v for k, v in (segments_report or {}).items()
+                      if k.startswith("dropped_") and v}
     return {
         "types": types,
         "named": dict(sorted(named.items(), key=lambda kv: -kv[1])),
@@ -2541,7 +2543,12 @@ def _ledger(drawing, used_prims):
         "unread_types": dict(sorted(unread_types.items(), key=lambda kv: -kv[1])),
         "record_types": dict(sorted(record_types.items(), key=lambda kv: -kv[1]["in_file"])),
         "unused_block_records": dict(sorted(unused.items(), key=lambda kv: -kv[1])),
-        "complete": not unread,
+        # A file whose wall linework was dropped on the way to a wall is not a complete reading,
+        # whatever the unread column says: the two are different failures and only one of them
+        # was counted. The drop counters come from the wall segment reader, where a face off the
+        # axis (a 45-degree wall) or a face with no pair is dropped with its reason.
+        "lost_linework": _lost_linework,
+        "complete": (not unread) and not _lost_linework,
         "primitives": len(drawing.prims),
         "expansion": drawing.meta.get("expansion") or {},
     }
@@ -5595,7 +5602,7 @@ def _recognise(drawing, wall_height: float | None = None) -> dict:
         "thickness_not_a_wall_count": sum(1 for w in thickness_excluded if w.get("not_a_wall")),
         "hatch_records": hatch_records,
         "slabs": slabs,
-        "ledger": _ledger(drawing, used),
+        "ledger": _ledger(drawing, used, segments_report=counts.get("segments_report")),
         "wall_height": wall_height,
         "walls_by_geometry": by_geometry,
         "walls_by_geometry_rule": geometry_rules,
