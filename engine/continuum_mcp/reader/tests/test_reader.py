@@ -470,7 +470,13 @@ def test_every_primitive_is_read_or_named():
     # The rule the test defends is the other way round: if anything is ever unread, the ledger
     # has to say which types it did not read. It is not a rule that a drawing must be incomplete.
     if not ledger["complete"]:
-        assert ledger["unread_types"], "an incomplete reading must say what it did not read"
+        # Incomplete has two named causes now, and both are the ledger saying what it did not
+        # read: file records no rule reads (`unread_types`), and linework the reading dropped or
+        # never claimed (`lost_linework`, counted by reason and, for an unclaimed layer, by
+        # layer name). What is not allowed is `complete: false` with neither.
+        assert ledger["unread_types"] or ledger.get("lost_linework"), (
+            "an incomplete reading must say what it did not read: "
+            f"unread_types={ledger['unread_types']} lost_linework={ledger.get('lost_linework')}")
 
 
 @pytest.mark.needs_drawing("26-3")

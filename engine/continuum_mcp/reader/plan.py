@@ -5063,9 +5063,14 @@ def _recognise(drawing, wall_height: float | None = None) -> dict:
     if floor_rooms:
         # A floor is a space the drawing states; a room closed out of walls is one it implies.
         # Both are reported, and the stated one is not displaced by the implied one.
-        seen = {(round(r["area"], 1), tuple(r["bbox"])) for r in floor_rooms}
-        rooms = floor_rooms + [r for r in rooms
-                               if (round(r["area"], 1), tuple(r["bbox"])) not in seen]
+        # The rooms of both kinds carry their area in `area_m2`; this line still read `area`
+        # from the days before the unit went into the name, so any drawing with a floor space
+        # raised KeyError and no plan came back at all.
+        def _space_key(room):
+            return (round(room.get("area_m2") or 0.0, 2), tuple(room.get("bbox") or ()))
+
+        seen = {_space_key(room) for room in floor_rooms}
+        rooms = floor_rooms + [room for room in rooms if _space_key(room) not in seen]
     # One numbering across both kinds of space: two rooms called R001 is two rooms nothing can
     # point at.
     for index, room in enumerate(rooms, start=1):
