@@ -717,7 +717,7 @@ class _Expander:
                         "represented_by_children": True,
                         "parent": parent, "space": "paper" if r.first(67, "0").strip() == "1" else "model",
                         "pts": [_apply(transform, first), _apply(transform, second)],
-                        "measure": r.num(42, 0.0),
+                        "measure": self._rounded(r.num(42, 0.0)),
                         "dim_line": list(_apply(transform, (r.num(10), r.num(20)))),
                         "dim_type": int(r.num(70, 0)) & 7,
                         "text": _clean_text(r.first(1, "") or ""),
@@ -823,6 +823,19 @@ class _Expander:
             loops.append(current)
         return loops
 
+    # A measured number is rounded once, where it leaves the file, and the record says so.
+    # Group 42 of a dimension on 26-3 comes out 8399.999999999629 for a wall drawn 8400 mm
+    # apart: a reader that prints that has printed a number nobody can use, and a reader that
+    # rounds it silently has hidden a decision. 1e-6 mm is finer than any drawing, and the
+    # rounding is named in `annotation_rounding` beside the numbers it was applied to.
+    ANNOTATION_DECIMALS_MM = 6
+
+    def _rounded(self, value):
+        try:
+            return round(float(value), self.ANNOTATION_DECIMALS_MM)
+        except (TypeError, ValueError):
+            return value
+
     def _record_hatch(self, r, layer):
         """One ledger record per HATCH, wherever it is drawn.
 
@@ -835,7 +848,7 @@ class _Expander:
                                  "handle": r.first(5, "").strip(),
                                  # What the hatch covers, so an annotation carries a number and
                                  # not only a shape: a fill with no area is a fill over nothing.
-                                 "area": _polygon_area(_boundary.get("pts") or [])})
+                                 "area": self._rounded(_polygon_area(_boundary.get("pts") or []))})
 
     def hatch(self, r, transform, parent, layer):
         """A hatch becomes the lines its pattern puts inside its boundary."""
@@ -1695,10 +1708,15 @@ def read_dxf(path, unitless_mm: float = 1.0, max_bytes: int | None = None) -> di
             # in `entities`, where every consumer counts building geometry.
             "entities": [e for e in expander.out if not e.get("annotation")],
             "annotations": [{"type": e["annotation"], "layer": e.get("layer"),
-                             **({"measurement": _dimension_measurement(e)}
+                             **({"measurement": round(_dimension_measurement(e),
+                                                      expander.ANNOTATION_DECIMALS_MM)}
                                 if e["annotation"] == "dimension" else {})}
                             for e in expander.out
                             if e.get("annotation") == "dimension"] + list(expander.annotations),
+            # The rounding applied to every measured number in the ledger, named so a number
+            # that was rounded is never read as a number that was measured to that digit.
+            "annotation_rounding": {"decimals_mm": expander.ANNOTATION_DECIMALS_MM,
+                                    "applied_to": ["measure", "area"]},
             "exit_code": EXIT_READ,
             "unsupported": dict(sorted(expander.unsupported.items())),
             "unsupported_records": list(expander.unsupported_records),
