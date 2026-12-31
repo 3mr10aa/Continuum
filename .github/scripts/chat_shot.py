@@ -166,7 +166,20 @@ def make_default_fixture(workdir):
             {"mine": True, "text": "الصورة دي من امبارح، شوفها وقولي رأيك",
              "files": [photos[0]]},
             {"mine": False, "model": "P1/a",
-             "text": "شفتها. الإضاءة وحشة شوية بس التفاصيل واضحة.", "files": []},
+             "text": "شفتها. الإضاءة وحشة شوية بس التفاصيل واضحة.", "files": [],
+             # What the app did on the way to this answer. The engine streams these frames
+             # on every turn and the window used to drop all but four names; the arrow under
+             # the bubble is where they land now, and this fixture is the only way a frame
+             # can be taken of a message that really carries some. The sentences are the
+             # engine's shape, written here because the fixture is built, not recorded.
+             "ops": [
+                 {"what": "tool_call",
+                  "said": "dwg.inspect read the drawing that came with this message"},
+                 {"what": "context_budget",
+                  "said": "the window was shortened: 1,240 of 1,800 characters were kept"},
+                 {"what": "model_fallback",
+                  "said": "P1/a did not answer, so the next model in the chain answered"},
+             ]},
             {"mine": True, "text": "ومعاها الفاتورة والتسجيل",
              "files": [document, recording]},
             {"mine": True, "text": "and the second picture, with an English name",

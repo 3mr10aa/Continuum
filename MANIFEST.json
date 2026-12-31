@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-31T10:22Z",
+ "generated_at": "2026-12-31T10:30Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -277,6 +277,12 @@
    "path": ".github/scripts/41-check-3-and-4-the-engine-answers-and-the-shell-starts-and-st.ps1",
    "bytes": 3330,
    "sha256": "771625b33af9dadaba2af675112afc3db568183510f55135fe128e221568386b",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/41-the-chat-and-the-working-behind-an-answer-photographed-with-no-mouse.ps1",
+   "bytes": 2469,
+   "sha256": "df620d6f340fa7df2681b21c96dfd66ddd6ae31db8da9775e62bd35af005f05b",
    "state": "unclassified"
   },
   {
@@ -671,8 +677,8 @@
   },
   {
    "path": ".github/scripts/chat_shot.py",
-   "bytes": 15247,
-   "sha256": "9e357e1b345ebad36b7065d4324e625729d853082f45461b9208f5f211ff65a2",
+   "bytes": 16134,
+   "sha256": "3871d9f2e921659c0f5136d4f4db81b5d0cf267101ba69de65bad6881ad808d8",
    "state": "unclassified"
   },
   {
@@ -881,8 +887,8 @@
   },
   {
    "path": ".github/workflows/build-windows.yml",
-   "bytes": 167745,
-   "sha256": "ee07431aabfa354f0d976915fe9ac42b5d57a7f6cf8812b801a966593f816a57",
+   "bytes": 167970,
+   "sha256": "dbf2ba178cc427d38c87e131c44a6b80228bbaf28282163d4ec4537106c621a4",
    "state": "unclassified"
   },
   {
@@ -9515,8 +9521,8 @@
   },
   {
    "path": "shell-slint/src/lib.rs",
-   "bytes": 1252796,
-   "sha256": "ac0d1ab6fad8449dc78ec4b1122da9549a5bbd8997e7d1664fc4a002c8f00770",
+   "bytes": 1262475,
+   "sha256": "3815d7544ecc28756104b33b8802f1ad877a74e2c0075bb2da51aec03871c796",
    "state": "unclassified"
   },
   {
@@ -10617,6 +10623,7 @@
   ".github/scripts/39-the-update-prompt-over-a-real-waiting-state-file-with-no-mou.ps1",
   ".github/scripts/40-the-arena-open-and-after-the-swap-photographed-with-no-mouse.ps1",
   ".github/scripts/41-check-3-and-4-the-engine-answers-and-the-shell-starts-and-st.ps1",
+  ".github/scripts/41-the-chat-and-the-working-behind-an-answer-photographed-with-no-mouse.ps1",
   ".github/scripts/42-check-6-the-voice-path-driven-from-a-file-instead-of-the-mic.ps1",
   ".github/scripts/43-check-7-the-runner-and-the-model-that-ship-through-the-engin.ps1",
   ".github/scripts/44-the-terms-list-reaches-the-decoder-the-same-clip-with-it-and.ps1",

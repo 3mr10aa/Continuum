@@ -863,6 +863,10 @@ jobs:
         if: ${{ inputs.frame }}
         run: ./.github/scripts/40-the-arena-open-and-after-the-swap-photographed-with-no-mouse.ps1
 
+      - name: The chat, and the working behind an answer, photographed with no mouse
+        if: ${{ inputs.frame }}
+        run: ./.github/scripts/41-the-chat-and-the-working-behind-an-answer-photographed-with-no-mouse.ps1
+
       # The pictures exist on the runner the moment the frame steps finish, but the artifact
       # that carries them was only uploaded at step 50, after the installer, the silent
       # install and the checks - so a frame that was green at minute four was unreachable for

@@ -178,6 +178,16 @@ slint::slint! {
         thumb: image,
     }
 
+    // One thing the app did on the way to this answer: the tool it called, the model it
+    // fell back from, the window it had to shorten, the file it left out. `what` is the
+    // engine's own event name, and `said` is the engine's own sentence - this screen
+    // repeats them rather than writing a summary of its own, so a reader who wants the
+    // detail reads the engine's words and not the page's opinion of them.
+    export struct Op {
+        what: string,
+        said: string,
+    }
+
     export struct Msg {
         mine: bool,
         // The first line the program writes into a new conversation. It is not a message from
@@ -196,6 +206,11 @@ slint::slint! {
         // The files this message carried. The model received them; until now the transcript
         // did not, which is why a person who attached a picture concluded it never arrived.
         pics: [Pic],
+        // Everything the app did for this message, behind one arrow under the bubble. The
+        // engine has been sending these on the stream all along and this screen dropped
+        // every one of them, so the work happened invisibly and a person could only take
+        // the answer on faith.
+        ops: [Op],
     }
 
     // One line of the history column: either a day, or a conversation.
@@ -934,6 +949,9 @@ slint::slint! {
         // The log strip at the top of the conversation: closed by default, opened by a
         // press on its own three rules, closed by a second press or by a press anywhere else.
         in-out property <bool> chat-log-open: false;
+        // Which message's operations are open, by row. One index for the whole column:
+        // `messages` is an `in` property, so a row cannot carry its own open flag.
+        in-out property <int> ops-open-row: -1;
         in property <[ModelRow]> model-rows;
         in-out property <string> chosen-label: root.lang == "en" ? "Automatic" : "تلقائي";
         in-out property <string> chosen-provider: "";
@@ -1934,6 +1952,51 @@ slint::slint! {
                                 width: 470px;
                                 text: m.note; color: warn; font-size: 11px;
                                 wrap: word-wrap; horizontal-alignment: root.is-rtl ? right : left;
+                            }
+                            // Everything the app did for this answer, behind one arrow: the
+                            // tool it called, the model it fell back from, the window it had to
+                            // shorten. Closed by default, because the answer is what a person
+                            // asked for and the working is what they ask for second - but it is
+                            // one press away instead of nowhere.
+                            if m.ops.length > 0 : VerticalLayout {
+                                alignment: root.is-rtl ? end : start;
+                                spacing: 2px;
+                                Rectangle {
+                                    width: 118px; height: 22px; border-radius: 11px;
+                                    background: oa.has-hover ? fill-hover : transparent;
+                                    animate background { duration: 120ms; }
+                                    Text {
+                                        x: root.is-rtl ? parent.width - self.width - 9px : 9px;
+                                        y: (parent.height - self.height) / 2;
+                                        text: (root.ops-open-row == i ? "▾ " : "▸ ")
+                                            + (m.ops.length == 1 ? "عملية واحدة"
+                                               : (m.ops.length + " عمليات"));
+                                        color: oa.has-hover ? root.ink : root.dim;
+                                        font-size: 10.5px;
+                                        horizontal-alignment: root.is-rtl ? right : left;
+                                    }
+                                    oa := TouchArea {
+                                        clicked => {
+                                            root.ops-open-row = root.ops-open-row == i ? -1 : i;
+                                        }
+                                    }
+                                }
+                                if root.ops-open-row == i : Rectangle {
+                                    width: 470px;
+                                    height: opbox.preferred-height + 16px;
+                                    border-radius: 10px; background: fill-hover;
+                                    opbox := VerticalLayout {
+                                        x: 8px; y: 8px; width: parent.width - 16px;
+                                        spacing: 4px;
+                                        for op in m.ops : Text {
+                                            width: parent.width;
+                                            text: op.said;
+                                            color: root.ink-body; font-size: 11px;
+                                            wrap: word-wrap;
+                                            horizontal-alignment: root.is-rtl ? right : left;
+                                        }
+                                    }
+                                }
                             }
                         }
                         // right-to-left: the answer reads from the same edge as the
@@ -8279,7 +8342,22 @@ fn msg_from_saved(v: &serde_json::Value) -> Msg {
         picture: slint::Image::default(),
         blocks: rows_of(text),
         pics: std::rc::Rc::new(slint::VecModel::from(pics_of(&files))).into(),
+        // The operations a saved turn carries. A transcript read back from the file keeps
+        // the working behind its answer, so the arrow is there after a restart and not only
+        // in the minute the answer arrived.
+        ops: std::rc::Rc::new(slint::VecModel::from(ops_of(v))).into(),
     }
+}
+
+/// The operations a saved turn recorded, in the order they happened. A turn saved before
+/// this field existed has none, and draws no arrow - which is the truth about it.
+fn ops_of(v: &serde_json::Value) -> Vec<Op> {
+    v.get("ops").and_then(|x| x.as_array()).map(|rows| {
+        rows.iter().map(|row| Op {
+            what: row.get("what").and_then(|x| x.as_str()).unwrap_or("").into(),
+            said: row.get("said").and_then(|x| x.as_str()).unwrap_or("").into(),
+        }).collect()
+    }).unwrap_or_default()
 }
 
 /// The picture he chose for the account row, or nothing when he has not chosen one. The
@@ -14630,7 +14708,8 @@ pub fn run() -> Result<(), slint::PlatformError> {
                     tokens: 0, note: "".into(), image: "".into(),
                     picture: slint::Image::default(), blocks: rows_of(&text),
                     pics: std::rc::Rc::new(slint::VecModel::from(pics)).into(),
-                });
+                    ops: std::rc::Rc::new(slint::VecModel::from(Vec::<Op>::new())).into(),
+                            });
                 println!("APPENDED a row at {at}ms: {text}");
             });
         }
@@ -14932,7 +15011,10 @@ pub fn run() -> Result<(), slint::PlatformError> {
         });
     }
 
-    let (tx, rx) = mpsc::channel::<(String, String, u32, String, String, bool)>();
+    // The seventh field is what the engine said it was doing while it answered: one entry
+    // per streamed log frame, in the order they arrived. It rides back with the answer so
+    // the operations land on the message they belong to.
+    let (tx, rx) = mpsc::channel::<(String, String, u32, String, String, bool, Vec<(String, String)>)>();
     let ui_weak = ui.as_weak();
     // The files waiting for the next message. They live on the UI thread; the dialog
     // and the network run off it, and come back through invoke_from_event_loop.
@@ -14974,7 +15056,8 @@ pub fn run() -> Result<(), slint::PlatformError> {
         rows_for_send.push(Msg { mine: true, opening: false, text: t.clone().into(), model: "".into(), tokens: 0, note: "".into(),
                                  image: "".into(), picture: slint::Image::default(),
                                  blocks: rows_of(&t),
-                                 pics: std::rc::Rc::new(slint::VecModel::from(pics)).into() });
+                                 pics: std::rc::Rc::new(slint::VecModel::from(pics)).into(),
+                                 ops: std::rc::Rc::new(slint::VecModel::from(Vec::<Op>::new())).into() });
         if let Some(ui) = ui_weak.upgrade() {
             // One line, in the answer's own place: the bottom of the screen keeps
             // its room for the other screens' notes.
@@ -15031,8 +15114,23 @@ pub fn run() -> Result<(), slint::PlatformError> {
                 });
             };
             let chosen = chosen_for_send.clone();
-            let out = ask_engine_with(&t, chosen.as_ref(), &going, Some(&say), Some(&on_ui));
-            let _ = tx.send(out);
+            // One entry per log frame, in order: the event's name and the engine's own
+            // sentence about it. When the frame carries no sentence, the name is the line -
+            // the screen does not write one of its own.
+            let held_ops: std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>> =
+                std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let ops_for_log = held_ops.clone();
+            let on_op = move |frame: &serde_json::Value| {
+                if let Some(op) = op_of(frame) {
+                    if let Ok(mut held) = ops_for_log.lock() {
+                        held.push(op);
+                    }
+                }
+            };
+            let (text, model, tokens, image, aside, failed) =
+                ask_engine_with(&t, chosen.as_ref(), &going, Some(&say), Some(&on_ui), Some(&on_op));
+            let ops = held_ops.lock().map(|h| h.clone()).unwrap_or_default();
+            let _ = tx.send((text, model, tokens, image, aside, failed, ops));
         });
     });
 
@@ -15143,7 +15241,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
     let msg_id_reply = msg_id.clone();
     let last_sent_reply = last_sent_for_reply.clone();
     std::thread::spawn(move || {
-        while let Ok((text, model, tokens, image, aside, failed)) = rx.recv() {
+        while let Ok((text, model, tokens, image, aside, failed, ops)) = rx.recv() {
             let ui_weak = ui_weak.clone();
             let msg_id_reply = msg_id_reply.clone();
             let last_sent_reply = last_sent_reply.clone();
@@ -15172,6 +15270,12 @@ pub fn run() -> Result<(), slint::PlatformError> {
                         append_chat(&serde_json::json!({
                             "id": reply_id, "mine": false, "text": redact(&text),
                             "model": model, "tokens": tokens,
+                            // The working behind the answer is part of the turn: read back
+                            // from the file after a restart, the arrow still has something
+                            // to open.
+                            "ops": ops.iter()
+                                .map(|(what, said)| serde_json::json!({"what": what, "said": said}))
+                                .collect::<Vec<_>>(),
                         }));
                         vm.push(Msg {
                             opening: false,
@@ -15189,7 +15293,11 @@ pub fn run() -> Result<(), slint::PlatformError> {
                             blocks: rows_of(&text),
                             note: "".into(),
                             pics: std::rc::Rc::new(slint::VecModel::from(Vec::<Pic>::new())).into(),
-                        });
+                            ops: std::rc::Rc::new(slint::VecModel::from(
+                                ops.into_iter()
+                                    .map(|(what, said)| Op { what: what.into(), said: said.into() })
+                                    .collect::<Vec<Op>>())).into(),
+                                            });
                         // The turn as a file the Reports page can open: what was asked, what
                         // came back, which model and how many tokens. The page draws these four
                         // fields and nothing else, so nothing else is written.
@@ -17432,6 +17540,15 @@ pub fn run() -> Result<(), slint::PlatformError> {
             }
         }
     }
+    // Which message's working is shown open, for the picture. The arrow's whole claim is
+    // that pressing it changes something, and a frame of a closed arrow shows a control and
+    // not what the control opens.
+    #[cfg(feature = "frames")]
+    if let Ok(row) = std::env::var("PROTO_OPS_OPEN") {
+        if let Ok(n) = row.trim().parse::<i32>() {
+            ui.set_ops_open_row(n);
+        }
+    }
     #[cfg(feature = "frames")]
     if let Ok(screen) = std::env::var("PROTO_SCREEN") {
         if let Ok(n) = screen.trim().parse::<i32>() {
@@ -18396,7 +18513,8 @@ fn seed_chat(rows: &std::rc::Rc<slint::VecModel<Msg>>, v: &serde_json::Value) ->
             picture: slint::Image::default(),
             blocks: rows_of(text),
             pics: std::rc::Rc::new(slint::VecModel::from(pics)).into(),
-        });
+            ops: std::rc::Rc::new(slint::VecModel::from(Vec::<Op>::new())).into(),
+            });
         n += 1;
     }
     n
@@ -18748,9 +18866,27 @@ fn drawing_path_ok(path: &str) -> bool {
     under(&home) || under(&std::env::temp_dir().to_string_lossy())
 }
 
+/// One streamed log frame, as the line a person reads behind the arrow: the engine's own
+/// event name and the engine's own sentence about it. A frame that names no event is not an
+/// operation, and a frame that carries no sentence is its own name with the underscores
+/// opened out - nothing is written here to fill the gap, because a sentence this screen
+/// invented would be a claim about work it did not do.
+fn op_of(frame: &serde_json::Value) -> Option<(String, String)> {
+    let what = frame.get("event").and_then(|x| x.as_str()).unwrap_or("").to_string();
+    if what.is_empty() {
+        return None;
+    }
+    let said = ["said", "effect", "note", "reason"].iter()
+        .find_map(|k| frame.get(*k).and_then(|x| x.as_str()))
+        .map(|x| x.to_string())
+        .unwrap_or_else(|| what.replace('_', " "));
+    Some((what, said))
+}
+
 fn ask_engine_with(message: &str, chosen: Option<&serde_json::Value>, files: &[Att],
                    status: Option<&dyn Fn(&str)>,
-                   on_ui: Option<&dyn Fn(&serde_json::Value)>)
+                   on_ui: Option<&dyn Fn(&serde_json::Value)>,
+                   on_op: Option<&dyn Fn(&serde_json::Value)>)
     -> (String, String, u32, String, String, bool) {
     let path = std::env::var("PROTO_SESSION").unwrap_or_default();
     // The person reads one sentence in their own language. The technical detail - the
@@ -18968,6 +19104,14 @@ fn ask_engine_with(message: &str, chosen: Option<&serde_json::Value>, files: &[A
                     if !line.is_empty() {
                         aside = line;
                     }
+                }
+            }
+            // What the app did on the way to this answer. The engine has streamed these
+            // frames all along; until now the window matched four names and dropped the
+            // rest, so a tool call, a shortened window and a fallback were invisible.
+            "log" => {
+                if let Some(f) = on_op {
+                    f(&frame);
                 }
             }
             "notice" => {
@@ -22697,5 +22841,28 @@ mod project_height_tests {
         let same = format!("{}/./26-3.dxf", dir.to_string_lossy());
         assert_eq!(project_storey_height(&same), Some(3000.0), "two spellings of one file became two projects");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod op_line_tests {
+    use super::*;
+
+    #[test]
+    fn an_event_with_the_engines_own_sentence_keeps_it() {
+        let frame = serde_json::json!({"event": "tool_call", "tool": "dwg.inspect", "said": "قرأ الرسمة"});
+        assert_eq!(op_of(&frame), Some(("tool_call".to_string(), "قرأ الرسمة".to_string())));
+    }
+
+    #[test]
+    fn an_event_with_no_sentence_is_its_name_and_nothing_written_over_it() {
+        let frame = serde_json::json!({"event": "context_budget", "used": 900, "limit": 1200});
+        assert_eq!(op_of(&frame), Some(("context_budget".to_string(), "context budget".to_string())));
+    }
+
+    #[test]
+    fn a_frame_that_names_no_event_is_not_an_operation() {
+        assert_eq!(op_of(&serde_json::json!({"said": "something"})), None);
+        assert_eq!(op_of(&serde_json::json!({})), None);
     }
 }
