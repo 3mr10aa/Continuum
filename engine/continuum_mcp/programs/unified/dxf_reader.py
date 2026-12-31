@@ -166,6 +166,201 @@ def _lines(text):
         yield line
 
 
+
+class _BlockRecords:
+    """A block definition's records, read out of the text when they are asked for.
+
+    A definition is a stencil: a file can carry a thousand and place ten, and the ten that are
+    placed are the only ones whose records anything needs. Building a `_Record` for every group
+    pair of every definition held 47.5 MB of them on an 11.7 MB DXF (measured: peak 207.8 MB
+    with them, 160.3 MB without), for records the reading then threw away. Two integers and the
+    text are kept instead; the records are made when an INSERT places the block, then dropped.
+    """
+
+    __slots__ = ("text", "start", "end", "count")
+
+    def __init__(self, text, start, end, count):
+        self.text, self.start, self.end, self.count = text, start, end, count
+
+    def __len__(self):
+        return self.count
+
+    def __bool__(self):
+        return self.count > 0
+
+    def __iter__(self):
+        return _group_stream(_records(self.text[self.start:self.end]))
+
+
+class _LazyRecord:
+    """One record inside a block definition, fetched by position when it is asked for.
+
+    A hatch inside a block names its boundary with handles that point at records living in the
+    block. Holding those records kept every block interior in memory for the sake of the few a
+    fill points at; the position costs two values instead.
+    """
+
+    __slots__ = ("blocks", "name", "ordinal", "_cache")
+
+    def __init__(self, blocks, name, ordinal):
+        self.blocks, self.name, self.ordinal, self._cache = blocks, name, ordinal, None
+
+    def _record(self):
+        if self._cache is None:
+            entry = self.blocks.get(self.name)
+            if entry is None:
+                return None
+            records = list(_records(self.blocks[self.name][1].text[
+                self.blocks[self.name][1].start:self.blocks[self.name][1].end]))
+            self._cache = records[self.ordinal] if self.ordinal < len(records) else None
+        return self._cache
+
+    @property
+    def kind(self):
+        record = self._record()
+        return "" if record is None else record.kind
+
+    @property
+    def data(self):
+        record = self._record()
+        return () if record is None else record.data
+
+    @property
+    def children(self):
+        record = self._record()
+        return () if record is None else record.children
+
+    def first(self, code, default=None):
+        record = self._record()
+        return default if record is None else record.first(code, default)
+
+    def num(self, code, default=0.0):
+        record = self._record()
+        return default if record is None else record.num(code, default)
+
+
+def _block_slices(text):
+    """Each BLOCK definition's name, base point and the span of text it occupies.
+
+    One scan of the same group stream, keeping integers instead of records, and walking the
+    string by index so no line objects are made either. The names follow the same three rules
+    the record pass used: group 2, then group 3 for an anonymous block, then the BLOCK_RECORD
+    table by owner handle.
+    """
+    found = []
+    section = None
+    current = None
+    length = len(text)
+    position = 0
+
+    def next_pair(at):
+        if at >= length:
+            return None
+        first_end = text.find("\n", at)
+        if first_end < 0:
+            return None
+        second_start = first_end + 1
+        if second_start >= length:
+            return None
+        second_end = text.find("\n", second_start)
+        if second_end < 0:
+            second_end = length
+        return (text[at:first_end], text[second_start:second_end], at,
+                min(second_end + 1, length))
+
+    while True:
+        item = next_pair(position)
+        if item is None:
+            break
+        code_line, value_line, pair_start, position = item
+        try:
+            code = int(code_line.strip())
+        except ValueError:
+            continue
+        value = value_line.rstrip("\r\n")
+        if code == 0:
+            kind = value.strip()
+            if kind == "SECTION":
+                item = next_pair(position)
+                if item is None:
+                    break
+                section = item[1].strip()
+                position = item[3]
+                continue
+            if kind == "ENDSEC":
+                if section == "BLOCKS" and current is not None:
+                    current["end"] = pair_start
+                    found.append(current)
+                    current = None
+                section = None
+                continue
+            if section != "BLOCKS":
+                continue
+            if kind == "BLOCK":
+                if current is not None:
+                    current["end"] = pair_start
+                    found.append(current)
+                current = {"name": "", "base": (0.0, 0.0), "start": pair_start,
+                           "end": None, "kinds": {}, "owner": "", "from_group3": False,
+                           "header": True}
+                continue
+            if kind == "ENDBLK":
+                if current is not None:
+                    current["end"] = pair_start
+                    found.append(current)
+                    current = None
+                continue
+            if current is not None:
+                current["kinds"][kind] = current["kinds"].get(kind, 0) + 1
+                # The block's own header ends at its first entity: group 10 after that is a
+                # point inside the block, not the block's base point. Reading it as the base
+                # moved 26-3's blocks by the first line's coordinates and lost 16 walls.
+                current["header"] = False
+            continue
+        if current is None or section != "BLOCKS" or not current["header"]:
+            continue
+        if code == 2 and not current["name"]:
+            current["name"] = value.strip()
+        elif code == 3 and not current["name"]:
+            current["name"] = value.strip()
+            current["from_group3"] = bool(value.strip())
+        elif code == 330:
+            current["owner"] = value.strip().upper()
+        elif code == 10:
+            try:
+                current["base"] = (float(value.strip()), current["base"][1])
+            except ValueError:
+                pass
+        elif code == 20:
+            try:
+                current["base"] = (current["base"][0], float(value.strip()))
+            except ValueError:
+                pass
+    if current is not None:
+        current["end"] = length
+        found.append(current)
+    return found
+
+
+def _referenced_handles(text):
+    """Every handle a HATCH points at, which is the only reason a record is kept by handle.
+
+    The boundary of a fill is stated as handles of the entities that enclose it, so those
+    records have to be reachable while the hatch is read. Every other record was kept too, and
+    on a 62.9 MB DXF that was 236 MB of records nothing ever asked for (measured: peak 1,114 MB
+    with them, 878 MB without).
+    """
+    wanted = set()
+    for record in _records(text):
+        if record.kind != "HATCH":
+            continue
+        for code, value in record.data:
+            if code == 330:
+                handle = (value or "").strip().upper()
+                if handle:
+                    wanted.add(handle)
+    return wanted
+
 def _records(text: str):
     """Group-code pairs, read as a stream.
 
@@ -1389,6 +1584,8 @@ def read_dxf(path, unitless_mm: float = 1.0, max_bytes: int | None = None) -> di
     # in such a file is anonymous, every INSERT misses, and the whole drawing inside blocks is
     # lost - which is what 167 anonymous definitions and 379 unmatched inserts looked like.
     block_record_names = {}
+    # Only the records a fill can point at are kept by handle; see `_referenced_handles`.
+    referenced_handles = _referenced_handles(text)
     entities_by_handle = {}
     # Pass one: the header's units, the blocks, and (for a DWG) the converter's own record
     # counts. The blocks are what an INSERT is drawn by, so they have to be in hand before
@@ -1434,7 +1631,7 @@ def read_dxf(path, unitless_mm: float = 1.0, max_bytes: int | None = None) -> di
             counted[r.kind] = counted.get(r.kind, 0) + 1
         if section == "ENTITIES" and r.kind not in structural:
             entity_handle = (r.first(5, "") or "").strip().upper()
-            if entity_handle:
+            if entity_handle and entity_handle in referenced_handles:
                 entities_by_handle[entity_handle] = r
         if section == "TABLES" and r.kind == "BLOCK_RECORD":
             record_handle = (r.first(5, "") or "").strip().upper()
@@ -1447,6 +1644,11 @@ def read_dxf(path, unitless_mm: float = 1.0, max_bytes: int | None = None) -> di
         elif section == "ENTITIES" and r.kind == "INSERT":
             inserts_placed += 1
         elif section == "BLOCKS":
+            # The definitions are not built here. Their records are the bulk of a drawing file
+            # and most definitions are never placed, so the blocks are built from the text after
+            # this pass (`_block_slices`) and read when an INSERT asks for one. What this pass
+            # keeps is the counts and the handle of anything a fill may point at, which is two
+            # values per record instead of a record.
             if r.kind == "BLOCK":
                 if block is not None:
                     # A new definition started before the last one closed: the open one is a
@@ -1465,23 +1667,39 @@ def read_dxf(path, unitless_mm: float = 1.0, max_bytes: int | None = None) -> di
                     name = block_record_names.get(owner, "")
                     if name:
                         names_from_block_record += 1
-                block = (name, (r.num(10), r.num(20)), [])
+                block = {"name": name, "count": 0, "ordinal": 0}
             elif r.kind == "ENDBLK" and block:
-                if block[0] in blocks:
-                    block_collisions[block[0]] = block_collisions.get(block[0], 1) + 1
-                    block_records_lost += len(blocks[block[0]][1])
-                blocks[block[0]] = (block[1], _group(block[2]))
                 block = None
-            elif block:
-                block[2].append(r)
+            elif block is not None:
+                block["count"] += 1
+                block["ordinal"] += 1
                 if r.kind in entity_kinds:
                     definition_entities += 1
                     # A hatch inside a block names its boundary with handles too, and those
                     # handles point at records that live in the block, not in ENTITIES. The map
-                    # covers both so a fill inside a legend is not lost.
+                    # covers both so a fill inside a legend is not lost. The position is kept,
+                    # not the record: `_LazyRecord` reads it out of the block's own text when
+                    # the fill asks for it.
                     inner_handle = (r.first(5, "") or "").strip().upper()
-                    if inner_handle:
-                        entities_by_handle.setdefault(inner_handle, r)
+                    if inner_handle and inner_handle in referenced_handles:
+                        entities_by_handle.setdefault(
+                            inner_handle, ("block", block["name"], block["ordinal"] - 1))
+    # The definitions themselves, from the text rather than from records: the span each one
+    # occupies and the number of records in it. A name with no group 2 or 3 is resolved from the
+    # BLOCK_RECORD table by owner handle, which pass one has already read.
+    for entry in _block_slices(text):
+        name = entry["name"] or block_record_names.get(entry["owner"], "")
+        if not name:
+            continue
+        if name in blocks:
+            block_collisions[name] = block_collisions.get(name, 1) + 1
+            block_records_lost += len(blocks[name][1])
+        blocks[name] = (entry["base"],
+                        _BlockRecords(text, entry["start"], entry["end"],
+                                      sum(entry["kinds"].values())))
+    for handle, value in list(entities_by_handle.items()):
+        if isinstance(value, tuple) and len(value) == 3 and value[0] == "block":
+            entities_by_handle[handle] = _LazyRecord(blocks, value[1], value[2])
     expander = _Expander(blocks, entities_by_handle)
 
     def entities():
