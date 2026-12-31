@@ -2198,9 +2198,15 @@ jobs:
               Write-Host ("footprint at the app's context: not measured - the server never answered /health (exited: " + $ctxProc.HasExited + ")")
               Get-Content $ctxLog -Tail 30 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host ("    " + $_) }
               Get-Content ($ctxLog + '.err') -Tail 30 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host ("    " + $_) }
+              # The catch below prints the "not measured" line and rethrows; the message is the
+              # reason, not a second copy of the wrapper.
+              throw ("the server never answered /health (exited: " + $ctxProc.HasExited + ")")
             }
             if (-not $ctxProc.HasExited) { Stop-Process -Id $ctxProc.Id -Force -ErrorAction SilentlyContinue }
-          } catch { Write-Host ("footprint at the app's context: not measured - " + $_.Exception.Message) }
+          } catch {
+            Write-Host ("footprint at the app's context: not measured - " + $_.Exception.Message)
+            throw
+          }
           $tools = Join-Path $env:RUNNER_TEMP 'tools.json'
           & (Join-Path $app 'py\python.exe') -c "import json,sys; from continuum_mcp.agent.chat_tools import chat_registry, tool_specs; sys.stdout.write(json.dumps(tool_specs(chat_registry()), ensure_ascii=False))" | Out-File -FilePath $tools -Encoding utf8NoBOM
           if (-not (Test-Path $tools) -or (Get-Item $tools).Length -lt 100) { throw 'TOOLCHOICE FAILED at the tools link: the engine offered no tool specs' }
@@ -2218,8 +2224,11 @@ jobs:
           # The footprint that decides whether this model fits the 2 GB ceiling, read from the
           # process that just answered rather than inferred from a file size. PeakWorkingSet64 is
           # the high-water mark over the whole life of the process, so it covers load and the run.
-          # Not an assertion: a number nobody can quote is worse than no number, so it is printed
-          # with the weights path that produced it and a failure to read it does not fail the step.
+          # It is an assertion now. The number decides whether the model fits the 2 GB ceiling, so
+          # a step that stays green while the number is missing is a ceiling nobody measured -
+          # exactly the claim this workflow exists to stop making. It is still printed with the
+          # weights path that produced it; what changed is that its absence fails the step.
+          $peakMeasured = $false
           try {
             Get-CimInstance Win32_Process -Filter "Name='llama-server.exe'" | ForEach-Object {
               $proc = Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue
@@ -2230,9 +2239,16 @@ jobs:
                 $leaf = if ($gguf) { Split-Path $gguf -Leaf } else { 'unknown weights' }
                 Write-Host ("footprint: llama-server pid {0} peak {1} MiB, weights {2}" -f $_.ProcessId, $peakMiB, $leaf)
                 ("footprint: peak working set {0} MiB on {1}" -f $peakMiB, $leaf) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+                $peakMeasured = $true
               }
             }
-          } catch { Write-Host ("footprint: not measured - " + $_.Exception.Message) }
+          } catch {
+            Write-Host ("footprint: not measured - " + $_.Exception.Message)
+            throw ("the footprint was not measured: " + $_.Exception.Message)
+          }
+          if (-not $peakMeasured) {
+            throw 'the footprint was not measured: no llama-server.exe was running, so the peak working set that decides the 2 GB ceiling was never read'
+          }
           # The rendered prompt, when it is asked for. A second server with the app's own flags
           # plus -v: the app's server is untouched, and this one differs by verbosity and port.
           # Run before the throw below, so a failed choice still yields the prompt that caused it.
