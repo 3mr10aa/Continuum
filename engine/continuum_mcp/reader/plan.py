@@ -2606,8 +2606,38 @@ def _ledger(drawing, used_prims, segments_report=None, walls=(), refused_layers=
         "complete": (not unread) and not _lost_linework,
         "primitives": len(drawing.prims),
         "expansion": drawing.meta.get("expansion") or {},
+        # What the block table holds against what the drawing places. A file can carry seven
+        # hundred definitions and place none of them: eval2-12 is 7.2 MB, 753 definitions, 15,811
+        # entities inside them, and zero inserts in its entity section, so its model space holds
+        # a furniture sheet and the rest of the file is a symbol library. That is not a lost
+        # drawing and it is not a floor plan either, and a ledger that says neither leaves the
+        # reader looking for walls in a library.
+        "blocks": _blocks_summary(drawing.meta.get("blocks") or {}),
     }
 
+
+
+def _blocks_summary(blocks: dict) -> dict:
+    """The block table's own numbers, with the one sentence that matters when nothing is placed."""
+    if not blocks:
+        return {}
+    definitions = int(blocks.get("definitions") or 0)
+    placed = int(blocks.get("inserts_placed") or 0)
+    entities = int(blocks.get("definition_entities") or 0)
+    summary = {
+        "definitions": definitions,
+        "definition_entities": entities,
+        "inserts_placed": placed,
+        "unterminated_definitions": int(blocks.get("unterminated_definitions") or 0),
+        "name_collisions": int(blocks.get("name_collisions") or 0),
+        "unused_records": int(blocks.get("unused_records") or 0),
+    }
+    if definitions and not placed:
+        summary["content_not_placed"] = (
+            f"{definitions} block definitions carry {entities} entities and nothing in the "
+            "drawing places one of them: the file is a symbol library, not a drawing of a "
+            "building, and the walls it appears to have are inside definitions no insert uses")
+    return summary
 
 def _openings_from_gaps(walls, symbols, min_width=100.0, max_width=4000.0):
     """An opening is a gap in a wall, and a door or window symbol is a leaf.

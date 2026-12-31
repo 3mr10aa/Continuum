@@ -1633,21 +1633,32 @@ def read_dxf(path, unitless_mm: float = 1.0, max_bytes: int | None = None) -> di
             continue
         for record in block_records:
             unused_blocks[record.kind] = unused_blocks.get(record.kind, 0) + 1
+    library_only = False
     if not expander.out:
-        if converted:
-            # A DWG that converts to a DXF with an empty ENTITIES section is not an empty
-            # drawing: LibreDWG writes a large file, exits 0, and hands over nothing, while
-            # dwgread reads tens of thousands of objects from the same bytes. Calling that an
-            # empty file hides a converter failure behind a drawing that looks blank.
-            raise Unreadable(f"{path.name}: the converter produced a DXF with no entities in "
-                             "ENTITIES - converter_loss, not an empty drawing")
-        if binary:
-            # The file carried the binary signature and the group stream after it produced
-            # nothing. Asking whether it is an ASCII DXF sends the reader to a question the file
-            # already answered.
-            raise Unreadable(f"{path.name}: a binary DXF with no readable entities - the binary "
-                             "signature is there and the group stream after it is not")
-        raise Unreadable(f"{path.name}: no readable entities (is this an ASCII DXF?)")
+        # A drawing whose entity section is empty can still be a whole file: eval2-12 places
+        # nothing and carries 753 definitions holding 15,811 entities. Refusing it as "no
+        # readable entities (is this an ASCII DXF?)" asks whether the file is broken when the
+        # answer is that it is a symbol library. The definitions are counted below, named in the
+        # blocks summary, and the drawing comes back empty rather than refused.
+        defined = sum(len(records) for _base, records in blocks.values()
+                      if records) if isinstance(blocks, dict) else 0
+        if defined:
+            library_only = True
+        else:
+            if converted:
+                # A DWG that converts to a DXF with an empty ENTITIES section is not an empty
+                # drawing: LibreDWG writes a large file, exits 0, and hands over nothing, while
+                # dwgread reads tens of thousands of objects from the same bytes. Calling that
+                # an empty file hides a converter failure behind a drawing that looks blank.
+                raise Unreadable(f"{path.name}: the converter produced a DXF with no entities "
+                                 "in ENTITIES - converter_loss, not an empty drawing")
+            if binary:
+                # The file carried the binary signature and the group stream after it produced
+                # nothing. Asking whether it is an ASCII DXF sends the reader to a question the
+                # file already answered.
+                raise Unreadable(f"{path.name}: a binary DXF with no readable entities - the "
+                                 "binary signature is there and the group stream after it is not")
+            raise Unreadable(f"{path.name}: no readable entities (is this an ASCII DXF?)")
     scale = mm_per_unit(insunits)
     assumed = scale is None
     # Where the system came from. A DWG carries no $MEASUREMENT of its own - measured on three
@@ -1765,6 +1776,7 @@ def read_dxf(path, unitless_mm: float = 1.0, max_bytes: int | None = None) -> di
                           "distinct_blocks": len(expander.block_names)},
             # The block table in numbers: what is defined, what those definitions hold, what
             # the drawing actually places, and what was drawn from them.
+            "library_only": library_only,
             "blocks": {"definitions": len(blocks),
                        "definition_records": sum(len(records) for _base, records in blocks.values()),
                        "definition_entities": definition_entities,

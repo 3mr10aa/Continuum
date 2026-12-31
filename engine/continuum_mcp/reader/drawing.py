@@ -678,12 +678,15 @@ def _from_dxf(path: Path) -> Drawing:
     except dxf.DxfError as exc:
         raise Refusal("read_failed", f"{path.name} could not be read: {exc}") from exc
     prims = read["entities"]
-    if not prims:
+    if not prims and not read.get("library_only"):
         # A DWG whose conversion yields nothing is a converter loss, and saying "no entities"
         # would file a readable drawing as an empty one.
         code = "converter_loss" if path.suffix.lower() == ".dwg" else "no_entities"
         raise Refusal(code, f"{path.name} opened but carries no entities in its model space"
                             + (" - the converter lost the drawing" if code == "converter_loss" else ""))
+    # A file whose content is entirely in block definitions that nothing places is not an empty
+    # drawing and not a lost one: it is a symbol library, and the ledger says so with its
+    # counts. Refusing it here threw away the one fact that explains the zero.
     # The unit as the file declares it, the drawing's size in that unit, and whether a building
     # that size is possible. The declaration is a claim and the size is measured, so the two are
     # recorded side by side: `12-.dwg` declares nothing at all ($INSUNITS 0) and its 193.4 by
