@@ -11,17 +11,27 @@ $ErrorActionPreference = 'Stop'
 # it, where the count must be the exit code - 3.
 $built = (Resolve-Path "shell-slint/target/release/$env:CONTINUUM_SLINT_BIN.exe").Path
 if (-not (Test-Path $built)) { throw "no shell at $built" }
-$log = Join-Path $env:RUNNER_TEMP "gate-selftest.log"
 
 function Invoke-Gate([bool]$strict) {
   $env:CONTINUUM_GATE_SELFTEST = '1'
   $env:PROTO_EXIT_AFTER_MS = '2500'
   if ($strict) { $env:CONTINUUM_GATE_STRICT = '1' }
   else { Remove-Item Env:CONTINUUM_GATE_STRICT -ErrorAction SilentlyContinue }
-  $started = Get-Date
-  & $built *> $log
-  $code = $LASTEXITCODE
-  $text = if (Test-Path $log) { (Get-Content $log -Raw) -replace "`r", "" } else { "" }
+  # The app is a windows-subsystem binary, so `& $app` returns at once and `$LASTEXITCODE` stays
+  # empty: the first version of this step printed "exit=" and threw on a run that had done nothing
+  # wrong, and every step after it was skipped. Start-Process -Wait is what waits for a windowed
+  # process, and the exit code is the process's own.
+  $out = Join-Path $env:RUNNER_TEMP ("gate-selftest-{0}.out.log" -f ([guid]::NewGuid().ToString('N')))
+  $err = "$out.err"
+  $proc = Start-Process -FilePath $built -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+  if (-not $proc.WaitForExit(60000)) {
+    try { $proc.Kill() } catch { }
+    throw "the app did not end within 60s although PROTO_EXIT_AFTER_MS=2500, so its count and exit code cannot be read"
+  }
+  $code = $proc.ExitCode
+  $stdout = if (Test-Path $out) { (Get-Content $out -Raw) -replace "`r", "" } else { "" }
+  $stderr = if (Test-Path $err) { (Get-Content $err -Raw) -replace "`r", "" } else { "" }
+  $text = $stdout + "`n" + $stderr
   Write-Host ("gate selftest strict={0} exit={1}" -f $strict, $code)
   foreach ($line in ($text -split "`n" | Where-Object { $_ -match 'gate failures:|GATE STRICT|GATE FAIL:' })) {
     Write-Host ("  " + $line.Trim())
