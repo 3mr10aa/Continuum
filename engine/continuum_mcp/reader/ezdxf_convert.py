@@ -316,7 +316,12 @@ def _expand_insert(entity, factor, out, unsupported, depth, base):
         tag = attribute.dxf.get("tag", "")
         value = attribute.dxf.get("text", "") or ""
         attributes[tag] = value
-        placed = matrix.transform(attribute.dxf.get("insert", (0, 0)))
+        # An ATTRIB's insert is already in the drawing's own coordinates - ezdxf hands it
+        # back that way - so the insert's matrix must not be applied again. Applying it moved
+        # every attribute value twice its distance from the origin: on 26-3 the text
+        # `E438E/A1` reading +18.00 was drawn at (38224.7, 38326.7) instead of
+        # (19237.0, 19195.9), while its own INSERT stayed at (18987.7, 19130.8).
+        placed = attribute.dxf.get("insert", (0, 0))
         out.append({"layer": attribute.dxf.get("layer", base["layer"]),
                     "handle": f"{base['handle']}/A{len(attributes)}", "parent": base["handle"],
                     "type": "text", "text": value, "pts": [_point(placed, factor)],

@@ -985,7 +985,13 @@ class _Expander:
                 # emitted here and walked again below, which is why one attribute came out twice.
                 for tag, value, child in attrib_children:
                     self.attribs += 1
-                    placed = _apply(m, (child.num(10), child.num(20)))
+                    # An ATTRIB's own 10/20 are already in the space the INSERT is placed
+                    # in - the file writes the attribute's world position - so only the
+                    # parent transform applies to it. Applying this insert's own matrix as
+                    # well moved every attribute value twice its distance from the origin: on
+                    # 26-3, `E438E/A1` reading +18.00 was drawn at (38224.7, 38326.7) while
+                    # its own INSERT stayed at (18987.7, 19130.8).
+                    placed = _apply(transform, (child.num(10), child.num(20)))
                     self.emit({"type": "text", "layer": _layer_of(child, layer),
                                "handle": f"{key}/A{self.attribs}",
                                "parent": key, "pts": [placed], "text": value,
