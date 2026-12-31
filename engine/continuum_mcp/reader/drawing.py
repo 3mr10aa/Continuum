@@ -1237,6 +1237,12 @@ def _from_dxf(path: Path) -> Drawing:
             # see is not one it has to trust.
             "plot_paper_unit_assumed": read.get("plot_paper_unit_assumed"),
             "sha256": read["sha256"],
+            # The dimensions, leaders and hatches the parser read, with the number each one
+            # measures. They are not building geometry, so they are not in `prims` - but they
+            # were read, and until now they were thrown away here: 560 dimensions of a real
+            # drawing were counted by the parser and absent from the Drawing, so nothing above
+            # could name them, hide their layer, or say what they measured.
+            "annotations": read.get("annotations") or [],
             "unsupported": read.get("unsupported") or {},
             # The same list with a handle on every record: "87 unread" says nothing a person can
             # act on, "ATTRIB 3F2A, 3F2B, ..." says which ones.
