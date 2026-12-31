@@ -568,6 +568,11 @@ def main():
     frame_ink_report(args)
 
     frames = []
+    # The list of frames is opened here and appended to as each one lands, not written at the end.
+    # A run that dies on its fourth case used to leave no list at all, so the three frames it did
+    # take were in the directory and nothing said what they were: run 52928922510 uploaded a
+    # 736-byte gate-frames artifact and no pictures.
+    frames_file = open(os.path.join(args.runner_temp, "gate-frames.txt"), "w", encoding="utf-8")
     # The md5 of every frame this run has written, so a second frame with the same bytes is
     # compared with the first instead of passing quietly.
     seen = {}
@@ -586,6 +591,8 @@ def main():
         path = os.path.join(args.out, name)
         shutil.copyfile(shot, path)
         frames.append(path)
+        frames_file.write(path + "\n")
+        frames_file.flush()
         # The frame says which file it came from, by the hash the manifest pins. Two frames with
         # one md5 and two source hashes is either the same geometry saved twice or one frame
         # copied for two files, and the only way to tell is to print the source beside the
@@ -666,9 +673,7 @@ def main():
         seen[digest] = (name, source_sha, counters_line)
         summary(f"gate: {case.get('acad_version')} {leaf} drawn and photographed, {name}")
 
-    with open(os.path.join(args.runner_temp, "gate-frames.txt"), "w", encoding="utf-8") as handle:
-        for frame in frames:
-            handle.write(frame + "\n")
+    frames_file.close()
     # The app's own gates decide last, after the shots: a frame whose app said GATE FAIL is not
     # evidence, whatever the ink and the counters say about it. Read here, because the logs this
     # reads are the ones the shots above just wrote - asking at the top of the run found none and

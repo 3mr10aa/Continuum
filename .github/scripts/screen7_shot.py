@@ -26,8 +26,16 @@ user32.SetProcessDPIAware()
 PW_RENDERFULLCONTENT = 0x00000002
 
 
+# The smallest window this app can draw a page in. The Slint build owns a 16x16 helper window
+# that is visible before the page is, and it is the first visible window of the process: run
+# 52928922510 photographed it and saved a 74-byte PNG as `settings-window.png`. `about_shot.py`
+# learned this first and waits on the size; these are its numbers, and the wait belongs here too.
+MIN_WIDTH = 1000
+MIN_HEIGHT = 600
+
+
 def find_window(pid, timeout=30.0):
-    """The app's own top-level window, by process id, waiting for it to appear."""
+    """The app's own top-level window, by process id, waiting until one is big enough to be it."""
     found = []
 
     @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
@@ -40,12 +48,18 @@ def find_window(pid, timeout=30.0):
         return True
 
     deadline = time.time() + timeout
+    best = (0, 0)
     while time.time() < deadline:
         found.clear()
         user32.EnumWindows(callback, 0)
-        if found:
-            return found[0]
+        for hwnd in found:
+            _, _, w, h = rect_of(hwnd)
+            if w >= MIN_WIDTH and h >= MIN_HEIGHT:
+                return hwnd
+            best = max(best, (w, h))
         time.sleep(0.5)
+    print(f"no window of {pid} reached {MIN_WIDTH}x{MIN_HEIGHT} in {timeout}s; "
+          f"the largest was {best[0]}x{best[1]}")
     return None
 
 
@@ -130,6 +144,9 @@ def main() -> int:
     time.sleep(8)  # the three loads the screen runs land inside this
     x, y, w, h = rect_of(hwnd)
     print("window rect:", x, y, w, h)
+    if w < MIN_WIDTH or h < MIN_HEIGHT:
+        raise SystemExit(f"the window is {w}x{h}, smaller than the {MIN_WIDTH}x{MIN_HEIGHT} a page "
+                         f"needs: the picture would not be the screen")
     print("screen:", user32.GetSystemMetrics(0), user32.GetSystemMetrics(1))
     stem = "settings" if screen == "7" else f"screen{screen}"
     print_window(hwnd, w, h).save(os.path.join(outdir, f"{stem}-window.png"))

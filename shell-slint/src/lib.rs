@@ -14012,6 +14012,26 @@ fn write_tick_event(ticks: u32, worst_gap: f32, last_gap: f32, screen: i32) {
 pub fn run() -> Result<(), slint::PlatformError> {
     register_bundled_fonts();
     register_fonts_from_env();
+    // The negative control: a gate failure that is handed to the counter on purpose, so a run can
+    // prove end to end that a failure is counted, printed and - with CONTINUUM_GATE_STRICT - the
+    // process's exit code. Without it, "gate failures: 0" is equally consistent with a gate that
+    // counts nothing and with a gate that has stopped running: run 52928922510 printed zero and
+    // the only thing that said the gate was alive was a line in a log nobody had to produce.
+    #[cfg(feature = "frames")]
+    if std::env::var("CONTINUUM_GATE_SELFTEST").is_ok() {
+        gate_failed("negative control: a line with a bare number was handed to the display gate: 227 حيطة");
+    }
+    // How long the window stays up, for a harness that wants the process to end on its own so the
+    // count and the exit code are its own. The shot scripts terminate the app instead, which is
+    // why the count line was missing from every log they wrote.
+    #[cfg(feature = "frames")]
+    if let Ok(ms) = std::env::var("PROTO_EXIT_AFTER_MS") {
+        if let Ok(ms) = ms.trim().parse::<u64>() {
+            slint::Timer::single_shot(std::time::Duration::from_millis(ms), move || {
+                let _ = slint::quit_event_loop();
+            });
+        }
+    }
     // The two pages that read the person's own disk are proved on a real folder before
     // anyone sees them: PROTO_SELFTEST prints exactly what the page would show, using the
     // same functions the page calls, and opens no window.

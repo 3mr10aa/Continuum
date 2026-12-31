@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-31T09:02Z",
+ "generated_at": "2026-12-31T09:04Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -103,6 +103,12 @@
    "path": ".github/scripts/13-the-rust-test-suite.ps1",
    "bytes": 2546,
    "sha256": "487c3199553ec592ff4dead051f9c07ee1673b2252581470110ff97860673d93",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/13b-the-gate-counts-a-failure-it-was-handed.ps1",
+   "bytes": 2370,
+   "sha256": "0be46695a1f57781390ba62d8eac91cb7bc6c36aa5fd10f870d04d866286eefc",
    "state": "unclassified"
   },
   {
@@ -731,8 +737,8 @@
   },
   {
    "path": ".github/scripts/gate_photo.py",
-   "bytes": 40253,
-   "sha256": "80cb4d80851d6eca7dcf67088ec1ac3cbcf23c77f9f52bdb4b0650f55a818753",
+   "bytes": 40617,
+   "sha256": "2beb70d7c7a07e6220b3f8dcd53057c6eafe854924f0245115073eaf608da7f6",
    "state": "unclassified"
   },
   {
@@ -803,8 +809,8 @@
   },
   {
    "path": ".github/scripts/screen7_shot.py",
-   "bytes": 5749,
-   "sha256": "919be71ed2ba7712c6eed7430637564fad83a3748c346eb192e6539a203f869c",
+   "bytes": 6680,
+   "sha256": "3202500a4e2aae9fc51c39adb7daf28e833f9db118ffd95546a964c26260106e",
    "state": "unclassified"
   },
   {
@@ -869,8 +875,8 @@
   },
   {
    "path": ".github/workflows/build-windows.yml",
-   "bytes": 167576,
-   "sha256": "ba292cfaa737cd98dc6f919fa581e4e8d2fe8046a2042887795ec8cbc76edd95",
+   "bytes": 167745,
+   "sha256": "ee07431aabfa354f0d976915fe9ac42b5d57a7f6cf8812b801a966593f816a57",
    "state": "unclassified"
   },
   {
@@ -9497,8 +9503,8 @@
   },
   {
    "path": "shell-slint/src/lib.rs",
-   "bytes": 1251007,
-   "sha256": "1a339a20d2f55a3c363d22d176c4866ea31c0238f34bd3805a2ad6ba468661cb",
+   "bytes": 1252271,
+   "sha256": "ba2142fa32a0b323f39deadfe8ddd896652a56d8feebd481e67199b6214093c6",
    "state": "unclassified"
   },
   {
@@ -10558,6 +10564,7 @@
   ".github/scripts/11-the-mark-record-adds-up.ps1",
   ".github/scripts/12-build-the-second-interface-release-msvc.ps1",
   ".github/scripts/13-the-rust-test-suite.ps1",
+  ".github/scripts/13b-the-gate-counts-a-failure-it-was-handed.ps1",
   ".github/scripts/14-the-windows-half-of-the-storage-controls-a-stop-that-stops-a.ps1",
   ".github/scripts/15-the-clear-clears-local-data-and-leaves-the-program-alone.ps1",
   ".github/scripts/16-the-full-wipe-takes-the-program-s-files-and-says-what-it-lef.ps1",

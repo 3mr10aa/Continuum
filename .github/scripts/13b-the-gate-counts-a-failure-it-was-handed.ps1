@@ -1,0 +1,49 @@
+$ErrorActionPreference = 'Stop'
+# The negative control for the gate counter.
+#
+# Every run that reports "gate failures: 0" is also consistent with a gate that counts nothing or
+# has stopped running, and the run of 52928922510 showed exactly that hole: nine zeroes and not
+# one line anywhere in the log to prove the counter would ever have said anything else.
+#
+# So the app is handed a gate failure on purpose (CONTINUUM_GATE_SELFTEST) and asked to end on its
+# own (PROTO_EXIT_AFTER_MS, so the count and the exit code are the process's own). Twice: once
+# without CONTINUUM_GATE_STRICT, where it must still print the count and exit zero, and once with
+# it, where the count must be the exit code - 3.
+$built = (Resolve-Path "shell-slint/target/release/$env:CONTINUUM_SLINT_BIN.exe").Path
+if (-not (Test-Path $built)) { throw "no shell at $built" }
+$log = Join-Path $env:RUNNER_TEMP "gate-selftest.log"
+
+function Invoke-Gate([bool]$strict) {
+  $env:CONTINUUM_GATE_SELFTEST = '1'
+  $env:PROTO_EXIT_AFTER_MS = '2500'
+  if ($strict) { $env:CONTINUUM_GATE_STRICT = '1' }
+  else { Remove-Item Env:CONTINUUM_GATE_STRICT -ErrorAction SilentlyContinue }
+  $started = Get-Date
+  & $built *> $log
+  $code = $LASTEXITCODE
+  $text = if (Test-Path $log) { (Get-Content $log -Raw) -replace "`r", "" } else { "" }
+  Write-Host ("gate selftest strict={0} exit={1}" -f $strict, $code)
+  foreach ($line in ($text -split "`n" | Where-Object { $_ -match 'gate failures:|GATE STRICT|negative control' })) {
+    Write-Host ("  " + $line.Trim())
+  }
+  return @{ Code = $code; Text = $text }
+}
+
+$plain = Invoke-Gate $false
+if ($plain.Text -notmatch '(?m)^gate failures: 1\s*$') {
+  throw "the app was handed one gate failure and did not print 'gate failures: 1'"
+}
+if ($plain.Code -ne 0) {
+  throw ("without CONTINUUM_GATE_STRICT the app must still exit zero; it exited {0}" -f $plain.Code)
+}
+
+$strict = Invoke-Gate $true
+if ($strict.Text -notmatch '(?m)^gate failures: 1\s*$') {
+  throw "the strict run did not print 'gate failures: 1'"
+}
+if ($strict.Code -ne 3) {
+  throw ("CONTINUUM_GATE_STRICT with one failure must exit 3; it exited {0}" -f $strict.Code)
+}
+
+Remove-Item Env:CONTINUUM_GATE_SELFTEST, Env:CONTINUUM_GATE_STRICT, Env:PROTO_EXIT_AFTER_MS -ErrorAction SilentlyContinue
+Write-Host "the gate counts a failure it was handed, prints it, and strict makes it the exit code: 1 -> 3"

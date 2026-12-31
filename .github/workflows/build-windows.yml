@@ -676,6 +676,9 @@ jobs:
         # passes here, so the exception below is listed but no longer expected to be taken.
         run: ./.github/scripts/13-the-rust-test-suite.ps1
 
+      - name: The gate counts a failure it was handed, and strict makes it the exit code
+        run: ./.github/scripts/13b-the-gate-counts-a-failure-it-was-handed.ps1
+
       - name: The Windows half of the storage controls - a stop that stops and a move that moves
         run: ./.github/scripts/14-the-windows-half-of-the-storage-controls-a-stop-that-stops-a.ps1
 
