@@ -41,3 +41,14 @@ def test_the_count_that_matters_is_the_last_one_printed():
     script = _script()
     # a run that prints the line twice is read as it ended, not as it started
     assert script.gate_failure_count(["gate failures: 0", "gate failures: 2"]) == 2
+
+
+def test_a_run_that_was_terminated_still_reports_its_failures():
+    # A shot harness terminates the app, so the count line is never printed. Reading "no count"
+    # as "no failures" would make every frame green, which is the defect this exists to catch.
+    script = _script()
+    lines = ["app: GATE FAIL: رقم في سطر عربي من غير عزل: 12.2 م",
+             "app: GATE FAIL: حيطة W001"]
+    assert script.gate_verdict_failures(lines) == 2
+    assert script.gate_verdict_failures(["app: gate failures: 0", "app: GATE FAIL: x"]) == 0
+    assert script.gate_verdict_failures(["app: gate failures: 4"]) == 4

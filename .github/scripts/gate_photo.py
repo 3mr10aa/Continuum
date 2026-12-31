@@ -225,6 +225,25 @@ def sidecar(out, name, suffix, found, label, none_line):
         print(f"gate {label}: {name} {none_line}")
 
 
+def app_gate_failures(out):
+    """The app's own gate failures for the frames in `out`, from the log it wrote beside them.
+
+    The app prints `GATE FAIL: ...` and carries on, so a frame can be taken while the app itself
+    says something on it is wrong. A frame is not evidence then - and the count the app prints on
+    its way out is read when it is there, with the lines as the evidence when the harness
+    terminated it instead.
+    """
+    path = os.path.join(out, "app.log")
+    if not os.path.exists(path):
+        return 0
+    try:
+        from gate_log import gate_verdict_failures
+    except ImportError:
+        return 0
+    with open(path, encoding="utf-8", errors="replace") as handle:
+        return gate_verdict_failures(handle.readlines())
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--exe", required=True, help="the app the setup installed")
@@ -235,6 +254,14 @@ def main():
     parser.add_argument("--manifest", default=os.path.join("ci", "drawings", "manifest.json"),
                         help="the case list that pins each file's sha256")
     args = parser.parse_args()
+
+    # The app's own gates come first: a frame whose app said GATE FAIL is not evidence, whatever
+    # the ink and the counters say about it.
+    failed = app_gate_failures(args.out)
+    if failed:
+        raise Failure(f"the app's own gate failed on {failed} line(s) while these frames were "
+                      f"taken (log: {os.path.join(args.out, 'app.log')}); the frames are not "
+                      f"evidence while that is true")
 
     # The report says which cases drew; the manifest says what each file's hash is. The report's
     # cases carry no hash, so a frame that asked the report for one got "unstated" for every

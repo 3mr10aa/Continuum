@@ -32,7 +32,7 @@ MIN_WIDTH = 1000
 MIN_HEIGHT = 600
 
 
-from gate_log import gate_failure_count, gate_failures_in
+from gate_log import gate_failure_count, gate_failures_in, gate_verdict_failures
 
 
 class Failure(Exception):

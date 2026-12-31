@@ -35,3 +35,17 @@ def gate_failure_count(lines):
         except ValueError:
             return None
     return count
+
+
+def gate_verdict_failures(lines):
+    """How many gate failures a run left behind, from the count or, failing that, the lines.
+
+    The count is the better evidence: it is one number the app prints on its way out. But a shot
+    harness terminates the app instead of closing it, so the last line is never printed - and a
+    gate that then read "no count" as "no failures" would be green on every frame. When there is
+    no count, the lines the app printed while it ran are the evidence.
+    """
+    count = gate_failure_count(lines)
+    if count is not None:
+        return count
+    return len(gate_failures_in(lines))
