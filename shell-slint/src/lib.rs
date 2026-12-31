@@ -14019,7 +14019,15 @@ pub fn run() -> Result<(), slint::PlatformError> {
     // the only thing that said the gate was alive was a line in a log nobody had to produce.
     #[cfg(feature = "frames")]
     if std::env::var("CONTINUUM_GATE_SELFTEST").is_ok() {
-        gate_failed("negative control: a line with a bare number was handed to the display gate: 227 حيطة");
+        // The line goes through the gate itself, not past it. Handing `gate_failed` a sentence
+        // proved the counter, the print and the exit code, and proved nothing about the gate:
+        // the whole reason this control exists is that a gate can stop refusing and a counter can
+        // go on reading zero. So the gate decides, and its own refusal is what is counted.
+        if let Err(why) = crate::core::page::state::PageState::display_gate("227 حيطة") {
+            gate_failed(&why);
+        } else {
+            gate_failed("negative control: the display gate accepted a bare number in an Arabic line");
+        }
     }
     // How long the window stays up, for a harness that wants the process to end on its own so the
     // count and the exit code are its own. The shot scripts terminate the app instead, which is

@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-31T09:04Z",
+ "generated_at": "2026-12-31T09:06Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -107,8 +107,8 @@
   },
   {
    "path": ".github/scripts/13b-the-gate-counts-a-failure-it-was-handed.ps1",
-   "bytes": 2370,
-   "sha256": "0be46695a1f57781390ba62d8eac91cb7bc6c36aa5fd10f870d04d866286eefc",
+   "bytes": 2838,
+   "sha256": "46ce0329c66f32c7c90a6bc061eea5b43ae964b930b066a686a8ea9c1bf04623",
    "state": "unclassified"
   },
   {
@@ -9503,8 +9503,8 @@
   },
   {
    "path": "shell-slint/src/lib.rs",
-   "bytes": 1252271,
-   "sha256": "ba2142fa32a0b323f39deadfe8ddd896652a56d8feebd481e67199b6214093c6",
+   "bytes": 1252796,
+   "sha256": "ac0d1ab6fad8449dc78ec4b1122da9549a5bbd8997e7d1664fc4a002c8f00770",
    "state": "unclassified"
   },
   {

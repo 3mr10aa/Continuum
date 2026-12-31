@@ -23,13 +23,19 @@ function Invoke-Gate([bool]$strict) {
   $code = $LASTEXITCODE
   $text = if (Test-Path $log) { (Get-Content $log -Raw) -replace "`r", "" } else { "" }
   Write-Host ("gate selftest strict={0} exit={1}" -f $strict, $code)
-  foreach ($line in ($text -split "`n" | Where-Object { $_ -match 'gate failures:|GATE STRICT|negative control' })) {
+  foreach ($line in ($text -split "`n" | Where-Object { $_ -match 'gate failures:|GATE STRICT|GATE FAIL:' })) {
     Write-Host ("  " + $line.Trim())
   }
   return @{ Code = $code; Text = $text }
 }
 
 $plain = Invoke-Gate $false
+# The line that was counted has to be the gate's own refusal, in the gate's own words: a counter
+# that prints a sentence it was handed proves the counter, and this control exists because a gate
+# can stop refusing while the counter goes on saying zero.
+if ($plain.Text -notmatch 'GATE FAIL: رقم في سطر عربي من غير عزل:') {
+  throw "the display gate did not refuse the bare number this control hands it, so the count below says nothing about the gate"
+}
 if ($plain.Text -notmatch '(?m)^gate failures: 1\s*$') {
   throw "the app was handed one gate failure and did not print 'gate failures: 1'"
 }
