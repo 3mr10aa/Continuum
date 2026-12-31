@@ -2226,6 +2226,28 @@ def _facades(drawing, curtain_layers):
     return out
 
 
+# An opening's rung, in the words of the ladder, from the word the reading used. One table, so the
+# payload and the count cannot say two things about one opening: the payload wrote "observed" as a
+# constant while the count said 26 of 109 openings on 26-3 were derived.
+_OPENING_RUNG = {"measured": "observed", "observed": "observed", "derived": "derived",
+                 "inferred": "inferred", "assumed": "assumed", "approved": "approved"}
+
+
+def opening_rung(opening: dict) -> str:
+    """The ladder rung for an opening, from the word its reading set."""
+    return _OPENING_RUNG.get(opening.get("certainty") or "", "derived")
+
+
+def _wall_rungs(walls) -> dict:
+    """Walls by rung. A wall exists because two faces were paired, not because the file says
+    "wall", so an unmarked wall is derived; a wall whose thickness the drawing does not settle is
+    assumed, and counting it derived would report a reading it does not have."""
+    out = {}
+    for wall in walls:
+        rung = "assumed" if wall.get("certainty") == "assumed" else "derived"
+        out[rung] = out.get(rung, 0) + 1
+    return out
+
 def _rooms(segs, min_area=1.0e6, bodies=()):
     """Closed regions bounded by wall faces, with their area in mm².
 
@@ -5637,8 +5659,7 @@ def _recognise(drawing, wall_height: float | None = None) -> dict:
     _LADDER = ("observed", "derived", "inferred", "assumed", "approved")
     _opening_rungs = {}
     for _o in openings:
-        _rung = {"measured": "observed", "derived": "derived",
-                 "inferred": "inferred"}.get(_o.get("certainty") or "", "derived")
+        _rung = opening_rung(_o)
         _opening_rungs[_rung] = _opening_rungs.get(_rung, 0) + 1
     # The rung is set where the reading happened. A unit the file declares is read off the file,
     # so it is observed; a unit the reader worked out is inferred. The lookup used to ask
@@ -5649,7 +5670,7 @@ def _recognise(drawing, wall_height: float | None = None) -> dict:
     _unit_rung = "observed" if _declared_unit.get("insunits") else "inferred"
     counts["certainty"] = {
         "ladder": list(_LADDER),
-        "walls": {"derived": len(walls)},
+        "walls": _wall_rungs(walls),
         "openings": _opening_rungs,
         "unit": {_unit_rung: 1},
         "approved": 0,

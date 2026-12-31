@@ -13,6 +13,7 @@ import statistics
 from collections import defaultdict
 
 from .classify_plan import classify
+from .plan import opening_rung
 from .drawing import open_drawing
 from .plan import recognise
 from .render import plan_svg
@@ -1293,10 +1294,12 @@ def build_model(path, wall_height: float | None = None, svg_path: str | None = N
               # drawing number the same face differently, so a wall could only be compared
               # between them by position - and position is the one thing that moves.
               "prim_handles": w.get("prim_handles") or [],
-              # A wall the plan read from a face pair is observed; a wall whose thickness the
-              # drawing does not settle is assumed, and the word was written here as a constant
-              # so every wall came out observed whatever the plan had said.
-              "certainty": w.get("certainty") or "observed",
+              # A wall exists because two faces were paired, not because the file says "wall",
+              # so an unmarked wall is derived - the rung the ladder in the plan counts it on. The
+              # word was written here as the constant "observed", so the payload and the count said
+              # two things about the same wall; a wall whose thickness the drawing does not settle
+              # is assumed, and that mark now survives instead of being overwritten.
+              "certainty": w.get("certainty") or "derived",
               "thickness_source": w.get("thickness_source"),
               # The fill drawn inside the wall. The plan associates it (1,733 primitives on 26-3)
               # and this dict is a hand-written list of keys, so the association was thrown away
@@ -1320,7 +1323,7 @@ def build_model(path, wall_height: float | None = None, svg_path: str | None = N
               "length": w.get("length") or math.hypot(w["end"][0] - w["start"][0],
                                                       w["end"][1] - w["start"][1]),
               "prims": w.get("prims") or [], "prim_handles": w.get("prim_handles") or [],
-              "certainty": "observed",
+              "certainty": w.get("certainty") or "derived",
               "source": {"layer": w["layer"], "form": w.get("form")}}
              for w in (plan.get("piers") or [])]
     # A record's span and the span of the lines it was read from are two numbers, and on 26-3
@@ -1399,7 +1402,7 @@ def build_model(path, wall_height: float | None = None, svg_path: str | None = N
                  # `symbol` was an empty field beside them: two names for one thing, and the
                  # empty one was the one being read.
                  "symbol": o.get("symbol") or o.get("leaves") or [],
-                 "certainty": "observed",
+                 "certainty": opening_rung(o),
                  # The leaves that fill this opening, by the same index the leaves carry: a
                  # leaf is counted inside its opening, not as a symbol loose on the page.
                  # A leaf is the symbol that fills the opening: the symbols the opening was
@@ -1427,10 +1430,11 @@ def build_model(path, wall_height: float | None = None, svg_path: str | None = N
                 "width": c["width"], "depth": c["depth"], "height": wall_height,
                       "height_source": _height_source(wall_height),
                 "block": c["block"], "layer": c["layer"], "prims": c.get("prims") or [],
-               "certainty": "observed"}
+               "certainty": c.get("certainty") or "observed"}
                for index, c in enumerate(plan["columns"], start=1)]
     annotations = plan.get("level_annotations") or []
-    stairs = [dict({"id": f"S{index:03d}", "prims": s.get("prims") or [], "certainty": "observed",
+    stairs = [dict({"id": f"S{index:03d}", "prims": s.get("prims") or [],
+                    "certainty": s.get("certainty") or "observed",
                     "bbox": s["bbox"], "width": s["width"],
                     "length": s["length"], "treads": s["treads"]},
                    **_stair_levels(s, annotations))
@@ -1441,7 +1445,7 @@ def build_model(path, wall_height: float | None = None, svg_path: str | None = N
                        for stair in stairs if stair.get("rise_mm") is None]
 
     plates = [{"id": p["id"], "kind": p.get("kind", "slab_edge"), "prims": p.get("prims") or [],
-               "certainty": "observed",
+               "certainty": p.get("certainty") or "observed",
                "start": p["start"],
                "end": p["end"], "thickness": p["thickness"], "length": p["length"],
                "layer": p["layer"]} for p in plan.get("plates") or []]
@@ -1450,7 +1454,7 @@ def build_model(path, wall_height: float | None = None, svg_path: str | None = N
                       "height_source": _height_source(wall_height),
                 "length": f.get("length"), "layer": f["layer"], "form": f.get("form"),
                 "layers": f.get("layers") or [], "prims": f.get("prims") or [],
-                "certainty": "observed",
+                "certainty": f.get("certainty") or "observed",
                 "source": {"layer": f["layer"], "form": f.get("form")}}
                for f in plan.get("facades") or []]
     legend_items = [{"id": f"G{index:03d}", "kind": "legend", "center": o["center"],
