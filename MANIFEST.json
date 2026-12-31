@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-31T15:00Z",
+ "generated_at": "2026-12-31T19:38Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -887,8 +887,8 @@
   },
   {
    "path": ".github/workflows/build-windows.yml",
-   "bytes": 168559,
-   "sha256": "3555e8ec1c902ef47084dcb4a334a84314db83521907055f9e07c9fc26247ed3",
+   "bytes": 169946,
+   "sha256": "4ff02f2b1b543ebad000dfe82fe7f1741127eb635422da98dbdf7e9b1821920b",
    "state": "unclassified"
   },
   {
@@ -4519,6 +4519,12 @@
    "path": "engine/tests/test_the_loading_frame_is_skipped_when_the_read_is_over.py",
    "bytes": 4324,
    "sha256": "73bf989da2a0db76d34ddbb0ab31287f230f91d5f326669e0995189e1e79d764",
+   "state": "unclassified"
+  },
+  {
+   "path": "engine/tests/test_the_named_steps_cannot_be_green_when_they_fail.py",
+   "bytes": 3621,
+   "sha256": "d47c13308c5f2d809ed6e371c17e223e987fe6b5f1457b7e845a5f271e3c154a",
    "state": "unclassified"
   },
   {
@@ -11348,6 +11354,7 @@
   "engine/tests/test_test_runner.py",
   "engine/tests/test_the_backup_routes_copy_check_and_put_back.py",
   "engine/tests/test_the_loading_frame_is_skipped_when_the_read_is_over.py",
+  "engine/tests/test_the_named_steps_cannot_be_green_when_they_fail.py",
   "engine/tests/test_the_operations_row_is_a_child_of_the_answer.py",
   "engine/tests/test_the_turn_is_measured_by_what_it_leaves.py",
   "engine/tests/test_tool_call_from_text.py",

@@ -872,7 +872,10 @@ jobs:
       # installer and the feed, which do not exist yet at this point.
       - name: The frames, uploaded as soon as they exist
         if: ${{ inputs.frame }}
-        continue-on-error: true
+        # No continue-on-error, and it was the one step where the two halves of the sentence
+        # disagreed: the comment below says a missing frame is a real failure, and the flag above
+        # said a failed upload is not. A frame nobody can look at is the same as a frame that was
+        # never taken, and this run's whole purpose is that a person can see the picture.
         uses: actions/upload-artifact@v4
         with:
           name: frames
@@ -893,7 +896,8 @@ jobs:
 
       - name: The chat frames, uploaded as soon as they exist
         if: ${{ inputs.frame }}
-        continue-on-error: true
+        # Same rule as the frames upload above: it says if-no-files-found: error, so a missing
+        # chat frame is a failure and the flag cannot be there saying otherwise.
         uses: actions/upload-artifact@v4
         with:
           name: chat-frames
@@ -1158,13 +1162,16 @@ jobs:
         run: ./.github/scripts/44-the-terms-list-reaches-the-decoder-the-same-clip-with-it-and.ps1
 
       - name: The glossary on his own clips - term recall with it and without it
-        # Evidence, not the gate. Two of the reference clips are nothing but terms: one says Revit,
+        # A gate, not evidence. Two of the reference clips are nothing but terms: one says Revit,
         # AutoCAD and MCB in Arabic and the other is only those three words. A term either came
         # back or it did not, which needs no reference transcript and no machine transcript to
         # agree with - so this is the honest half of the measurement, on the payload's own
         # metro.exe, the payload's own lexicon, and the pass switched on for one line and off
-        # for the next.
-        continue-on-error: true
+        # for the next. It used to say "evidence, not the gate" and carry continue-on-error,
+        # which made a claim about how well the glossary hears HIS OWN recordings the one claim
+        # in this file that could not fail. The script already throws when a clip produces no
+        # transcript and when the correction pass produces no counts; the flag was the only
+        # thing between those throws and a red run.
         run: ./.github/scripts/45-the-glossary-on-his-own-clips-term-recall-with-it-and-withou.ps1
 
       - name: Each voice route is proved separately, on the payload that is about to be packed
@@ -1359,9 +1366,11 @@ jobs:
         run: ./.github/scripts/73-the-installed-app-asks-the-release-feed-what-the-latest-vers.ps1
 
       - name: Every failure says what failed, in one sentence
-        # It reports, it does not gate: a red cross here would skip the update proof below,
-        # and the proof is the thing that must never be skipped.
-        continue-on-error: true
+        # A gate, and the price is named: a red here skips the update proof below, because that is
+        # what a failed step does to the ones after it. The promise it tests - every failure says
+        # in one sentence what failed - is a promise in the product, and a promise that can only be
+        # measured by a step that cannot fail was never measured. The script already throws when a
+        # case answers with the wrong sentence or the wrong exit code.
         env:
           CONTINUUM_UPDATE_SIGNING_KEY: ${{ secrets.CONTINUUM_UPDATE_SIGNING_KEY }}
         run: ./.github/scripts/74-every-failure-says-what-failed-in-one-sentence.ps1
@@ -1565,10 +1574,12 @@ jobs:
 
       - name: The update's third case - a stored pick the new build no longer has
         # The case that bites a person: he picked a model, a later build removed or renamed it, and
-        # the app must open on automatic rather than hold a dead choice, and say so. Not a gate -
-        # the answer is what is wanted here, and a red would block a release over a case nobody
-        # has run rather than over a regression.
-        continue-on-error: true
+        # the app must open on automatic rather than hold a dead choice, and say so. It was "not a
+        # gate" on the argument that a red would block a release over a case nobody has run - but
+        # a case nobody has run is exactly the one that reaches his machine, and the script throws
+        # when no PICKSTORE line comes back, so a green here was the step answering nothing. A red
+        # now stops the promotion below it, which is the point: do not ship a build whose stored
+        # pick nobody can read.
         run: ./.github/scripts/88-the-update-s-third-case-a-stored-pick-the-new-build-no-longe.ps1
 
       - name: Promote the release - only on an explicit word, and only after the proof
