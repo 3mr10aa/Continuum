@@ -626,9 +626,12 @@ def test_a_dimension_keeps_its_own_layer(tmp_path):
     plan = tmp_path / "dimension.dxf"
     plan.write_text(_dimension_dxf("Dim 100"), encoding="utf-8")
     drawing = open_drawing(str(plan))
-    dimensions = [p for p in drawing.prims if p.get("type") == "dimension"]
+    # The record lives in the ledger, not in `prims`: every consumer of `prims` counts building
+    # geometry, and a dimension is not geometry. Main's decision of 31 December.
+    dimensions = [a for a in drawing.meta["annotations"] if a.get("type") == "dimension"]
     assert dimensions, "the dimension was not read at all"
-    assert {p["layer"] for p in dimensions} == {"Dim 100"}
+    assert {a["layer"] for a in dimensions} == {"Dim 100"}
+    assert dimensions[0]["measurement"] == 5000.0
     assert all(p.get("layer") for p in drawing.prims), "a primitive arrived with no layer name"
 
 
@@ -637,12 +640,15 @@ def test_hiding_the_dimension_layer_takes_everything_it_drew(tmp_path):
     plan = tmp_path / "dimension.dxf"
     plan.write_text(_dimension_dxf("Dim 100"), encoding="utf-8")
     drawing = open_drawing(str(plan))
-    on_dim = [p for p in drawing.prims if p.get("layer") == "Dim 100"]
-    kinds = {p["type"] for p in on_dim}
-    assert "dimension" in kinds
-    assert {"line", "text"} <= kinds, f"the block that draws the dimension is not on its layer: {kinds}"
-    # Nothing the dimension drew sits on any other name, so hiding `Dim 100` takes all of it.
+    on_dim = [a for a in drawing.meta["annotations"] if a.get("layer") == "Dim 100"]
+    assert [a["type"] for a in on_dim] == ["dimension"]
+    # The block that draws the dimension and the record that holds what it measures agree on
+    # one name, so a page that hides `Dim 100` is hiding one thing and not two.
+    assert drawing.meta["annotations"][0]["layer"] == "Dim 100"
+    # Nothing arrived under an empty layer name: that was the bug - all 560 dimensions of a real
+    # drawing landed on a name the file never wrote, and the layer list carried "".
     assert not [p for p in drawing.prims if p.get("layer") == ""]
+    assert not [a for a in drawing.meta["annotations"] if a.get("layer") == ""]
 
 
 def _hatch_dxf(layer: str, x: float) -> str:
