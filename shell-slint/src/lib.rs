@@ -8402,6 +8402,7 @@ fn project_set_storey_height(path: &str, mm: Option<f32>) {
         }
     }
     let path_out = projects_path();
+    copy_before_write(&path_out);
     let tmp = format!("{}.tmp", path_out.to_string_lossy());
     if std::fs::write(&tmp, serde_json::to_string_pretty(&store).unwrap_or_default()).is_ok() {
         let _ = std::fs::rename(&tmp, &path_out);
@@ -12814,6 +12815,55 @@ fn prefs_json() -> serde_json::Value {
     serde_json::from_str(&raw).unwrap_or_else(|_| serde_json::json!({}))
 }
 
+// ---- a copy of a file, before a write replaces it ----
+//
+// The engine keeps a copy of the key store it replaces; the shell's own files - the settings and
+// the measurements a person stated - are replaced here, so the copy is taken here too. The rule
+// is the engine's rule: the copy goes into `backups/before-write/` beside the data folder, it is
+// taken once per distinct content, and nothing in that folder is ever deleted.
+//
+// The name carries the file's length and an FNV-1a hash of its bytes. That hash is only a tag
+// for "this content is already kept" - the fingerprint a restore checks is the sha256 the engine
+// writes into a backup's manifest, which this is not standing in for.
+
+fn content_tag(bytes: &[u8]) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in bytes {
+        hash ^= *byte as u64;
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{:016x}", hash)
+}
+
+fn copy_before_write(path: &std::path::Path) {
+    let Ok(bytes) = std::fs::read(path) else { return };
+    if bytes.is_empty() {
+        return; // an empty file has no content to lose
+    }
+    let Some(data) = engine_data_dir() else { return };
+    let folder = data.join("backups").join("before-write");
+    if std::fs::create_dir_all(&folder).is_err() {
+        return;
+    }
+    let tag = content_tag(&bytes);
+    if let Ok(entries) = std::fs::read_dir(&folder) {
+        for entry in entries.flatten() {
+            if !entry.file_name().to_string_lossy().contains(&tag) {
+                continue;
+            }
+            if std::fs::read(entry.path()).map(|kept| kept == bytes).unwrap_or(false) {
+                return; // this exact content is already kept
+            }
+        }
+    }
+    let name = path.file_name().map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "file".to_string());
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs()).unwrap_or(0);
+    let target = folder.join(format!("{stamp}-{tag}-{name}.bak"));
+    let _ = std::fs::copy(path, &target);
+}
+
 /// Set one key in the prefs and keep everything else: the page's own settings and the
 /// voice's are in the same file.
 fn prefs_set(key: &str, value: serde_json::Value) {
@@ -12831,6 +12881,7 @@ fn prefs_set(key: &str, value: serde_json::Value) {
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
+    copy_before_write(&path);
     let _ = std::fs::write(path, serde_json::to_string_pretty(&v).unwrap_or_default());
 }
 
