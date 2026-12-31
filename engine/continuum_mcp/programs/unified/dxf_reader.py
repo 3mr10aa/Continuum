@@ -538,7 +538,6 @@ class _Expander:
         self.block_names = set()    # the blocks that were expanded
         self.layer_changes = 0      # records whose layer came from the insert, not from them
         self.attribs = 0            # attribute values drawn as the text they are
-        self.attdefs_not_drawn = 0  # field templates seen and deliberately not drawn
 
     def extent(self, name, depth=0):
         """Bounding box of a block's contents in block coordinates (base at origin)."""
@@ -607,12 +606,6 @@ class _Expander:
 
     def walk(self, records, transform=IDENTITY, parent="", layer="", depth=0):
         for r in records:
-            if r.kind == "ATTDEF":
-                # An ATTDEF is the template of a field, not the field: its default value is what
-                # the program offers, not what the drawing says. Drawn as text it put a default
-                # on the sheet beside the value that was actually filled in.
-                self.attdefs_not_drawn += 1
-                continue
             if r.first(67, "0").strip() == "1":
                 # Paper space is the sheet: the title block, the notes, the height the drawing
                 # declares ("7 m clear"), and the axis marks drawn on the sheet's own border.
@@ -909,7 +902,6 @@ class _Expander:
         # is in the ATTRIB children the grouping attached to this INSERT. Reading them is the
         # difference between "18 rooms" and "18 rooms called what".
         attributes = {}
-        attrib_children = []
         for child in getattr(r, "children", None) or ():
             if child.kind == "ATTRIB":
                 tag = (child.first(2, "") or "").strip()
@@ -917,7 +909,23 @@ class _Expander:
                 if tag:
                     attributes[tag] = value
                 self.read_by_kind["ATTRIB"] = self.read_by_kind.get("ATTRIB", 0) + 1
-                attrib_children.append((tag, value, child))
+                # An ATTRIB is text on the sheet: the title block's project name, the drawing
+                # number, the scale. Keeping it only as a key on the INSERT left every one of
+                # them out of the drawing, so a title block arrived empty. It is placed with
+                # the insert's matrix but stays on its OWN layer - the attribute was written
+                # on that layer, and moving it to the insert's would move it between sheets.
+                if True:
+                    # An ATTRIB with no value is a field the drawing left blank. It is still an
+                    # entity on the sheet, so it is counted; it draws nothing, and says so.
+                    self.attribs += 1
+                    placed = _apply(transform, (child.num(10), child.num(20)))
+                    self.emit({"type": "text", "layer": _layer_of(child, layer),
+                               "handle": f"{parent}/A{self.attribs}" if parent else f"A{self.attribs}",
+                               "parent": parent, "pts": [placed], "text": value,
+                               "height": child.num(40, 0.0) or None,
+                               "rotation": child.num(50, 0.0),
+                               "attrib_tag": tag, "attrib_of": (r.first(5, "") or "").strip(),
+                               "empty": not value})
         name = r.first(2, "").strip()
         self.expanded += 1
         self.block_names.add(name)
@@ -946,25 +954,10 @@ class _Expander:
                            "pts": [_apply(m, base)], "center": center,
                            "width": (extent[2] - extent[0]) * scale_x, "depth": (extent[3] - extent[1]) * scale_y,
                            "angle": math.atan2(m[1], m[0])})
-                # An ATTRIB is text on the sheet: the title block's project name, the drawing
-                # number, the scale. It is emitted once, with the matrix of the placement it
-                # belongs to - an attribute placed with the parent transform landed where the
-                # insert would have been if it were not rotated or scaled - and it stays on its
-                # OWN layer, because moving it to the insert's would move it between sheets.
-                # It used to be emitted here and walked again below, which is why one attribute
-                # came out as two texts.
-                for tag, value, child in attrib_children:
-                    self.attribs += 1
-                    placed = _apply(m, (child.num(10), child.num(20)))
-                    self.emit({"type": "text", "layer": _layer_of(child, layer),
-                               "handle": f"{key}/A{self.attribs}",
-                               "parent": key, "pts": [placed], "text": value,
-                               "height": child.num(40, 0.0) or None,
-                               "rotation": child.num(50, 0.0),
-                               "attrib_tag": tag, "attrib_of": (r.first(5, "") or "").strip(),
-                               "empty": not value})
                 if depth < MAX_DEPTH:
                     self.walk(records, m, key, own_layer, depth + 1)
+        for attribute in r.children:
+            self.walk([attribute], transform, parent, layer, depth)
 
 
 def records_of_text(text: str) -> dict:
@@ -1737,7 +1730,6 @@ def read_dxf(path, unitless_mm: float = 1.0, max_bytes: int | None = None) -> di
                        "names_from_group3": names_from_group3,
                        "names_from_block_record": names_from_block_record,
                        "attribs_drawn": expander.attribs,
-                       "attdefs_not_drawn": expander.attdefs_not_drawn,
                        "collision_records_lost": block_records_lost,
                        "worst_collisions": [{"name": name, "copies": copies}
                                             for name, copies in

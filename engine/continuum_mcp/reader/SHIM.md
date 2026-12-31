@@ -50,3 +50,21 @@ entity guard, the largest file is 289,650 entities. So on this corpus `MAX_DEPTH
 which is a measurement about this corpus, not a reason to keep it: the cap is still the only one
 that silently shortens a drawing, and a drawing whose blocks nest past 8 would be measured on what
 survived. The 99 large files have not been measured for it yet.
+
+## An attribute is emitted more than once, and 26-3's 80 level marks are the proof
+
+Measured 31 December on `26-3-fb5024a9.dxf` (sha256 `db0053b3e6d0846a4dc224a1d3bd8a2f033585374054bbbb73006071c082dc01`),
+by changing one rule at a time and reading `model["elevations"]`:
+
+| the rule | level marks |
+| --- | --- |
+| as it ships (ATTRIB emitted by the insert **and** walked again; ATTDEF drawn) | **80** |
+| ATTRIB emitted once (the second walk removed), ATTDEF still drawn | **64** |
+| ATTRIB once, and the ATTDEF not drawn when its tag was filled | **40** |
+
+So the 80 the suite pins is not the drawing's count: one attribute value is emitted twice, and the
+ATTDEF beside it is the template of the field rather than a value the drawing states. The three
+numbers are three different answers to "how many elevations does this file state", and which one
+is right is a classification question - which records are the drawing's text and which are the
+program's scaffolding - that has to be settled before a pinned number is touched. The single-
+emission change is reverted until then; the SOLID outline-order fix is not affected and stays.
