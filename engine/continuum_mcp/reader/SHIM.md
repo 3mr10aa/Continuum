@@ -62,9 +62,9 @@ by changing one rule at a time and reading `model["elevations"]`:
 | ATTRIB emitted once (the second walk removed), ATTDEF still drawn | **64** |
 | ATTRIB once, and the ATTDEF not drawn when its tag was filled | **40** |
 
-So the 80 the suite pins is not the drawing's count: one attribute value is emitted twice, and the
-ATTDEF beside it is the template of the field rather than a value the drawing states. The three
-numbers are three different answers to "how many elevations does this file state", and which one
-is right is a classification question - which records are the drawing's text and which are the
-program's scaffolding - that has to be settled before a pinned number is touched. The single-
-emission change is reverted until then; the SOLID outline-order fix is not affected and stays.
+So the 80 the suite pinned is not the drawing's count: one attribute value was emitted twice, and
+the ATTDEF beside it is the template of the field rather than a value the drawing states.
+
+**Decision (Main, 31 December): the count is 40.** The template is scaffolding and a filled field
+is counted once. `test_reader.py` now asserts 40, with the three numbers and what produced each
+written beside it, and the attribute is emitted once with the placement's own matrix.

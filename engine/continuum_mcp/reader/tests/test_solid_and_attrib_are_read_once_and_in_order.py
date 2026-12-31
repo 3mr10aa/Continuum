@@ -61,7 +61,46 @@ def test_a_solid_is_a_quadrilateral_and_not_a_bowtie(solid_drawing):
     assert all(t > 0 for t in turns) or all(t < 0 for t in turns), turns
 
 
-# The attribute half of this file is not here yet: on 26-3 the same change moved the elevation
-# marks from 80 to 64 and then to 40, and which of those is the drawing's own count is a
-# classification question that has to be settled before a pinned number is touched. The three
-# numbers are in SHIM.md with what each rule produced.
+@pytest.fixture
+def attributed_drawing(tmp_path):
+    doc = ezdxf.new("R2000", setup=False)
+    doc.layers.add("T", color=7)
+    doc.layers.add("W", color=7)
+    block = doc.blocks.new("DOORTAG")
+    attdef = block.add_attdef("TAG", (1000, 0), dxfattribs={"height": 200})
+    attdef.dxf.text = "DEFAULT-XXX"
+    block.add_line((0, 0), (0, 500), dxfattribs={"layer": "W"})
+    insert = doc.modelspace().add_blockref("DOORTAG", (0, 0), dxfattribs={"layer": "T", "rotation": 90})
+    insert.add_attrib("TAG", "D-01", (1000, 0), dxfattribs={"height": 200, "layer": "T"})
+    path = tmp_path / "attrib.dxf"
+    doc.saveas(str(path))
+    return str(path)
+
+
+def test_one_attribute_is_one_text_and_the_template_is_not_drawn(attributed_drawing):
+    """The decision on 26-3's 80 elevation marks, in miniature.
+
+    One attribute, one text. The ATTDEF beside it is the template of the field - what the program
+    offers, not what the drawing states - and drawing it put a default on the sheet beside the
+    value that had been filled in.
+    """
+    read = dxf_reader.read_dxf(attributed_drawing)
+    texts = [e for e in read["entities"] if e.get("type") == "text"]
+    assert [t["text"] for t in texts] == ["D-01"], [t["text"] for t in texts]
+    assert "DEFAULT-XXX" not in [t["text"] for t in texts]
+    assert read["blocks"]["attribs_drawn"] == 1
+    assert read["blocks"]["attdefs_not_drawn"] == 1
+
+
+def test_an_attribute_is_placed_by_the_insert_it_belongs_to(attributed_drawing):
+    """The insert is rotated 90 degrees; the attribute written at (1000, 0) belongs at (0, 1000).
+
+    Placed with the parent transform instead, it landed at the insert's own position, which is
+    where the attribute would be if the insert were not rotated.
+    """
+    read = dxf_reader.read_dxf(attributed_drawing)
+    text = [e for e in read["entities"] if e.get("type") == "text"][0]
+    x, y = text["pts"][0]
+    # The generated file declares no unit, so the reader reads it as millimetres and the points
+    # come back a thousand times larger: (1000, 0) in the block becomes (0, 1000) mm turned.
+    assert (round(x), round(y)) == (0, 1_000_000), text["pts"]
