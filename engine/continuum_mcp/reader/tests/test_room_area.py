@@ -33,7 +33,7 @@ def test_every_room_area_is_the_area_of_its_own_boundary(drawing_path):
         ring = [tuple(point) for point in room["boundary"]]
         assert len(ring) >= 3, room["id"]
         area_from_boundary = _shoelace_mm2(ring) / 1.0e6
-        assert abs(area_from_boundary - room["area"]) <= 0.01 * max(area_from_boundary, 0.01), (
+        assert abs(area_from_boundary - room["area_m2"]) <= 0.01 * max(area_from_boundary, 0.01), (
             f"{room['id']}: reported {room['area']} m2, its own boundary measures "
             f"{area_from_boundary:.2f} m2")
 

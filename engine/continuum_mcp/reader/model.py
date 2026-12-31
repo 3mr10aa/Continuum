@@ -610,7 +610,7 @@ def _contract_elements(model: dict, unit: str = "mm") -> list:
         boundary = room.get("boundary") or []
         elements.append({
             "id": room.get("id"), "category": "space",
-            "properties": {"thickness": None, "area": room.get("area"),
+            "properties": {"thickness": None, "area_m2": room.get("area_m2"),
                            "start": None, "end": None, "walls": room.get("walls")},
             "footprint": [point(p) for p in boundary] if len(boundary) >= 3 else None,
             "footprint_reason": None if len(boundary) >= 3 else "no_closed_boundary",

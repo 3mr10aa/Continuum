@@ -2283,13 +2283,30 @@ def _rooms(segs, min_area=1.0e6, bodies=()):
         # no id is one nothing can point at: the page selects it and the model cannot say which
         # room was selected. Both travel with the room itself.
         boundary = [[round(x, 1), round(y, 1)] for x, y in face.exterior.coords]
-        rooms.append({"area": round(face.area / 1.0e6, 2), "source": "wall_closure",
+        rooms.append({"area_m2": round(face.area / 1.0e6, 2), "source": "wall_closure",
                       "certainty": "derived",
                       "bbox": [round(v, 1) for v in face.bounds],
                       "centroid": [round(face.centroid.x, 1), round(face.centroid.y, 1)],
                       "boundary": boundary})
     _rooms.wall_strips = wall_strips
-    rooms.sort(key=lambda r: -r["area"])
+    rooms.sort(key=lambda r: -r.get("area_m2") or 0.0)
+    # A space whose centre is outside every wall the drawing has is not a room the drawing
+    # states: it is a loop closed between walls that never met, and calling it `derived` claims
+    # a reading the geometry does not support. It is kept and named `suspect`, with the envelope
+    # it fell outside, so a page can draw it as a question instead of as a room.
+    if wall_boxes:
+        xs = [box["box"][0] for box in wall_boxes] + [box["box"][2] for box in wall_boxes]
+        ys = [box["box"][1] for box in wall_boxes] + [box["box"][3] for box in wall_boxes]
+        envelope = (min(xs), min(ys), max(xs), max(ys))
+        for room in rooms:
+            cx, cy = room.get("centroid") or (None, None)
+            if cx is None:
+                continue
+            if not (envelope[0] <= cx <= envelope[2] and envelope[1] <= cy <= envelope[3]):
+                room["certainty"] = "suspect"
+                room["suspect_reason"] = (
+                    f"the centre ({cx}, {cy}) is outside the envelope the walls span "
+                    f"({envelope[0]}, {envelope[1]}) to ({envelope[2]}, {envelope[3]})")
     return rooms
 
 
@@ -2317,7 +2334,7 @@ def _floor_rooms(drawing, floor_layers, min_area=1.0e6) -> list:
             continue
         xs = [p[0] for p in pts]
         ys = [p[1] for p in pts]
-        rooms.append({"area": round(area / 1.0e6, 2),
+        rooms.append({"area_m2": round(area / 1.0e6, 2),
                       "bbox": [round(min(xs), 1), round(min(ys), 1),
                                round(max(xs), 1), round(max(ys), 1)],
                       "centroid": [round(sum(xs) / len(xs), 1), round(sum(ys) / len(ys), 1)],
@@ -5205,11 +5222,16 @@ def _recognise(drawing, wall_height: float | None = None) -> dict:
         "facade_prims": len({p for f in facades for p in f["prims"]}),
         "curtain_prims": sum(1 for prim in building.prims
                              if prim["layer"] in curtain_layers),
-        "rooms": sum(1 for room in rooms if room.get("certainty") == "measured"),
+        # Every room the plan holds. The count used to be the measured ones only, under the
+        # name "rooms", so 26-3 reported 0 rooms while it carried 3 - a number whose name says
+        # more than it counted. The certainty is the split beside it, not a filter inside it.
+        "rooms": len(rooms),
+        "rooms_measured": sum(1 for room in rooms if room.get("certainty") == "measured"),
         # A room closed out of the walls around it is derived, not measured: the drawing never
         # states the space, the reader infers it. Counted apart so a number that stands on the
         # file is never mixed with a number that stands on an inference.
         "rooms_derived": sum(1 for room in rooms if room.get("certainty") != "measured"),
+        "rooms_suspect": sum(1 for room in rooms if room.get("certainty") == "suspect"),
         # The model's straight axes, under the name the page has drawn since it could draw a
         # grid, and beside it the two numbers that make it readable: what sits on the sheet
         # and what turns. A total alone was the number that misled.
@@ -5712,7 +5734,7 @@ def _bim_elements(drawing):
             # its own area, and drawn as its outline rather than as an edge along a box.
             found["slabs"].append({"id": handle or f"ifc-slab-{len(found['slabs'])}",
                                    "bbox": [round(x0, 1), round(y0, 1), round(x1, 1), round(y1, 1)],
-                                   "area": round(_polygon_area(pts) / 1e6, 2),
+                                   "area_m2": round(_polygon_area(pts) / 1e6, 2),
                                    "outline": [[round(x, 1), round(y, 1)] for x, y in pts],
                                    "layer": prim["layer"], "source": "ifc"})
         elif role == "space":
