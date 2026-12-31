@@ -9262,8 +9262,9 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
         let mut named: Vec<String> = Vec::new();
         for row in &rows {
             for text in [&row.a, &row.b, &row.c] {
-                let text = crate::core::page::state::PageState::isolate_numbers(text);
-                if let Err(why) = crate::core::page::state::PageState::display_gate(&text) {
+                // The row as the page built it, not as it will be drawn: a gate handed the
+                // isolated row would pass anything, including a row nobody isolated.
+                if let Err(why) = crate::core::page::state::PageState::display_gate(text) {
                     refused += 1;
                     if named.len() < 5 {
                         named.push(why);
@@ -9556,8 +9557,11 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
     }
     // Every number in the two lines the page shows is isolated here, once, before the gate checks
     // them and before the window is told what to draw.
-    let status_line = crate::core::page::state::PageState::isolate_numbers(
-        &c.page_runtime.page.counts_line());
+    // The line the page built, and the same line with its numbers isolated. The gate is handed
+    // the first: a gate given the repaired line can never fail again, which is the defect it
+    // exists to catch. The window is handed the second, because that is what it draws.
+    let status_line_raw = c.page_runtime.page.counts_line();
+    let status_line = crate::core::page::state::PageState::isolate_numbers(&status_line_raw);
     ui.set_core_status(status_line.clone().into());
     // The marker a frame waits for: printed from the one place that gives the strip its numbers,
     // and only once the page holds a drawing. A frame taken before this line is a photograph of
@@ -9582,6 +9586,10 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
             );
         }
     }
+    // The sentence the page built, and the one the window draws. Same rule as the strip: the
+    // gate reads the first, everything drawn or measured reads the second.
+    let reason_raw = reason;
+    let reason = crate::core::page::state::PageState::isolate_numbers(&reason_raw);
     let strip_w = (ui.window().size().width as f32 - 224.0 - 200.0).max(320.0);
     #[cfg(feature = "frames")]
     if std::env::var("PROTO_GATE_COUNTERS").is_ok() {
@@ -9601,7 +9609,7 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
     if let Err(e) = crate::core::page::state::PageState::strip_fits(&status_line, strip_w, 10.5, 30.0) {
         gate_failed(&format!("{e}"));
     }
-    if let Err(e) = crate::core::page::state::PageState::display_gate(&status_line) {
+    if let Err(e) = crate::core::page::state::PageState::display_gate(&status_line_raw) {
         gate_failed(&format!("{e}"));
     }
     // The reason is as tall as it reads. Two lines is 30 px; the row gets the height the
@@ -9618,7 +9626,7 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
             }
         }
     };
-    if let Err(e) = crate::core::page::state::PageState::display_gate(&reason) {
+    if let Err(e) = crate::core::page::state::PageState::display_gate(&reason_raw) {
         gate_failed(&format!("{e}"));
     }
     ui.set_core_reason_h(reason_h);
