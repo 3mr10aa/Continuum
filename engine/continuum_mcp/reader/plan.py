@@ -4665,6 +4665,30 @@ def _recognise(drawing, wall_height: float | None = None) -> dict:
     # appears later appears because an opening pointed at it, and it is counted under its own
     # name rather than folded into the number of drawn walls.
     walls_from_face_pairs = {wall["id"] for wall in walls}
+    # A drawing whose walls pair into bodies whose thicknesses disagree reads as no walls at
+    # all, and a wall of uncertain thickness is still a wall: it is built with the thickness it
+    # shows, marked assumed, and counted apart from the measured ones. The condition is the
+    # counted walls - the face pairs - not the list: on eval-28 the list already held walls that
+    # an opening had extended, so `not walls` was false while the count was zero, and the rule
+    # never fired. A drawing that does read its walls is not touched: adding assumed walls
+    # beside measured ones moved 26-3 from 220 to 258 and museum 3-1 from 249 to 303.
+    assumed_walls = []
+    if not walls_from_face_pairs and geometry_refused:
+        for _name, _why in sorted(geometry_refused.items()):
+            if not isinstance(_why, dict) or _why.get("reason") != "thicknesses_disagree":
+                continue
+            # The layer was refused by the geometry, so it is not among the wall layers `segs`
+            # was built from: its segments are read from the layer itself.
+            _layer_segs = _segments(building, {_name})
+            if not _layer_segs:
+                continue
+            for _wall in _walls(_layer_segs, {})[0]:
+                _wall["certainty"] = "assumed"
+                _wall["thickness_source"] = "thicknesses_disagree"
+                _wall["id"] = f"AS{len(assumed_walls) + 1:03d}"
+                assumed_walls.append(_wall)
+        if assumed_walls:
+            walls = walls + assumed_walls
     axis_walls = []
     if not walls:
         # No face pair anywhere: this drawing writes each wall as one line. The lines are taken
@@ -5343,9 +5367,16 @@ def _recognise(drawing, wall_height: float | None = None) -> dict:
         # A wall is counted when it came from a face pair - or when it is a model's own
         # element, which never came from a pair of faces and is a wall all the same. Without
         # the second half a one-wall IFC fixture reported `walls: 0` with one wall in the list.
-        "walls": len(walls) - len([wall for wall in walls
-                                   if wall["id"] not in walls_from_face_pairs
-                                   and (wall.get("form") or "") != "bim outline"]),
+        "walls_measured": len(walls) - len([wall for wall in walls
+                                           if wall["id"] not in walls_from_face_pairs
+                                           and (wall.get("form") or "") != "bim outline"]),
+        # A wall whose thickness the drawing does not settle is counted under its own name, and
+        # the number that says how many walls the reading stands behind is the sum of the two.
+        "walls_assumed": sum(1 for wall in walls if wall.get("certainty") == "assumed"),
+        "walls": (len(walls) - len([wall for wall in walls
+                                    if wall["id"] not in walls_from_face_pairs
+                                    and (wall.get("form") or "") != "bim outline"]))
+                  + sum(1 for wall in walls if wall.get("certainty") == "assumed"),
         # The walls that exist because a body was extended to cover its own openings: the
         # drawing has them, and before the extension their openings pointed at nothing.
         "walls_added_by_opening_extension": sorted(wall["id"] for wall in walls

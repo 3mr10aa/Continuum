@@ -1292,7 +1292,12 @@ def build_model(path, wall_height: float | None = None, svg_path: str | None = N
               # up, and a made-up number is a position in a list: two readings of the same
               # drawing number the same face differently, so a wall could only be compared
               # between them by position - and position is the one thing that moves.
-              "prim_handles": w.get("prim_handles") or [], "certainty": "observed",
+              "prim_handles": w.get("prim_handles") or [],
+              # A wall the plan read from a face pair is observed; a wall whose thickness the
+              # drawing does not settle is assumed, and the word was written here as a constant
+              # so every wall came out observed whatever the plan had said.
+              "certainty": w.get("certainty") or "observed",
+              "thickness_source": w.get("thickness_source"),
               # The fill drawn inside the wall. The plan associates it (1,733 primitives on 26-3)
               # and this dict is a hand-written list of keys, so the association was thrown away
               # at the model boundary: `hatched` said a wall had a fill and `hatch_prims` was
