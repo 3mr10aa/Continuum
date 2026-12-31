@@ -149,3 +149,34 @@ def test_a_floor_covering_is_not_asked_whether_it_is_a_wall(tmp_path):
     refused = ((model["ledger"].get("lost_linework") or {})
                .get("layers_refused_by_geometry") or {})
     assert refused.get("A-FLOR-FINISH", {}).get("reason") == "layer_is_not_structure", refused
+
+
+def test_a_claim_much_thinner_than_the_files_own_walls_is_refused(tmp_path):
+    """The reference is the drawing's own walls, never a millimetre figure written in the code.
+
+    A file whose walls are 200 mm and an unnamed layer claiming 80 mm pairs: half the file's own
+    thickness. A partition drawing whose walls are all 100 mm keeps its walls, because 100 is
+    the reference there.
+    """
+    path = os.path.join(str(tmp_path), "thin-claim.dxf")
+    document = ezdxf.new("R2000", setup=False)
+    document.header["$INSUNITS"] = 4
+    space = document.modelspace()
+    _room(space, "A-WALL", 6000.0, 4000.0, 200.0)
+    # 4,000 x 3,000: big enough that only the thickness can refuse it, so the test measures
+    # the reference rule and not the span floor.
+    inner = [(1000.0, 1000.0), (5000.0, 1000.0), (5000.0, 4000.0), (1000.0, 4000.0)]
+    for index in range(4):
+        x1, y1 = inner[index]
+        x2, y2 = inner[(index + 1) % 4]
+        _pair(space, "SYMBOLS", x1, y1, x2, y2, 80.0)
+    document.saveas(path)
+
+    from continuum_mcp.reader import build_model
+
+    model = build_model(path)
+    assert model["counts"]["walls"] == 4, (
+        f"four 200 mm walls and a 80 mm claim; the reading found {model['counts']['walls']}")
+    refused = ((model["ledger"].get("lost_linework") or {})
+               .get("layers_refused_by_geometry") or {})
+    assert refused.get("SYMBOLS", {}).get("reason") == "thinner_than_the_drawings_own_walls", refused

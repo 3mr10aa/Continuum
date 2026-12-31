@@ -3213,6 +3213,21 @@ def _walls_by_geometry(building, known_walls, min_pairs=2, skip=()):
     rules = {}
     refused = {}
     faces = {}
+    # The reference is the drawing's own walls, read from the layers that name themselves
+    # walls. Nothing here is a fixed number: a file whose walls are 100 mm partitions is
+    # measured against its own 100 mm, and a claim that is half the file's own wall thickness
+    # or half its own shortest wall is not a wall. Fixed millimetre figures in this rule would
+    # reject every partition drawing and accept every furniture symbol in a masonry one.
+    reference_thickness = None
+    reference_length = None
+    if known_walls:
+        named_bodies = [body for body in _bodies(_segments(building, known_walls))
+                        if body["b"] - body["a"] >= MIN_WALL]
+        if named_bodies:
+            thicknesses = sorted(body["t"] for body in named_bodies)
+            reference_thickness = thicknesses[len(thicknesses) // 2]
+            lengths = sorted(body["b"] - body["a"] for body in named_bodies)
+            reference_length = lengths[len(lengths) // 4]
     for name in building.layers:
         if name in known_walls:
             continue
@@ -3287,6 +3302,19 @@ def _walls_by_geometry(building, known_walls, min_pairs=2, skip=()):
                 return "spans_less_than_%g_mm" % STRUCTURE_SPAN
             if len(segs) >= 5000 and len(network) < 0.005 * len(segs):
                 return "too_few_pairs_for_a_survey"
+            # Against the drawing's own walls, not against a number written here. On 03-FLOOR
+            # the geometry claimed layer 4 - thirty pairs, 91 to 94 mm thick, 452 to 1,040 mm
+            # long - while the file's walls on `WALL` are thicker and longer, and the drawing
+            # went from 57 walls to 79. A claim at half the file's own wall thickness or half
+            # its own shortest wall is a symbol, not structure.
+            network_thicknesses = sorted(body["t"] for body in network)
+            network_thickness = network_thicknesses[len(network_thicknesses) // 2]
+            network_lengths = sorted(body["b"] - body["a"] for body in network)
+            network_length = network_lengths[len(network_lengths) // 2]
+            if reference_thickness and network_thickness < 0.5 * reference_thickness:
+                return "thinner_than_the_drawings_own_walls"
+            if reference_length and network_length < 0.5 * reference_length:
+                return "shorter_than_the_drawings_own_walls"
             thicknesses = sorted(body["t"] for body in network)
             median = thicknesses[len(thicknesses) // 2]
             # A building is drawn to a few thicknesses. The window is a fifth of the median,
