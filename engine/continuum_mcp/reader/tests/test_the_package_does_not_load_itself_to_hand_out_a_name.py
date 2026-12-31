@@ -11,11 +11,17 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+from pathlib import Path
 
 
 def _import_report():
+    # The child runs in the tests directory, so the package has to be put on its path: without
+    # that the child fails on the import and the test reads as a broken package rather than a
+    # broken path.
+    root = str(Path(__file__).resolve().parents[3])
     code = (
         "import json, sys\n"
+        f"sys.path.insert(0, {root!r})\n"
         "import continuum_mcp.reader as reader\n"
         "loaded = sorted(m for m in sys.modules if m.startswith('continuum_mcp.reader'))\n"
         "print(json.dumps({'modules': len(sys.modules), 'reader_modules': loaded}))\n"

@@ -36,7 +36,12 @@ def test_the_drawing_and_its_primitives_have_different_extents(meta):
 def test_the_stray_that_makes_the_primitives_box_that_large_is_named(meta):
     outliers = meta["extent_outliers"]
     assert outliers["count"] == 1
-    assert outliers["of_primitives"] == 11029
+    # 10,681, not 11,029: the count is of primitives, and 26-3 used to draw 228 attribute values
+    # twice (once by the INSERT, once by the walk) and 120 field templates beside them. 11,029 -
+    # 228 - 120 = 10,681. The two subtractions are the decision of 31 December (one attribute, one
+    # text; the template is scaffolding) and they are written here so the number can be checked
+    # rather than trusted.
+    assert outliers["of_primitives"] == 10681
     furthest = outliers["furthest"][0]
     assert furthest["handle"] == "BD7D1"
     assert furthest["distance_from_header_centre"] > 9_000_000.0
