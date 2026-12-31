@@ -680,9 +680,14 @@ def main():
     # refused every frame for the wrong reason.
     failed = app_gate_failures(args.runner_temp, run_started)
     if failed:
-        raise Failure(f"the app's own gate failed on {failed} line(s) while these frames were "
-                      f"taken (logs under {args.runner_temp}); the frames are not evidence while "
-                      f"that is true")
+        # A frame and a refusal for the same app run is a contradiction, and the run fails on it:
+        # `gate_photo` is the only judge of a frame run - the harness terminates the app, so its
+        # own `gate failures:` line is never printed - which means this check cannot be the
+        # softer of the two. A frame this step accepted while the log of the same run says a gate
+        # refused something is a frame nobody can stand behind.
+        raise Failure(f"contradiction: these frames were photographed and accepted, and the log of "
+                      f"the same run says the app's own gate failed on {failed} line(s) (logs under "
+                      f"{args.runner_temp}); a frame and a refusal for one run cannot both stand")
     return 0
 
 
