@@ -849,7 +849,11 @@ def _from_dxf(path: Path) -> Drawing:
             unit_read["chosen"] = implied
             unit_read["reason"] = dimension_read["reason"]
             unit_read["dimension_evidence"] = dimension_read["evidence"]
-    units = {"declared_mm": declared, "applied_mm": declared, "source": "file_header",
+    # A file that declares no unit did not declare one: `declared` is 1.0 because there was
+    # nothing to read, and calling that "file_header" is a value where the answer is unknown.
+    # Main's rule of 31 December. The source is only "file_header" when the header said something.
+    units = {"declared_mm": declared, "applied_mm": declared,
+             "source": "unit_unknown" if read.get("units_assumed") else "file_header",
              "derived_from_walls": False, "unresolved": False,
              "chosen": implied, "runner_up": unit_read.get("runner_up"),
              "margin": {"walls": unit_read.get("margin_walls"),
@@ -872,6 +876,32 @@ def _from_dxf(path: Path) -> Drawing:
                               .get("qualifies"))
     if declared_qualifies:
         implied = None
+    # A file that declares no unit was read at 1 mm per unit only because there was nothing to
+    # read it at. Walls that then "choose" that same 1.0 chose no conversion at all - the number
+    # is the default, not a measurement - so it is not a decision and it does not outrank the
+    # drawing's own size. Main's rule of 31 December: a plausible value in the place of "I do not
+    # know" is the defect, and 1.0 here is exactly that value.
+    if read.get("units_assumed") and implied is not None and abs(implied - declared) <= 1e-9:
+        implied = None
+    # Two evidences that disagree do not get settled by picking the nicer one. When the walls
+    # measure one factor and the drawing's own size measures another, neither is applied: the
+    # page says the unit is unknown and carries both readings, so the disagreement is visible
+    # instead of being resolved by precedence nobody can see.
+    _walls_qualify = bool(((unit_read.get("evidence") or {}).get(f"{implied:g}") or {})
+                          .get("qualifies")) if implied is not None else False
+    if read.get("units_assumed") and implied is not None and abs(implied - declared) > 1e-9 and _walls_qualify:
+        _size = _geometry_unit_candidates(prims)
+        _by_size = _size.get("chosen")
+        if _by_size and abs(_by_size - implied) > 1e-9:
+            units.update(applied_mm=None, unresolved=True, unit_unknown=True,
+                         source="unit_unknown", unit_unresolved_reason="walls_and_size_disagree",
+                         walls_chosen_mm=implied, size_chosen_mm=_by_size,
+                         geometry_candidates=_size.get("candidates") or [],
+                         choice_reason=(f"the walls measure {implied:g} mm per unit and the "
+                                        f"drawing's own size measures {_by_size:g} mm per unit; "
+                                        f"two readings that disagree are both reported and "
+                                        f"neither is applied"))
+            implied = None
     if implied is None and unit_read.get("reason") == "two_units_read_the_same_walls":
         units.update(source="ambiguous_units", unresolved=True)
     if implied is None and read.get("units_assumed") and not units["unresolved"]:
