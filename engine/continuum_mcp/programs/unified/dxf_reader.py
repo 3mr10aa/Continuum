@@ -210,9 +210,13 @@ class _LazyRecord:
             entry = self.blocks.get(self.name)
             if entry is None:
                 return None
-            records = list(_records(self.blocks[self.name][1].text[
-                self.blocks[self.name][1].start:self.blocks[self.name][1].end]))
-            self._cache = records[self.ordinal] if self.ordinal < len(records) else None
+            view = self.blocks[self.name][1]
+            records = list(_records(view.text[view.start:view.end]))
+            # The span begins at the BLOCK record itself, so the first entity of the definition
+            # is at ordinal + 1. Reading at the ordinal gave every fill the record before its
+            # boundary, and one hatch on a sheet went missing.
+            index = self.ordinal + 1
+            self._cache = records[index] if index < len(records) else None
         return self._cache
 
     @property
