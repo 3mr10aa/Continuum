@@ -1007,6 +1007,90 @@ STATE_ALIAS = {"verified": "verified", "gated_login": "gated", "one_step_short":
               "local": "local"}
 
 
+# ---- the backup surface ----
+#
+# The app's own data has one copy, so the copy is a route rather than a folder a person is told
+# about. Everything here goes through `continuum_mcp.backup`, which owns what a backup is: the
+# manifest with a fingerprint per file, the encrypted key container, the copy taken before a
+# restore writes, and the rule that no backup is ever deleted. The routes only name a folder and
+# answer with what the module measured.
+
+BACKUP_FOLDER_PREFIX = "continuum-backup-"
+
+
+def backup_root(data_dir) -> Path:
+    """Where this app's backups live: beside the data folder, never inside it."""
+    return Path(data_dir).parent / "backups"
+
+
+def _backup_folder(data_dir, name) -> Path:
+    """The named backup, and a refusal for any name that could reach outside the folder."""
+    from .backup import BackupError
+    text = str(name or "")
+    if not text.startswith(BACKUP_FOLDER_PREFIX) or "/" in text or "\\" in text or ".." in text:
+        raise BackupError(f"{text!r} is not the name of a backup in this app's backups folder")
+    folder = backup_root(data_dir) / text
+    if not folder.is_dir():
+        raise BackupError(f"there is no backup called {text} in {backup_root(data_dir)}")
+    return folder
+
+
+def backup_list(data_dir) -> dict:
+    """Every backup on disk, newest last, read from each one's own manifest."""
+    root = backup_root(data_dir)
+    rows = []
+    if root.is_dir():
+        for folder in sorted(p for p in root.iterdir() if p.is_dir()):
+            manifest_path = folder / "manifest.json"
+            if not manifest_path.is_file():
+                rows.append({"folder": folder.name, "readable": False,
+                             "why": "no manifest.json in the folder"})
+                continue
+            try:
+                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            except Exception as why:  # noqa: BLE001 - a manifest that will not parse is a fact
+                rows.append({"folder": folder.name, "readable": False, "why": str(why)})
+                continue
+            rows.append({"folder": folder.name, "readable": True,
+                         "created": manifest.get("created"),
+                         "file_count": manifest.get("file_count"),
+                         "file_bytes": manifest.get("file_bytes"),
+                         "secrets": (manifest.get("secrets") or {}).get("count", 0),
+                         "note": manifest.get("note", "")})
+    return {"root": str(root), "count": len(rows), "backups": rows}
+
+
+def backup_create(data_dir, body) -> dict:
+    from .backup import create
+    manifest = create(data_dir, backup_root(data_dir),
+                      note=str((body or {}).get("note") or ""))
+    return {"folder": manifest["folder"], "created": manifest["created"],
+            "file_count": manifest["file_count"], "file_bytes": manifest["file_bytes"],
+            "secrets": manifest["secrets"]["count"], "seconds": manifest["seconds"],
+            "root": str(backup_root(data_dir)),
+            # Where the key is, never the key. Without it the keys cannot be restored and the
+            # rest of the backup still can, which the manifest itself says.
+            "key_file": manifest["secrets"]["key_file"]}
+
+
+def backup_verify(data_dir, body) -> dict:
+    from .backup import verify
+    return verify(_backup_folder(data_dir, (body or {}).get("folder")))
+
+
+def backup_restore(data_dir, body) -> dict:
+    from .backup import BackupError, restore
+    body = body or {}
+    if body.get("confirm") is not True:
+        raise BackupError("a restore replaces the files the backup holds, so it needs "
+                          "\"confirm\": true in the request")
+    return restore(_backup_folder(data_dir, body.get("folder")), data_dir)
+
+
+def _backup_data_dir(app) -> Path:
+    return Path(getattr(app, "data_dir", None) or settings.data_dir)
+
+
 class ApiApp:
     """Holds the pieces the HTTP layer serves; the shell never sees a key or a raw provider object."""
 
@@ -1717,6 +1801,8 @@ class ApiServer:
                 if parts[:1] != ["v1"]:
                     return self._fail(404, "not_found", "Unknown path.")
                 rest = parts[1:]
+                if rest == ["backup"]:
+                    return self._send(200, {"ok": True, **backup_list(_backup_data_dir(app))})
                 if rest == ["health"]:
                     session = _read_session(app.session_path) if app.session_path else {}
                     return self._send(200, {"ok": True, "version": app.version,
@@ -1856,6 +1942,21 @@ class ApiServer:
                 if parts[:1] != ["v1"]:
                     return self._fail(404, "not_found", "Unknown path.")
                 rest = parts[1:]
+                if rest[:1] == ["backup"]:
+                    from .backup import BackupError
+                    try:
+                        if rest == ["backup"]:
+                            return self._send(200, {"ok": True,
+                                                    **backup_create(_backup_data_dir(app), self._body())})
+                        if rest == ["backup", "verify"]:
+                            return self._send(200, {"ok": True,
+                                                    **backup_verify(_backup_data_dir(app), self._body())})
+                        if rest == ["backup", "restore"]:
+                            return self._send(200, {"ok": True,
+                                                    **backup_restore(_backup_data_dir(app), self._body())})
+                        return self._fail(404, "not_found", "Unknown backup path.")
+                    except BackupError as refused:
+                        return self._fail(409, "backup_refused", redact(str(refused)))
                 if rest == ["definitions"]:
                     # A name given once, for a key the drawing carries. It applies to
                     # every later drawing with the same key, which is the rule.
