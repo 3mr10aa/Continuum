@@ -24,6 +24,7 @@ was missing rather than leaving the gap silent.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import sys
@@ -83,13 +84,33 @@ def compare(before_path, after_path, out_dir, name):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--before", required=True)
+    parser.add_argument("--baseline", default="", help="a directory holding baseline.json and its frame")
+    parser.add_argument("--before", default="")
     parser.add_argument("--after", required=True)
     parser.add_argument("--out", default="out")
     parser.add_argument("--name", default="frame-diff")
     parser.add_argument("--before-log", default="", help="the app.log of the run that took --before")
     parser.add_argument("--after-log", default="", help="the app.log of the run that took --after")
     args = parser.parse_args()
+
+    if args.baseline:
+        # The baseline is a file in the repository, and its own record says which run, commit and
+        # date it came from. Printed beside the commit being compared, because a baseline from an
+        # old commit is a difference with a cause, and one that hides its age is a difference
+        # nobody can explain.
+        record = os.path.join(args.baseline, "baseline.json")
+        if not os.path.exists(record):
+            raise SystemExit(f"no baseline.json in {args.baseline}")
+        with open(record, encoding="utf-8") as handle:
+            meta = json.load(handle)
+        if not meta.get("commit"):
+            raise SystemExit(f"{record} names no commit: a baseline that does not say what drew it "
+                             f"cannot be compared against anything")
+        args.before = args.before or os.path.join(args.baseline, meta.get("frame") or "gate-user-drawing.png")
+        print(f"frame diff: baseline run {meta.get('run')} commit {meta.get('commit')} taken {meta.get('date')}")
+
+    if not args.before:
+        raise SystemExit("give --before, or --baseline with a baseline.json that names its frame")
 
     os.makedirs(args.out, exist_ok=True)
     result = compare(args.before, args.after, args.out, args.name)

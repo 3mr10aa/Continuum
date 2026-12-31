@@ -719,8 +719,8 @@
   },
   {
    "path": ".github/scripts/frame_diff.py",
-   "bytes": 6010,
-   "sha256": "9ec44e82029b0368d0a80dbd3f770a2819ad8dc90c06d73adfbcadbfe8439c9a",
+   "bytes": 7284,
+   "sha256": "3d602d0bebd3afed5b912675c982716eac896f8b29fe73420ee0723bde1ceacb",
    "state": "unclassified"
   },
   {
@@ -9562,6 +9562,18 @@
    "state": "unclassified"
   },
   {
+   "path": "shell-slint/tests/frames/baseline/README.md",
+   "bytes": 1274,
+   "sha256": "82acbb1d4258753bf7df1a978d6349bea6e56d780c6bfc72fdbfa69dceeec9d5",
+   "state": "unclassified"
+  },
+  {
+   "path": "shell-slint/tests/frames/baseline/baseline.json",
+   "bytes": 443,
+   "sha256": "ac54a1aec9d5ff76de75eb457c6dcfe44092f5925f2a01e8bd59b787a476c61b",
+   "state": "unclassified"
+  },
+  {
    "path": "shell-slint/tools/pkgconfig/fontconfig.pc",
    "bytes": 1029,
    "sha256": "98ccb2a5a75913312ecd632d1d5ef02fc4588862e9b0b1bbca0af98f896b971e",
@@ -12146,6 +12158,8 @@
   "shell-slint/tests/baseline-source/src/core/page/palette/mod.rs",
   "shell-slint/tests/baseline-source/src/lib.rs",
   "shell-slint/tests/core_integration_source_check.py",
+  "shell-slint/tests/frames/baseline/README.md",
+  "shell-slint/tests/frames/baseline/baseline.json",
   "shell-slint/tools/pkgconfig/fontconfig.pc",
   "shell-slint/tools/pkgconfig/lib/libfontconfig.so",
   "shell/.gitattributes",
