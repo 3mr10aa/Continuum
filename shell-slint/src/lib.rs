@@ -2006,14 +2006,35 @@ slint::slint! {
                                 spacing: 2px;
                                 Rectangle {
                                     width: 118px; height: 22px; border-radius: 11px;
+                                    // It hangs from the same edge as the answer. The column is
+                                    // 720 wide and the pill 118, and a vertical layout gives its
+                                    // child the whole width, so without this the row sits at the
+                                    // far end of the column, away from the words it belongs to
+                                    // (run 52976076025: the answer on the right, the row alone on
+                                    // the left).
+                                    x: root.is-rtl ? parent.width - self.width : 0px;
                                     background: oa.has-hover ? fill-hover : transparent;
                                     animate background { duration: 120ms; }
+                                    // The arrow is drawn, not typed. The runner's font has no
+                                    // glyph for the character the row used to put in its text, so
+                                    // the frame showed "3 عمليات" with nothing in front of it - a
+                                    // control with no mark reads as a label, and a label is not
+                                    // one press away from the working. Drawn, it is a shape the
+                                    // same way the page and the wave beside a file are.
+                                    Path {
+                                        x: root.is-rtl ? parent.width - 13px : 5px;
+                                        y: (parent.height - 8px) / 2;
+                                        width: 8px; height: 8px;
+                                        viewbox-width: 8; viewbox-height: 8;
+                                        stroke: oa.has-hover ? root.ink : root.dim;
+                                        stroke-width: 1.3px; fill: transparent;
+                                        commands: root.ops-open-row == i ? "M1 2 L4 6 L7 2" : "M2 1 L6 4 L2 7";
+                                    }
                                     Text {
-                                        x: root.is-rtl ? parent.width - self.width - 9px : 9px;
+                                        x: root.is-rtl ? parent.width - self.width - 18px : 18px;
                                         y: (parent.height - self.height) / 2;
-                                        text: (root.ops-open-row == i ? "▾ " : "▸ ")
-                                            + (m.ops.length == 1 ? "عملية واحدة"
-                                               : (m.ops.length + " عمليات"));
+                                        text: m.ops.length == 1 ? "عملية واحدة"
+                                            : (m.ops.length + " عمليات");
                                         color: oa.has-hover ? root.ink : root.dim;
                                         font-size: 10.5px;
                                         horizontal-alignment: root.is-rtl ? right : left;
@@ -2026,6 +2047,7 @@ slint::slint! {
                                 }
                                 if root.ops-open-row == i : Rectangle {
                                     width: 470px;
+                                    x: root.is-rtl ? parent.width - self.width : 0px;
                                     height: opbox.preferred-height + 16px;
                                     border-radius: 10px; background: fill-hover;
                                     opbox := VerticalLayout {
