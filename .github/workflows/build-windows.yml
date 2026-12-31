@@ -2172,7 +2172,9 @@ jobs:
           # The footprint at the context the app would run, not at the arms harness's 4096. The
           # ceiling is about the machine Amr uses, which is Windows, so the number that decides it
           # has to be measured here at the context the engine starts its own server with. One
-          # question, then the peak; nothing about this can fail the step.
+          # question, then the peak. The step fails when neither number was measured - see the
+          # check below the second read, which says the rule in one line.
+          $ctxMeasured = $false
           try {
             $ctxPort = 51789
             $ctxLog  = Join-Path $env:RUNNER_TEMP 'footprint-2048.log'
@@ -2194,6 +2196,7 @@ jobs:
               $ctxLine = ("footprint at the app's context: peak working set {0} MiB on {1} at -c 2048" -f $ctxPeak, $pick.file)
               Write-Host $ctxLine
               $ctxLine | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+              $ctxMeasured = $true
             } else {
               Write-Host ("footprint at the app's context: not measured - the server never answered /health (exited: " + $ctxProc.HasExited + ")")
               Get-Content $ctxLog -Tail 30 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host ("    " + $_) }
@@ -2246,8 +2249,13 @@ jobs:
             Write-Host ("footprint: not measured - " + $_.Exception.Message)
             throw ("the footprint was not measured: " + $_.Exception.Message)
           }
-          if (-not $peakMeasured) {
-            throw 'the footprint was not measured: no llama-server.exe was running, so the peak working set that decides the 2 GB ceiling was never read'
+          # الرقم اللي بيقرر سقف الـ٢ جيجا لازم يكون موجود من قياس واحد على الأقل؛ غياب الاتنين = فشل.
+          # The second read needs a live llama-server.exe, and that server has usually finished by
+          # the time this runs - run 53043478784 measured 889 MiB at the app's context and then
+          # failed here because nothing was left to read. So one number is enough; the step fails
+          # only when neither was measured.
+          if (-not $ctxMeasured -and -not $peakMeasured) {
+            throw 'the footprint was not measured: neither the app''s context nor a running llama-server.exe produced a peak working set, so the number that decides the 2 GB ceiling does not exist'
           }
           # The rendered prompt, when it is asked for. A second server with the app's own flags
           # plus -v: the app's server is untouched, and this one differs by verbosity and port.
