@@ -1996,52 +1996,52 @@ slint::slint! {
                                     }
                                 }
                             }
-                            }
-                                // Everything the app did for this answer, behind one arrow: the
-                                // tool it called, the model it fell back from, the window it had to
-                                // shorten. Closed by default, because the answer is what a person
-                                // asked for and the working is what they ask for second - but it is
-                                // one press away instead of nowhere.
-                                if m.ops.length > 0 : VerticalLayout {
-                                    alignment: root.is-rtl ? end : start;
-                                    spacing: 2px;
-                                    Rectangle {
-                                        width: 118px; height: 22px; border-radius: 11px;
-                                        background: oa.has-hover ? fill-hover : transparent;
-                                        animate background { duration: 120ms; }
-                                        Text {
-                                            x: root.is-rtl ? parent.width - self.width - 9px : 9px;
-                                            y: (parent.height - self.height) / 2;
-                                            text: (root.ops-open-row == i ? "▾ " : "▸ ")
-                                                + (m.ops.length == 1 ? "عملية واحدة"
-                                                   : (m.ops.length + " عمليات"));
-                                            color: oa.has-hover ? root.ink : root.dim;
-                                            font-size: 10.5px;
-                                            horizontal-alignment: root.is-rtl ? right : left;
-                                        }
-                                        oa := TouchArea {
-                                            clicked => {
-                                                root.ops-open-row = root.ops-open-row == i ? -1 : i;
-                                            }
-                                        }
+                            // Everything the app did for this answer, behind one arrow: the
+                            // tool it called, the model it fell back from, the window it had to
+                            // shorten. Closed by default, because the answer is what a person
+                            // asked for and the working is what they ask for second - but it is
+                            // one press away instead of nowhere.
+                            if m.ops.length > 0 : VerticalLayout {
+                                alignment: root.is-rtl ? end : start;
+                                spacing: 2px;
+                                Rectangle {
+                                    width: 118px; height: 22px; border-radius: 11px;
+                                    background: oa.has-hover ? fill-hover : transparent;
+                                    animate background { duration: 120ms; }
+                                    Text {
+                                        x: root.is-rtl ? parent.width - self.width - 9px : 9px;
+                                        y: (parent.height - self.height) / 2;
+                                        text: (root.ops-open-row == i ? "▾ " : "▸ ")
+                                            + (m.ops.length == 1 ? "عملية واحدة"
+                                               : (m.ops.length + " عمليات"));
+                                        color: oa.has-hover ? root.ink : root.dim;
+                                        font-size: 10.5px;
+                                        horizontal-alignment: root.is-rtl ? right : left;
                                     }
-                                    if root.ops-open-row == i : Rectangle {
-                                        width: 470px;
-                                        height: opbox.preferred-height + 16px;
-                                        border-radius: 10px; background: fill-hover;
-                                        opbox := VerticalLayout {
-                                            x: 8px; y: 8px; width: parent.width - 16px;
-                                            spacing: 4px;
-                                            for op in m.ops : Text {
-                                                width: parent.width;
-                                                text: op.said;
-                                                color: root.ink-body; font-size: 11px;
-                                                wrap: word-wrap;
-                                                horizontal-alignment: root.is-rtl ? right : left;
-                                            }
+                                    oa := TouchArea {
+                                        clicked => {
+                                            root.ops-open-row = root.ops-open-row == i ? -1 : i;
                                         }
                                     }
                                 }
+                                if root.ops-open-row == i : Rectangle {
+                                    width: 470px;
+                                    height: opbox.preferred-height + 16px;
+                                    border-radius: 10px; background: fill-hover;
+                                    opbox := VerticalLayout {
+                                        x: 8px; y: 8px; width: parent.width - 16px;
+                                        spacing: 4px;
+                                        for op in m.ops : Text {
+                                            width: parent.width;
+                                            text: op.said;
+                                            color: root.ink-body; font-size: 11px;
+                                            wrap: word-wrap;
+                                            horizontal-alignment: root.is-rtl ? right : left;
+                                        }
+                                    }
+                                }
+                            }
+                            }
                         }
                         if !m.mine && m.image != "" : HorizontalLayout {
                             alignment: end;
