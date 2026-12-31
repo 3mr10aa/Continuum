@@ -68,3 +68,16 @@ the ATTDEF beside it is the template of the field rather than a value the drawin
 **Decision (Main, 31 December): the count is 40.** The template is scaffolding and a filled field
 is counted once. `test_reader.py` now asserts 40, with the three numbers and what produced each
 written beside it, and the attribute is emitted once with the placement's own matrix.
+
+## Two defects the plan names that this tip does not reproduce (measured 31 December)
+
+- **`build_model` on a drawing with no walls.** Eight generated drawings with no wall in them -
+  text only, twenty parallel lines, a hatch only, block references only, a single line, six arcs,
+  four lines on a layer named `WEIRD`, and a rendered dimension - all return a model with
+  `walls = 0`, the counts named, and `wall_height = None`. None raises. One of the eight (the
+  dimension-only drawing) is refused as `no_entities`, which is a different defect: the file
+  opened and carries a DIMENSION, and the reader says it carries nothing.
+- **A mirrored INSERT with a 1,970 mm offset.** Six placements of a block whose geometry sits at
+  (1000, 0)-(1000, 2000) - plain, mirrored in x, mirrored in x at 30 and 90 degrees, mirrored in
+  y at 30 degrees, and both scales negative - match `P + R(theta) * S * q` to the millimetre. The
+  offset the plan measured is not in the transform as this tip applies it; it needs the file.
