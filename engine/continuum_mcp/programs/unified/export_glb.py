@@ -24,7 +24,11 @@ from .contract import DISCIPLINES, ledger
 GLTF_ASSET_VERSION = "2.0"
 
 
-LOSSES = ["history: glTF carries no transaction-time record",
+LOSSES = ["normals: none are written; a viewer computes flat normals from the triangles",
+          "materials: every mesh is drawn in the viewer's default material, so a wall and a "
+          "window are the same colour - the element's category and discipline travel in its node "
+          "extras, not in a material",
+          "history: glTF carries no transaction-time record",
           "class_decision rows: carried as node extras, not as objects",
           "props: source-specific properties are not written",
           "text: TEXT objects are written as points, not as glyphs"]
@@ -82,6 +86,46 @@ def _element_mesh(element):
     return vertices, indices
 
 
+class GlbError(Exception):
+    """A GLB that would not load. Written and named here, rather than reported as a success."""
+
+
+def check_glb(document_json: dict, index_values) -> None:
+    """The structural checks a viewer would fail on, run before the file is called written.
+
+    A GLB used to be written and its manifest returned with a sha256, a mesh count and the word
+    "glb" - a success - while every primitive after the first pointed at an accessor that did not
+    exist. A file that cannot be opened is not an output, and saying it was written is the same
+    defect as a number nobody measured: it is a claim with nothing behind it.
+    """
+    problems = []
+    accessors = document_json.get("accessors") or []
+    views = document_json.get("bufferViews") or []
+    for mesh in document_json.get("meshes") or []:
+        for prim in mesh.get("primitives") or []:
+            for slot, ref in list((prim.get("attributes") or {}).items()) + [("indices", prim.get("indices"))]:
+                if not isinstance(ref, int) or not (0 <= ref < len(accessors)):
+                    problems.append(f"mesh {mesh.get('name')!r}: {slot} points at accessor {ref}, "
+                                    f"and the file has {len(accessors)}")
+    width = {"VEC3": 12, "SCALAR": 4, "VEC2": 8}
+    for number, accessor in enumerate(accessors):
+        view = views[accessor["bufferView"]] if accessor.get("bufferView") is not None else None
+        if view is None:
+            problems.append(f"accessor {number}: no bufferView")
+            continue
+        start = accessor.get("byteOffset", 0)
+        need = accessor["count"] * width.get(accessor["type"], 4)
+        if start + need > view["byteLength"]:
+            problems.append(f"accessor {number}: {need} bytes at offset {start} run past its "
+                            f"view's {view['byteLength']}")
+    positions = next((a for a in accessors if a.get("type") == "VEC3"), None)
+    if index_values and positions is not None and max(index_values) >= positions["count"]:
+        problems.append(f"an index is {max(index_values)} and the position accessor holds "
+                        f"{positions['count']} vertices")
+    if problems:
+        raise GlbError("; ".join(problems[:6]))
+
+
 def write_glb(document: dict, path) -> dict:
     path = Path(path)
     positions, indices, meshes, nodes = [], [], [], []
@@ -94,10 +138,17 @@ def write_glb(document: dict, path) -> dict:
         base = len(positions) // 3
         for vertex in vertices:
             positions += [float(v) for v in vertex]
+        first_index = len(indices)
         indices += [base + i for i in tris]
+        # Every mesh draws its own run of the one index accessor. The accessor number used to be
+        # `len(meshes) * 2`, so the second mesh pointed at accessor 2 of two: every primitive
+        # after the first referenced an accessor that does not exist, and a viewer that loads
+        # the file at all shows the first mesh and nothing else. The index accessor for this
+        # mesh is created below, after the buffer is written, and its number is patched in here.
         meshes.append({"name": element["id"],
-                       "primitives": [{"attributes": {"POSITION": len(meshes) * 2},
-                                       "indices": len(meshes) * 2 + 1, "mode": 4}],
+                       "primitives": [{"attributes": {"POSITION": 0},
+                                       "indices": None, "mode": 4}],
+                       "index_range": [first_index, len(tris)],
                        "extras": {"id": element["id"], "category": element["category"],
                                   "discipline": element.get("layer", "").split("-")[0],
                                   "layer": element.get("layer"),
@@ -118,8 +169,14 @@ def write_glb(document: dict, path) -> dict:
     index_bytes = struct.pack(f"<{len(indices)}I", *indices)
     view += index_bytes
     views.append({"buffer": 0, "byteOffset": offset, "byteLength": len(index_bytes), "target": 34963})
-    accessors.append({"bufferView": 1, "componentType": 5125, "count": len(indices), "type": "SCALAR"})
     offset += len(index_bytes)
+    # One index accessor per mesh, each a byte range of the same view. A single accessor holding
+    # every mesh's indices would make every primitive draw the whole building.
+    for mesh in meshes:
+        first, count = mesh.pop("index_range")
+        accessors.append({"bufferView": 1, "byteOffset": first * 4, "componentType": 5125,
+                          "count": count, "type": "SCALAR"})
+        mesh["primitives"][0]["indices"] = len(accessors) - 1
 
     node_list = []
     for discipline, mesh_ids in sorted(by_discipline.items()):
@@ -130,7 +187,12 @@ def write_glb(document: dict, path) -> dict:
         node_list.append({"name": f"{discipline} {DISCIPLINES.get(discipline, '')}".strip(), "children": children})
         root_child = len(node_list) - 1
         by_discipline[discipline] = root_child
-    node_list.append({"name": "building", "children": sorted(by_discipline.values()), "scale": [0.001, 0.001, 0.001]})
+    # glTF is Y-up and the model is Z-up. Without this the building loads standing on its side -
+    # the plan flat on the ground - and nothing in the file says why. The rotation is -90 degrees
+    # about X, as a quaternion: it turns the model's +Z into the viewer's +Y.
+    node_list.append({"name": "building", "children": sorted(by_discipline.values()),
+                      "scale": [0.001, 0.001, 0.001],
+                      "rotation": [-0.7071067811865476, 0.0, 0.0, 0.7071067811865476]})
     scene_root = len(node_list) - 1
 
     document_json = {
@@ -146,6 +208,7 @@ def write_glb(document: dict, path) -> dict:
         "bufferViews": views,
         "buffers": [{"byteLength": len(view)}],
     }
+    check_glb(document_json, indices)
     payload = json.dumps(document_json, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     payload += b" " * ((4 - len(payload) % 4) % 4)
     binary = bytes(view) + b"\0" * ((4 - len(view) % 4) % 4)
