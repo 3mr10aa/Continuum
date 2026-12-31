@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-31T10:10Z",
+ "generated_at": "2026-12-31T10:22Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -1955,8 +1955,8 @@
   },
   {
    "path": "engine/continuum_mcp/http_api.py",
-   "bytes": 259316,
-   "sha256": "b65b7dddbd0824b877e3496be1fe39c6a9528bcd82cb9c7634acddf8563990cc",
+   "bytes": 263028,
+   "sha256": "8510057e5b5a978efac77afc5f8784e5d9ae2e37b054f3aaf28e66552ee2ea29",
    "state": "unclassified"
   },
   {
@@ -3799,6 +3799,12 @@
    "path": "engine/tests/test_attachment_drawing.py",
    "bytes": 8393,
    "sha256": "80006f5847a331b0230303ae9f91fa3277755ace1e29e61500ac14365b83505f",
+   "state": "unclassified"
+  },
+  {
+   "path": "engine/tests/test_attachment_tokens.py",
+   "bytes": 7856,
+   "sha256": "d0a2dd9b856b613610972192edd4aa02a4f420bfb7228508c2930190b822660d",
    "state": "unclassified"
   },
   {
@@ -11198,6 +11204,7 @@
   "engine/tests/test_arena.py",
   "engine/tests/test_async_aps_auth.py",
   "engine/tests/test_attachment_drawing.py",
+  "engine/tests/test_attachment_tokens.py",
   "engine/tests/test_attachments_set_aside.py",
   "engine/tests/test_autodesk_program.py",
   "engine/tests/test_automation_scope.py",

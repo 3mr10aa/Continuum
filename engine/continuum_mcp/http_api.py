@@ -464,7 +464,14 @@ def _caller_takes_tools(caller) -> bool:
 
 
 def carries_image(body: dict) -> bool:
-    """Whether this request carries a picture at all.
+    """Whether this request carries a picture at all, in either of the shapes one arrives in.
+
+    One question, one answer. A picture reaches the chat two ways: an `image_url` part already
+    inside `messages`, and an entry in `attachments` with `kind == "image"` - which is how the
+    app sends every screenshot it uploads. Asking only the first shape is how a screenshot came
+    to be routed to the text-only local model: the router asked `messages`, read "no picture",
+    and chose a model that cannot see, while the payload builder asked `attachments` and put
+    the image in anyway. Both shapes are a picture, and this is the only function that decides.
 
     The local model is text-only. It is the default when nothing else is ready, which is
     right for a question and wrong for a screenshot: it answers as though no picture were
@@ -478,7 +485,28 @@ def carries_image(body: dict) -> bool:
         for part in content:
             if isinstance(part, dict) and part.get("type") == "image_url":
                 return True
+    for item in body.get("attachments") or []:
+        if isinstance(item, dict) and str(item.get("kind") or "").lower() == "image":
+            return True
     return False
+
+
+def attachments_cost(messages: list, built: list, set_aside: list) -> dict:
+    """What building the attachments into a turn cost, measured from the payload itself.
+
+    `chars_before` and `chars_after` are the length of the request the provider receives, in
+    characters, before and after the attachments are built into it - `json.dumps` of the very
+    list that is sent, not an arithmetic estimate of what a part weighs. `parts_removed` counts
+    the pictures this turn took out of the payload, one per file set aside for a model that
+    states it takes no images; a picture already inside `messages` was never this function's
+    to remove, so it is not counted and cannot be counted twice.
+    """
+    return {
+        "parts_removed": sum(1 for a in set_aside
+                             if isinstance(a, dict) and a.get("reason") == "model_cannot_see_images"),
+        "chars_before": len(json.dumps(messages, ensure_ascii=False, sort_keys=True)),
+        "chars_after": len(json.dumps(built, ensure_ascii=False, sort_keys=True)),
+    }
 
 
 # How many models a failing turn may walk before it gives up and says so. A fallback that
@@ -2664,13 +2692,18 @@ class ApiServer:
                 attachments = body.get("attachments") or []
                 attachment_names = [str(a.get("name") or "") for a in attachments if isinstance(a, dict)]
                 set_aside = []
+                # Nothing was taken out of this turn yet, and the payload it carries is the one
+                # that arrived. Both numbers are overwritten below with the payload the request
+                # really carries after the attachments are built into it.
+                cost = attachments_cost(messages, messages, [])
                 if attachments:
-                    # What the model says it takes, asked only when an image is in the message:
+                    # What the model says it takes, asked only when a picture is in the message:
                     # the listing is a network call at most once every five minutes, and a
-                    # message with no picture in it must not pay for it.
+                    # message with no picture in it must not pay for it. The question is
+                    # `carries_image`'s, the same function the router asks, so a picture that
+                    # arrived as an attachment and one already inside `messages` both count.
                     vision = None
-                    if any(isinstance(a, dict) and str(a.get("kind") or "").lower() == "image"
-                           for a in attachments):
+                    if carries_image(body):
                         vision = model_vision(app, model)
                         if vision is None:
                             app.run_log.append({
@@ -2679,9 +2712,23 @@ class ApiServer:
                                 "note": "the provider states nothing about this model's inputs, so "
                                         "the image was sent as it always was",
                             })
+                    arrived = messages
                     messages, set_aside = _with_attachments(
                         messages, attachments, session_id=str(body.get("session_id") or ""),
                         vision=vision)
+                    cost = attachments_cost(arrived, messages, set_aside)
+                    # One line, every turn that carried files, including the turns that took
+                    # nothing out: a counter that only prints when it fires cannot be told apart
+                    # from a counter that stopped working.
+                    app.run_log.append({
+                        "event": "attachment_tokens_trimmed",
+                        "model": f"{model.get('provider')}/{model.get('model')}",
+                        "parts_removed": cost["parts_removed"],
+                        "chars_before": cost["chars_before"],
+                        "chars_after": cost["chars_after"],
+                        "said": (f"{cost['parts_removed']} picture(s) left out; the payload is "
+                                 f"{cost['chars_before']} -> {cost['chars_after']} characters"),
+                    })
                 # The chat route is not an MCP client, so it never receives the server's
                 # instructions. The same contract is prepended here: ours first, the caller's own
                 # system message after it, and theirs is never overwritten or dropped.
@@ -3609,6 +3656,12 @@ class ApiServer:
                                     "أو غيّر الموديل من زر «تلقائي».")
                         emit("done", {"text": text, "session_id": session_id,
                                       "set_aside": set_aside,
+                                      # What this turn cost the model it went to, measured from
+                                      # the payload: pictures taken out, characters before and
+                                      # after. The same three numbers the run log carries.
+                                      "parts_removed": cost["parts_removed"],
+                                      "chars_before": cost["chars_before"],
+                                      "chars_after": cost["chars_after"],
                                       "model": model.get("model"), "usage": usage,
                                       "provider": model.get("provider"),
                                       # Which tool shape answered this turn, and why: the same
