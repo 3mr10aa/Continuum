@@ -51,8 +51,14 @@ class ProviderKeyStore:
         import hashlib
         return hashlib.sha256(api_key.encode("utf-8")).hexdigest()[:8]
 
-    def __init__(self, directory: Path, *, allow_plaintext: bool = False):
+    def __init__(self, directory: Path, *, allow_plaintext: bool = False,
+                 data_dir: Path | None = None):
         self.dir = Path(directory)
+        # Where the app's data folder is, when the caller knows it: the copy of the file a save
+        # replaces belongs beside the app's own backups, not beside the store. A store built
+        # without one keeps its copies under itself, which is still a place a write cannot take
+        # the only copy away from.
+        self.data_dir = Path(data_dir) if data_dir is not None else None
         self.path = self.dir / "provider_keys.bin"
         if sys.platform.startswith("win"):
             self._protector = _DpapiProtector()
@@ -90,8 +96,19 @@ class ProviderKeyStore:
 
     def _write(self, data: dict) -> None:
         self.dir.mkdir(parents=True, exist_ok=True)
+        text = json.dumps(data)
+        # A save that writes the content already on disk replaces nothing, so it keeps nothing:
+        # the copy exists for the version a write takes away, and this write takes none away.
+        if self.path.is_file() and self.path.read_text(encoding="utf-8") == text:
+            return
+        # The keys on disk are the only copy of the keys, so the file a save replaces is copied
+        # before it is replaced. A copy that cannot be made stops the save: the old file is worth
+        # more than the new one, and a save that quietly took the only copy with it is the loss
+        # this whole module exists to prevent.
+        from ..backup import copy_before_write
+        copy_before_write(self.path, self.data_dir or self.dir)
         tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data), encoding="utf-8")
+        tmp.write_text(text, encoding="utf-8")
         os.replace(tmp, self.path)
         try: os.chmod(self.path, 0o600)
         except OSError: pass

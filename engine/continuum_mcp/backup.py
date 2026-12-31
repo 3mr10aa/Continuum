@@ -39,6 +39,7 @@ KIND = "continuum-backup"
 MANIFEST = "manifest.json"
 FILES = "files"
 SECRETS = "secrets.enc"
+BEFORE_WRITE_DIR = "before-write"
 KEY_DIRNAME = "continuum-backup-key"
 KEY_FILENAME = "backup.key"
 
@@ -190,6 +191,50 @@ def create(data_dir, out_root, key_file=None, now=None, note: str = "") -> dict:
     (dest / MANIFEST).write_text(json.dumps(manifest, ensure_ascii=False, indent=1) + "\n",
                                  encoding="utf-8")
     return manifest
+
+
+def before_write_root(data_dir) -> Path:
+    """Where the copy of a file about to be replaced goes, under the root it is given.
+
+    It is not inside a backup: a full backup skips any folder called `backups`, so the copy of a
+    single write never travels in the copy of everything, and neither one grows by the other.
+    """
+    return Path(data_dir) / "backups" / BEFORE_WRITE_DIR
+
+
+def copy_before_write(path, data_dir) -> dict | None:
+    """Copy a file that is about to be replaced, once per distinct content.
+
+    A write over a file is the moment the content it held is gone. This copies that content,
+    before the write, into `backups/before-write/` named with the moment and the content's own
+    sha256 - and skips the copy when that exact content is already there, so a setting saved ten
+    times in a day is kept once. Nothing in this folder is ever deleted, which is the same rule
+    the backups themselves keep.
+
+    A file that does not exist yet has nothing to keep, and returns None: a first write is not a
+    replacement.
+    """
+    path = Path(path)
+    if not path.is_file():
+        return None
+    digest = _sha256(path)
+    short = digest[:8]
+    folder = before_write_root(data_dir)
+    folder.mkdir(parents=True, exist_ok=True)
+    for existing in sorted(folder.iterdir()):
+        if existing.is_file() and f"-{short}-" in existing.name and _sha256(existing) == digest:
+            return {"kept": existing.name, "copied": False, "sha256": digest}
+    stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
+    target = folder / f"{stamp}-{short}-{path.name}.bak"
+    suffix = 2
+    while target.exists():
+        target = folder / f"{stamp}-{short}-{suffix}-{path.name}.bak"
+        suffix += 1
+    shutil.copy2(path, target)
+    if _sha256(target) != digest:
+        raise BackupError(f"the copy of {path.name} does not match the file it copied")
+    return {"kept": target.name, "copied": True, "sha256": digest,
+            "bytes": target.stat().st_size}
 
 
 def read_manifest(backup_dir) -> dict:

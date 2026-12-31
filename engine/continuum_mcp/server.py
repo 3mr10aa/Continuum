@@ -225,7 +225,8 @@ def create_mcp_server():
 
     def key_store()->ProviderKeyStore:
         if "keys" not in runtime:
-            runtime["keys"]=ProviderKeyStore(settings.key_store_dir, allow_plaintext=settings.allow_plaintext_keys)
+            runtime["keys"]=ProviderKeyStore(settings.key_store_dir, allow_plaintext=settings.allow_plaintext_keys,
+                              data_dir=settings.data_dir)
         return runtime["keys"]
 
     def idempotency():
@@ -984,7 +985,7 @@ def build_api_server():
 
     log=RunLog(settings.run_log_dir)
     gate=PermissionGate(settings.grants_path,runlog=log)
-    keys=ProviderKeyStore(settings.key_store_dir,allow_plaintext=settings.allow_plaintext_keys)
+    keys=ProviderKeyStore(settings.key_store_dir,allow_plaintext=settings.allow_plaintext_keys,data_dir=settings.data_dir)
     caller=ModelCaller(keys,log)
     local=build_local_runtime(log)
     app=ApiApp(providers_path=settings.providers_path,key_store=keys,run_log=log,permissions=gate,

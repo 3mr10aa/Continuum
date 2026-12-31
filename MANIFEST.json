@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-31T05:32Z",
+ "generated_at": "2026-12-31T05:34Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -1583,8 +1583,8 @@
   },
   {
    "path": "engine/continuum_mcp/backup.py",
-   "bytes": 14459,
-   "sha256": "1c752a7ac6709bc0060e398026ffafd6f84cc80498a265ccb842d18de638df0b",
+   "bytes": 16488,
+   "sha256": "621c137d7bd420d393f3512b688e7785ad09b355f7eac87ee1350a3c41b44f86",
    "state": "unclassified"
   },
   {
@@ -3107,8 +3107,8 @@
   },
   {
    "path": "engine/continuum_mcp/security/keystore.py",
-   "bytes": 7702,
-   "sha256": "71e61841736fdbe5e248ab927bc8abbfca569c685600f5c83565a092e467e95a",
+   "bytes": 8901,
+   "sha256": "92ec26a3610aaf513e5bbdf2196e71fa43d5d61a68a760a613ed74604f3a7d80",
    "state": "unclassified"
   },
   {
@@ -3149,8 +3149,8 @@
   },
   {
    "path": "engine/continuum_mcp/server.py",
-   "bytes": 63453,
-   "sha256": "46b712796c1fa235c1d503ef008daa3760f21b223013f8b8ff80a96d96223bf0",
+   "bytes": 63538,
+   "sha256": "70bb1191384fc40976b1a360a86d198ef6142244376a6455bcad32bc770a034c",
    "state": "unclassified"
   },
   {
@@ -3715,6 +3715,12 @@
    "path": "engine/tests/test_a_face_is_joined_before_it_is_paired.py",
    "bytes": 3609,
    "sha256": "0805b60be3d34a557928bcc94647c0e3bf51c3dd7840472627c7a88cdac663b9",
+   "state": "unclassified"
+  },
+  {
+   "path": "engine/tests/test_a_write_keeps_the_version_it_replaces.py",
+   "bytes": 2547,
+   "sha256": "dfa525c50d7a04a7fe548d148f91c5681af64d17f901b003b3319714fa213ce7",
    "state": "unclassified"
   },
   {
@@ -11142,6 +11148,7 @@
   "engine/tests/proof_stream_retry.py",
   "engine/tests/test_a_backup_restores_what_it_copied.py",
   "engine/tests/test_a_face_is_joined_before_it_is_paired.py",
+  "engine/tests/test_a_write_keeps_the_version_it_replaces.py",
   "engine/tests/test_answered_providers.py",
   "engine/tests/test_app_commands.py",
   "engine/tests/test_app_surface.py",
