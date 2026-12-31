@@ -1323,10 +1323,16 @@ def read_dxf(path, unitless_mm: float = 1.0, max_bytes: int | None = None) -> di
     if cap is not None and size > cap:
         raise Unreadable(f"file is {size / (1024 * 1024):.1f} MB and the ceiling is "
                          f"{cap / (1024 * 1024):g} MB")
-    original = path.read_bytes()
-    digest = hashlib.sha256(original).hexdigest()
+    # The hash is taken in chunks and the bytes are never held for it: on a 28 MB DXF the copy
+    # kept only to be hashed was a second copy of the file alive at the moment the parse needed
+    # its own. The digest is the same number either way.
+    digest_hash = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest_hash.update(chunk)
+    digest = digest_hash.hexdigest()
     converted = path.suffix.lower() == ".dwg"
-    raw = _dwg_to_dxf(path) if converted else original
+    raw = _dwg_to_dxf(path) if converted else path.read_bytes()
     if cap is not None and converted and len(raw) > cap:
         # The DWG was under the ceiling and the DXF it became is not: this is the measured
         # failure (19-.dwg, 9.6 MB, becomes 59 MB) and it is named with both sizes.
@@ -1347,7 +1353,7 @@ def read_dxf(path, unitless_mm: float = 1.0, max_bytes: int | None = None) -> di
     # Who wrote this file, asked of the bytes before they are freed: the suffix says what a file
     # is, not who wrote what is inside it.
     converter_mark = _converter_mark(raw)
-    del raw, original
+    del raw
     counted = {} if converted else None
     structural = {"BLOCK", "ENDBLK", "SECTION", "ENDSEC", "EOF", "TABLE", "ENDTAB", "CLASS"}
     insunits, section, blocks = 0, None, {}
