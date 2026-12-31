@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-31T11:27Z",
+ "generated_at": "2026-12-31T12:18Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -887,8 +887,8 @@
   },
   {
    "path": ".github/workflows/build-windows.yml",
-   "bytes": 168241,
-   "sha256": "c35a2472190dcc54a29f477e147e89e92f945e94181c18212b144a0ed9c5831f",
+   "bytes": 168559,
+   "sha256": "3555e8ec1c902ef47084dcb4a334a84314db83521907055f9e07c9fc26247ed3",
    "state": "unclassified"
   },
   {
@@ -9521,8 +9521,8 @@
   },
   {
    "path": "shell-slint/src/lib.rs",
-   "bytes": 1262954,
-   "sha256": "7d4314a713510cffffb321fe4f5966c6aa16ff6b7add2fd6764692df01a8f9eb",
+   "bytes": 1263389,
+   "sha256": "4b7681b300c662251690c485342b1474f576735351ef8f9f0d4af3f31c2a4fa1",
    "state": "unclassified"
   },
   {

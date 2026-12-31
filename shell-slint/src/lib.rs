@@ -18502,6 +18502,11 @@ fn seed_chat(rows: &std::rc::Rc<slint::VecModel<Msg>>, v: &serde_json::Value) ->
             println!("chat fixture pic: {} kind={} path={} thumb={}x{}",
                      p.name, p.kind, p.path, p.thumb.size().width, p.thumb.size().height);
         }
+        // The frame has to say what it was given, not only what it drew: an arrow that does
+        // not appear looks the same whether the fixture carried no operations, the message
+        // lost them on the way in, or the block is in the wrong branch. This line tells the
+        // three apart in the log of the run that took the picture.
+        println!("chat fixture: message {n} carries {} operation(s)", ops_of(&m).len());
         rows.push(Msg {
             opening: false,
             mine,

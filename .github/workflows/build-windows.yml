@@ -891,6 +891,17 @@ jobs:
         if: ${{ inputs.frame }}
         run: ./.github/scripts/109-the-chat-and-the-working-behind-an-answer-photographed-with-no-mouse.ps1
 
+      - name: The chat frames, uploaded as soon as they exist
+        if: ${{ inputs.frame }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: chat-frames
+          path: |
+            out/chat-*.png
+          if-no-files-found: error
+          retention-days: 7
+
       - name: CHECK 3 and 4 - the engine answers, and the shell starts and stays up
         run: ./.github/scripts/41-check-3-and-4-the-engine-answers-and-the-shell-starts-and-st.ps1
 
