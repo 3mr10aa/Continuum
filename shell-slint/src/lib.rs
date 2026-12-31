@@ -896,6 +896,12 @@ slint::slint! {
         // it runs and when it stops.
         callback storage_move();
         callback storage_clear();
+        // A copy of everything this install holds, and the way back. The engine writes it,
+        // checks it and puts it back; the section says what each one measured. The restore asks
+        // twice, like the clear, because it replaces the files that are on disk.
+        callback backup_make();
+        callback backup_restore();
+        in-out property <bool> restore-armed: false;
         // The clear asks twice: the first press arms it and says exactly what will go, the
         // second does it. Nothing is deleted on a single press.
         in-out property <bool> clear-armed: false;
@@ -2873,6 +2879,35 @@ slint::slint! {
                                         color: root.ink; font-size: 11px; horizontal-alignment: center;
                                     }
                                     wipe-press := TouchArea { clicked => { root.storage_wipe(); } }
+                                }
+                            }
+                            HorizontalLayout {
+                                alignment: end;
+                                spacing: 8px;
+                                Rectangle {
+                                    width: 170px; height: 32px;
+                                    border-radius: 16px;
+                                    background: backup-press.pressed ? fill-strong : (backup-press.has-hover ? fill-hover : fill-rest);
+                                    border-width: 1px; border-color: backup-press.has-hover ? edge-hover : hairline-strong;
+                                    Text { x: 0; y: 8px; width: parent.width; text: root.lang == "en" ? "Back up now" : "نسخة احتياطية الآن"; color: root.ink; font-size: 11px; horizontal-alignment: center; }
+                                    backup-press := TouchArea { clicked => { root.backup_make(); } }
+                                }
+                                Rectangle {
+                                    width: 190px; height: 32px;
+                                    border-radius: 16px;
+                                    background: root.restore-armed
+                                        ? (restore-press.pressed ? #7a2a2a : #5c1f1f)
+                                        : (restore-press.pressed ? fill-strong : (restore-press.has-hover ? fill-hover : fill-rest));
+                                    border-width: 1px;
+                                    border-color: root.restore-armed ? #a34545 : (restore-press.has-hover ? edge-hover : hairline-strong);
+                                    Text {
+                                        x: 0; y: 8px; width: parent.width;
+                                        text: root.restore-armed
+                                            ? (root.lang == "en" ? "Confirm restore" : "أكّد الاسترجاع")
+                                            : (root.lang == "en" ? "Restore latest…" : "استرجع آخر نسخة…");
+                                        color: root.ink; font-size: 11px; horizontal-alignment: center;
+                                    }
+                                    restore-press := TouchArea { clicked => { root.backup_restore(); } }
                                 }
                             }
                             HorizontalLayout {
@@ -16686,6 +16721,42 @@ pub fn run() -> Result<(), slint::PlatformError> {
     }
 
     {
+        // A copy of everything this install holds. The engine owns what a backup is - a
+        // fingerprint per file, the encrypted key container whose key sits outside the backup,
+        // the copy taken before a restore writes, and the rule that no backup is removed - so
+        // the shell presses the route and prints what it measured.
+        let ui_weak = ui.as_weak();
+        ui.on_backup_make(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            ui.set_storage_status(tr("بيكتب نسخة من البيانات…", "writing a copy of the data…").into());
+            off(ui_weak.clone(), backup_make, |ui, res| match res {
+                Ok(said) => ui.set_storage_status(said.into()),
+                Err(why) => ui.set_storage_status(why.into()),
+            });
+        });
+    }
+    {
+        // The way back, in two presses: the first names what a restore replaces and says that a
+        // copy of what is there now is taken first; the second does it.
+        let ui_weak = ui.as_weak();
+        ui.on_backup_restore(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            if !ui.get_restore_armed() {
+                ui.set_restore_armed(true);
+                ui.set_storage_status(tr("الاسترجاع بيستبدل الملفات اللي في النسخة، وبياخد نسخة من الوضع الحالي قبل ما يكتب. اضغط «أكّد الاسترجاع» لو ده اللي عايزه.",
+                                         "a restore replaces the files the backup holds, and a copy of the current state is taken before it writes. Press \"Confirm restore\" if that is what you want.").into());
+                return;
+            }
+            ui.set_restore_armed(false);
+            ui.set_storage_status(tr("بيتحقق من آخر نسخة ويرجّعها…", "verifying the newest backup and putting it back…").into());
+            off(ui_weak.clone(), backup_restore, |ui, res| match res {
+                Ok(said) => ui.set_storage_status(said.into()),
+                Err(why) => ui.set_storage_status(why.into()),
+            });
+        });
+    }
+
+    {
         let ui_weak = ui.as_weak();
         ui.on_terms_add(move |term: slint::SharedString| {
             let term = term.to_string();
@@ -20069,6 +20140,53 @@ fn local_data_targets(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
 /// its files go; on a machine where it is not running there is nothing to stop, and that is not
 /// a reason to refuse. The models, the engine and the person's own work stay, and the answer
 /// names what went and what stayed rather than reporting a folder as cleared.
+/// Writes one backup through the engine's route, and says what the engine measured: how many
+/// files, how many bytes, and how long it took. A route that answers with a code instead of a
+/// manifest is a refusal that names its code rather than a press that did nothing.
+fn backup_make() -> Result<String, String> {
+    match http("POST", "/v1/backup", Some(&serde_json::json!({ "note": "from the app" }))) {
+        Ok((200, Some(v))) => {
+            let folder = v.get("folder").and_then(|x| x.as_str()).unwrap_or("").to_string();
+            let files = v.get("file_count").and_then(|x| x.as_u64()).unwrap_or(0);
+            let bytes = v.get("file_bytes").and_then(|x| x.as_u64()).unwrap_or(0);
+            let seconds = v.get("seconds").and_then(|x| x.as_f64()).unwrap_or(0.0);
+            let mb = bytes as f64 / 1_048_576.0;
+            Ok(trf(format!("اتعملت نسخة {folder}: {files} ملف، {mb:.1} ميجا، {seconds:.2} ثانية"),
+                   format!("wrote {folder}: {files} files, {mb:.1} MB, {seconds:.2} s")))
+        }
+        Ok((code, _)) => Err(trf(format!("المحرّك رفض النسخة (كود {code})"),
+                                  format!("the engine refused the backup (code {code})"))),
+        Err(why) => Err(trf(format!("مش لاقي المحرّك: {why}"),
+                            format!("could not reach the engine: {why}"))),
+    }
+}
+
+/// Puts the newest readable backup back, after naming it. The engine verifies the backup first,
+/// takes a copy of the current folder before it writes, and refuses a backup that does not
+/// verify - so the sentence here reports the restore, the secrets and the copy taken before it.
+fn backup_restore() -> Result<String, String> {
+    let (_, listed) = http("GET", "/v1/backup", None)?;
+    let rows = listed.as_ref().and_then(|v| v.get("backups")).and_then(|x| x.as_array()).cloned().unwrap_or_default();
+    let Some(newest) = rows.iter().rev().find(|row| row.get("readable").and_then(|x| x.as_bool()) == Some(true)) else {
+        return Err(tr("مفيش نسخة مقروءة في مجلد النسخ، فمفيش حاجة اترجعت.",
+                      "there is no readable backup in the backups folder, so nothing was restored.").to_string());
+    };
+    let folder = newest.get("folder").and_then(|x| x.as_str()).unwrap_or("").to_string();
+    match http("POST", "/v1/backup/restore", Some(&serde_json::json!({ "folder": folder, "confirm": true }))) {
+        Ok((200, Some(v))) => {
+            let restored = v.get("restored").and_then(|x| x.as_u64()).unwrap_or(0);
+            let secrets = v.get("secrets").and_then(|x| x.as_u64()).unwrap_or(0);
+            let before = v.get("before").and_then(|x| x.as_str()).unwrap_or("").to_string();
+            Ok(trf(format!("اتسترجع {restored} ملف و{secrets} سكرت من {folder}، والنسخة اللي قبل الكتابة: {before}"),
+                   format!("restored {restored} files and {secrets} secret(s) from {folder}; the copy taken before the write is {before}")))
+        }
+        Ok((code, _)) => Err(trf(format!("الاسترجاع اترفض (كود {code})"),
+                                  format!("the restore was refused (code {code})"))),
+        Err(why) => Err(trf(format!("مش لاقي المحرّك: {why}"),
+                            format!("could not reach the engine: {why}"))),
+    }
+}
+
 fn storage_clear(confirmed: bool) -> Result<String, String> {
     if !confirmed {
         return Err(tr("المسح محتاج تأكيد تاني.", "clearing needs a second confirmation.").to_string());
