@@ -876,6 +876,28 @@ def _from_dxf(path: Path) -> Drawing:
                               .get("qualifies"))
     if declared_qualifies:
         implied = None
+    # A factor that leaves the drawing smaller than a room is not a reading of a building. The
+    # walls can pair a room's two long sides at any factor - on a 7x4 drawing read as inches the
+    # pair is 101.6 mm apart, which is a wall thickness a rule that only looks at thickness will
+    # accept - and the drawing is then 0.18 m across. Main's rule of 31 December: a reading whose
+    # result is not physically possible is refused by name, and the floor is written down here
+    # (5 m, the same floor the size table uses) rather than implied.
+    _SIZE_FLOOR_M = 5.0
+    if implied is not None and read.get("units_assumed"):
+        _pts = [q for prim in prims for q in (prim.get("pts") or ())]
+        if _pts:
+            _w_m = (max(q[0] for q in _pts) - min(q[0] for q in _pts)) * implied / 1000.0
+            _h_m = (max(q[1] for q in _pts) - min(q[1] for q in _pts)) * implied / 1000.0
+            if max(_w_m, _h_m) < _SIZE_FLOOR_M:
+                units["walls_factor_refused"] = {
+                    "mm_per_unit": implied,
+                    "extent_m": round(max(_w_m, _h_m), 3),
+                    "floor_m": _SIZE_FLOOR_M,
+                    "reason": (f"the walls chose {implied:g} mm per unit, which makes the whole "
+                               f"drawing {max(_w_m, _h_m):.3f} m across - smaller than a room, so "
+                               f"that is not a reading of a building"),
+                }
+                implied = None
     # A file that declares no unit was read at 1 mm per unit only because there was nothing to
     # read it at. Walls that then "choose" that same 1.0 chose no conversion at all - the number
     # is the default, not a measurement - so it is not a decision and it does not outrank the
