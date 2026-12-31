@@ -33,7 +33,7 @@ def _box(x0, y0, z0, x1, y1, z1):
     return faces
 
 
-def _wall_pieces(wall, openings, height):
+def _wall_pieces(wall, openings, height, cuts=None):
     """A wall as solid pieces around its openings: what is left of it after the holes.
 
     A wall with a door is not a wall with a picture of a door on it. The opening takes its
@@ -53,8 +53,26 @@ def _wall_pieces(wall, openings, height):
         s0, s1 = max(0.0, centre - width / 2.0), min(length, centre + width / 2.0)
         if s1 - s0 < 1.0:
             continue
-        z0 = float(opening.get("sill") or 0.0)
-        z1 = z0 + float(opening.get("height") or (2100.0 if opening["kind"] == "door" else 1200.0))
+        # A sill and a head that were never read are not 0 and 900 and 2100. A hole whose head
+        # nobody read runs to the top of the wall, and the cut says so; a hole whose sill nobody
+        # read starts at the base of the wall. Both are named in `cuts` so the view can say
+        # which openings it cut without knowing where they end.
+        sill, head = opening.get("sill"), opening.get("height")
+        if sill is None:
+            z0 = 0.0
+            if cuts is not None:
+                cuts.append({"opening": opening.get("id"), "cut_from": "wall_base",
+                             "because": "the drawing states no sill height"})
+        else:
+            z0 = float(sill)
+        if head is None:
+            z1 = height
+            if cuts is not None:
+                cuts.append({"opening": opening.get("id"), "cut_to": "wall_top",
+                             "because": "the drawing states no head height; the void runs to "
+                                        "the top of the wall rather than a number nobody read"})
+        else:
+            z1 = z0 + float(head)
         holes.append((s0, s1, min(z0, height), min(z1, height)))
     holes.sort()
     pieces, cursor = [], 0.0
@@ -71,7 +89,7 @@ def _wall_pieces(wall, openings, height):
     return pieces
 
 
-def _wall_faces(wall, height, openings=()):
+def _wall_faces(wall, height, openings=(), cuts=None):
     (x1, y1), (x2, y2) = wall["start"], wall["end"]
     half = wall["thickness"] / 2.0
     dx, dy = x2 - x1, y2 - y1
@@ -79,7 +97,7 @@ def _wall_faces(wall, height, openings=()):
     ux, uy = dx / length, dy / length
     nx, ny = -uy * half, ux * half
     faces = []
-    for s0, s1, z0, z1 in _wall_pieces(wall, openings, height):
+    for s0, s1, z0, z1 in _wall_pieces(wall, openings, height, cuts):
         a = (x1 + ux * s0 + nx, y1 + uy * s0 + ny)
         b = (x1 + ux * s1 + nx, y1 + uy * s1 + ny)
         c = (x1 + ux * s1 - nx, y1 + uy * s1 - ny)
@@ -115,7 +133,7 @@ class NoWallHeight(Exception):
     """A solid needs a height, and a drawing does not carry one. Refused, not invented."""
 
 
-def solids(model: dict, wall_height: float | None = None):
+def solids(model: dict, wall_height: float | None = None, cuts: list | None = None):
     """Every element of the model as (faces, colour) - the 3D of the 2D, nothing else.
 
     A solid needs a height, and a plan drawing does not carry one: 3,000 mm used to stand in for
@@ -127,7 +145,7 @@ def solids(model: dict, wall_height: float | None = None):
     out = []
     openings = model.get("openings") or []
     for wall in model.get("walls") or []:
-        out.append((_wall_faces(wall, wall_height, openings), "#e3d3cf", "wall"))
+        out.append((_wall_faces(wall, wall_height, openings, cuts), "#e3d3cf", "wall"))
     for plate in model.get("plates") or []:
         (x1, y1), (x2, y2) = plate["start"], plate["end"]
         half = plate["thickness"] / 2.0
@@ -206,7 +224,8 @@ def view3d_svg(model: dict, drawing, width_px: int = 1600, azimuth: float = -35.
     wall_height = model.get("wall_height")
     if wall_height is None:
         raise NoWallHeight("no wall height is read from this drawing and none was declared")
-    pieces = solids(model, wall_height)
+    cuts: list = []
+    pieces = solids(model, wall_height, cuts)
     a = math.radians(azimuth)
     light = (math.cos(a - math.radians(35)) * 0.6, 0.75, 0.55)
     projected = []
@@ -235,6 +254,14 @@ def view3d_svg(model: dict, drawing, width_px: int = 1600, azimuth: float = -35.
            f'viewBox="{x0:.1f} {y0 - header:.1f} {x1 - x0:.1f} {(y1 - y0) + header + footer:.1f}">',
            f'<rect x="{x0:.1f}" y="{y0 - header:.1f}" width="{x1 - x0:.1f}" '
            f'height="{(y1 - y0) + header + footer:.1f}" fill="{PAPER}"/>']
+    if cuts:
+        no_head = {c["opening"] for c in cuts if c.get("cut_to") == "wall_top"}
+        no_sill = {c["opening"] for c in cuts if c.get("cut_from") == "wall_base"}
+        out.append(
+            f'<desc>openings whose head nobody read: {len(no_head)} run to the top of the wall; '
+            f'openings whose sill nobody read: {len(no_sill)} start at the wall base. '
+            f'Neither height was read from the drawing, and neither is drawn as if it had been.'
+            f'</desc>')
     # The floor is one big polygon: sorted by its centroid it can land in front of walls that stand
     # on it, and then it covers them. It goes first, always. Everything else goes back to front.
     floors = [p for p in projected if p[4] == "floor_slab"]

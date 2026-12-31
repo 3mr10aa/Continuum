@@ -20,7 +20,12 @@ import tempfile
 from pathlib import Path
 
 from ...units import INSUNITS_TO_MM, mm_per_unit
-MAX_BYTES = 200 * 1024 * 1024
+#: There is no byte ceiling here. There was one - 200 MB - and it was the third answer to a
+#: question the reader had already answered twice (12 MB for a DXF, 6 MB for a DWG). A 14 MB DXF
+#: was refused at the reader's door and would have been parsed here, so the largest guard guarded
+#: nothing. The ceiling now has one owner, `continuum_mcp/reader/limits.py`, and the reader passes
+#: it in as `max_bytes`; a caller that wants a ceiling passes its own.
+MAX_BYTES = None
 #: A memory guard, not a limit on what a drawing may contain: this machine holds about a
 #: million primitives, so a drawing that expands past the guard is refused by name instead of
 #: taking the process down with it. Raise it with READER_MAX_ENTITIES on a machine with more
@@ -1261,14 +1266,23 @@ def _converter_mark(raw: bytes):
     return None
 
 
-def read_dxf(path, unitless_mm: float = 1.0) -> dict:
+def read_dxf(path, unitless_mm: float = 1.0, max_bytes: int | None = None) -> dict:
     path = Path(path)
-    if path.stat().st_size > MAX_BYTES:
-        raise Unreadable("file larger than 200 MB")
+    cap = MAX_BYTES if max_bytes is None else max_bytes
+    size = path.stat().st_size
+    if cap is not None and size > cap:
+        raise Unreadable(f"file is {size / (1024 * 1024):.1f} MB and the ceiling is "
+                         f"{cap / (1024 * 1024):g} MB")
     original = path.read_bytes()
     digest = hashlib.sha256(original).hexdigest()
     converted = path.suffix.lower() == ".dwg"
     raw = _dwg_to_dxf(path) if converted else original
+    if cap is not None and converted and len(raw) > cap:
+        # The DWG was under the ceiling and the DXF it became is not: this is the measured
+        # failure (19-.dwg, 9.6 MB, becomes 59 MB) and it is named with both sizes.
+        raise Unreadable(f"{path.name} is {size / (1024 * 1024):.1f} MB of DWG and converts to "
+                         f"{len(raw) / (1024 * 1024):.1f} MB of DXF, above the "
+                         f"{cap / (1024 * 1024):g} MB this build parses in one go")
     binary = raw.startswith(BINARY_DXF_SENTINEL)
     if binary:
         # Three of the drawings on the drive are binary DXF. Refusing them is refusing a file

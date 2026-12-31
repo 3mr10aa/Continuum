@@ -56,8 +56,12 @@ def classify(drawing, plan: dict | None = None) -> dict:
     rooms = counts.get("rooms", 0)
     stairs = counts.get("stairs", 0)
 
+    # Every text the drawing carries. The first 4,000 was a cap that dropped the rest in silence:
+    # on a drawing with more than 4,000 texts the kind it was given depended on where in the file
+    # its title happened to fall, and nothing said the words had been cut. The count travels with
+    # the answer so the words behind it are a number a reader can check.
     texts = [p.get("text") or "" for p in drawing.prims if p["type"] == "text"]
-    joined = " | ".join(texts[:4000])
+    joined = " | ".join(texts)
     layers = list(drawing.layers)
     evidence = []
 
@@ -107,6 +111,7 @@ def classify(drawing, plan: dict | None = None) -> dict:
         evidence.append("no evidence settled the kind; the drawing is reported as unknown rather "
                         "than drawn as a guess")
     return {"kind": kind, "confidence": confidence, "evidence": evidence,
+            "texts_read": len(texts), "texts_dropped": 0,
             "discipline": discipline(drawing, plan)}
 
 

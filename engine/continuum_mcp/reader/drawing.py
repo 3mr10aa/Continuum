@@ -640,46 +640,20 @@ def _implied_unit_mm(prims, layers, declared):
             "reason": reason, "evidence": table}
 
 
-#: The largest DXF this reader parses in one go. The default sits just above the largest file
-#: measured working - not in the middle of the untested gap above it - because the two failures
-#: are not symmetric: being killed is silent (no message, the session's work gone, nobody knows
-#: why), while a refusal is told (its size, the limit, and the setting that raises it). A default
-#: halfway up the gap would try the file and probably lose the session; a default here refuses a
-#: file the person can then allow with one environment variable.
-#: Measured 24 December: the museum drawing the repository carries is 11.2 MB open and reads; 14 is
-#: 76 MB, 19 is 59 MB, 20 is 77 MB and the process is gone inside the parse, before a segment.
-def _limit_mb(env_name: str, default_mb: float) -> int:
-    """A size limit that can be raised without a new build: CONTINUUM_MAX_DXF_MB / _DWG_MB.
+#: The ceiling is declared once, in `limits.py`, with the measurement behind it. Two numbers
+#: lived here and a third inside the parser: a file refused by one was accepted by another, which
+#: is an argument, not a guard. The module attributes stay, because a test raises them.
+from . import limits
 
-    The limit is a guard, not a measurement of what this machine can do. A person with a larger
-    machine, or a file they know is fine, raises it and reads their file; the default stays where
-    every file that works fits under it.
-    """
-    import os
-
-    raw = (os.environ.get(env_name) or "").strip()
-    try:
-        value = float(raw) if raw else default_mb
-    except ValueError:
-        value = default_mb
-    return int(max(value, 0.1) * 1024 * 1024)
-
-
-DXF_MAX_BYTES = _limit_mb("CONTINUUM_MAX_DXF_MB", 12.0)
+DXF_MAX_BYTES = limits.MAX_PARSED_BYTES
 
 
 def _dxf_size_guard(path: Path) -> None:
     size = path.stat().st_size
     if size > DXF_MAX_BYTES:
-        raise Refusal(
-            "dxf_too_large_to_read",
-            f"{path.name} is {size / (1024 * 1024):.1f} MB and this reader parses at most "
-            f"{DXF_MAX_BYTES / (1024 * 1024):g} MB in one go. The file is not broken and "
-            f"nothing about it is refused as wrong - it is too large to open here, and reading "
-            f"it needs a streaming parser this build does not have. The limit is a guard, not a "
-            f"measurement at its edge: the largest DXF measured working is 11.2 MB and the "
-            f"smallest measured failing is 59 MB. Raise it with CONTINUUM_MAX_DXF_MB and this "
-            f"file is read.")
+        code, message = limits.size_refusal(path.name, size, DXF_MAX_BYTES,
+                                            "dxf_too_large_to_read")
+        raise Refusal(code, message)
 
 
 def _from_dxf(path: Path) -> Drawing:
@@ -687,7 +661,7 @@ def _from_dxf(path: Path) -> Drawing:
 
     _dxf_size_guard(path)
     try:
-        read = dxf.read_dxf(str(path))
+        read = dxf.read_dxf(str(path), max_bytes=DXF_MAX_BYTES)
     except dxf.DxfError as exc:
         raise Refusal("read_failed", f"{path.name} could not be read: {exc}") from exc
     prims = read["entities"]
@@ -1350,7 +1324,9 @@ def converter(name: str = "dwg2dxf", env_var: str = "DWG2DXF",
 #: working. Measured 24 December: 22-2.dwg at 5.2 MB reads (108 walls, 12.7 s); 19-.dwg at 9.6 MB
 #: converts to 59 MB of DXF and kills the process. The band between them is untested, and a
 #: refusal says which setting raises the limit.
-DWG_MAX_BYTES = _limit_mb("CONTINUUM_MAX_DWG_MB", 6.0)
+#: A DWG is converted before it is parsed, so its guard is the parsed ceiling divided by the
+#: smallest DWG-to-DXF expansion measured (2.3x on 22-2.dwg). One ceiling, two doors.
+DWG_MAX_BYTES = limits.MAX_DWG_BYTES
 
 
 def _from_dwg(path: Path) -> Drawing:
@@ -1358,16 +1334,10 @@ def _from_dwg(path: Path) -> Drawing:
 
     size = path.stat().st_size
     if size > DWG_MAX_BYTES:
-        raise Refusal(
-            "dxf_too_large_to_read",
-            f"{path.name} is {size / (1024 * 1024):.1f} MB of DWG, which converts to roughly six "
-            f"to eight times that as DXF, and this reader parses at most "
-            f"{DXF_MAX_BYTES / (1024 * 1024):g} MB of DXF in one go (the largest DWG that reads "
-            f"here is 5.2 MB). The file is not broken and nothing in it is refused as wrong - it "
-            f"is too large to open here, and reading it needs a streaming parser this build does "
-            f"not have. The limit is a guard, not a measurement at its edge: the largest DWG "
-            f"measured working is 5.2 MB and the smallest measured failing is 9.6 MB. Raise it "
-            f"with CONTINUUM_MAX_DWG_MB and this file is read.")
+        code, message = limits.size_refusal(
+            path.name, size, DWG_MAX_BYTES, "dxf_too_large_to_read", what="DWG")
+        raise Refusal(code, message + " A DWG converts to a DXF this build must also hold: "
+                                      "the measured expansion on the files here is 2.3x to 6.1x.")
     tool = converter()
     if not tool:
         raise Refusal(

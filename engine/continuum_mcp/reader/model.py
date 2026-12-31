@@ -1262,7 +1262,10 @@ def build_model(path, wall_height: float | None = None, svg_path: str | None = N
                     for w in other["walls"]]
                 plan["openings"] = [
                     {"id": o["id"], "kind": o["kind"], "host": o.get("host"), "axis_coordinate_mm": o.get("axis_coordinate_mm"),
-                     "width": o["width"], "height": o.get("height", 2100.0), "sill": o.get("sill", 0.0),
+                     "width": o["width"], "height": o.get("height"),
+                     "height_source": "declared" if o.get("height") is not None else "none",
+                     "sill": o.get("sill"),
+                     "sill_source": "declared" if o.get("sill") is not None else "none",
                      "level": "L1", "layer": o.get("layer", ""),
                      # The page marks an opening at the point it was drawn at; an opening read
                      # without one is placed at the middle of the wall it sits in.
@@ -1358,8 +1361,14 @@ def build_model(path, wall_height: float | None = None, svg_path: str | None = N
                  # rule is a number a table cannot check.
                  "clear_width_source": o.get("clear_width_source"),
                  "inside_wall": o.get("inside_wall", False),
-                 "width": o["width"], "height": 2100.0 if o["kind"] == "door" else 1200.0,
-                 "sill": 0.0 if o["kind"] == "door" else 900.0,
+                 # A plan states no head height and no sill: an opening is drawn in plan only.
+                 # 2100 for a door, 1200 for a window and 900 for a window's sill were constants
+                 # this reader wrote as though it had read them, and a number invented here
+                 # reaches every table and every solid as if it had been measured.
+                 "width": o["width"], "height": None, "height_source": "none",
+                 "height_reason": "a plan carries no head height and no elevation was read",
+                 "sill": None, "sill_source": "none",
+                 "sill_reason": "a plan carries no sill height and no section was read",
                  "center": o["center"], "layer": o["layer"], "symbol": o.get("symbol"),
                  "gap_between": o.get("gap_between"),
                  # The two walls a gap-opening is cut between, and its station measured on the
@@ -1547,6 +1556,12 @@ def build_model(path, wall_height: float | None = None, svg_path: str | None = N
     counts["openings"] = len(openings)
     counts["doors"] = sum(1 for o in openings if o["kind"] == "door")
     counts["windows"] = sum(1 for o in openings if o["kind"] == "window")
+    # An opening has no head height and no sill until something reads one: a plan is a horizontal
+    # cut and neither is in it. Counted here so the number of openings the 3D had to cut without
+    # knowing where they end is a number on the payload, not a silence.
+    counts["openings_without_a_head"] = sum(1 for o in openings if o.get("height") is None)
+    counts["openings_without_a_sill"] = sum(1 for o in openings if o.get("sill") is None)
+    counts["openings_with_a_head"] = counts["openings"] - counts["openings_without_a_head"]
     counts["plates"] = len(plates)
     counts["facades"] = sum(1 for f in facades if f.get("form") == "curtain_wall")
     counts["facade_details"] = sum(1 for f in facades if f.get("form") == "facade_detail")
