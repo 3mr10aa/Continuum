@@ -864,6 +864,14 @@ impl PageState {
 
     // ---------------------------------------------------------------- the lines
 
+    /// What may stand between two numbers of one expression: the multiplication sign the sizes
+    /// are written with, and the signs a dimension is written with elsewhere. One definition,
+    /// because the pass that writes the runs and the gate that reads them must agree about where
+    /// an expression ends - a gate with its own list would refuse lines the pass wrote.
+    fn separates_numbers(c: char) -> bool {
+        matches!(c, '×' | 'x' | 'X' | '*' | '/' | ':' | '–' | '—')
+    }
+
     /// A number on an Arabic line, isolated left-to-right.
     ///
     /// A bare number inside a right-to-left sentence is reordered by the text layout: the
@@ -1030,7 +1038,40 @@ impl PageState {
             while end < chars.len() && (token_char(chars[end]) || joins(end)) {
                 end += 1;
             }
-            let token: String = chars[i..end].iter().collect();
+            // An expression is one run, not one run per number. "40.31 × 0.23 × 3.00 م" is a
+            // length, a thickness and a height in that order, and three separate left-to-right
+            // runs in a right-to-left line are laid out right to left: the table read
+            // "3.00 × 0.23 × 40.31" - the height first and the length last - on the frame of run
+            // 52938795343 while the gate counted zero, because the gate counts marks and the
+            // eye reads order. So a number, then any number of (separator, number) pairs, is one
+            // run: the numbers keep the order they were written in, and everything outside the
+            // expression still takes the line's own direction.
+            let mut stop = end;
+            loop {
+                let mut k = stop;
+                while k < chars.len() && chars[k] == ' ' {
+                    k += 1;
+                }
+                if k == stop || k >= chars.len() || !Self::separates_numbers(chars[k]) {
+                    break;
+                }
+                let mut m = k + 1;
+                while m < chars.len() && chars[m] == ' ' {
+                    m += 1;
+                }
+                if m >= chars.len() || !token_char(chars[m]) {
+                    break;
+                }
+                let mut e2 = m;
+                while e2 < chars.len() && token_char(chars[e2]) {
+                    e2 += 1;
+                }
+                if !chars[m..e2].iter().any(|c| digit(*c)) {
+                    break;
+                }
+                stop = e2;
+            }
+            let token: String = chars[i..stop].iter().collect();
             if token.chars().any(digit) && depth == 0 {
                 out.push('\u{2066}');
                 out.push_str(&token);
@@ -1038,7 +1079,7 @@ impl PageState {
             } else {
                 out.push_str(&token);
             }
-            i = end;
+            i = stop;
         }
         // A run this pass opened is closed before it returns. An unclosed LRI would leave every
         // later number on the line inside it - and the gate counts depth too, so a line with one
@@ -1083,6 +1124,32 @@ impl PageState {
             if ch.is_ascii_digit() && depth == 0 {
                 return Err(format!("رقم في سطر عربي من غير عزل: {line}"));
             }
+        }
+        // A separator between two numbers has to be inside one run with both of them. Two runs
+        // with a "×" between them are laid out right to left in a right-to-left line, so the
+        // numbers swap ends: "40.31 × 0.23 × 3.00" was drawn as "3.00 × 0.23 × 40.31" on the frame
+        // of run 52938795343 while this gate counted zero. The gate counted marks; this is the
+        // rule that measures the order they make.
+        let mut i = 0usize;
+        while i < chars.len() {
+            if chars[i] != '\u{2069}' {
+                i += 1;
+                continue;
+            }
+            let mut k = i + 1;
+            while k < chars.len() && chars[k] == ' ' {
+                k += 1;
+            }
+            if k > i + 1 && k < chars.len() && Self::separates_numbers(chars[k]) {
+                let mut m = k + 1;
+                while m < chars.len() && chars[m] == ' ' {
+                    m += 1;
+                }
+                if m + 1 < chars.len() && chars[m] == '\u{2066}' && chars[m + 1].is_ascii_digit() {
+                    return Err(format!("تعبير مقسوم: رقم قبل الفاصل ورقم بعده في رنّين: {line}"));
+                }
+            }
+            i += 1;
         }
         // A run left open covers every number after it, so a line can read as isolated while
         // nothing after the missing mark is. One missing close mark is a green gate over the
@@ -1314,6 +1381,27 @@ mod tests {
     /// The isolation marks are not drawn, so they cost no width. Counting them made every
     /// isolated line half again as wide as the line it came from, and the height gate refused
     /// lines that had fitted before the isolation was added.
+    /// An expression is one run. Three numbers and two multiplication signs written as three
+    /// runs are laid out right to left in a right-to-left line, and the size reads backwards:
+    /// the frame of run 52938795343 drew "40.31 × 0.23 × 3.00 م" as "3.00 × 0.23 × 40.31 م".
+    #[test]
+    fn a_size_is_one_run_so_the_numbers_keep_the_order_they_were_written_in() {
+        assert_eq!(
+            PageState::isolate_numbers("40.31 × 0.23 × 3.00 م"),
+            "\u{2066}40.31 × 0.23 × 3.00\u{2069} م"
+        );
+        // Two counts that are not one expression stay two runs.
+        assert_eq!(
+            PageState::isolate_numbers("22909 عنصر · 359 كلمة"),
+            "\u{2066}22909\u{2069} عنصر · \u{2066}359\u{2069} كلمة"
+        );
+        // And the gate refuses the shape that reads backwards, by name, so a builder that
+        // writes the three runs itself cannot get past it.
+        let split = "\u{2066}40.31\u{2069} × \u{2066}0.23\u{2069} × \u{2066}3.00\u{2069} م";
+        assert!(PageState::display_gate(split).is_err());
+        assert!(PageState::display_gate(&PageState::isolate_numbers(split)).is_ok());
+    }
+
     #[test]
     fn the_isolation_marks_cost_no_width() {
         let plain = "22909 عنصر · 359 كلمة · 5 طبقة";
