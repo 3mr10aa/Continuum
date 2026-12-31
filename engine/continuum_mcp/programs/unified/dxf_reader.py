@@ -632,6 +632,11 @@ class _Expander:
                 before = len(self.out)
                 if r.kind == "HATCH":
                     self.hatch(r, transform, parent, layer)
+                    # A hatch on a sheet is counted by `hatch()` and was never written into the
+                    # ledger: 26-3 read 262 hatches and listed 251, and the eleven on paper were
+                    # the difference. A count that disagrees with the list it describes is the
+                    # defect this ledger exists to prevent.
+                    self._record_hatch(r, layer)
                 elif r.kind == "INSERT":
                     self.read_by_kind["INSERT"] = self.read_by_kind.get("INSERT", 0) + 1
                     self.insert(r, transform, parent, layer, depth)
@@ -664,13 +669,7 @@ class _Expander:
                         _prim["annotation"] = "hatch_graphics"
                 # One record per HATCH, whatever its boundary draws: the count a reader compares
                 # is hatches, not the lines of one.
-                _boundary = _primitive(r) or {}
-                self.annotations.append({"type": "hatch", "layer": _layer_of(r, layer),
-                                         "handle": r.first(5, "").strip(),
-                                         # What the hatch covers, so an annotation carries a
-                                         # number and not only a shape: a fill with no area is a
-                                         # fill over nothing.
-                                         "area": _polygon_area(_boundary.get("pts") or [])})
+                self._record_hatch(r, layer)
                 continue
             if r.kind == "INSERT":
                 self.read_by_kind["INSERT"] = self.read_by_kind.get("INSERT", 0) + 1
@@ -823,6 +822,20 @@ class _Expander:
         if len(current) >= 3:
             loops.append(current)
         return loops
+
+    def _record_hatch(self, r, layer):
+        """One ledger record per HATCH, wherever it is drawn.
+
+        A hatch on a sheet and a hatch in model space are the same reading, so they are written
+        by the same code: the paper path counted them and never listed them, and the ledger then
+        said 262 where the list held 251.
+        """
+        _boundary = _primitive(r) or {}
+        self.annotations.append({"type": "hatch", "layer": _layer_of(r, layer),
+                                 "handle": r.first(5, "").strip(),
+                                 # What the hatch covers, so an annotation carries a number and
+                                 # not only a shape: a fill with no area is a fill over nothing.
+                                 "area": _polygon_area(_boundary.get("pts") or [])})
 
     def hatch(self, r, transform, parent, layer):
         """A hatch becomes the lines its pattern puts inside its boundary."""
