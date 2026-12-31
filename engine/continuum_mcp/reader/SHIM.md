@@ -81,3 +81,23 @@ written beside it, and the attribute is emitted once with the placement's own ma
   (1000, 0)-(1000, 2000) - plain, mirrored in x, mirrored in x at 30 and 90 degrees, mirrored in
   y at 30 degrees, and both scales negative - match `P + R(theta) * S * q` to the millimetre. The
   offset the plan measured is not in the transform as this tip applies it; it needs the file.
+
+## Correction, 31 December: what the 40 counts
+
+`40` is `sum(row["marks"] for row in model["elevations"])` on 26-3, over 7 values, and it is
+reproducible: build the model, sum the marks. It is **not** the attribute count, and reporting it
+as "ATTRIB = 40" was wrong. On the same file:
+
+  ATTRIB records read 228 · `blocks.attribs_drawn` 228 · text prims with `attrib_of` 228
+  (96 of them empty) · ATTDEF records 108 · `attdefs_not_drawn` 120 · 25 distinct tags
+
+`attribs_drawn` was 228 before the change and after it: that counter never counted the duplicate
+emission. What changed is the text prims - the attribute value was emitted by the INSERT and
+walked again, and the template was drawn beside it - so each level annotation arrived twice and
+the level scan counted both. 80 as it shipped, 64 with the attribute emitted once, 40 with the
+template not drawn, measured one rule at a time.
+
+Two numbers are still unexplained and are written down rather than smoothed over:
+`attdefs_not_drawn` (120) is larger than the ATTDEF records read (108), and 24 text prims with a
+level pattern still carry `attdef: true` - so the template suppression fires in places where the
+ATTDEF count does not account for it. Both are for the next pass.

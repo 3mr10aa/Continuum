@@ -68,3 +68,21 @@ def test_the_classifier_reads_the_last_text_as_well_as_the_first():
     assert result["texts_read"] == 4001
     assert result["texts_dropped"] == 0
     assert any("title word(s) naming a plan" in line for line in result["evidence"]), result["evidence"]
+
+
+def test_every_ceiling_the_reader_applies_is_declared_in_one_place():
+    """Six ceilings, one file, each with the counter that fires when it does.
+
+    The byte ceilings were three answers to one question and the parser's own caps (entities,
+    block depth, hatch lines) were a fourth, fifth and sixth that nobody could list. They are all
+    in limits.CAPS now, and the parser reads its three from there.
+    """
+    assert set(limits.CAPS) == {"parsed_bytes", "dwg_input_bytes", "entities", "block_depth",
+                               "hatch_lines_per_hatch", "hatch_lines_per_drawing"}
+    assert dxf_reader.MAX_ENTITIES == limits.MAX_ENTITIES
+    assert dxf_reader.MAX_DEPTH == limits.MAX_DEPTH
+    assert dxf_reader.HATCH_LINES_PER_HATCH == limits.HATCH_LINES_PER_HATCH
+    assert dxf_reader.HATCH_LINE_BUDGET == limits.HATCH_LINE_BUDGET
+    for name, entry in limits.CAPS.items():
+        assert entry["counter"], name
+        assert "value" in entry and "unit" in entry, name

@@ -30,8 +30,11 @@ MAX_BYTES = None
 #: million primitives, so a drawing that expands past the guard is refused by name instead of
 #: taking the process down with it. Raise it with READER_MAX_ENTITIES on a machine with more
 #: memory. A cap in the code refused a real city map, and a refusal is not a reading.
-MAX_ENTITIES = int(os.environ.get("READER_MAX_ENTITIES") or 600_000)
-MAX_DEPTH = 8
+# The parser's caps are declared once, in continuum_mcp/reader/limits.py, with every other
+# ceiling this build applies and with the counter each one fires. They stay module attributes
+# here so a test can raise one without touching the file.
+from ...reader.limits import (MAX_ENTITIES, MAX_DEPTH, HATCH_LINES_PER_HATCH,  # noqa: E402
+                              HATCH_LINE_BUDGET as _declared_hatch_budget)
 #: How many hatch lines one drawing may carry, or None for every line the patterns ask for.
 #:
 #: There is no cap by default. There was one - 5,000 - and it was silent: on 26-3 it stopped
@@ -42,11 +45,10 @@ MAX_DEPTH = 8
 #: A cap is still allowed for a pathological file, and it is set by name, never guessed: set
 #: READER_HATCH_LINE_BUDGET to a number and any truncation it causes is raised as a finding with
 #: the number of lines and fills it took away.
-_hatch_budget = os.environ.get("READER_HATCH_LINE_BUDGET")
-HATCH_LINE_BUDGET = int(_hatch_budget) if _hatch_budget else None
+HATCH_LINE_BUDGET = _declared_hatch_budget
 #: And how many one hatch may carry: a boundary a few millimetres across with a pattern scaled
 #: to it would otherwise ask for tens of thousands on its own.
-HATCH_LINES_PER_HATCH = 1500
+# (HATCH_LINES_PER_HATCH is imported above, from the same file as the rest of the ceilings.)
 #: A DXF record type: the value that follows group code 0 (LINE, LWPOLYLINE, INSERT ...).
 _RECORD_TYPE = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
 IDENTITY = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)  # x' = a*x + c*y + e ; y' = b*x + d*y + f

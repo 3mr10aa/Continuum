@@ -16,9 +16,15 @@ and one set of numbers. What this package does, in order:
    the frame, so the drawing can be checked against a reference by eye.
 """
 # Nothing is imported here until it is asked for. `import continuum_mcp.reader` used to pull in
-# drawing, classify, plan, render and model - 89 modules, 17 ms - for a caller that wanted one of
-# them, and a package that loads its whole self to hand out a name is a package whose import cost
-# is paid by every tool that touches it. The names are the same; they arrive on first use.
+# drawing, classify, plan, render and model for a caller that wanted one of them, and a package
+# that loads its whole self to hand out a name is a package whose import cost is paid by every
+# tool that touches it. The names are the same; they arrive on first use.
+#
+# Measured on this machine, median of five fresh interpreters (a single run measures the disk, not
+# the package): eager 89 modules in 17.3 ms on one run and 94 modules / 164 ms on another machine;
+# lazy 62 modules in 4.5 ms here and 68 modules / 7.2 ms on that one. The numbers differ by
+# machine, so the test asserts the shape - no plan, model or render module is loaded - and not a
+# millisecond count.
 _LAZY = {
     "Drawing": ".drawing", "Refusal": ".drawing", "open_drawing": ".drawing",
     "SUPPORTED_SUFFIXES": ".drawing", "REFUSED_SUFFIXES": ".drawing",

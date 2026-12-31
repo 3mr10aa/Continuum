@@ -55,6 +55,67 @@ class EzdxfReadError(Exception):
     """A file neither ezdxf's reader nor its recovery reader could load, named with both errors."""
 
 
+def _pairs(text: str) -> list[tuple[int, str, int]]:
+    """The DXF group stream as (code, value, line number), one entry per code/value pair."""
+    lines = text.splitlines()
+    out = []
+    index = 0
+    while index + 1 < len(lines):
+        code_line = lines[index].strip()
+        try:
+            code = int(code_line)
+        except ValueError:
+            index += 1
+            continue
+        out.append((code, lines[index + 1], index + 1))
+        index += 2
+    return out
+
+
+def _salvage(path) -> tuple[str, list[dict]]:
+    """The file's text with its damaged records dropped, and the list of what was dropped.
+
+    A record in a DXF table starts with its type (code 0) and then its handle (code 5). 26-3 has
+    a record whose second code is 331 - a pointer where a handle belongs - and ezdxf stops the
+    whole load on it, twice: strictly and in recovery. One damaged table record is not a reason
+    to read nothing, and it is not a reason to read silently either: the record is named by its
+    type, its first codes and its line, removed from a copy of the text, and the rest of the file
+    is read. The file itself is never touched.
+    """
+    text = path.read_text(encoding="utf-8", errors="replace")
+    pairs = _pairs(text)
+    damage: list[dict] = []
+    drop: set[int] = set()
+    section = None
+    for index, (code, value, line) in enumerate(pairs):
+        if code == 0 and value.strip() == "SECTION":
+            section = pairs[index + 1][1].strip() if index + 1 < len(pairs) else None
+            continue
+        if code == 0 and value.strip() == "ENDSEC":
+            section = None
+            continue
+        if code == 0 and section == "TABLES" and value.strip() not in ("TABLE", "ENDTAB"):
+            following = pairs[index + 1] if index + 1 < len(pairs) else None
+            if following and following[0] != 5:
+                # The record has no handle where the format requires one. It is dropped, and the
+                # drop is reported with the codes it actually carries.
+                end = index + 1
+                while end < len(pairs) and pairs[end][0] != 0:
+                    end += 1
+                for position in range(index, end):
+                    drop.add(position)
+                damage.append({"record": value.strip(), "line": line,
+                               "expected": "code 5 (handle)",
+                               "found": f"code {following[0]} = {following[1].strip()[:40]}",
+                               "section": section,
+                               "records_dropped": end - index})
+    if not damage:
+        return text, []
+    kept = [pair for position, pair in enumerate(pairs) if position not in drop]
+    rebuilt = "\n".join(f"{code}\n{value}" for code, value, _line in kept) + "\n"
+    return rebuilt, damage
+
+
 def _unit_factor(doc) -> tuple[float, str]:
     """The file's own unit as a millimetre factor, and where the answer came from."""
     from ezdxf import units
@@ -281,6 +342,7 @@ def read_with_ezdxf(path) -> dict:
     # first; if it fails, ezdxf's recovery reader is used and what it repaired is recorded, so
     # the recovery is a named fact about the file rather than a silent rescue.
     recovery = None
+    damage: list[dict] = []
     try:
         doc = ezdxf.readfile(str(path))
     except Exception as strict_error:
@@ -289,6 +351,39 @@ def read_with_ezdxf(path) -> dict:
         try:
             doc, auditor = recover.readfile(str(path))
         except Exception as recovery_error:
+            # A damaged record is not an unreadable drawing. The damaged records are named and
+            # dropped from a copy, and the rest of the file is read: 26-3 is the corpus's own
+            # dirty file, and its answer is what it could read plus where it was torn.
+            salvaged, damage = _salvage(path)
+            if not damage:
+                raise EzdxfReadError(
+                    f"{path.name} could not be read by ezdxf: {type(strict_error).__name__}: "
+                    f"{strict_error}. The recovery reader failed too: "
+                    f"{type(recovery_error).__name__}: {recovery_error}, and no damaged record "
+                    f"was found to name. Nothing was converted, and no empty drawing is reported "
+                    f"in its place.") from recovery_error
+            import tempfile
+
+            with tempfile.NamedTemporaryFile("w", suffix=".dxf", delete=False,
+                                             encoding="utf-8") as handle:
+                handle.write(salvaged)
+                salvaged_path = handle.name
+            try:
+                doc = ezdxf.readfile(salvaged_path)
+            except Exception as salvage_error:
+                raise EzdxfReadError(
+                    f"{path.name} has {len(damage)} damaged record(s) and could not be read even "
+                    f"with them dropped: {type(salvage_error).__name__}: {salvage_error}") from salvage_error
+            finally:
+                try:
+                    Path(salvaged_path).unlink()
+                except OSError:
+                    pass
+            recovery = {"reason": f"{type(strict_error).__name__}: {strict_error}",
+                        "errors": len(damage), "fixes": len(damage), "error_samples":
+                        [f"{d['record']} at line {d['line']}: {d['expected']} but found {d['found']}"
+                         for d in damage]}
+        else:
             # Neither the strict reader nor the recovery reader could load the file. That is a
             # fact about the file, and it is raised with both errors rather than reported as an
             # empty drawing: 26-3 does exactly this ("Invalid sort handle code 331, expected 5"),
@@ -299,11 +394,11 @@ def read_with_ezdxf(path) -> dict:
                 f"{strict_error}. The recovery reader failed too: {type(recovery_error).__name__}: "
                 f"{recovery_error}. Nothing was converted, and no empty drawing is reported in "
                 f"its place.") from recovery_error
-        recovery = {
-            "reason": f"{type(strict_error).__name__}: {strict_error}",
-            "errors": len(auditor.errors), "fixes": len(auditor.fixes),
-            "error_samples": [str(e).split("\n")[0] for e in auditor.errors[:5]],
-        }
+            recovery = {
+                "reason": f"{type(strict_error).__name__}: {strict_error}",
+                "errors": len(auditor.errors), "fixes": len(auditor.fixes),
+                "error_samples": [str(e).split("\n")[0] for e in auditor.errors[:5]],
+            }
     factor, unit_source = _unit_factor(doc)
     out: list[dict] = []
     unsupported: dict = {}
@@ -320,6 +415,7 @@ def read_with_ezdxf(path) -> dict:
         "converted_types": sorted({e["type"] for e in out}),
         "reader": "ezdxf",
         "recovery": recovery,
+        "damage": damage,
     }
 
 

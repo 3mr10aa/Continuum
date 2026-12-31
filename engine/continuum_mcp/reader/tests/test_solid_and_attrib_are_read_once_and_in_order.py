@@ -49,9 +49,12 @@ def test_a_solid_is_a_quadrilateral_and_not_a_bowtie(solid_drawing):
     assert len(solids) == 1
     pts = solids[0]["pts"]
     assert len(pts) == 4
-    # 1,000 by 600 mm, in the reader's millimetres (the generated file is unitless, so the
-    # points come back a thousand times larger and the area with them).
-    assert _area(pts) == pytest.approx(1000.0 * 600.0 * 1_000_000, rel=1e-6)
+    # The drawing's own corners are 1,000 by 600 in a file that declares no unit, so the file's
+    # area is 600,000 of its own units and the reader - which reads a unitless file as
+    # millimetres and scales the points by 1,000 - reports 600,000 x 1,000^2 mm2. Both are stated
+    # here because a bare "600,000 mm2" is the file's number wearing the reader's unit.
+    file_units = 1000.0 * 600.0
+    assert _area(pts) == pytest.approx(file_units * 1_000_000, rel=1e-6)
     # In outline order each corner turns the same way; a bowtie turns one way then the other.
     turns = []
     for index in range(4):

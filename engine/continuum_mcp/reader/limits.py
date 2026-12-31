@@ -74,3 +74,51 @@ def size_refusal(name: str, size: int, cap: int, code: str, what: str = "DXF") -
             f"about it is refused as wrong - it is too large to open here, and reading it needs a "
             f"streaming parser this build does not have. The limit is a guard, "
             f"not a measurement at its edge: {BASIS}")
+
+
+# --- The parser's own caps, declared here so that every ceiling in the reader is in one file ---
+#
+# These are not byte ceilings: they are limits on what the parser will hold while it reads, and
+# each one has a counter that fires when it does. They were declared inside the parser, which is
+# how the reader ended up with three byte ceilings and nobody able to list them; a ceiling that
+# is not in one place is a ceiling nobody can check.
+
+#: How many primitives one drawing may produce. Measured: this machine holds about a million, and
+#: a drawing that expands past the guard is refused by name rather than taking the process down
+#: with it. A cap in the code once refused a real city map, and a refusal is not a reading.
+MAX_ENTITIES = int(os.environ.get("READER_MAX_ENTITIES") or 600_000)
+
+#: How deep a block may be nested before the parser stops expanding it. Every insert left
+#: unexpanded at this depth is counted (`depth_capped`, with handles), never dropped in silence.
+MAX_DEPTH = 8
+
+#: How many hatch lines one hatch may carry. A hatch that hits it is counted, with the lines it
+#: did not get.
+HATCH_LINES_PER_HATCH = 1500
+
+#: How many hatch lines one drawing may carry, or None for every line the patterns ask for.
+#: There is no cap by default. There was one - 5,000 - and it was silent: on 26-3 it stopped after
+#: 5,001 lines and 23 fills kept no lines at all while `hatches_capped` read 0, and the drawing
+#: has 13,078 lines. A cap is still allowed for a pathological file and it is set by name: set
+#: READER_HATCH_LINE_BUDGET and any truncation it causes is raised as a finding with the number of
+#: lines and fills it took away.
+_hatch_budget = os.environ.get("READER_HATCH_LINE_BUDGET")
+HATCH_LINE_BUDGET = int(_hatch_budget) if _hatch_budget else None
+
+#: Every ceiling this reader applies, in one list, so that "what are the caps" is answerable
+#: without reading the parser.
+CAPS = {
+    "parsed_bytes": {"value": MAX_PARSED_BYTES, "unit": "bytes", "env": ENV_MB,
+                     "counter": "a refusal that names the file, the ceiling and the setting"},
+    "dwg_input_bytes": {"value": MAX_DWG_BYTES, "unit": "bytes", "env": ENV_MB,
+                        "counter": "a refusal that names the DWG size and the DXF it became"},
+    "entities": {"value": MAX_ENTITIES, "unit": "primitives", "env": "READER_MAX_ENTITIES",
+                 "counter": "guard.over and guard.entities_at_the_guard"},
+    "block_depth": {"value": MAX_DEPTH, "unit": "levels", "env": None,
+                    "counter": "depth_capped and depth_capped_handles"},
+    "hatch_lines_per_hatch": {"value": HATCH_LINES_PER_HATCH, "unit": "lines", "env": None,
+                              "counter": "hatches_capped"},
+    "hatch_lines_per_drawing": {"value": HATCH_LINE_BUDGET, "unit": "lines",
+                                "env": "READER_HATCH_LINE_BUDGET",
+                                "counter": "the truncation finding, with lines and fills taken"},
+}

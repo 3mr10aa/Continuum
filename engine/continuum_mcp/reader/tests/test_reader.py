@@ -318,11 +318,15 @@ def test_levels_are_marks_and_floors_and_rooms_are_counted_both_ways():
     """
     model = build_model(str(DRAWING))
     marks = model["elevations"]
-    # 40, not 80. The 80 counted one attribute value twice - the INSERT emitted it and then
-    # walked it again - and drew the ATTDEF beside it, which is the template of the field, not a
-    # value the drawing states. Measured one rule at a time on this file: 80 as it shipped, 64
-    # with the attribute emitted once, 40 with the template not drawn. The decision is 40 (Main,
-    # 31 December), and the three numbers are in SHIM.md.
+    # 40 elevation MARKS, not 40 attributes. The two numbers are different and were reported as
+    # one: this file carries 228 ATTRIB values and 108 ATTDEF records, and `attribs_drawn` is 228
+    # in both versions of the reader - that counter never counted the duplicate. What changed is
+    # the text prims: the attribute value used to be emitted by the INSERT and walked again, and
+    # the ATTDEF beside it was drawn, so each level annotation arrived twice and the scan counted
+    # both. Measured on this file one rule at a time, `sum(row["marks"] for row in model
+    # ["elevations"])`: 80 as it shipped, 64 with the attribute emitted once, 40 with the
+    # template not drawn. The decision is 40 (Main, 31 December) and the three numbers are in
+    # SHIM.md. Reproduce with: build_model on 26-3, then sum the marks.
     assert sum(row["marks"] for row in marks) == 40
     assert len(marks) == 7
     # The drawing writes its levels in metres - "+-0.00", "+16.43", "+17.93" - and the field is
