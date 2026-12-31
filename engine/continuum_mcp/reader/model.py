@@ -1300,6 +1300,7 @@ def build_model(path, wall_height: float | None = None, svg_path: str | None = N
               # two things about the same wall; a wall whose thickness the drawing does not settle
               # is assumed, and that mark now survives instead of being overwritten.
               "certainty": w.get("certainty") or "derived",
+              "measure_certainty": w.get("measure_certainty"),
               "thickness_source": w.get("thickness_source"),
               # The fill drawn inside the wall. The plan associates it (1,733 primitives on 26-3)
               # and this dict is a hand-written list of keys, so the association was thrown away
@@ -1403,6 +1404,10 @@ def build_model(path, wall_height: float | None = None, svg_path: str | None = N
                  # empty one was the one being read.
                  "symbol": o.get("symbol") or o.get("leaves") or [],
                  "certainty": opening_rung(o),
+                 # Whether it is there and how much of its size the drawing states are two
+                 # questions, and one field cannot carry both: a symbol drawn inside a wall is
+                 # observed, and the width read from that symbol is derived.
+                 "measure_certainty": o.get("measure_certainty"),
                  # The leaves that fill this opening, by the same index the leaves carry: a
                  # leaf is counted inside its opening, not as a symbol loose on the page.
                  # A leaf is the symbol that fills the opening: the symbols the opening was

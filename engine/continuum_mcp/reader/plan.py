@@ -5660,6 +5660,25 @@ def _recognise(drawing, wall_height: float | None = None) -> dict:
             "fill_area": "the shoelace of the hatch's own loops, in the file's units squared",
             "dimension_value": "group 42 of the DIMENSION record, which is the drawing's own number",
         }}
+    # One field, one question. `certainty` answers "is this element there", and `measure_certainty`
+    # answers "how much of its size does the drawing state". A symbol drawn inside a wall is
+    # observed - it was seen on the sheet - while the width taken from that symbol is derived,
+    # because the symbol does not state a width; and no opening's height is drawn anywhere in the
+    # plan, so that measure is named unknown rather than left as a number nobody read.
+    for _o in openings:
+        _existence = _o.get("certainty") or ""
+        _o["measure_certainty"] = {
+            "width": "measured" if _existence == "measured" else "derived",
+            "height": "unknown",
+            "height_reason": "the plan reads the opening's footprint; no height is drawn for it",
+        }
+    for _w in walls:
+        _w["measure_certainty"] = {
+            "thickness": "assumed" if _w.get("certainty") == "assumed" else "measured",
+            "thickness_basis": (_w.get("thickness_source")
+                                or "two faces paired, thickness is the distance between them"),
+        }
+
     # The ladder, with each rung set where the reading happened and nothing promoted on its own.
     # A wall is derived: it exists because two faces were paired, not because the file says
     # "wall". An opening read from a gap is derived the same way; one read from a symbol is
