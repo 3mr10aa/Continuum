@@ -1517,7 +1517,9 @@ def _converter_mark(raw: bytes):
 
 def read_dxf(path, unitless_mm: float = 1.0, max_bytes: int | None = None) -> dict:
     path = Path(path)
-    cap = MAX_BYTES if max_bytes is None else max_bytes
+    # No ceiling: a file is read when the machine has the memory for it, and the estimate that
+    # decides that is taken below, on the DXF that will actually be parsed.
+    cap = max_bytes
     size = path.stat().st_size
     if cap is not None and size > cap:
         raise Unreadable(f"file is {size / (1024 * 1024):.1f} MB and the ceiling is "
@@ -1538,6 +1540,17 @@ def read_dxf(path, unitless_mm: float = 1.0, max_bytes: int | None = None) -> di
         raise Unreadable(f"{path.name} is {size / (1024 * 1024):.1f} MB of DWG and converts to "
                          f"{len(raw) / (1024 * 1024):.1f} MB of DXF, above the "
                          f"{cap / (1024 * 1024):g} MB this build parses in one go")
+    # What this file is expected to need, against what the machine says it has: a message with
+    # both numbers rather than a ceiling with one. A DWG is measured after conversion, because
+    # the DXF is what the reader holds.
+    try:
+        from ...reader import limits as _limits
+        refusal = _limits.memory_estimate(path.name, len(raw))
+    except Exception:
+        refusal = None
+    if refusal is not None:
+        _needed, _available, _message = refusal
+        raise Unreadable(_message)
     binary = raw.startswith(BINARY_DXF_SENTINEL)
     if binary:
         # Three of the drawings on the drive are binary DXF. Refusing them is refusing a file

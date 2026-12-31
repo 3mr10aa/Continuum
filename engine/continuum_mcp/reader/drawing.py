@@ -662,11 +662,23 @@ DXF_MAX_BYTES = limits.MAX_PARSED_BYTES
 
 
 def _dxf_size_guard(path: Path) -> None:
+    """Whether this machine is expected to have the memory the file needs, not a size ceiling.
+
+    A fixed ceiling refused four of Amr's own project drawings by their size before the reader
+    had opened them, and Amr's rule is that nothing in this code carries a ceiling. What replaces
+    it is a measured estimate with both numbers in the message: what the file is expected to
+    need, and what the machine says it has. On a machine with the memory the same file reads.
+    """
     size = path.stat().st_size
-    if size > DXF_MAX_BYTES:
-        code, message = limits.size_refusal(path.name, size, DXF_MAX_BYTES,
-                                            "dxf_too_large_to_read")
-        raise Refusal(code, message)
+    if path.suffix.lower() == ".dwg":
+        # The DXF a DWG becomes is what the reader holds; the measured expansion on these files
+        # runs 2.3x to 6.5x. The estimate is applied to the DXF once it exists (below); a DWG is
+        # converted first, and the conversion itself is measured at its own expansion.
+        return
+    refusal = limits.memory_estimate(path.name, size)
+    if refusal is not None:
+        needed, available, message = refusal
+        raise Refusal("not_enough_memory", message)
 
 
 def _from_dxf(path: Path) -> Drawing:
@@ -674,7 +686,22 @@ def _from_dxf(path: Path) -> Drawing:
 
     _dxf_size_guard(path)
     try:
-        read = dxf.read_dxf(str(path), max_bytes=DXF_MAX_BYTES)
+        read = dxf.read_dxf(str(path), max_bytes=None)
+    except MemoryError as exc:
+        # The estimate above is a measurement, and a measurement can be wrong. When it is, the
+        # answer is still a sentence with the numbers in it, not a crash: the size of the file,
+        # what it was expected to need, and what the machine had.
+        size = path.stat().st_size
+        estimate = limits.memory_estimate(path.name, size, available_mb=0)
+        needed = estimate[0] if estimate else None
+        raise Refusal(
+            "not_enough_memory",
+            f"{path.name} ran out of memory while being read: the file is "
+            f"{size / (1024 * 1024):.1f} MB and was expected to need about "
+            f"{needed if needed is not None else 'more than this machine has'} MB at peak "
+            f"({limits.PEAK_MB_PER_DXF_MB:g} MB per MB of DXF, measured), and the machine "
+            f"reports {limits.available_memory_mb()} MB available. Nothing is wrong with the "
+            "file; it is too big to open here") from exc
     except dxf.DxfError as exc:
         raise Refusal("read_failed", f"{path.name} could not be read: {exc}") from exc
     prims = read["entities"]
@@ -1409,12 +1436,11 @@ DWG_MAX_BYTES = limits.MAX_DWG_BYTES
 def _from_dwg(path: Path) -> Drawing:
     import os
 
-    size = path.stat().st_size
-    if size > DWG_MAX_BYTES:
-        code, message = limits.size_refusal(
-            path.name, size, DWG_MAX_BYTES, "dxf_too_large_to_read", what="DWG")
-        raise Refusal(code, message + " A DWG converts to a DXF this build must also hold: "
-                                      "the measured expansion on the files here is 2.3x to 6.1x.")
+    # No size ceiling here either. A DWG is converted and then measured: the DXF it becomes is
+    # what the reader holds, and the estimate taken on that file decides with both numbers in
+    # the message. The ceiling refused 19-.dwg, مشروع فيلا and مشروع قرية سياحية by their size
+    # before the converter had run, which is refusing a file for being big rather than for being
+    # unreadable here.
     tool = converter()
     if not tool:
         raise Refusal(

@@ -51,6 +51,62 @@ def _parsed_bytes() -> int:
 
 
 MAX_PARSED_BYTES = _parsed_bytes()
+
+
+def available_memory_mb():
+    """What the machine says it can hand out right now, in MB, or None if it will not say.
+
+    A file is not refused for its size any more: a 63 MB DXF reads on a machine with memory to
+    spare, and refusing it by a number written here refused four of Amr's own project drawings
+    before the reader had looked at them.
+    """
+    try:
+        with open("/proc/meminfo", "r", encoding="utf-8") as handle:
+            for line in handle:
+                if line.startswith("MemAvailable:"):
+                    return int(line.split()[1]) / 1024.0
+    except OSError:
+        return None
+    return None
+
+
+#: Measured peak memory per megabyte of DXF, on this reader after the block work: 13.7x on a
+#: 62.9 MB DXF (863.6 MB peak) and 8.3x on an 11.7 MB one (96.7 MB). The higher figure is used,
+#: because an estimate that is too low is an OOM and one that is too high is a message.
+#: The whole reading, not only the parse: 15.4x on متحف 1 (180.6 MB peak for an 11.7 MB DXF)
+#: and about 24x on مشروع فيلا (864 MB for the parse alone plus 637 MB of model lines). The
+#: higher figure is used, because an estimate that is too low is an OOM.
+PEAK_MB_PER_DXF_MB = 24.0
+
+#: MemAvailable counts page cache the kernel can reclaim, and this reader asks for a large
+#: block at once. Three quarters of it is what has actually been usable here: at the full
+#: figure a 62.9 MB DXF was expected to fit and died in the allocator.
+USABLE_FRACTION = 0.75
+
+
+def memory_estimate(name, dxf_bytes, available_mb=None):
+    """(needed_mb, available_mb, message) for a file of this size, or None when it fits.
+
+    The estimate is a measurement with its basis written beside it, not a ceiling: the reader
+    says how much the file is expected to need and how much the machine has, and reads it when
+    the machine has room.
+    """
+    dxf_mb = dxf_bytes / (1024 * 1024)
+    needed = dxf_mb * PEAK_MB_PER_DXF_MB
+    if available_mb is None:
+        available_mb = available_memory_mb()
+    if available_mb is None:
+        return None
+    usable = available_mb * USABLE_FRACTION
+    if needed <= usable:
+        return None
+    available_mb = usable
+    return (round(needed, 1), round(available_mb, 1),
+            f"{name} is {dxf_mb:.1f} MB of DXF and is expected to need about {needed:.0f} MB of "
+            f"memory at peak ({PEAK_MB_PER_DXF_MB:g} MB per MB of DXF, measured); this machine "
+            f"reports {available_mb:.0f} MB available. Nothing is wrong with the file - it is "
+            "too big to open here, and reading it needs a machine with more memory or a reader "
+            "that streams its output")
 MAX_PARSED_MB = MAX_PARSED_BYTES / (1024 * 1024)
 
 #: A DWG is converted before it is parsed. Above this size the conversion cannot produce a DXF
