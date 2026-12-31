@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-31T08:08Z",
+ "generated_at": "2026-12-31T09:02Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -731,8 +731,8 @@
   },
   {
    "path": ".github/scripts/gate_photo.py",
-   "bytes": 38599,
-   "sha256": "27f6fce5577d5a0ef41bd5fe76d8a9c369d35976fcb8a0999c95cae39e87307e",
+   "bytes": 40253,
+   "sha256": "80cb4d80851d6eca7dcf67088ec1ac3cbcf23c77f9f52bdb4b0650f55a818753",
    "state": "unclassified"
   },
   {
@@ -3725,8 +3725,8 @@
   },
   {
    "path": "engine/tests/test_a_gate_failure_in_the_app_fails_the_frame.py",
-   "bytes": 4090,
-   "sha256": "2a6ae0e2357764b0d26528361e344041c3fee1fc764c65cf520c58ffd5b5e7d9",
+   "bytes": 4759,
+   "sha256": "9bcf77da7cdac6952d29d2992b6ac9b33bde2dfd2e948f8f615863e0005414a8",
    "state": "unclassified"
   },
   {

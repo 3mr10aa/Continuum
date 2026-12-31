@@ -225,38 +225,69 @@ def sidecar(out, name, suffix, found, label, none_line):
         print(f"gate {label}: {name} {none_line}")
 
 
-def app_gate_failures(out):
-    """The app's own gate failures for the frames in `out`, from the log it wrote beside them.
+def app_logs(runner_temp, after):
+    """Every `app.log` the shots wrote under `runner_temp` after `after`.
+
+    `core_shot.py` runs the app with its output going to a log inside a directory it makes with
+    `tempfile.mkdtemp(dir=RUNNER_TEMP)`, one per shot - not to the directory these frames are
+    copied into. Reading `out/app.log` found nothing and refused every frame: the path was
+    assumed, not checked, and the first run that carried the check failed on it.
+    """
+    found = []
+    for base, _dirs, files in os.walk(runner_temp):
+        for entry in files:
+            if entry.lower() != "app.log":
+                continue
+            path = os.path.join(base, entry)
+            try:
+                stamp = os.path.getmtime(path)
+            except OSError:
+                continue
+            if stamp > after:
+                found.append(path)
+    return sorted(found)
+
+
+def app_gate_failures(runner_temp, after):
+    """The app's own gate failures for the frames this run took, from the logs it wrote.
 
     The app prints `GATE FAIL: ...` and carries on, so a frame can be taken while the app itself
     says something on it is wrong. A frame is not evidence then - and the count the app prints on
     its way out is read when it is there, with the lines as the evidence when the harness
     terminated it instead.
 
-    Missing evidence is not a pass. No log, no reader to read it, or no line saying the app got
-    as far as applying a drawing are each a refusal: a frame from an app that fell over before it
-    drew anything has no failures to report and is not a photograph of anything.
+    Missing evidence is not a pass. No log at all, no reader to read one, or no log that reached
+    `page: applied` are each a refusal: a frame from an app that fell over before it drew anything
+    has no failures to report and is not a photograph of anything.
     """
-    path = os.path.join(out, "app.log")
-    if not os.path.exists(path):
+    logs = app_logs(runner_temp, after)
+    if not logs:
         raise Failure(
-            f"the app wrote no log beside the frames ({path}), so there is no evidence that it "
-            f"drew anything or that its gates ran; a frame without its log is not evidence")
+            f"no app.log was written under {runner_temp} for these frames, so there is no evidence "
+            f"that the app drew anything or that its gates ran; a frame without its log is not "
+            f"evidence")
     try:
         from gate_log import gate_verdict_failures
     except ImportError as why:
         raise Failure(f"the gate's log reader could not be imported ({why}), so the app's own "
                       f"verdict cannot be read and these frames are not evidence")
-    with open(path, encoding="utf-8", errors="replace") as handle:
-        lines = handle.readlines()
-    # The app prints this once, from the one place that gives the strip its numbers, and only
-    # after the page holds a drawing. Without it the app never reached the drawing, and zero
-    # gate failures would mean "it never got far enough to fail".
-    if not any("page: applied" in line for line in lines):
+    total = 0
+    applied = []
+    for path in logs:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            lines = handle.readlines()
+        # The app prints this once, from the one place that gives the strip its numbers, and only
+        # after the page holds a drawing. Without it the app never reached the drawing, and zero
+        # gate failures would mean "it never got far enough to fail".
+        if any("page: applied" in line for line in lines):
+            applied.append(path)
+        total += gate_verdict_failures(lines)
+    if not applied:
         raise Failure(
-            f"the app never printed `page: applied` in {path}: it did not get as far as drawing a "
-            f"file, so its silence about gate failures says nothing about these frames")
-    return gate_verdict_failures(lines)
+            f"none of the {len(logs)} app logs under {runner_temp} printed `page: applied`: the app "
+            f"never got as far as drawing a file, so its silence about gate failures says nothing "
+            f"about these frames")
+    return total
 
 
 def main():
@@ -270,13 +301,11 @@ def main():
                         help="the case list that pins each file's sha256")
     args = parser.parse_args()
 
-    # The app's own gates come first: a frame whose app said GATE FAIL is not evidence, whatever
-    # the ink and the counters say about it.
-    failed = app_gate_failures(args.out)
-    if failed:
-        raise Failure(f"the app's own gate failed on {failed} line(s) while these frames were "
-                      f"taken (log: {os.path.join(args.out, 'app.log')}); the frames are not "
-                      f"evidence while that is true")
+    # The clock starts here: the app logs this run reads are the ones its own shots write, and
+    # they are found by being newer than this. It is a name of its own because `started` is
+    # reused inside the per-case loops below, and the last case's clock would then hide every log
+    # written before it.
+    run_started = time.time()
 
     # The report says which cases drew; the manifest says what each file's hash is. The report's
     # cases carry no hash, so a frame that asked the report for one got "unstated" for every
@@ -640,6 +669,15 @@ def main():
     with open(os.path.join(args.runner_temp, "gate-frames.txt"), "w", encoding="utf-8") as handle:
         for frame in frames:
             handle.write(frame + "\n")
+    # The app's own gates decide last, after the shots: a frame whose app said GATE FAIL is not
+    # evidence, whatever the ink and the counters say about it. Read here, because the logs this
+    # reads are the ones the shots above just wrote - asking at the top of the run found none and
+    # refused every frame for the wrong reason.
+    failed = app_gate_failures(args.runner_temp, run_started)
+    if failed:
+        raise Failure(f"the app's own gate failed on {failed} line(s) while these frames were "
+                      f"taken (logs under {args.runner_temp}); the frames are not evidence while "
+                      f"that is true")
     return 0
 
 
