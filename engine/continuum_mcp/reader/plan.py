@@ -5383,7 +5383,13 @@ def _recognise(drawing, wall_height: float | None = None) -> dict:
         _rung = {"measured": "observed", "derived": "derived",
                  "inferred": "inferred"}.get(_o.get("certainty") or "", "derived")
         _opening_rungs[_rung] = _opening_rungs.get(_rung, 0) + 1
-    _unit_rung = "observed" if (drawing.meta or {}).get("unit", {}).get("declared") else "inferred"
+    # The rung is set where the reading happened. A unit the file declares is read off the file,
+    # so it is observed; a unit the reader worked out is inferred. The lookup used to ask
+    # `meta["unit"]["declared"]`, a key the Drawing does not carry - so the answer was always
+    # "inferred", and 26-3, which declares metres in its header, was labelled a guess. A missing
+    # key is not evidence of a guess any more than it is evidence of a reading.
+    _declared_unit = (drawing.meta or {}).get("declared_unit") or {}
+    _unit_rung = "observed" if _declared_unit.get("insunits") else "inferred"
     counts["certainty"] = {
         "ladder": list(_LADDER),
         "walls": {"derived": len(walls)},
