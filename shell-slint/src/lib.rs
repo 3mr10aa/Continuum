@@ -8920,12 +8920,16 @@ fn open_link(url: &str) {
 /// One record row as the page draws it: a heading, an element, or one of an
 /// element's own fields, with the colour its kind wears.
 fn core_rows(rows: &[core::Row]) -> Vec<CoreRow> {
+    // Every number in a cell is isolated here, at the one place a row becomes a row on the
+    // window: a table cell is a line the app generates too, and on Overall_Plan twenty-four of
+    // them were refused by the gate while the page kept drawing them.
+    let iso = crate::core::page::state::PageState::isolate_numbers;
     rows.iter()
         .map(|r| CoreRow {
             head: r.kind == 0,
-            a: r.a.clone().into(),
-            b: r.b.clone().into(),
-            c: r.c.clone().into(),
+            a: iso(&r.a).into(),
+            b: iso(&r.b).into(),
+            c: iso(&r.c).into(),
             color: core_tint(r.tint),
             // 7 is a sentence that needs two lines, 9 is the same and it also takes a number.
             tall: r.tint == 7 || r.tint == 9,
@@ -9258,7 +9262,8 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
         let mut named: Vec<String> = Vec::new();
         for row in &rows {
             for text in [&row.a, &row.b, &row.c] {
-                if let Err(why) = crate::core::page::state::PageState::display_gate(text) {
+                let text = crate::core::page::state::PageState::isolate_numbers(text);
+                if let Err(why) = crate::core::page::state::PageState::display_gate(&text) {
                     refused += 1;
                     if named.len() < 5 {
                         named.push(why);
@@ -9549,7 +9554,10 @@ fn core_apply(ui: &AppWindow, c: &mut core::Core) {
             c.page_runtime.page.counts_line()
         );
     }
-    let status_line = c.page_runtime.page.counts_line();
+    // Every number in the two lines the page shows is isolated here, once, before the gate checks
+    // them and before the window is told what to draw.
+    let status_line = crate::core::page::state::PageState::isolate_numbers(
+        &c.page_runtime.page.counts_line());
     ui.set_core_status(status_line.clone().into());
     // The marker a frame waits for: printed from the one place that gives the strip its numbers,
     // and only once the page holds a drawing. A frame taken before this line is a photograph of

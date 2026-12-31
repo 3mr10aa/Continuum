@@ -957,6 +957,51 @@ impl PageState {
     /// left-to-right run is how four labelled counts came out as "5104 بداية مش على الصفحة
     /// 1509". Both are checked on the string before it is shown, so neither can come back
     /// quietly after a change.
+    /// The same line with every number in it isolated left-to-right.
+    ///
+    /// A Latin digit inside an Arabic sentence takes the sentence's direction, and a size reads
+    /// backwards - which is why the gate refuses one. Writing the isolation at every place a
+    /// sentence is built is a rule nobody keeps: this is the one place that applies it to a whole
+    /// line, and the gate stays as the check that it happened.
+    ///
+    /// Arabic-Indic digits (٠-٩), extended Arabic-Indic (۰-۹) and Latin digits are all isolated,
+    /// and a run carries its sign, its decimal point, its thousands comma and the multiplication
+    /// sign, so "40.31 × 0.23 × 3.00 م" and "حيطة W001" and "v0.8.0" all come out as runs a
+    /// reader sees in the order they were written.
+    pub fn isolate_numbers(line: &str) -> String {
+        let digit = |c: char| c.is_ascii_digit() || matches!(c as u32, 0x0660..=0x0669 | 0x06F0..=0x06F9);
+        // A number is not only its digits: "W001" and "v0.8.0" and "26-3.dwg" are one reading
+        // each, and isolating only the digits inside them leaves the run split at the letter and
+        // still refused. The token is the whole identifier.
+        let token_char = |c: char| c.is_ascii_alphanumeric() || digit(c)
+            || matches!(c, '.' | '_' | '-' | '/' | '+');
+        let chars: Vec<char> = line.chars().collect();
+        let mut out = String::with_capacity(line.len() + 8);
+        let mut i = 0usize;
+        while i < chars.len() {
+            let c = chars[i];
+            if !token_char(c) || (i > 0 && chars[i - 1] == '\u{2066}') {
+                out.push(c);
+                i += 1;
+                continue;
+            }
+            let mut end = i;
+            while end < chars.len() && token_char(chars[end]) {
+                end += 1;
+            }
+            let token: String = chars[i..end].iter().collect();
+            if token.chars().any(digit) {
+                out.push('\u{2066}');
+                out.push_str(&token);
+                out.push('\u{2069}');
+            } else {
+                out.push_str(&token);
+            }
+            i = end;
+        }
+        out
+    }
+
     pub fn display_gate(line: &str) -> Result<(), String> {
         let chars: Vec<char> = line.chars().collect();
         let arabic = |c: char| matches!(c as u32, 0x0600..=0x06FF | 0x0750..=0x077F);
