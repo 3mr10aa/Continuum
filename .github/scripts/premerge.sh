@@ -78,7 +78,17 @@ if command -v python3 >/dev/null 2>&1 && ( cd engine && python3 -c "import pytes
     say "pytest: $(grep -Eo '[0-9]+ passed[^=]*' /tmp/premerge-pytest.txt | tail -1 || echo 'finished')"
   else
     say "FAIL: the engine suite is red:"
-    grep -E '^(FAILED|ERROR) |^(FAILED|ERROR):|^tests/.*: (AssertionError|Error)' /tmp/premerge-pytest.txt | head -12 | sed 's/^/    /'
+    reasons=$(grep -E '^(FAILED|ERROR) |^(FAILED|ERROR):|^tests/.*: (AssertionError|Error)' /tmp/premerge-pytest.txt | head -12)
+    if [ -n "$reasons" ]; then
+      printf '%s\n' "$reasons" | sed 's/^/    /'
+    else
+      # Run 52972125549: the gate went red in five seconds and printed no reason at all - pytest
+      # had exited non-zero without a line this grep knows (a conftest that would not import, an
+      # internal error, a usage error). A refusal with no reason is the silent failure this whole
+      # script exists to stop, so when nothing matches, the tail of the log IS the reason.
+      say "    (no FAILED or ERROR line - the last 30 lines of the log are the reason)"
+      tail -30 /tmp/premerge-pytest.txt | sed 's/^/    /'
+    fi
     say "    the whole log: /tmp/premerge-pytest.txt"
     fail=1
   fi

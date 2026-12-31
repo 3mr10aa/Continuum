@@ -18,10 +18,20 @@ from __future__ import annotations
 
 import importlib.util
 import sys
+import types
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS = ROOT / ".github" / "scripts"
+# core_shot.py draws with Pillow and grabs the screen. Pillow is an extra of the engine, not a
+# dependency of this suite, and this suite is where the rule has to hold: the rule under test
+# compares a log line with a name, and a missing picture library must not be able to turn that
+# into "no test ran". The stand-in is only for the import; nothing here draws.
+if "PIL" not in sys.modules:
+    _pil = types.ModuleType("PIL")
+    for _name in ("Image", "ImageDraw", "ImageGrab"):
+        setattr(_pil, _name, types.SimpleNamespace())
+    sys.modules["PIL"] = _pil
 # core_shot.py imports its sibling gate_log the way the workflow runs it, with the script's own
 # directory on the path. The test has to give it the same.
 if str(SCRIPTS) not in sys.path:
