@@ -18,8 +18,21 @@ from . import memory_budget
 import re
 from pathlib import Path
 
-SUPPORTED_SUFFIXES = (".dxf", ".dwg", ".ifc", ".rvt", ".pdf", ".png", ".jpg", ".jpeg",
-                      ".tif", ".tiff", ".bmp")
+#: The formats that produce a drawing here, and only those. `.rvt`, `.png` and the rest of the
+#: rasters were on this list, so a caller asking "can this reader open a .png?" was told yes and
+#: then given a refusal: the list said supported and the code said no, and the list was the one
+#: exported. Two lists now, each true.
+SUPPORTED_SUFFIXES = (".dxf", ".dwg", ".ifc", ".pdf")
+
+#: The formats this reader recognises and always refuses, with the refusal each one gives. A
+#: picture is pixels and a Revit model's geometry is not published: both are named, neither is
+#: silent, and neither is on the supported list.
+REFUSED_SUFFIXES = {
+    ".rvt": "rvt_geometry_unpublished",
+    ".png": "raster_needs_vector", ".jpg": "raster_needs_vector",
+    ".jpeg": "raster_needs_vector", ".tif": "raster_needs_vector",
+    ".tiff": "raster_needs_vector", ".bmp": "raster_needs_vector",
+}
 
 #: A layer name -> what the drawing uses it for. The names are the drawing's own, in the
 #: three languages the drawings in this project carry: German practice names (a_bu_*),
@@ -1489,7 +1502,10 @@ def open_drawing(path, pdf_scale: float | None = None) -> Drawing:
             "DXF/PDF from the program that made it, or vectorise the scan first.")
     raise Refusal("unsupported_format",
                   f"{file.name}: {suffix or 'no suffix'} is not a drawing format this build reads. "
-                  f"It reads: {', '.join(SUPPORTED_SUFFIXES)}.")
+                  f"It reads: {', '.join(SUPPORTED_SUFFIXES)}. It also recognises "
+                  f"{', '.join(sorted(REFUSED_SUFFIXES))} and refuses them by name, each with its "
+                  f"own reason - a picture is pixels and a Revit model's geometry is not "
+                  f"published.")
 
 
 def _from_pdf(path: Path, scale: float | None) -> Drawing:

@@ -15,11 +15,11 @@ and one set of numbers. What this package does, in order:
 4. `render.plan_svg` draws the plan the reader understood, with the counts printed on
    the frame, so the drawing can be checked against a reference by eye.
 """
-from .drawing import Drawing, Refusal, open_drawing, SUPPORTED_SUFFIXES
+from .drawing import Drawing, Refusal, open_drawing, SUPPORTED_SUFFIXES, REFUSED_SUFFIXES
 from .classify import classify
 from .plan import recognise
 from .render import plan_svg
 from .model import build_model, SCHEMA
 
-__all__ = ["Drawing", "Refusal", "open_drawing", "SUPPORTED_SUFFIXES", "classify",
+__all__ = ["Drawing", "Refusal", "open_drawing", "SUPPORTED_SUFFIXES", "REFUSED_SUFFIXES", "classify",
            "recognise", "plan_svg", "build_model", "SCHEMA"]
