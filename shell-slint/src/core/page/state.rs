@@ -903,11 +903,19 @@ impl PageState {
     /// how a strip that did not fit was measured as fitting, and the last words of the line -
     /// the ones that explain the drawing - went past the window's edge.
     fn word_px(word: &str, font_px: f32) -> f32 {
-        let n = word.chars().count() as f32;
-        let widest = word
-            .chars()
-            .map(|c| Self::char_px(c, font_px))
-            .fold(0.0f32, f32::max);
+        // The isolation marks are not drawn: they cost no width, and counting them made every
+        // isolated line half again as wide as the same line unisolated, so `strip_fits` refused
+        // lines that had fitted before the isolation was added.
+        let mut n = 0.0f32;
+        let mut widest = 0.0f32;
+        for c in word.chars() {
+            let w = Self::char_px(c, font_px);
+            if w <= 0.0 {
+                continue;
+            }
+            n += 1.0;
+            widest = widest.max(w);
+        }
         n * widest
     }
 
@@ -972,25 +980,53 @@ impl PageState {
         let digit = |c: char| c.is_ascii_digit() || matches!(c as u32, 0x0660..=0x0669 | 0x06F0..=0x06F9);
         // A number is not only its digits: "W001" and "v0.8.0" and "26-3.dwg" are one reading
         // each, and isolating only the digits inside them leaves the run split at the letter and
-        // still refused. The token is the whole identifier.
+        // still refused. The token is the whole identifier, and it carries the typographic minus
+        // (U+2212) as its sign because a size can be written with one.
         let token_char = |c: char| c.is_ascii_alphanumeric() || digit(c)
-            || matches!(c, '.' | '_' | '-' | '/' | '+');
+            || matches!(c, '.' | '_' | '-' | '/' | '+' | '\u{2212}');
         let chars: Vec<char> = line.chars().collect();
+        // A comma is part of a number only between two digits: "27,028" is one number, and the
+        // comma that separates two counts is a separator. Reading every comma as part of the
+        // token put the separator inside a left-to-right run, and reading none of them split
+        // "27,028" into "27" and "028".
+        let joins = |i: usize| -> bool {
+            chars[i] == ','
+                && i > 0
+                && i + 1 < chars.len()
+                && digit(chars[i - 1])
+                && digit(chars[i + 1])
+        };
         let mut out = String::with_capacity(line.len() + 8);
+        // The isolation this line already has. Running the pass over its own output used to give
+        // "W001" -> "W001", and a line the page rebuilt from a line it had already
+        // isolated grew a second pair of marks every time.
+        let mut depth = 0usize;
         let mut i = 0usize;
         while i < chars.len() {
             let c = chars[i];
-            if !token_char(c) || (i > 0 && chars[i - 1] == '\u{2066}') {
+            if c == '\u{2066}' {
+                depth += 1;
+                out.push(c);
+                i += 1;
+                continue;
+            }
+            if c == '\u{2069}' {
+                depth = depth.saturating_sub(1);
+                out.push(c);
+                i += 1;
+                continue;
+            }
+            if !(token_char(c) || joins(i)) {
                 out.push(c);
                 i += 1;
                 continue;
             }
             let mut end = i;
-            while end < chars.len() && token_char(chars[end]) {
+            while end < chars.len() && (token_char(chars[end]) || joins(end)) {
                 end += 1;
             }
             let token: String = chars[i..end].iter().collect();
-            if token.chars().any(digit) {
+            if token.chars().any(digit) && depth == 0 {
                 out.push('\u{2066}');
                 out.push_str(&token);
                 out.push('\u{2069}');
@@ -1005,7 +1041,21 @@ impl PageState {
     pub fn display_gate(line: &str) -> Result<(), String> {
         let chars: Vec<char> = line.chars().collect();
         let arabic = |c: char| matches!(c as u32, 0x0600..=0x06FF | 0x0750..=0x077F);
+        // A number is safe when it is inside an isolation that is open around it. The check
+        // used to be "the character before the digit is an LRI", which refused "W001" and
+        // "26-3.dwg" after they had been isolated correctly - the mark is before the W and
+        // before the 2, not before the first digit - and refused a sign in front of a number
+        // for the same reason. The depth says what the rule actually is.
+        let mut depth = 0usize;
         for (i, ch) in chars.iter().enumerate() {
+            if *ch == '\u{2066}' {
+                depth += 1;
+                continue;
+            }
+            if *ch == '\u{2069}' {
+                depth = depth.saturating_sub(1);
+                continue;
+            }
             if *ch == '.' {
                 let before = i.checked_sub(1).map(|j| chars[j]);
                 let after = chars.get(i + 1).copied();
@@ -1013,28 +1063,13 @@ impl PageState {
                     return Err(format!("نقطة لاتينية جوّه كلمة عربية: {line}"));
                 }
             }
-            if ch.is_ascii_digit() {
-                let prev = i.checked_sub(1).map(|j| chars[j]);
-                // A run starts at the first digit that is not preceded by a digit and not by
-                // the point of its own decimal part: "8.40" is one number, not two.
-                // A grouped number is one run: in "27,028" the digits after the comma are the
-                // same number, and reading the comma as the end of the run refused every count
-                // this page prints - the gate fired on its own correct output. A Latin comma is
-                // only ever the thousands mark here; the sentence separator is the Arabic "،".
-                let starts_run = !prev.map_or(false, |p| p.is_ascii_digit() || p == '.' || p == ',');
-                if starts_run {
-                    // A number may carry its sign, and the sign has to be inside the same
-                    // left-to-right run: "-29.70" is one number with an LRI in front of the
-                    // minus, not a number that starts after the minus.
-                    let inside = match prev {
-                        Some('\u{2066}') => true,
-                        Some('-' | '+') => i.checked_sub(2).map(|j| chars[j]) == Some('\u{2066}'),
-                        _ => false,
-                    };
-                    if !inside {
-                        return Err(format!("رقم في سطر عربي من غير عزل: {line}"));
-                    }
-                }
+            // Every Latin digit on a line the page draws sits inside an isolation, and the
+            // depth is where it sits that says so. Reading the character before the digit was
+            // the wrong question: it refused "W001" and "26-3.dwg" after they had been
+            // isolated correctly, and it let a number whose isolation closed at the comma
+            // through. There is no case where a digit outside an open isolation is wanted.
+            if ch.is_ascii_digit() && depth == 0 {
+                return Err(format!("رقم في سطر عربي من غير عزل: {line}"));
             }
         }
         Ok(())
