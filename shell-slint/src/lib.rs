@@ -12096,8 +12096,15 @@ fn core_show_answer(
                             // type and it belongs on the line under the numbers.
                             if n("not_drawn") > 0 {
                                 let tail = if said.is_empty() { String::new() } else { format!(" ({said})") };
+                                // Both the count and the reason the engine gave are numbers and
+                                // Latin text on an Arabic line: "1 مش مرسوم (point x1)" carried a
+                                // bare "1" and a bare "x1" into the reason of every frame that
+                                // dropped a primitive, and the display gate refused all of them.
                                 c.add_reason(trf(
-                                    format!("{} مش مرسوم{tail}", n("not_drawn")),
+                                    format!("{} مش مرسوم{}",
+                                            crate::core::page::state::PageState::isolated(n("not_drawn")),
+                                            if tail.is_empty() { String::new() }
+                                            else { format!(" {}", crate::core::page::state::PageState::isolated(&tail)) }),
                                     format!("{} not drawn{tail}", n("not_drawn")),
                                 ));
                             }
@@ -12153,7 +12160,12 @@ fn core_show_answer(
                                             // was refused by the isolation gate on every frame.
                                             format!("{} مش مرسوم{} · الأبعاد {} مقروءة · {} مش مرسومة",
                                                     crate::core::page::state::PageState::isolated(u),
-                                                    if said.is_empty() { String::new() } else { format!(" ({said})") },
+                                                    // The engine's own words carry numbers too:
+                                                    // "(point x1)" is Latin text with a digit,
+                                                    // and it was the one bare run left in this
+                                                    // sentence on seventeen frames.
+                                                    if said.is_empty() { String::new() }
+                                                    else { format!(" ({})", crate::core::page::state::PageState::isolated(&said)) },
                                                     crate::core::page::state::PageState::isolated(dr),
                                                     crate::core::page::state::PageState::isolated(du)),
                                             format!("{u} not drawn{} · dimensions {dr} read · {du} not drawn",
