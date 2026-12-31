@@ -1265,6 +1265,9 @@ def _from_dxf(path: Path) -> Drawing:
             # drawing were counted by the parser and absent from the Drawing, so nothing above
             # could name them, hide their layer, or say what they measured.
             "annotations": read.get("annotations") or [],
+            # The shapes those annotations draw, so a page can draw them as their own layer
+            # instead of a page of geometry with the dimensions missing.
+            "annotation_graphics": read.get("annotation_graphics") or [],
             "unsupported": read.get("unsupported") or {},
             # The same list with a handle on every record: "87 unread" says nothing a person can
             # act on, "ATTRIB 3F2A, 3F2B, ..." says which ones.

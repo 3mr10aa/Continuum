@@ -1713,6 +1713,12 @@ def read_dxf(path, unitless_mm: float = 1.0, max_bytes: int | None = None) -> di
                                 if e["annotation"] == "dimension" else {})}
                             for e in expander.out
                             if e.get("annotation") == "dimension"] + list(expander.annotations),
+            # The shapes the annotations draw - a dimension's extension lines, dimension line,
+            # arrows and text; a hatch's pattern; a leader's line. They are not building
+            # geometry and they are not in `entities`, but a drawing shown without its
+            # dimensions is not the drawing: this is the layer a page draws on top, each shape
+            # carrying its `parent` (the record it belongs to) and the layer the file wrote.
+            "annotation_graphics": [e for e in expander.out if e.get("annotation")],
             # The rounding applied to every measured number in the ledger, named so a number
             # that was rounded is never read as a number that was measured to that digit.
             "annotation_rounding": {"decimals_mm": expander.ANNOTATION_DECIMALS_MM,
