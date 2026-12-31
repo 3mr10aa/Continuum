@@ -91,6 +91,21 @@ def counter_value(line, key):
     return int(found.group(1)) if found else None
 
 
+def loading_frame_state(loading_exists, skipped, loading_digest, frame_digest):
+    """What the frame taken during the read turned out to be.
+
+    skipped:  the drawing was already on screen when the picture was due, so none was written -
+              the read was over before the frame, and there is nothing to compare.
+    same:     a file was written and it is the finished frame byte for byte - the skip did not
+              fire, and what exists is one picture under two names.
+    distinct: a real loading frame, different from the finished one.
+    missing:  nothing was written and nothing said why.
+    """
+    if loading_exists:
+        return "same" if loading_digest == frame_digest else "distinct"
+    return "skipped" if skipped else "missing"
+
+
 def classify_frame(ink, region, counters, sibling_ink, ink_floor=INK_FLOOR):
     """DRAWN, EMPTY-NO-SOLIDS, BLANK or NOT-MEASURED, from what was measured and what the app said.
 
@@ -440,6 +455,7 @@ def main():
                     # show it. This one is taken eight seconds in, on the same file, and it is
                     # not required - a read served from the engine's cache is over before the
                     # frame - but when it exists it is the only proof the line is drawn.
+                    loading_skipped = False
                     try:
                         started_loading = time.time()
                         run([sys.executable, os.path.join(".github", "scripts", "core_shot.py"),
@@ -451,6 +467,18 @@ def main():
                         if loading is not None:
                             shutil.copyfile(loading, os.path.join(args.out, out_name.replace(".png", "-loading.png")))
                             print(f"gate user drawing loading: {out_name.replace('.png', '-loading.png')} copied")
+                        elif newest(args.runner_temp, "loading-skipped.txt", started_loading) is not None:
+                            # The shot looked and found the drawing already in: the read was over
+                            # before the picture, so there was never a loading moment to record.
+                            # Saying that is the fact; writing the finished page under the loading
+                            # name and refusing it afterwards is what made run 52956278952 red for
+                            # a reason nobody could act on.
+                            loading_skipped = True
+                            print("gate user drawing loading: skipped: the drawing was already on "
+                                  "screen before the picture, so there was no read to photograph")
+                            summary("his drawing: loading frame skipped - the drawing was already on "
+                                    "screen before the picture, so there was nothing loading to "
+                                    "photograph")
                         else:
                             print("gate user drawing loading: no frame was written while it read")
                     except Failure as error:
@@ -496,22 +524,32 @@ def main():
                         # And the one check that settles whether the gate proved the drawing or
                         # the loading screen: the two pictures must not be the same picture.
                         loading_picture = os.path.join(args.out, out_name.replace(".png", "-loading.png"))
-                        if os.path.exists(loading_picture):
+                        loading_exists = os.path.exists(loading_picture)
+                        loading_digest = ""
+                        if loading_exists:
                             with open(loading_picture, "rb") as handle:
                                 loading_digest = hashlib.sha256(handle.read()).hexdigest()
                             print(f"gate user drawing loading sha256={loading_digest}")
-                            if loading_digest == digest:
-                                line = (f"GATE INCOMPLETE - frame not photographed: {out_name} is the "
-                                        f"loading frame byte for byte (sha256 {digest[:16]}), so the "
-                                        "gate would prove a page with no drawing on it")
-                                print(line)
-                                summary(line)
-                                with open(os.path.join(args.out, "gate-user-frame.missing"), "w",
-                                          encoding="utf-8") as handle:
-                                    handle.write(line + "\n")
-                        else:
-                            # No loading frame means the guard did not run. Said out loud, because
-                            # a silent line reads as a guard that ran and passed.
+                        state = loading_frame_state(loading_exists, loading_skipped,
+                                                    loading_digest, digest)
+                        if state == "same":
+                            # Not "the gate would prove a page with no drawing": the page HAS the
+                            # drawing, and that is exactly why the second file is the first one.
+                            line = (f"GATE INCOMPLETE - no loading frame: {out_name} and "
+                                    f"{out_name.replace('.png', '-loading.png')} are one picture "
+                                    f"(sha256 {digest[:16]}), so the frame taken during the read "
+                                    "is a photograph of the finished page")
+                            print(line)
+                            summary(line)
+                            with open(os.path.join(args.out, "gate-user-frame.missing"), "w",
+                                      encoding="utf-8") as handle:
+                                handle.write(line + "\n")
+                        elif state == "distinct":
+                            print(f"gate user drawing loading: a different picture from {out_name}, "
+                                  "so the frame the gate proves is a frame after the read")
+                        elif state == "missing":
+                            # No loading frame and no reason given: the guard did not run. Said out
+                            # loud, because a silent line reads as a guard that ran and passed.
                             print("gate user drawing loading: not_measured, the two frames were not compared")
                             summary(f"his drawing: loading frame not_measured, so {out_name} was not "
                                     "checked against it")

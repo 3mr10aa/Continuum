@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-31T12:18Z",
+ "generated_at": "2026-12-31T12:19Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -689,8 +689,8 @@
   },
   {
    "path": ".github/scripts/core_shot.py",
-   "bytes": 22275,
-   "sha256": "192b2b0a36a2aeaa55475d95573e29dad8ce2fd61c81cc5baf1405b1dcefcd7e",
+   "bytes": 24362,
+   "sha256": "f401da27b852de299a737cff6a0f69307998d2ed57ee7f717a5893fbfac9c6cf",
    "state": "unclassified"
   },
   {
@@ -749,8 +749,8 @@
   },
   {
    "path": ".github/scripts/gate_photo.py",
-   "bytes": 41134,
-   "sha256": "34388f143513f808f648cf836d627d6678da5e9e4961ba4e1fd1362a5cb5e738",
+   "bytes": 43771,
+   "sha256": "9ae80357c57224e883fbcf36ac1e151547a9bff86be7fa53559759411c458bc7",
    "state": "unclassified"
   },
   {
@@ -4513,6 +4513,12 @@
    "path": "engine/tests/test_the_backup_routes_copy_check_and_put_back.py",
    "bytes": 5915,
    "sha256": "f9e901c56f463534a908b5164459cde4ddfeb338d6726fa60cce01798eee3b33",
+   "state": "unclassified"
+  },
+  {
+   "path": "engine/tests/test_the_loading_frame_is_skipped_when_the_read_is_over.py",
+   "bytes": 3746,
+   "sha256": "44ec7078d78d80ca6c984769289e3c0507f98dac26dad059e91210078a753884",
    "state": "unclassified"
   },
   {
@@ -11335,6 +11341,7 @@
   "engine/tests/test_terms_correct.py",
   "engine/tests/test_test_runner.py",
   "engine/tests/test_the_backup_routes_copy_check_and_put_back.py",
+  "engine/tests/test_the_loading_frame_is_skipped_when_the_read_is_over.py",
   "engine/tests/test_the_turn_is_measured_by_what_it_leaves.py",
   "engine/tests/test_tool_call_from_text.py",
   "engine/tests/test_tool_classes.py",

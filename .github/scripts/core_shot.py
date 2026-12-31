@@ -22,9 +22,13 @@ import time
 
 from PIL import Image, ImageDraw, ImageGrab
 
-user32 = ctypes.windll.user32
-gdi32 = ctypes.windll.gdi32
-user32.SetProcessDPIAware()
+try:
+    user32 = ctypes.windll.user32
+    gdi32 = ctypes.windll.gdi32
+    user32.SetProcessDPIAware()
+except AttributeError:  # not Windows: this file is imported by the tests for its rules only
+    user32 = None
+    gdi32 = None
 
 PW_RENDERFULLCONTENT = 0x00000002
 
@@ -136,6 +140,19 @@ def drew_something(image):
     return colours is None or len(colours) > 8
 
 
+def loading_frame_verdict(log_text):
+    """What the frame taken during the read is: 'taken' or 'skipped'.
+
+    That frame is evidence only while there is still a read to be inside. When the drawing is
+    already on screen at the moment of the picture, what would be written is the finished page
+    under a name that claims it is the loading one - two files, one picture. The gate then
+    compared a frame to itself and called it a failure: run 52956278952, step 98, said
+    `gate-user-drawing.png is the loading frame byte for byte (sha256 8b470d9f...)` while the
+    same log printed `ink_px=71117 ... DRAWN`. The photograph was wrong, not the gate.
+    """
+    return "skipped" if "has_drawing=true" in log_text else "taken"
+
+
 def main() -> int:
     if len(sys.argv) < 3:
         print("error: the app's exe and the view to photograph (plan or 3d) are both required",
@@ -194,6 +211,14 @@ def main() -> int:
     else:
         print("nothing is opened: this frame is the empty canvas, for another frame to be measured against")
 
+    if drawing and during_load:
+        # The engine's cache is on disk and shared by every process, so a second run of the same
+        # file is answered from the first run's cache - 57.8 ms for a drawing that takes 71
+        # seconds to read - and the frame meant to be the page during a read shows a finished
+        # drawing. The bypass has to be in the child's environment before it starts: setting it
+        # after Popen changes a dict the child has already copied, which is what this script did
+        # until now, and it is why the cache was never actually bypassed.
+        env["CONTINUUM_NO_CACHE"] = "1"
     log = open(os.path.join(outdir, "app.log"), "wb")
     proc = subprocess.Popen([exe], env=env, stdout=log, stderr=log)
     try:
@@ -217,11 +242,20 @@ def main() -> int:
                 # Long enough for the engine to have said its first stage, short enough that the
                 # read of a 25,000-primitive drawing is still running: his plan takes 71 seconds.
                 time.sleep(8)
-                # The engine's cache is on disk and shared by every process, so the second run of
-                # the same file was answered from the first run's cache in 57.8 ms and this frame
-                # - meant to be the page during a read - showed a finished drawing. With the cache
-                # out of the way the read is really running when the picture is taken.
-                env["CONTINUUM_NO_CACHE"] = "1"
+                log.flush()
+                with open(log.name, "r", encoding="utf-8", errors="replace") as handle:
+                    verdict = loading_frame_verdict(handle.read())
+                if verdict == "skipped":
+                    # Nothing is written: a file here would be the finished page wearing the
+                    # loading name, and the gate would have to refuse it. The marker is what
+                    # tells the gate the picture was skipped on purpose rather than lost.
+                    print("during load: skipped: the drawing was already on screen before the "
+                          "picture, so there is no loading frame to take")
+                    with open(os.path.join(outdir, "loading-skipped.txt"), "w",
+                              encoding="utf-8") as handle:
+                        handle.write("skipped: the drawing was already on screen before the "
+                                     "picture, so no loading frame was written\n")
+                    return 0
                 print("during load: the frame is taken while the drawing is still being read, "
                       "with the answer cache bypassed")
             deadline = time.time() + 180
