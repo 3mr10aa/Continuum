@@ -2,8 +2,8 @@
   "why": "The frame every later photograph of this drawing is measured against. Written when the drawing, the window size and the build that drew it were all checked by eye.",
   "frame": "gate-user-drawing.png",
   "drawing": "Overall_Plan.dwg",
-  "run": null,
-  "commit": null,
-  "date": null,
-  "note": "Empty until a frame has been looked at. A baseline nobody has seen is a baseline that makes every later frame wrong in the same way."
+  "run": "52948837531",
+  "commit": "d8cc2f07e9e129531d09dd31d851e3291167785a",
+  "date": "2026-12-31",
+  "note": "Looked at, not assumed: the dimension row under the drawing reads `حيطة W001 40.31 × 0.23 × 3.00 م` - length, thickness, height, in that order. The frame of run 52938795343 read the same row as `3.00 × 0.23 × 40.31`; run 52948837531 is the first frame since then that reads it in the order the builder writes it (core/mod.rs:935), so this is the frame a later photograph is measured against."
 }

@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-31T10:33Z",
+ "generated_at": "2026-12-31T11:26Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -9575,14 +9575,20 @@
   },
   {
    "path": "shell-slint/tests/frames/baseline/README.md",
-   "bytes": 1274,
-   "sha256": "82acbb1d4258753bf7df1a978d6349bea6e56d780c6bfc72fdbfa69dceeec9d5",
+   "bytes": 2013,
+   "sha256": "19efd66294812f765f07daacf059729b66575b74e5e1bd46a301b9b6c1e00487",
    "state": "unclassified"
   },
   {
    "path": "shell-slint/tests/frames/baseline/baseline.json",
-   "bytes": 443,
-   "sha256": "ac54a1aec9d5ff76de75eb457c6dcfe44092f5925f2a01e8bd59b787a476c61b",
+   "bytes": 766,
+   "sha256": "870615a783737b803f053a985c2ba85b3108e586dc034df2a440279da9744c5f",
+   "state": "unclassified"
+  },
+  {
+   "path": "shell-slint/tests/frames/baseline/gate-user-drawing.png",
+   "bytes": 281467,
+   "sha256": "8b470d9fd7e5012ccd155028942e2699623d7b9e464365dbdf281c5c8e370784",
    "state": "unclassified"
   },
   {
@@ -12174,6 +12180,7 @@
   "shell-slint/tests/core_integration_source_check.py",
   "shell-slint/tests/frames/baseline/README.md",
   "shell-slint/tests/frames/baseline/baseline.json",
+  "shell-slint/tests/frames/baseline/gate-user-drawing.png",
   "shell-slint/tools/pkgconfig/fontconfig.pc",
   "shell-slint/tools/pkgconfig/lib/libfontconfig.so",
   "shell/.gitattributes",
