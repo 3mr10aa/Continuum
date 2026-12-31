@@ -18513,7 +18513,11 @@ fn seed_chat(rows: &std::rc::Rc<slint::VecModel<Msg>>, v: &serde_json::Value) ->
             picture: slint::Image::default(),
             blocks: rows_of(text),
             pics: std::rc::Rc::new(slint::VecModel::from(pics)).into(),
-            ops: std::rc::Rc::new(slint::VecModel::from(Vec::<Op>::new())).into(),
+            // The fixture's own operations, through the same reader a saved turn uses. An
+            // empty list here would have drawn a chat with no arrow in it and proved
+            // nothing about the arrow - the frame is taken to see the control, so the
+            // fixture has to carry one.
+            ops: std::rc::Rc::new(slint::VecModel::from(ops_of(&m))).into(),
             });
         n += 1;
     }
