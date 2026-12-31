@@ -97,3 +97,55 @@ def test_a_bed_beside_the_room_is_not_a_fifth_wall(tmp_path):
         f"it says {lost}")
     assert model["ledger"]["complete"] is False, (
         "a drawing with eight unclaimed lines is not a complete reading")
+
+
+def test_the_named_layer_does_not_stop_the_geometry_being_asked(tmp_path):
+    """Four walls on A-WALL used to end the search: the layer 0 room was never looked at.
+
+    The names are a candidate, not a verdict. A drawing with one room on a layer named for
+    walls and a second room on layer 0 has two rooms, and the reading has to find both.
+    """
+    path = os.path.join(str(tmp_path), "two-rooms.dxf")
+    document = ezdxf.new("R2000", setup=False)
+    document.header["$INSUNITS"] = 4
+    space = document.modelspace()
+    _room(space, "A-WALL", 6000.0, 4000.0, 230.0)
+    inner = [(8000.0, 0.0), (14000.0, 0.0), (14000.0, 4000.0), (8000.0, 4000.0)]
+    for index in range(4):
+        x1, y1 = inner[index]
+        x2, y2 = inner[(index + 1) % 4]
+        _pair(space, "0", x1, y1, x2, y2, 230.0)
+    document.saveas(path)
+
+    from continuum_mcp.reader import build_model
+
+    model = build_model(path)
+    assert model["counts"]["walls"] == 8, (
+        "four walls on A-WALL and four on layer 0; the reading found "
+        f"{model['counts']['walls']}. A named wall layer answers for itself, not for the "
+        "rest of the drawing.")
+
+
+def test_a_floor_covering_is_not_asked_whether_it_is_a_wall(tmp_path):
+    """The geometry claimed a carpet's edges on 26-3 and the drawing went from 220 to 484.
+
+    A floor covering is drawn as long parallel lines and pairs exactly like a wall. The layer's
+    own role says it is not structure, so it is not asked, and it is recorded by name.
+    """
+    path = os.path.join(str(tmp_path), "floor-covering.dxf")
+    document = ezdxf.new("R2000", setup=False)
+    document.header["$INSUNITS"] = 4
+    space = document.modelspace()
+    _room(space, "A-WALL", 6000.0, 4000.0, 230.0)
+    _room(space, "A-FLOR-FINISH", 4000.0, 3000.0, 120.0)
+    document.saveas(path)
+
+    from continuum_mcp.reader import build_model
+
+    model = build_model(path)
+    assert model["counts"]["walls"] == 4, (
+        "one room on A-WALL and a floor covering inside it; the reading found "
+        f"{model['counts']['walls']} walls")
+    refused = ((model["ledger"].get("lost_linework") or {})
+               .get("layers_refused_by_geometry") or {})
+    assert refused.get("A-FLOR-FINISH", {}).get("reason") == "layer_is_not_structure", refused

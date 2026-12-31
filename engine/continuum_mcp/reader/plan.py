@@ -3195,7 +3195,7 @@ def _closed_pair(segs, body, tol=5.0, gap=MERGE_GAP * 2.0) -> bool:
     return closes == 2
 
 
-def _walls_by_geometry(building, known_walls, min_pairs=2):
+def _walls_by_geometry(building, known_walls, min_pairs=2, skip=()):
     """Layers that carry walls but do not say so in their name.
 
     A layer called Paredes can hold 60 short marks and no wall at all while the building stands
@@ -3215,6 +3215,15 @@ def _walls_by_geometry(building, known_walls, min_pairs=2):
     faces = {}
     for name in building.layers:
         if name in known_walls:
+            continue
+        # A layer the file itself puts to another use - a floor covering, a fill, a piece of
+        # text - is not asked whether it is a wall. It is named here with the reason rather
+        # than dropped: on 26-3 the geometry claimed `a_bu_floorcover_e_U1` with 390 pairs and
+        # the drawing went from 220 walls to 484, because a carpet's edges are drawn as long
+        # parallel lines and pair exactly like a wall's faces do.
+        if name in skip:
+            refused[name] = {"reason": "layer_is_not_structure", "segments": 0, "pairs": 0,
+                             "network": 0}
             continue
         segs = _segments(building, {name})
         if len(segs) < 4:
@@ -4438,15 +4447,24 @@ def _recognise(drawing, wall_height: float | None = None) -> dict:
                    and not prim.get("fill") and prim.get("pattern") is None)
     empty_named = {name for name in cut_wall_layers if name not in named_layers_with_walls
                    and _linework(name) >= 20}
+    # The geometry runs on every drawing, always. It used to run only when the named layers
+    # produced fewer than four walls: a drawing with four walls on A-WALL and a room on layer 0
+    # was read as the four walls and nothing else, because the names had already "answered".
+    # The names are a candidate, not a verdict - the geometry is asked what the remaining
+    # linework is, and a layer it claims is added to the wall layers rather than replacing them.
     geometry_rules = {}
-    if len(named_walls) < 4 or empty_named:
-        by_geometry = _walls_by_geometry(building, cut_wall_layers)
-        geometry_rules = by_geometry.pop("_rules", {})
-        geometry_refused = by_geometry.pop("_refused", {})
-        geometry_faces = by_geometry.pop("_faces", {})
-        if by_geometry:
-            cut_wall_layers = set(cut_wall_layers) | set(by_geometry)
-            segs = _segments(building, cut_wall_layers)
+    # Layers the file puts to a use other than structure. The geometry is asked about every
+    # layer that is not already a wall layer and not one of these; these are recorded by name.
+    not_structure = {n for n, r in roles.items()
+                     if r in ("floor", "furniture", "text", "annotation", "dimension",
+                              "hatch", "axis", "grid", "fill", "title")}
+    by_geometry = _walls_by_geometry(building, cut_wall_layers, skip=not_structure)
+    geometry_rules = by_geometry.pop("_rules", {})
+    geometry_refused = by_geometry.pop("_refused", {})
+    geometry_faces = by_geometry.pop("_faces", {})
+    if by_geometry:
+        cut_wall_layers = set(cut_wall_layers) | set(by_geometry)
+        segs = _segments(building, cut_wall_layers)
     thickness_bands = _bands_for(segs)
     # The fallback band may only guess where the file itself says it is a building: a dimension
     # is drawn on a plan and not on a table.
