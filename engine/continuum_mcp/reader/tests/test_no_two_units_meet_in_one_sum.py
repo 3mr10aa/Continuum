@@ -45,7 +45,11 @@ def test_the_header_and_the_primitives_are_compared_in_one_unit(drawing_path):
     meta = open_drawing(str(drawing_path)).meta
     outliers = meta["extent_outliers"]
     assert outliers["count"] == 1
-    assert outliers["of_primitives"] == 11029
+    # 10,681: the count of primitives, after the attribute decision of 31 December removed the
+    # 228 attribute texts that were drawn twice and the 120 field templates drawn beside them
+    # (11,029 - 228 - 120). The docstring above still says 11,029 because that is the number the
+    # unit defect was found with; this is the number the file has now.
+    assert outliers["of_primitives"] == 10681
     # The one that is outside is 9.4 km away, and it is named.
     assert outliers["furthest"][0]["handle"] == "BD7D1"
     assert max(meta["extent_of_the_drawing_mm"]) < 200_000.0

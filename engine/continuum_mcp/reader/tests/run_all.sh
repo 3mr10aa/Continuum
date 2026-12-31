@@ -20,6 +20,14 @@ JOBS=${JOBS:-4}
 PER_FILE_TIMEOUT=${PER_FILE_TIMEOUT:-120}
 LOG=${LOG:-/tmp/reader-suite}
 mkdir -p "$LOG"
+# A result from before the code changed is not a result. The commit the logs were taken at is
+# written beside them, and a different commit throws them away: reusing a green log for code that
+# has since changed is the same lie as a green tick over a test that never ran.
+head=$(git -C "$PWD/../../../.." rev-parse HEAD 2>/dev/null || echo unknown)
+if [ "$(cat "$LOG/.head" 2>/dev/null)" != "$head" ]; then
+    rm -f "$LOG"/*.log "$LOG/summary.tsv"
+    printf "%s" "$head" > "$LOG/.head"
+fi
 
 run_one() {
     file="$1"
