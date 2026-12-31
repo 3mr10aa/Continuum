@@ -863,9 +863,6 @@ jobs:
         if: ${{ inputs.frame }}
         run: ./.github/scripts/40-the-arena-open-and-after-the-swap-photographed-with-no-mouse.ps1
 
-      - name: The chat, and the working behind an answer, photographed with no mouse
-        if: ${{ inputs.frame }}
-        run: ./.github/scripts/41-the-chat-and-the-working-behind-an-answer-photographed-with-no-mouse.ps1
 
       # The pictures exist on the runner the moment the frame steps finish, but the artifact
       # that carries them was only uploaded at step 50, after the installer, the silent
@@ -886,6 +883,13 @@ jobs:
           # the step still read green.
           if-no-files-found: error
           retention-days: 7
+
+      # Last of the frame steps on purpose: it cannot fail the frames that came before it.
+      # The upload above has already carried them off the runner by the time this runs, so a
+      # picture that cannot be taken costs this step and not the evidence beside it.
+      - name: The chat, and the working behind an answer, photographed with no mouse
+        if: ${{ inputs.frame }}
+        run: ./.github/scripts/109-the-chat-and-the-working-behind-an-answer-photographed-with-no-mouse.ps1
 
       - name: CHECK 3 and 4 - the engine answers, and the shell starts and stays up
         run: ./.github/scripts/41-check-3-and-4-the-engine-answers-and-the-shell-starts-and-st.ps1

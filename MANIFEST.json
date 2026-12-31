@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-31T10:32Z",
+ "generated_at": "2026-12-31T10:33Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -85,6 +85,12 @@
    "path": ".github/scripts/108-does-the-engine-have-a-tier-for-the-model-under-test.ps1",
    "bytes": 486,
    "sha256": "b58431afd7ed710f91c7130f3800f8006093689d3b5dcf34f02538b94ec5fca8",
+   "state": "unclassified"
+  },
+  {
+   "path": ".github/scripts/109-the-chat-and-the-working-behind-an-answer-photographed-with-no-mouse.ps1",
+   "bytes": 2469,
+   "sha256": "df620d6f340fa7df2681b21c96dfd66ddd6ae31db8da9775e62bd35af005f05b",
    "state": "unclassified"
   },
   {
@@ -277,12 +283,6 @@
    "path": ".github/scripts/41-check-3-and-4-the-engine-answers-and-the-shell-starts-and-st.ps1",
    "bytes": 3330,
    "sha256": "771625b33af9dadaba2af675112afc3db568183510f55135fe128e221568386b",
-   "state": "unclassified"
-  },
-  {
-   "path": ".github/scripts/41-the-chat-and-the-working-behind-an-answer-photographed-with-no-mouse.ps1",
-   "bytes": 2469,
-   "sha256": "df620d6f340fa7df2681b21c96dfd66ddd6ae31db8da9775e62bd35af005f05b",
    "state": "unclassified"
   },
   {
@@ -887,8 +887,8 @@
   },
   {
    "path": ".github/workflows/build-windows.yml",
-   "bytes": 167970,
-   "sha256": "dbf2ba178cc427d38c87e131c44a6b80228bbaf28282163d4ec4537106c621a4",
+   "bytes": 168241,
+   "sha256": "c35a2472190dcc54a29f477e147e89e92f945e94181c18212b144a0ed9c5831f",
    "state": "unclassified"
   },
   {
@@ -10591,6 +10591,7 @@
   ".github/scripts/10-preflight-the-version-the-binary-name-and-the-engine-package.ps1",
   ".github/scripts/100-what-out-holds-before-anything-asks-for-it.ps1",
   ".github/scripts/108-does-the-engine-have-a-tier-for-the-model-under-test.ps1",
+  ".github/scripts/109-the-chat-and-the-working-behind-an-answer-photographed-with-no-mouse.ps1",
   ".github/scripts/11-the-mark-record-adds-up.ps1",
   ".github/scripts/12-build-the-second-interface-release-msvc.ps1",
   ".github/scripts/13-the-rust-test-suite.ps1",
@@ -10623,7 +10624,6 @@
   ".github/scripts/39-the-update-prompt-over-a-real-waiting-state-file-with-no-mou.ps1",
   ".github/scripts/40-the-arena-open-and-after-the-swap-photographed-with-no-mouse.ps1",
   ".github/scripts/41-check-3-and-4-the-engine-answers-and-the-shell-starts-and-st.ps1",
-  ".github/scripts/41-the-chat-and-the-working-behind-an-answer-photographed-with-no-mouse.ps1",
   ".github/scripts/42-check-6-the-voice-path-driven-from-a-file-instead-of-the-mic.ps1",
   ".github/scripts/43-check-7-the-runner-and-the-model-that-ship-through-the-engin.ps1",
   ".github/scripts/44-the-terms-list-reaches-the-decoder-the-same-clip-with-it-and.ps1",
