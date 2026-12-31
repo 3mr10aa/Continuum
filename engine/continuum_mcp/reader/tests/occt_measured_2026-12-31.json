@@ -1,0 +1,45 @@
+{
+ "kernel": "OCP (cadquery-ocp) on Python 3.10, linux x86_64",
+ "wall": {
+  "R": 5000,
+  "thickness": 200,
+  "height": 3000,
+  "faces_before": 12,
+  "valid_before": true
+ },
+ "single_opening": {
+  "t_s": 0.011,
+  "faces_after": 16,
+  "valid": true,
+  "volume_removed_m3": 1.063
+ },
+ "n500_sequential": {
+  "t_s": 60.56,
+  "first10_avg_ms": 14.5,
+  "last10_avg_ms": 295.9,
+  "faces_after": 989,
+  "valid": true,
+  "peak_rss_mb": 333.6
+ },
+ "n500_one_batch": {
+  "t_s": null,
+  "result": "timeout >110s"
+ },
+ "n500_batch10": {
+  "t_s": 18.04,
+  "calls": 50,
+  "faces_after": 989,
+  "valid": true
+ },
+ "n500_batch25": {
+  "t_s": 88.1,
+  "calls": 20,
+  "faces_after": 989,
+  "valid": true
+ },
+ "n500_batch50": {
+  "t_s": null,
+  "result": "timeout >100s"
+ },
+ "source": "Main, measured on OCP on 31 December 2026; reported to this task as JSON"
+}

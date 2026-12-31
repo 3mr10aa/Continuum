@@ -28,15 +28,23 @@ BATCH_SIZE = 10
 MIN_BATCH_SIZE = 5
 MAX_BATCH_SIZE = 25
 
-#: What the choice is based on, carried wherever a result states how it was cut.
+#: What the choice is based on, measured on the real kernel - OCP (cadquery-ocp) on Python 3.10,
+#: linux x86_64 - not simulated. The whole run is in `tests/occt_measured_2026-12-31.json`.
 MEASURED = {
-    "one_at_a_time": {"openings": 500, "seconds": 60.5, "per_opening_ms_first": 14.5,
-                      "per_opening_ms_last": 296.0, "growth": "quadratic"},
-    "single_set_tools": {"openings": 500, "seconds": 110.0, "note": "more than 110 s: the worst"},
-    "batches_of_10": {"openings": 500, "seconds": 18.04},
-    "batches_of_25": {"openings": 500, "seconds": 88.0},
-    "batches_of_50": {"openings": 500, "seconds": None, "note": "timed out"},
-    "measured_on": "cadquery-ocp, 31 December, curved wall R=5000 t=200 h=3000, 900x2100 openings",
+    "kernel": "OCP (cadquery-ocp) on Python 3.10, linux x86_64",
+    "wall": {"radius_mm": 5000, "thickness_mm": 200, "height_mm": 3000,
+             "faces_before": 12, "valid_before": True},
+    "opening": {"width_mm": 900, "head_mm": 2100},
+    "single_opening": {"seconds": 0.011, "faces_after": 16, "valid": True,
+                       "volume_removed_m3": 1.063},
+    "n500_sequential": {"seconds": 60.56, "first10_avg_ms": 14.5, "last10_avg_ms": 295.9,
+                        "faces_after": 989, "valid": True, "peak_rss_mb": 333.6},
+    "n500_one_batch": {"seconds": None, "note": "timeout, more than 110 s"},
+    "n500_batch10": {"seconds": 18.04, "calls": 50, "faces_after": 989, "valid": True},
+    "n500_batch25": {"seconds": 88.1, "calls": 20, "faces_after": 989, "valid": True},
+    "n500_batch50": {"seconds": None, "note": "timeout, more than 100 s"},
+    "speedup_batch10_over_sequential": 3.36,
+    "measured_on": "31 December 2026, 500 openings of 900x2100 in a curved wall R=5000 t=200 h=3000",
 }
 
 

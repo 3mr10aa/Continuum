@@ -74,5 +74,7 @@ def test_the_batched_run_makes_a_tenth_of_the_kernel_calls():
     _s, many_report = occt_batch.apply_in_batches("wall", tools, many.cut)
     assert one_report["method"] == "one_at_a_time" and len(one.calls) == 100
     assert many_report["method"] == "batched" and len(many.calls) == 10
-    assert many_report["measured"]["one_at_a_time"]["seconds"] == 60.5, (
+    assert many_report["measured"]["n500_sequential"]["seconds"] == 60.56, (
         "the report carries the measurement the rule is based on")
+    assert many_report["measured"]["kernel"].startswith("OCP"), (
+        "the measurement says which kernel it came from")
