@@ -148,9 +148,13 @@ MAX_ENTITIES = int(os.environ.get("READER_MAX_ENTITIES") or 600_000)
 #: unexpanded at this depth is counted (`depth_capped`, with handles), never dropped in silence.
 MAX_DEPTH = 8
 
-#: How many hatch lines one hatch may carry. A hatch that hits it is counted, with the lines it
-#: did not get.
-HATCH_LINES_PER_HATCH = 1500
+#: How many hatch lines one hatch may carry, or None for every line the pattern asks for.
+#: There is no cap by default: at 1500 a fill kept its boundary and lost its pattern, and the
+#: drawing's own pattern was the thing that went missing - eval-19 read 2775 primitives against
+#: 43746, eval-25 118082 against 270881, apartment 16299 against 34326. A person who needs the cap
+#: sets READER_HATCH_LINES_PER_HATCH and every fill it clips is counted by name.
+_hatch_per_fill = os.environ.get("READER_HATCH_LINES_PER_HATCH")
+HATCH_LINES_PER_HATCH = int(_hatch_per_fill) if _hatch_per_fill else None
 
 #: How many hatch lines one drawing may carry, or None for every line the patterns ask for.
 #: There is no cap by default. There was one - 5,000 - and it was silent: on 26-3 it stopped after
@@ -172,7 +176,8 @@ CAPS = {
                  "counter": "guard.over and guard.entities_at_the_guard"},
     "block_depth": {"value": MAX_DEPTH, "unit": "levels", "env": None,
                     "counter": "depth_capped and depth_capped_handles"},
-    "hatch_lines_per_hatch": {"value": HATCH_LINES_PER_HATCH, "unit": "lines", "env": None,
+    "hatch_lines_per_hatch": {"value": HATCH_LINES_PER_HATCH, "unit": "lines",
+                              "env": "READER_HATCH_LINES_PER_HATCH",
                               "counter": "hatches_capped"},
     "hatch_lines_per_drawing": {"value": HATCH_LINE_BUDGET, "unit": "lines",
                                 "env": "READER_HATCH_LINE_BUDGET",
