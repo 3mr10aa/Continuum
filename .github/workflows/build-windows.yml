@@ -1750,6 +1750,13 @@ jobs:
             Write-Host ("dwg sample: {0} of {1} downloaded" -f $got, $spec.files.Count)
             foreach ($m in $missing) { Write-Host ("dwg sample: not measured - " + $m) }
             foreach ($m in $missing) { "dwg sample: not measured - $m" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
+            # A sample of none is not a measurement. This step exists to read HIS drawings, and a
+            # run where every download failed printed "not measured" per file and stayed green -
+            # the same shape as the footprint that read nothing. Some files missing is a partial
+            # answer and the rows say so; none missing is no answer at all.
+            if ($got -eq 0) {
+              throw ("the DWG sample was not measured: none of the " + $spec.files.Count + " files downloaded, so nothing of his was read - the reasons are in the lines above")
+            }
             if ($got -gt 0) {
               $samplePy = Join-Path $app 'py\python.exe'
               $rowsOut = Join-Path $env:RUNNER_TEMP 'dwg-sample.json'
