@@ -34,7 +34,11 @@ INFERENCE_REASONS = {
 }
 
 LAYER_RULES = [  # (regex, category, discipline or None = the drawing's own)
-    (r"GRID|محاور|محور", "grid", "G"),
+    # A grid line is a grid line whatever the drafter called the layer: `AXIS`, `AXES`,
+    # `SD-Axes` and `a_ad_axis_2ndrank` are the same thing under another name, and on the
+    # owner's own drawings those layers carry hundreds of lines that were never classified.
+    # `DIM` is not here: a dimension layer is not a grid, and the annotation rule below keeps it out.
+    (r"GRID|AXIS|AXES|محاور|محور", "grid", "G"),
     (r"DOOR|(?<!ش)باب|ابواب|بيبان", "door", "arch"),
     (r"GLAZ|WIND|شباك|شبابيك|نافذه|نوافذ", "window", "arch"),
     (r"(?<![A-Z])(DEMO|DEMOL(ISH(ED)?|ITION)?)(?![A-Z])|هدم|مهدوم|تكسير", "demolition", None),
