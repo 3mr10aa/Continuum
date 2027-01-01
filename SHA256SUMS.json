@@ -1,5 +1,5 @@
 {
- "generated_at": "2027-01-01T10:05Z",
+ "generated_at": "2027-01-01T10:13Z",
  "root": "continuum",
  "excludes": [
   "MANIFEST.json",
@@ -11,7 +11,7 @@
   "native/*/obj/",
   "native/revit-appbundle/Contents/*.dll"
  ],
- "total_bytes": 44001746,
+ "total_bytes": 44011970,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -2296,8 +2296,8 @@
   },
   {
    "path": "engine/continuum_mcp/programs/unified/model.py",
-   "bytes": 36826,
-   "sha256": "d5b977d85b4bb667a1c2be9555ae89628997c43137a72a8a2d4b8fcef4c002a4"
+   "bytes": 39076,
+   "sha256": "cd1972cb5cfdf5f7e74b530fc2acfd096ea2a5578887be05e80a085b33c47e19"
   },
   {
    "path": "engine/continuum_mcp/programs/unified/pdf_reader.py",
@@ -2403,6 +2403,11 @@
    "path": "engine/continuum_mcp/programs/unified/tests/test_ezdxf_worker.py",
    "bytes": 6611,
    "sha256": "627feb19b13aa18137bfe6feeda9dd44c5236b99b1d31e4916b741a57f074014"
+  },
+  {
+   "path": "engine/continuum_mcp/programs/unified/tests/test_grid_registration.py",
+   "bytes": 7974,
+   "sha256": "82b8c36b112e7f571d44dcf7d5b97fd735951317f0f3f28c31119ff1e26bae6f"
   },
   {
    "path": "engine/continuum_mcp/programs/unified/tests/test_text_codepage.py",

@@ -455,9 +455,26 @@ def _inferred(element, rule, drawing_discipline=None):
 
 
 def _grids(model, d, classed, texts):
-    lines = [e for e, c, _ in classed if c == "grid" and len(e["pts"]) >= 2]
-    for e in lines:
+    """The grid lines of one drawing, and the one test that says two sheets are not registered.
+
+    A grid line is the longest line that carries a label in that drawing: a bubble leader, a tick
+    or a break mark beside the same label is shorter, and a comparison against one of those
+    measures nothing - on a real sheet it reported 247.7 mm between two identical copies.
+
+    Two sheets are compared axis by axis, and only when the two lines run the same way: two lines
+    that are not parallel are not one axis drawn twice, so they are named as not comparable rather
+    than counted as a misregistration. The distance is the perpendicular distance from the second
+    line to the first line itself, which is the same number wherever the line is measured from -
+    a distance from one line's start to the other's middle is not.
+    """
+    here = {}
+    for e, category, _ in classed:
+        if category != "grid" or len(e["pts"]) < 2:
+            continue
         a, b = e["pts"][0], e["pts"][-1]
+        length = math.dist(a, b)
+        if length < 1.0:      # a zero-length tick is not a line and has no direction to compare
+            continue
         label, best = None, 1500.0
         for t in texts:
             if len(t["text"]) <= 3:
@@ -466,19 +483,40 @@ def _grids(model, d, classed, texts):
                     label, best = t["text"], distance
         if not label:
             continue
+        known = here.get(label)
+        if known is None or length > known["length"]:
+            here[label] = {"start": _xy(a), "end": _xy(b), "length": round(length, 1)}
+
+    for label, mine in here.items():
         first = next((x for x in model["grids"] if x["label"] == label), None)
         if first is None:
-            model["grids"].append({"label": label, "start": _xy(a), "end": _xy(b), "drawing": d["id"]})
-        elif first.get("drawing") != d["id"]:
-            # the same grid in two drawings must lie on the same line, or one of them is misplaced
-            u = g.unit(g.sub(first["end"], first["start"]))
-            v = g.unit(g.sub(b, a))
-            middle = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
-            away = abs(g.cross(u, g.sub(middle, first["start"])))
-            if away > 50.0 or abs(g.cross(u, v)) > 0.02:
-                model.setdefault("grid_conflicts", []).append(
-                    {"label": label, "drawing": d["id"], "against": first.get("drawing"),
-                     "distance_mm": round(away, 1), "at": _xy(middle), "level": d["level"]})
+            model["grids"].append({"label": label, "start": mine["start"], "end": mine["end"],
+                                   "drawing": d["id"], "length": mine["length"]})
+            continue
+        if first.get("drawing") == d["id"]:
+            if mine["length"] > (first.get("length") or 0.0):
+                first.update({"start": mine["start"], "end": mine["end"], "length": mine["length"]})
+            continue
+        u = g.unit(g.sub(first["end"], first["start"]))
+        v = g.unit(g.sub(mine["end"], mine["start"]))
+        middle = ((mine["start"][0] + mine["end"][0]) / 2, (mine["start"][1] + mine["end"][1]) / 2)
+        off_axis = math.degrees(math.acos(max(-1.0, min(1.0, abs(g.dot(u, v))))))
+        if off_axis > 1.0:
+            # not the same axis drawn twice (a label on a line that runs another way): named,
+            # never counted as a misregistration, and never dropped without a word
+            model.setdefault("grid_not_comparable", []).append(
+                {"label": label, "drawing": d["id"], "against": first.get("drawing"),
+                 "angle_deg": round(off_axis, 1), "at": _xy(middle), "level": d["level"]})
+            model["notes"].append(
+                f"{d['id']}: grid {label} runs {round(off_axis, 1)} degrees from the same label on "
+                f"{first.get('drawing')}, so the two were not compared: a label on a line running "
+                "another way is not the same axis")
+            continue
+        away = abs(g.cross(u, g.sub(middle, first["start"])))
+        if away > 50.0:
+            model.setdefault("grid_conflicts", []).append(
+                {"label": label, "drawing": d["id"], "against": first.get("drawing"),
+                 "distance_mm": round(away, 1), "at": _xy(middle), "level": d["level"]})
 
 
 def _openings_and_walls(model, d, cfg, classed, floor, height, add):
