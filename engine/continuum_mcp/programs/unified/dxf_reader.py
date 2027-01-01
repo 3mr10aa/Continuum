@@ -35,6 +35,7 @@ MAX_BYTES = None
 # here so a test can raise one without touching the file.
 from ...reader.limits import (MAX_ENTITIES, MAX_DEPTH, HATCH_LINES_PER_HATCH,  # noqa: E402
                               HATCH_LINE_BUDGET as _declared_hatch_budget)
+from ...reader import limits as _reader_limits  # noqa: E402
 #: How many hatch lines one drawing may carry, or None for every line the patterns ask for.
 #:
 #: There is no cap by default. There was one - 5,000 - and it was silent: on 26-3 it stopped
@@ -387,6 +388,15 @@ def _records(text: str):
     pending = None
     pending_value = None
     while True:
+        # The one number that cannot be wrong: what this process is holding, checked while the
+        # parse runs. `_WALK["name"]` is set by `read_dxf`; a caller that reads records directly
+        # (a test, a helper) leaves it None and pays nothing.
+        _WALK["records"] += 1
+        if _WALK["name"] and _WALK["records"] % _reader_limits.WATCH_EVERY_RECORDS == 0:
+            _refusal = _reader_limits.live_watch(_WALK["name"], _WALK["records"])
+            if _refusal is not None:
+                raise OutOfMemory(_refusal["message"], _refusal["needed_mb"],
+                                  _refusal["available_mb"], _refusal["at_record"])
         code_line = pending if pending is not None else next(stream, "")
         pending = None
         if not code_line:
@@ -1392,6 +1402,22 @@ class Unreadable(DxfError):
     exit_code = EXIT_REFUSED
 
 
+class OutOfMemory(Unreadable):
+    """A read that went past the machine's memory, named with the numbers that say so.
+
+    The same refusal shape every other refusal has (`reason`), plus the three numbers a person
+    can act on: what the process was holding, what the machine had, and the record it was on.
+    A file that is killed by the kernel says none of that, and "killed" is not a refusal.
+    """
+
+    def __init__(self, message, needed_mb, available_mb, at_record):
+        super().__init__(message)
+        self.reason = "out_of_memory"
+        self.needed_mb = needed_mb
+        self.available_mb = available_mb
+        self.at_record = at_record
+
+
 BINARY_DXF_SENTINEL = b"AutoCAD Binary DXF\r\n\x1a\x00"
 
 
@@ -1561,8 +1587,21 @@ def _converter_mark(raw: bytes):
     return None
 
 
+#: What the record stream is reading, and how many records it has walked in this process. The
+#: live memory check lives in `_records` because every pass of every read goes through it, so a
+#: guard placed there cannot be bypassed by a caller that reaches the parser directly - which is
+#: what `build_model` does (`_read_any` -> `read_dxf`), and what let مشروع متحف 2 (26.7 MB) be
+#: killed by the kernel at 1.9 GB on a 1992 MB machine with no message at every entity ceiling
+#: tried (600,000 / 2,000,000 / 5,000,000). The estimate is still taken below, before the parse;
+#: this is the check that holds when the estimate is wrong, and on this corpus it is wrong by up
+#: to 6.8x (peak RSS per MB of DXF: median 22.8x, p90 64.6x, max 162.4x over 181 files).
+_WALK = {"name": None, "records": 0}
+
+
 def read_dxf(path, unitless_mm: float = 1.0, max_bytes: int | None = None) -> dict:
     path = Path(path)
+    _WALK["name"] = path.name
+    _WALK["records"] = 0
     # No ceiling: a file is read when the machine has the memory for it, and the estimate that
     # decides that is taken below, on the DXF that will actually be parsed.
     cap = max_bytes

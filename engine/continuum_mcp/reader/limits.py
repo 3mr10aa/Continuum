@@ -183,3 +183,57 @@ CAPS = {
                                 "env": "READER_HATCH_LINE_BUDGET",
                                 "counter": "the truncation finding, with lines and fills taken"},
 }
+
+
+#: How often the live check looks at this process's memory: every N records. One check per record
+#: would be a file read per record; twenty thousand records is a fraction of a second of parsing
+#: on the files that ever get this far, and it is close enough to catch a read before the kernel
+#: does.
+WATCH_EVERY_RECORDS = 20_000
+
+
+def peak_rss_mb():
+    """This process's resident memory in MB, or None when the machine will not say.
+
+    Resident, not virtual: it is the number the kernel's OOM killer watches.
+    """
+    try:
+        with open("/proc/self/statm", "r", encoding="ascii") as handle:
+            pages = int(handle.read().split()[1])
+    except (OSError, ValueError, IndexError):
+        return None
+    try:
+        page = os.sysconf("SC_PAGE_SIZE")
+    except (AttributeError, ValueError, OSError):
+        page = 4096
+    return pages * page / (1024.0 * 1024.0)
+
+
+def live_watch(name, records_seen, available_mb=None):
+    """None while the read is inside the budget, or the numbers when it has gone past it.
+
+    The estimate above is taken from the file's size, and the memory a drawing needs is a
+    property of its content, not its size: the measured peak per megabyte of DXF on this corpus
+    runs from 3.7x to 162x, so a single coefficient refuses files that would have read and lets
+    through files that die. This is the number that cannot be wrong - what the process is
+    actually holding right now - and it is checked while the parse runs, so the refusal happens
+    before the kernel's.
+    """
+    rss = peak_rss_mb()
+    if rss is None:
+        return None
+    available = available_memory_mb() if available_mb is None else available_mb
+    if available is None:
+        return None
+    usable = available * USABLE_FRACTION
+    if rss <= usable:
+        return None
+    return {"reason": "out_of_memory", "needed_mb": round(rss, 1),
+            "available_mb": round(usable, 1), "at_record": records_seen,
+            "message": (
+                f"{name} ran out of memory while being read: the process was holding "
+                f"{rss:,.0f} MB at record {records_seen:,} and this machine has "
+                f"{usable:,.0f} MB usable ({available:,.0f} MB reported, {USABLE_FRACTION:g} of "
+                "it taken as usable). Nothing is wrong with the file - it needs more memory "
+                "than this machine has, and reading it needs a bigger machine or a reader that "
+                "streams its output")}
