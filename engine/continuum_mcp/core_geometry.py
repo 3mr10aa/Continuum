@@ -94,6 +94,76 @@ def unknown_elements(entities: list[dict]) -> list[dict]:
     return out
 
 
+REVIT_SUFFIXES = (".rvt", ".rfa", ".rte")
+
+
+def _counts(model: dict) -> dict:
+    return {
+        key: len(model.get(key) or [])
+        for key in ("levels", "walls", "openings", "columns", "beams", "stairs", "foundations", "rooms", "slabs")
+    }
+
+
+def read_revit(path: Path) -> dict:
+    """A .rvt/.rfa/.rte on this machine -> the same envelope a DXF read returns.
+
+    The reader is `programs/unified/rvt_reader.py`; the model and the gate are
+    `rvt_model`. A read below the geometry threshold is a refusal that carries the
+    manifest's own sentence, because the page must say "elements, no drawing" rather
+    than draw boxes that read as the building.
+    """
+    from .programs.unified.rvt_model import assess, model_from_reading, verify
+    from .programs.unified.rvt_reader import RvtReadError, read_rvt
+
+    try:
+        reading = read_rvt(str(path))
+    except RvtReadError as exc:
+        text = str(exc)
+        if getattr(exc, "exit_code", 2) == 4:
+            code = "rvt_reader_missing"
+        elif "killed by the operating system" in text or "did not finish" in text:
+            # No verdict: the file was not read, so there is nothing to be right or wrong about.
+            code = "rvt_no_verdict"
+        else:
+            code = "rvt_read_failed"
+        raise GeometryRefused(code, text)
+    model = model_from_reading(reading)
+    manifest = reading.get("manifest") or {}
+    gate = assess(manifest)
+    if gate["state"] == "memory_bound_reached":
+        # Its own code, not the coverage refusal: the page must be able to say the read
+        # stopped at a memory bound rather than that the file has no drawable geometry.
+        raise GeometryRefused("rvt_memory_bound_reached", gate["headline"])
+    if gate["state"] != "drawn":
+        raise GeometryRefused("rvt_no_drawable_geometry", gate["headline"])
+    check = verify(model)
+    counts = model["counts"]
+    if counts["walls"] == 0 and counts["columns"] == 0 and counts["beams"] == 0:
+        raise GeometryRefused(
+            "no_elements",
+            f"{path.name}: the file was read ({counts['elements']} elements) but no wall, column or beam "
+            "was among them, so there is nothing a plan can show.")
+    return {
+        "ok": True,
+        "path": str(path),
+        "name": path.stem,
+        "schema": model["schema"],
+        "units": model["units"],
+        "model": model,
+        "verify": check,
+        "counts": counts,
+        "unknown": model.get("unhosted_openings") or [],
+        "layers": sorted({str(e.get("category")) for e in model["elements"] if e.get("category")}),
+        "reader": reading.get("reader"),
+        "revit_version": reading.get("version"),
+        "revit_build": reading.get("build"),
+        "manifest": manifest,
+        "coverage": gate,
+        "headline": gate["headline"],
+        "read_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    }
+
+
 def _counts(model: dict) -> dict:
     return {
         key: len(model.get(key) or [])
@@ -121,6 +191,11 @@ def read_drawing(path: str, wall_height: float | None = None, svg_path: str | No
     cached = _cache_get(named, wall_height, include_svg)
     if cached is not None:
         return cached
+    if Path(named).suffix.lower() in REVIT_SUFFIXES:
+        # A Revit model is read by its own route: rvt-rs in its own process, the model and the
+        # gate in rvt_model. Without that route a .rvt was refused with the facts its own file
+        # carries and nothing else, which is a sentence about the file and not a reading of it.
+        return read_revit(Path(named))
     try:
         built, drawing, plan = build_model(named, wall_height=wall_height, svg_path=svg_path,
                                            pdf_scale=pdf_scale, keep=True)

@@ -22,7 +22,11 @@ from pathlib import Path
 #: rasters were on this list, so a caller asking "can this reader open a .png?" was told yes and
 #: then given a refusal: the list said supported and the code said no, and the list was the one
 #: exported. Two lists now, each true.
-SUPPORTED_SUFFIXES = (".dxf", ".dwg", ".ifc", ".pdf")
+#: A DWG template is a DWG: the same binary, the same converter, the same reading. The only
+#: difference is what the file is for, and the reader does not care what a file is for.
+DWG_SUFFIXES = (".dwg", ".dwt")
+
+SUPPORTED_SUFFIXES = (".dxf", ".dwg", ".dwt", ".ifc", ".pdf")
 
 #: The formats this reader recognises and always refuses, with the refusal each one gives. A
 #: picture is pixels and a Revit model's geometry is not published: both are named, neither is
@@ -670,7 +674,7 @@ def _dxf_size_guard(path: Path) -> None:
     need, and what the machine says it has. On a machine with the memory the same file reads.
     """
     size = path.stat().st_size
-    if path.suffix.lower() == ".dwg":
+    if path.suffix.lower() in DWG_SUFFIXES:
         # The DXF a DWG becomes is what the reader holds; the measured expansion on these files
         # runs 2.3x to 6.5x. The estimate is applied to the DXF once it exists (below); a DWG is
         # converted first, and the conversion itself is measured at its own expansion.
@@ -1555,7 +1559,7 @@ def open_drawing(path, pdf_scale: float | None = None) -> Drawing:
         drawing = None
         if suffix == ".dxf":
             drawing = _from_dxf(file)
-        elif suffix == ".dwg":
+        elif suffix in DWG_SUFFIXES:
             drawing = _from_dwg(file)
         elif suffix == ".ifc":
             drawing = _from_ifc(file)

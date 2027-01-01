@@ -1,0 +1,20 @@
+{
+ "package": "rvt",
+ "version": "0.30.0",
+ "wheel_count": 1,
+ "licence": "Apache-2.0",
+ "project": "https://github.com/DrunkOnJava/rvt-rs",
+ "source": "https://pypi.org/pypi/rvt/0.30.0/json",
+ "recorded_by": "tools/vendor-rvt-wheel.py",
+ "wheels": [
+  {
+   "platform": "win_amd64",
+   "filename": "rvt-0.30.0-cp38-abi3-win_amd64.whl",
+   "bytes": 9017846,
+   "sha256": "2bbe5014980445561b9198276e0a72116a5790fb4ab690c2051e1db94df57939",
+   "pypi_sha256": "2bbe5014980445561b9198276e0a72116a5790fb4ab690c2051e1db94df57939",
+   "url": "https://files.pythonhosted.org/packages/3c/4d/10a0dd315df4a659f31cba0d0555616e079156efd8b1922ee66149ff7c27/rvt-0.30.0-cp38-abi3-win_amd64.whl",
+   "upload_time": "2026-12-23T00:17:04.815619Z"
+  }
+ ]
+}
