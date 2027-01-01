@@ -357,6 +357,12 @@ def build_model(project: dict, readings: dict | None = None) -> dict:
         level = levels[d["level"]]
         floor, height = level["elevation"], level["height"]
         classed, texts, skip_parents = [], [], set()
+        # The sheet is not the building, so nothing here is modelled from it. But a drawing laid
+        # out on a sheet can carry its axes and their bubbles there and nothing in model space -
+        # مشروع متحف 3 has 200 of its 265 axis entities and 916 of its 1,093 texts on the sheet -
+        # and those two are the whole of what a grid is. They are kept aside and read only when
+        # model space named no axis at all, and each axis says which space it came from.
+        classed_paper, texts_paper = [], []
         # A sheet holds the same drawing printed: notes, the title block, dimensions placed on
         # the paper. It is drawn, but it is not the building - a wall read off a sheet is a
         # wall on a sheet. The model is built from model space alone.
@@ -373,6 +379,13 @@ def build_model(project: dict, readings: dict | None = None) -> dict:
             if "angle" in e:
                 e["angle"] += angle
             if e.get("space") == "paper":
+                if e["type"] == "text":
+                    texts_paper.append(e)
+                else:
+                    paper_category, paper_discipline, _ = classify(e["layer"])
+                    if paper_category == "grid":
+                        classed_paper.append((e, paper_category,
+                                              paper_discipline or d["discipline"]))
                 continue
             if e.get("parent") and any(e["parent"] == p or e["parent"].startswith(p + "/") for p in skip_parents):
                 continue
@@ -402,7 +415,15 @@ def build_model(project: dict, readings: dict | None = None) -> dict:
             "level": d["level"], "entities": len(data["entities"]), "units_assumed": data["units_assumed"],
             "unsupported": data["unsupported"], "bbox": [round(v, 1) for v in g.bbox(points)] if points else None})
 
+        mine_before = sum(1 for x in model["grids"] if x["drawing"] == d["id"])
         _grids(model, d, classed, texts)
+        if (sum(1 for x in model["grids"] if x["drawing"] == d["id"]) == mine_before
+                and classed_paper):
+            # A sheet is measured in paper units, not in millimetres of the building: the same
+            # grid line that spans 33 metres in model space is 28 mm across an A1 sheet, so the
+            # metre floor above would refuse every axis on every sheet. Ten millimetres is the
+            # paper floor, and the share of the sheet's own diagonal still does the work.
+            _grids(model, d, classed_paper, texts_paper, space="paper", length_floor=10.0)
         _openings_and_walls(model, d, cfg, classed, floor, height, add)
         _areas(d, cfg, classed, texts, floor, height, add)
         _runs(model, d, cfg, classed, texts, floor, height, add)
@@ -439,7 +460,27 @@ def _inferred(element, rule, drawing_discipline=None):
 _AXIS_LABEL = re.compile(r"^(?:[A-Za-z]{1,2}|\d{1,3})$")
 
 
-def _grids(model, d, classed, texts):
+#: How far a label may sit from the end of the line it names, as a share of that line's own
+#: length, with a floor in millimetres. A grid line on a site plan is 85 to 857 metres long and
+#: its bubble sits 3 to 10 metres past the end - 0.3% to 1.2% of the line - while the same label
+#: on a floor plan is 200 mm from a 20 m line. One number in millimetres cannot serve both:
+#: 1,500 mm picked up the floor plan and missed every site plan, and a number large enough for a
+#: site plan would reach into the title block. Measured on the drawings whose axis layers yielded
+#: nothing: 4.0% on 26-3 (4,378 mm past a 108,553 mm line), 0.4% on eval2-20, 0.35-1.2% on the
+#: rest, and 2% covers them with the floor still holding the small drawings.
+_LABEL_REACH_SHARE = 0.02
+_LABEL_REACH_FLOOR_MM = 1500.0
+
+#: How long a line has to be before a label beside it names an axis: 1% of the drawing's own
+#: diagonal, and never less than a metre. This is what takes `المدخل` (its longest line on the
+#: axis layer is 26 mm) and `التفاصيل الانشائية` (19.9 mm) out without a list of file names - on
+#: those drawings the "axis" layer holds ticks and text underlines, not axes - and it is applied
+#: before any label is looked for, not as a filter on the labels found.
+_AXIS_LENGTH_SHARE = 0.01
+_AXIS_LENGTH_FLOOR_MM = 1000.0
+
+
+def _grids(model, d, classed, texts, space="model", length_floor=_AXIS_LENGTH_FLOOR_MM):
     """The grid lines of one drawing, and the one test that says two sheets are not registered.
 
     A grid line is the longest line that carries a label in that drawing: a bubble leader, a tick
@@ -452,7 +493,7 @@ def _grids(model, d, classed, texts):
     line to the first line itself, which is the same number wherever the line is measured from -
     a distance from one line's start to the other's middle is not.
     """
-    here = {}
+    lines = []
     for e, category, _ in classed:
         if category != "grid" or len(e["pts"]) < 2:
             continue
@@ -460,7 +501,26 @@ def _grids(model, d, classed, texts):
         length = math.dist(a, b)
         if length < 1.0:      # a zero-length tick is not a line and has no direction to compare
             continue
-        label, best = None, 1500.0
+        lines.append((length, a, b))
+    if not lines:
+        return
+    points = [p for e, _, _ in classed for p in e["pts"]]
+    box = g.bbox(points) if len(points) > 1 else None
+    diagonal = math.dist((box[0], box[1]), (box[2], box[3])) if box else 0.0
+    required = max(length_floor, _AXIS_LENGTH_SHARE * diagonal)
+    longest = max(length for length, _, _ in lines)
+    if longest < required:
+        model["notes"].append(
+            f"{d['id']}: the longest line on an axis layer is {longest:,.0f} mm and a grid line "
+            f"has to span {required:,.0f} mm ({_AXIS_LENGTH_SHARE:g} of this "
+            f"{'sheet' if space == 'paper' else 'drawing'}'s {diagonal:,.0f} mm diagonal, at "
+            f"least {length_floor:,.0f} mm): this layer "
+            "holds marks, not axes, and no axis was named from it")
+        return
+    here = {}
+    for length, a, b in lines:
+        reach = max(_LABEL_REACH_FLOOR_MM, _LABEL_REACH_SHARE * length)
+        label, best = None, reach
         for t in texts:
             if _AXIS_LABEL.match((t["text"] or "").strip()):
                 distance = min(math.dist(t["pts"][0], a), math.dist(t["pts"][0], b))
@@ -470,17 +530,20 @@ def _grids(model, d, classed, texts):
             continue
         known = here.get(label)
         if known is None or length > known["length"]:
-            here[label] = {"start": _xy(a), "end": _xy(b), "length": round(length, 1)}
+            here[label] = {"start": _xy(a), "end": _xy(b), "length": round(length, 1),
+                           "space": space}
 
     for label, mine in here.items():
         first = next((x for x in model["grids"] if x["label"] == label), None)
         if first is None:
             model["grids"].append({"label": label, "start": mine["start"], "end": mine["end"],
-                                   "drawing": d["id"], "length": mine["length"]})
+                                   "drawing": d["id"], "length": mine["length"],
+                                   "space": mine.get("space", "model")})
             continue
         if first.get("drawing") == d["id"]:
             if mine["length"] > (first.get("length") or 0.0):
-                first.update({"start": mine["start"], "end": mine["end"], "length": mine["length"]})
+                first.update({"start": mine["start"], "end": mine["end"], "length": mine["length"],
+                              "space": mine.get("space", first.get("space", "model"))})
             continue
         u = g.unit(g.sub(first["end"], first["start"]))
         v = g.unit(g.sub(mine["end"], mine["start"]))
