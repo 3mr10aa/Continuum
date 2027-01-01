@@ -1296,6 +1296,30 @@ def _converter_version(tool: str) -> str:
     return "version not reported"
 
 
+def _entities_written_into_blocks(path: Path) -> int:
+    """Records sitting in the BLOCKS section before the first BLOCK: a malformed file's leftovers.
+
+    A DXF draws nothing outside ENTITIES and BLOCK..ENDBLK pairs. LibreDWG 0.13.3 writes the model
+    space's entities into the BLOCKS section with no BLOCK record around them and leaves ENTITIES
+    empty - `eval-04.dxf` is 5.6 MB of that - and the reader then has no entity to place. Counting
+    them turns "no readable entities (is this an ASCII DXF?)" into the actual defect, with its
+    number, so the file can be named instead of guessed at.
+    """
+    try:
+        text = path.read_bytes()
+    except OSError:
+        return 0
+    start = text.find(b"BLOCKS")
+    if start < 0:
+        return 0
+    end = text.find(b"ENDSEC", start)
+    section = text[start:end if end > 0 else len(text)]
+    first_block = re.search(rb"(?:\r?\n)\s*0\s*(?:\r?\n)\s*BLOCK\s*(?:\r?\n)", section)
+    # no BLOCK record at all: everything the section carries is loose
+    ahead = section[:first_block.start()] if first_block else section
+    return len(re.findall(rb"(?:\r?\n)\s*0\s*(?:\r?\n)\s*[A-Z][A-Z0-9_]*", ahead))
+
+
 def _dwg2dxf_path() -> str | None:
     """Where dwg2dxf is: the packaged LibreDWG first, then the person's own PATH.
 
@@ -1886,6 +1910,17 @@ def read_dxf(path, unitless_mm: float = 1.0, max_bytes: int | None = None) -> di
         # readable entities (is this an ASCII DXF?)" asks whether the file is broken when the
         # answer is that it is a symbol library. The definitions are counted below, named in the
         # blocks summary, and the drawing comes back empty rather than refused.
+        # A record written before the first BLOCK record belongs to no block at all: it is a
+        # malformed file's leftovers, not a definition. Counting it as `defined` is how eval-04
+        # came back as an empty symbol library instead of a malformed drawing.
+        loose = _entities_written_into_blocks(path)
+        if loose:
+            raise Unreadable(
+                f"{path.name}: ENTITIES is empty and {loose} entities are written straight "
+                "into the BLOCKS section, ahead of the first BLOCK record: the file is "
+                "malformed, so the entities it draws belong to no model space (LibreDWG 0.13.3 "
+                "writes DXF this way). Re-save the drawing with a CAD program, or read the DWG "
+                "it came from")
         defined = sum(len(records) for _base, records in blocks.values()
                       if records) if isinstance(blocks, dict) else 0
         if defined:
