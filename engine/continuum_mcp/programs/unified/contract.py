@@ -32,6 +32,7 @@ import math
 import struct
 from pathlib import Path
 
+from . import geometry as g
 from . import model as _model
 from .dxf_reader import DxfError, read_dxf
 from .ifc_reader import IfcReadError, read_ifc
@@ -169,21 +170,32 @@ def build_document(project: dict, generated_at: str = "") -> dict:
                                    "scale": None, "method": "none", "tolerance_mm": None, "state": "unplaced",
                                    "reason": f"refused: {exc}"})
                 continue
+            # IFC states its own length unit (metres are common); it is converted, never assumed.
+            unit = record.get("length_unit") or {}
+            mm_per_unit = unit.get("mm_per_unit")
             row.update({"reader_exit_code": 0, "records_in": record["records"]["in_file"],
-                        "records_read": record["records"]["read"], "unit_declared": "mm",
+                        "records_read": record["records"]["read"],
+                        "unit_declared": unit.get("source") if mm_per_unit else None,
                         "unit_inferred": None, "records": record["types"],
-                        "records_note": "IFC is millimetres by the schema; counted by IfcOpenShell in its own process",
-                        "verdict": "full" if record["records"]["in_file"] == record["records"]["read"] else "partial"})
+                        "records_note": "counted by IfcOpenShell in its own process",
+                        "verdict": "full" if record["records"]["in_file"] == record["records"]["read"]
+                                   and mm_per_unit else "partial"})
             sources.append(row)
-            placements.append({"source_id": index, "origin": [0.0, 0.0, 0.0], "rotation_deg": 0.0, "scale": 1.0,
-                               "method": "declared", "tolerance_mm": 0.1, "state": "placed", "reason": None})
+            dx, dy = drawing.get("offset", [0, 0])
+            placements.append({"source_id": index, "origin": [float(dx), float(dy), 0.0],
+                               "rotation_deg": float(drawing.get("rotation", 0.0)), "scale": mm_per_unit,
+                               "method": "declared" if mm_per_unit else "none", "tolerance_mm": None,
+                               "state": "placed" if mm_per_unit else "unplaced",
+                               "reason": None if mm_per_unit else
+                               unit.get("reason") or "the IFC file declares no length unit"})
             for type_name, count in sorted(record["types"].items()):
                 handled = 1 if type_name in IFC_HANDLED else 0
                 coverage.append({"source_id": index, "type_name": type_name, "records_in": count,
                                  "records_read": count if handled else 0, "handled": handled,
                                  "note": None if handled else "named and not read: this product type has no "
                                                               "plan outline in the package's model"})
-            ifc_products.append((index, record, drawing))
+            if mm_per_unit:
+                ifc_products.append((index, _ifc_in_mm(record, float(mm_per_unit), drawing), drawing))
             continue
         try:
             data = _model._read_any(drawing, project)
@@ -234,7 +246,8 @@ def build_document(project: dict, generated_at: str = "") -> dict:
         row["verdict"] = "partial" if (unread or not placed_here or data["units_assumed"] or not records
                                        or partial_pages) else "full"
         sources.append(row)
-        placements.append({"source_id": index, "origin": [0.0, 0.0, 0.0],
+        offset = drawing.get("offset", [0, 0])
+        placements.append({"source_id": index, "origin": [float(offset[0]), float(offset[1]), 0.0],
                            "rotation_deg": float(drawing.get("rotation", 0.0)),
                            "scale": data["scale_mm"],
                            "method": "declared" if declared else ("inferred" if inferred else "none"),
@@ -252,11 +265,15 @@ def build_document(project: dict, generated_at: str = "") -> dict:
     model = _model.build_model(placed_project, readings=readings)
 
     ifc_elements = []
-    _ifc_objects_and_elements(ifc_products, objects, decisions, ifc_elements, generated_at)
+    _ifc_objects_and_elements(ifc_products, objects, decisions, ifc_elements, generated_at, project["levels"])
     model["elements"].extend(ifc_elements)
+    _host_ifc_openings(model["elements"])  # against every wall, whichever file drew it
+    _model.mark_reference_columns(model)
     by_layer = {}
-    next_object = 1
-    decision_id = 0
+    # DXF rows continue after the IFC rows: restarting at 1 gave two objects the same id, and
+    # `decisions[id - 1]` then answered with the IFC decision, filing every DXF wall as unknown
+    next_object = len(objects) + 1
+    decision_id = len(decisions)
     for source in sources:
         drawing = next((d for d in project["drawings"] if source_tag(d["id"]) == source["tag"]), None)
         if drawing is None or drawing["id"] not in readings:
@@ -299,7 +316,8 @@ def build_document(project: dict, generated_at: str = "") -> dict:
                    "layer": layer, "kind": entity["type"].upper(), "subtype": entity.get("parent"),
                    "bbox": bbox_of(entity), "created_at": generated_at, "modified_at": generated_at,
                    "deleted_at": None, "geom": geometry_of(entity),
-                   "props": {k: entity[k] for k in ("handle", "layer", "text", "name", "width", "depth", "angle")
+                   "props": {k: entity[k] for k in ("handle", "layer", "text", "name", "width", "depth", "angle",
+                                                    "space")
                              if k in entity and entity[k] not in (None, "")}}
             row["props"]["src_layer"] = src_layer
             if entity["type"] == "text" and entity["pts"]:
@@ -378,18 +396,77 @@ IFC_DISCIPLINE = {"wall": "A", "column": "S", "beam": "S", "slab": "S", "foundat
 
 
 def _long_axis(footprint):
-    """start, end and width of a rectangular outline: the long side's axis and the short side."""
-    xs = [p[0] for p in footprint]
-    ys = [p[1] for p in footprint]
-    width, depth = max(xs) - min(xs), max(ys) - min(ys)
-    if width >= depth:
-        y = round((max(ys) + min(ys)) / 2, 1)
-        return [round(min(xs), 1), y], [round(max(xs), 1), y], round(depth, 1)
-    x = round((max(xs) + min(xs)) / 2, 1)
-    return [x, round(min(ys), 1)], [x, round(max(ys), 1)], round(width, 1)
+    """start, end and width of an outline along its own long side, at any angle."""
+    best = None
+    for index, a in enumerate(footprint):
+        b = footprint[(index + 1) % len(footprint)]
+        if math.dist(a, b) < 1e-6:
+            continue
+        u = g.unit(g.sub(b, a))
+        n = (-u[1], u[0])
+        along = [g.dot(p, u) for p in footprint]
+        across = [g.dot(p, n) for p in footprint]
+        area = (max(along) - min(along)) * (max(across) - min(across))
+        if best is None or area < best[0] - 1e-6:
+            best = (area, u, n, min(along), max(along), min(across), max(across))
+    _area, u, n, a0, a1, c0, c1 = best
+    if c1 - c0 > a1 - a0:  # the long side is the other one
+        u, n, a0, a1, c0, c1 = n, (-n[1], n[0]), c0, c1, -a1, -a0
+    mid = (c0 + c1) / 2.0
+
+    def point(s):
+        return [round(u[0] * s + n[0] * mid, 1), round(u[1] * s + n[1] * mid, 1)]
+    start, end = point(a0), point(a1)
+    if (end[0], end[1]) < (start[0], start[1]):
+        start, end = end, start
+    return start, end, round(c1 - c0, 1)
 
 
-def _ifc_objects_and_elements(ifc_products, objects, decisions, elements_out, generated_at):
+#: the contract's one-letter codes back to the discipline names every other element carries
+DISCIPLINE_NAMES = {"A": "arch", "S": "struct", "H": "mech", "P": "plumb", "E": "elec", "F": "fire"}
+
+
+def _ifc_in_mm(record: dict, mm_per_unit: float, drawing: dict) -> dict:
+    """The record's products in millimetres and in the project's coordinates."""
+    move, _angle = _model._place(drawing)
+    products = []
+    for product in record["products"]:
+        product = dict(product)
+        if product.get("footprint"):
+            product["footprint"] = [list(move((x * mm_per_unit, y * mm_per_unit)))
+                                    for x, y in product["footprint"]]
+            product["z0"] = float(product.get("z0") or 0.0) * mm_per_unit
+            product["z1"] = float(product.get("z1") or 0.0) * mm_per_unit
+        products.append(product)
+    return {**record, "products": products}
+
+
+def _level_of(z0: float, levels: list, fallback: str) -> str:
+    """The storey an element stands on: the highest level at or just above its underside."""
+    below = [lv for lv in levels if lv["elevation"] <= z0 + 500.0]
+    return max(below, key=lambda lv: lv["elevation"])["id"] if below else fallback
+
+
+def _host_openings(elements: list, hosts: dict):
+    """IFC doors and windows: the wall the file says they fill, else the wall they overlap."""
+    walls = {e["id"]: e for e in elements if e["category"] == "wall"}
+    for e in elements:
+        if e["category"] not in ("door", "window") or "ifc_host" not in e["props"]:
+            continue  # DXF openings were hosted where they were read
+        host = walls.get(hosts.get(e["id"]))
+        if host is None:
+            same = [w for w in walls.values() if w["level"] == e["level"]]
+            scored = [(g.overlap_area(w["footprint"], e["footprint"]), w) for w in same
+                      if g.is_convex(w["footprint"]) or g.is_convex(e["footprint"])]
+            best = max(scored, key=lambda row: row[0], default=(0.0, None))
+            host = best[1] if best[0] > 0 else None
+        if host:
+            u = g.unit(g.sub(host["props"]["end"], host["props"]["start"]))
+            e["props"]["host"] = host["id"]
+            e["props"]["offset"] = round(g.dot(g.sub(g.centroid(e["footprint"]), host["props"]["start"]), u), 1)
+
+
+def _ifc_objects_and_elements(ifc_products, objects, decisions, elements_out, generated_at, levels=()):
     """An IFC file feeds the same document: one object and one element per product."""
     for source_id, record, drawing in ifc_products:
         decision_id = (decisions[-1]["id"] if decisions else 0) + 1
@@ -435,10 +512,13 @@ def _ifc_objects_and_elements(ifc_products, objects, decisions, elements_out, ge
                 if category != "wall":
                     props["depth"] = round(z1 - z0, 1)
             if category in ("door", "window"):
-                start, end, width = _long_axis(footprint)
-                props = {"host": None, "offset": 0.0, "width": width}
+                start, end, _thick = _long_axis(footprint)
+                props = {"host": None, "offset": 0.0, "width": round(math.dist(start, end), 1),
+                         "ifc_host": product.get("host") or ""}
+            level = _level_of(z0, list(levels), drawing.get("level") or "")
             elements_out.append({"id": f"{drawing['id']}:{category}:{product['guid']}", "category": category,
-                                 "discipline": discipline.lower(), "level": drawing.get("level") or "",
+                                 "discipline": DISCIPLINE_NAMES.get(discipline, drawing.get("discipline") or "arch"),
+                                 "level": level,
                                  "footprint": [[round(p[0], 1), round(p[1], 1)] for p in footprint],
                                  "z0": round(z0, 1), "z1": round(z1, 1),
                                  "source": {"drawing": drawing["id"], "layer": "*", "handle": product["guid"],
@@ -449,6 +529,12 @@ def _ifc_objects_and_elements(ifc_products, objects, decisions, elements_out, ge
                                       + product["method"]}] if "bounding box" in (product.get("method") or "")
                                     or "swept disk" in (product.get("method") or "") else []),
                                  "props": props, "object_ids": [object_id], "layer": layer})
+
+
+def _host_ifc_openings(elements: list):
+    hosts = {e["id"]: f"{e['source']['drawing']}:wall:{e['props']['ifc_host']}"
+             for e in elements if e["category"] in ("door", "window") and e["props"].get("ifc_host")}
+    _host_openings(elements, hosts)
 
 
 def _link_elements(document_sources, document_objects, model):
@@ -513,6 +599,8 @@ def entities_of(document: dict, source_id: int) -> list:
             continue
         if "parent" in props and entity["type"] != "insert":
             entity["parent"] = props["parent"]
+        if props.get("space"):
+            entity["space"] = props["space"]
         out.append(entity)
     return out
 
@@ -546,6 +634,8 @@ def build_model_from_document(document: dict) -> dict:
     _link_elements(document_sources=document["sources"], document_objects=document["objects"], model=model)
     model["elements"].extend(e for e in document.get("elements", [])
                              if source_tag(e["source"]["drawing"]) in ifc_tags)
+    _host_ifc_openings(model["elements"])
+    _model.mark_reference_columns(model)
     return model
 
 

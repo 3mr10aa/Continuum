@@ -34,7 +34,10 @@ from pathlib import Path
 
 EXIT_READ, EXIT_REFUSED, EXIT_PARTIAL, EXIT_MISSING, EXIT_FAILED, EXIT_TIMEOUT = 0, 2, 3, 4, 5, 6
 
-INSUNITS_TO_MM = {1: 25.4, 2: 304.8, 4: 1.0, 5: 10.0, 6: 1000.0, 14: 100.0}
+INSUNITS_TO_MM = {1: 25.4, 2: 304.8, 3: 1609344.0, 4: 1.0, 5: 10.0, 6: 1000.0, 7: 1000000.0,
+                  9: 0.0254, 10: 914.4, 13: 0.001, 14: 100.0, 15: 10000.0, 16: 100000.0,
+                  # US survey units (AutoCAD 2017+), common in American site and civil files
+                  21: 304.8006096, 22: 25.4000508, 23: 914.4018288, 24: 1609347.2186944}
 MAX_DEPTH = 8
 #: One flattening step for every curve, in drawing units. The pure reader uses a
 #: sixteenth of a turn for its arcs; a distance keeps splines and ellipses honest too.

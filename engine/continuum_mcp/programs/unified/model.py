@@ -14,6 +14,7 @@ import re
 from pathlib import Path
 
 from . import geometry as g
+from ...reader.drawing import fold_name
 from .dxf_reader import read_dxf
 from .version import GENERATOR
 
@@ -34,10 +35,11 @@ INFERENCE_REASONS = {
 
 LAYER_RULES = [  # (regex, category, discipline or None = the drawing's own)
     (r"GRID|محاور|محور", "grid", "G"),
-    (r"DOOR|باب|أبواب|ابواب", "door", "arch"),
-    (r"GLAZ|WIND|شباك|شبابيك|نوافذ", "window", "arch"),
-    (r"WALL|حوائط|حائط|جدار|جدران|مباني", "wall", None),
-    (r"COLUMN|(?<![A-Z])COLS?(?![A-Z])|أعمدة|اعمدة|عمود", "column", None),
+    (r"DOOR|(?<!ش)باب|ابواب|بيبان", "door", "arch"),
+    (r"GLAZ|WIND|شباك|شبابيك|نافذه|نوافذ", "window", "arch"),
+    (r"(?<![A-Z])(DEMO|DEMOL(ISH(ED)?|ITION)?)(?![A-Z])|هدم|مهدوم|تكسير", "demolition", None),
+    (r"WALL|حوائط|حائط|حيطان|حيطه|جدار|جدران|مباني|طوب|(?<![A-Z])BRICK|BLOCKWORK", "wall", None),
+    (r"COLUMN|(?<![A-Z])COLS?(?![A-Z])|اعمده|عمود", "column", None),
     (r"BEAM|كمرات|كمر", "beam", "struct"),
     (r"SLAB|بلاطات|بلاطة", "slab", None),
     (r"AREA|ROOM|SPACE|فراغات|غرف", "space", "arch"),
@@ -45,9 +47,9 @@ LAYER_RULES = [  # (regex, category, discipline or None = the drawing's own)
     (r"TRAY|كابلات", "tray", "elec"),
     (r"SPRK|FIRE|حريق", "pipe", "fire"),
     (r"PIPE|DRAIN|DOMW|SANR|صرف|تغذية|مواسير", "pipe", "plumb"),
-    (r"TEXT|ANNO|NOTE|TAG|DIM", "text", "G"),
+    (r"TEXT|ANNO|NOTE|(?<![A-Z])TAG|DIM(?!M)", "text", "G"),
 ]
-ANNOTATION_LAYER = re.compile(r"TEXT|ANNO|DIMS?|NOTE|TITLE", re.I)
+ANNOTATION_LAYER = re.compile(r"TEXT|ANNO|DIM(?!M)|NOTE|TITLE", re.I)
 
 DEFAULTS = {
     "wall_t_min": 75, "wall_t_max": 600, "beam_width": 250, "beam_depth": 500,
@@ -58,7 +60,7 @@ DEFAULTS = {
 
 SIZE_RE = re.compile(r"(?<![\d.])(\d{2,4})\s*[xX×*]\s*(\d{2,4})(?![\d.])")
 DIA_RE = re.compile(r"(?:DN|Ø|ø|⌀)\s*(\d{2,4})", re.I)
-ELEV_RE = re.compile(r"(BOP|BOD|BOT|BOS|TOP|TOB|TOD|TOS|C/L|CL|@|منسوب)\s*[=:]?\s*\+?\s*(-?\d+(?:\.\d+)?)", re.I)
+ELEV_RE = re.compile(r"(BOP|BOD|BOT|BOS|TOP|TOB|TOD|TOS|C/L|CL|@|منسوب)\s*[=:]?\s*(\+)?\s*(-?\d+(?:\.\d+)?)", re.I)
 
 
 def parse_annotation(text: str) -> dict:
@@ -70,13 +72,17 @@ def parse_annotation(text: str) -> dict:
     dia = DIA_RE.search(text)
     if dia:
         found["dia"] = float(dia.group(1))
-    elev = ELEV_RE.search(text)
-    if elev:
-        key, value = elev.group(1).upper(), float(elev.group(2))
+    for elev in ELEV_RE.finditer(text):
+        key, plus, number = elev.group(1).upper(), elev.group(2), elev.group(3)
+        # "T12@150" is bar spacing, not a level: after "@" a level is signed, decimal or >= 1000
+        if key == "@" and not plus and "." not in number and 0 <= float(number) < 1000:
+            continue
+        value = float(number)
         if abs(value) < 50:  # metres
             value *= 1000
         mode = "bottom" if key.startswith("BO") else "top" if key.startswith("TO") else "center"
         found["z"] = (mode, value)
+        break
     return found
 
 
@@ -121,8 +127,9 @@ def _classifier(extra):
     compiled = [(re.compile(p, re.I), c, d) for p, c, d in rules]
 
     def classify(layer):
+        folded = fold_name(layer)
         for pattern, category, discipline in compiled:
-            if pattern.search(layer):
+            if pattern.search(folded) or pattern.search(layer):
                 return category, discipline, pattern.pattern
         return None, None, None
     return classify
@@ -330,7 +337,7 @@ def build_model(project: dict, readings: dict | None = None) -> dict:
     levels = {lv["id"]: lv for lv in project["levels"]}
     model = {"schema": SCHEMA, "units": "mm", "project": {"name": project["name"]},
              "levels": project["levels"], "elements": [], "grids": [], "sources": [],
-             "unrecognized": {}, "notes": [], "rules": project.get("rules", {})}
+             "unrecognized": {}, "demolition": {}, "notes": [], "rules": project.get("rules", {})}
     used_ids = set()
 
     def add(drawing, category, discipline, footprint, z0, z1, handle, layer, assumed=(), handles=(), **props):
@@ -363,6 +370,7 @@ def build_model(project: dict, readings: dict | None = None) -> dict:
                 f"{data['file']}: {len(sheet_entities)} entities sit on the printed sheet (paper "
                 f"space) and are drawn with it; the model is built from the {len(data['entities']) - len(sheet_entities)} "
                 f"in model space")
+        demolished = {}
         for e in data["entities"]:
             e["pts"] = [move(p) for p in e["pts"]]
             if "center" in e:
@@ -390,9 +398,22 @@ def build_model(project: dict, readings: dict | None = None) -> dict:
             if category is None:
                 model["unrecognized"][e["layer"]] = model["unrecognized"].get(e["layer"], 0) + 1
                 continue
+            if category == "demolition":
+                # A demolished wall is not a wall, and it is not nothing either: it is counted on
+                # its own layer and said in the notes, so nothing leaves the model without a name
+                # against it.
+                demolished[e["layer"]] = demolished.get(e["layer"], 0) + 1
+                continue
             rules_by_layer[e["layer"]] = rule
             classed.append((e, category, discipline or d["discipline"]))
 
+        if demolished:
+            for name, count in demolished.items():
+                model["demolition"][name] = model["demolition"].get(name, 0) + count
+            model["notes"].append(
+                f"{d['id']}: {sum(demolished.values())} entities on demolition layers "
+                f"({', '.join(f'{name}: {count}' for name, count in sorted(demolished.items()))}) "
+                "are drawn as demolished and are not in the model")
         points = [p for e, _, _ in classed for p in e["pts"]]
         model["sources"].append({
             "id": d["id"], "file": data["file"], "sha256": data["sha256"], "discipline": d["discipline"],
@@ -404,17 +425,22 @@ def build_model(project: dict, readings: dict | None = None) -> dict:
         _areas(d, cfg, classed, texts, floor, height, add)
         _runs(model, d, cfg, classed, texts, floor, height, add)
 
-    struct_levels = {e["level"] for e in model["elements"]
-                     if e["category"] == "column" and e["discipline"] == "struct"}
-    for e in model["elements"]:  # columns drawn by others are references, not second columns
-        if e["category"] == "column" and e["discipline"] != "struct" and e["level"] in struct_levels:
-            e["props"]["reference"] = True
+    mark_reference_columns(model)
     drawn_as = {s["id"]: s["discipline"] for s in model["sources"]}
     for e in model["elements"]:
         rule = rules_by_layer.get(e["source"]["layer"])
         e["source"]["rule"] = rule
         e["inferred"] = _inferred(e, rule, drawn_as.get(e["source"]["drawing"]))
     return model
+
+
+def mark_reference_columns(model):
+    """Columns drawn by other disciplines on a level with structural columns are references."""
+    struct_levels = {e["level"] for e in model["elements"]
+                     if e["category"] == "column" and e["discipline"] == "struct"}
+    for e in model["elements"]:  # columns drawn by others are references, not second columns
+        if e["category"] == "column" and e["discipline"] != "struct" and e["level"] in struct_levels:
+            e["props"]["reference"] = True
 
 
 def _inferred(element, rule, drawing_discipline=None):
@@ -438,8 +464,21 @@ def _grids(model, d, classed, texts):
                 distance = min(math.dist(t["pts"][0], a), math.dist(t["pts"][0], b))
                 if distance < best:
                     label, best = t["text"], distance
-        if label and not any(x["label"] == label for x in model["grids"]):
-            model["grids"].append({"label": label, "start": _xy(a), "end": _xy(b)})
+        if not label:
+            continue
+        first = next((x for x in model["grids"] if x["label"] == label), None)
+        if first is None:
+            model["grids"].append({"label": label, "start": _xy(a), "end": _xy(b), "drawing": d["id"]})
+        elif first.get("drawing") != d["id"]:
+            # the same grid in two drawings must lie on the same line, or one of them is misplaced
+            u = g.unit(g.sub(first["end"], first["start"]))
+            v = g.unit(g.sub(b, a))
+            middle = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+            away = abs(g.cross(u, g.sub(middle, first["start"])))
+            if away > 50.0 or abs(g.cross(u, v)) > 0.02:
+                model.setdefault("grid_conflicts", []).append(
+                    {"label": label, "drawing": d["id"], "against": first.get("drawing"),
+                     "distance_mm": round(away, 1), "at": _xy(middle), "level": d["level"]})
 
 
 def _openings_and_walls(model, d, cfg, classed, floor, height, add):
@@ -451,6 +490,10 @@ def _openings_and_walls(model, d, cfg, classed, floor, height, add):
                 segments.append((a, b, key))
                 layers[key] = (e["layer"], discipline)
     openings = [(e, c) for e, c, _ in classed if c in ("door", "window") and e["type"] == "insert"]
+    drawn = sum(1 for e, c, _ in classed if c in ("door", "window") and e["type"] != "insert")
+    if drawn:
+        model["notes"].append(f"{d['id']}: {drawn} lines/arcs on door or window layers were not read as openings "
+                              "(only blocks are): the openings they draw are missing from the model")
     pieces, paired = pair_segments(segments, cfg["wall_t_min"], cfg["wall_t_max"])
     walls = join_corners(merge_walls(pieces, [(e["center"], e["width"] or 900.0) for e, _ in openings])) \
         if pieces else []
@@ -666,7 +709,8 @@ def project_model(model: dict, generated_at: str = "") -> dict:
     out = {"schema": SCHEMA, "schema_version": SCHEMA_VERSION, "generator": GENERATOR,
            "generated_at": generated_at, "units": model["units"], "project": model["project"],
            "rules": model.get("rules", {}), "sources": model["sources"], "grids": model["grids"],
-           "elements": model["elements"], "unrecognized": model["unrecognized"], "notes": model["notes"],
+           "elements": model["elements"], "unrecognized": model["unrecognized"],
+           "demolition": model.get("demolition", {}), "notes": model["notes"],
            "views": {"from": "elements", "function": "unified_bim.model.views",
                      "why": "Core reads walls, openings, columns and beams at the top level. They are "
                             "written here from the same element list on every export, so the file cannot "

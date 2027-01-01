@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -24,18 +25,91 @@ MAPPING = {  # IFC entity -> the package's category
 def _points_of(curve):
     kind = curve.is_a().upper()
     if kind == "IFCPOLYLINE":
-        return [(p.Coordinates[0], p.Coordinates[1]) for p in curve.Points]
+        return [tuple(float(c) for c in p.Coordinates) for p in curve.Points]
     if kind == "IFCINDEXEDPOLYCURVE":
-        return [(p[0], p[1]) for p in curve.Points.CoordList]
+        return [tuple(float(c) for c in p) for p in curve.Points.CoordList]
     return []
 
 
-def _bbox_footprint(points, z0, z1):
-    xs = [p[0] for p in points]
-    ys = [p[1] for p in points]
-    return {"footprint": [[min(xs), min(ys)], [max(xs), min(ys)], [max(xs), max(ys)], [min(xs), max(ys)],
-                          [min(xs), min(ys)]],
-            "z0": round(z0, 1), "z1": round(z1, 1), "method": "bounding box of the solid"}
+# -- coordinate systems: every solid is taken to 3D before it is flattened to a plan ----------
+def _vector(value, default):
+    ratios = getattr(value, "DirectionRatios", None) if value is not None else None
+    if ratios is None:
+        return default
+    v = [float(c) for c in ratios] + [0.0, 0.0, 0.0]
+    return (v[0], v[1], v[2])
+
+
+def _unit3(v, default=(1.0, 0.0, 0.0)):
+    n = math.sqrt(sum(c * c for c in v))
+    return tuple(c / n for c in v) if n > 1e-12 else default
+
+
+def _cross3(a, b):
+    return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+
+
+def _frame(position):
+    """(origin, x, y, z) of an IfcAxis2Placement2D/3D in its parent's coordinates."""
+    if position is None:
+        return (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)
+    location = [float(c) for c in position.Location.Coordinates] + [0.0, 0.0, 0.0]
+    z = _unit3(_vector(getattr(position, "Axis", None), (0.0, 0.0, 1.0)), (0.0, 0.0, 1.0))
+    ref = _vector(getattr(position, "RefDirection", None), (1.0, 0.0, 0.0))
+    along = sum(a * b for a, b in zip(ref, z))
+    x = _unit3(tuple(a - along * b for a, b in zip(ref, z)), (0.0, 1.0, 0.0))
+    return (location[0], location[1], location[2]), x, _cross3(z, x), z
+
+
+def _apply(frame, point):
+    origin, x, y, z = frame
+    px, py, pz = (list(point) + [0.0, 0.0, 0.0])[:3]
+    return tuple(origin[i] + x[i] * px + y[i] * py + z[i] * pz for i in range(3))
+
+
+def _hull(points):
+    """Convex hull (monotone chain) of 2D points, closed."""
+    pts = sorted(set((round(x, 6), round(y, 6)) for x, y in points))
+    if len(pts) < 3:
+        return [list(q) for q in pts]
+
+    def half(seq):
+        out = []
+        for q in seq:
+            while len(out) >= 2 and ((out[-1][0] - out[-2][0]) * (q[1] - out[-2][1])
+                                     - (out[-1][1] - out[-2][1]) * (q[0] - out[-2][0])) <= 1e-9:
+                out.pop()
+            out.append(q)
+        return out[:-1]
+    ring = half(pts) + half(reversed(pts))
+    return [list(q) for q in ring + ring[:1]]
+
+
+def _flatten(points3d, profile_count):
+    """3D corners -> plan outline and elevations. A vertical extrusion keeps its own (possibly
+    concave) profile; anything lying on its side is outlined by the hull of all its corners."""
+    zs = [q[2] for q in points3d]
+    base = points3d[:profile_count]
+    top = points3d[profile_count:2 * profile_count]
+    vertical = bool(profile_count) and len(top) == len(base) and all(
+        abs(a[0] - b[0]) < 1e-6 and abs(a[1] - b[1]) < 1e-6 for a, b in zip(base, top))
+    if vertical:
+        outline = [[q[0], q[1]] for q in base]
+        if outline[0] != outline[-1]:
+            outline.append(list(outline[0]))
+    else:
+        outline = _hull([(q[0], q[1]) for q in points3d])
+    return {"footprint": outline, "z0": round(min(zs), 6), "z1": round(max(zs), 6)}
+
+
+def _solid(points3d, method, profile_count=0):
+    return {**_flatten(points3d, profile_count), "points3d": points3d,
+            "profile_count": profile_count, "method": method}
+
+
+def _circle(radius, steps=16):
+    return [(radius * math.cos(2 * math.pi * i / steps), radius * math.sin(2 * math.pi * i / steps))
+            for i in range(steps)]
 
 
 def _item_geometry(item, depth=0):
@@ -46,57 +120,60 @@ def _item_geometry(item, depth=0):
     if kind in ("IFCBOOLEANRESULT", "IFCBOOLEANCLIPPINGRESULT"):
         return _item_geometry(item.FirstOperand, depth + 1)  # the void only subtracts
     if kind == "IFCMAPPEDITEM":
-        source = item.MappingSource
-        target = item.MappingTarget
+        source, target = item.MappingSource, item.MappingTarget
         inner, why = _item_geometry(source.MappedRepresentation.Items[0], depth + 1)
         if not inner:
             return None, why
-        offset = getattr(target, "Transform", None)  # a 4x4 when the mapping carries one
-        if offset and len(offset) >= 12:
-            tx, ty, tz = offset[3], offset[7], offset[11]
-        else:
-            origin = getattr(target, "LocalOrigin", None)
-            coordinates = getattr(origin, "Coordinates", None) or (0.0, 0.0, 0.0)
-            tx, ty, tz = coordinates[0], coordinates[1], coordinates[2]
-        return {"footprint": [[p[0] + tx, p[1] + ty] for p in inner["footprint"]],
-                "z0": round(inner["z0"] + tz, 1), "z1": round(inner["z1"] + tz, 1),
-                "method": "mapped item: " + inner["method"]}, None
+        origin = _frame(getattr(source, "MappingOrigin", None))
+        shift = getattr(getattr(target, "LocalOrigin", None), "Coordinates", None) or (0.0, 0.0, 0.0)
+        shift = (list(float(c) for c in shift) + [0.0, 0.0, 0.0])[:3]
+        scale = float(getattr(target, "Scale", None) or 1.0)
+        ax = _unit3(_vector(getattr(target, "Axis1", None), (1.0, 0.0, 0.0)))
+        ay = _unit3(_vector(getattr(target, "Axis2", None), (0.0, 1.0, 0.0)), (0.0, 1.0, 0.0))
+        az = _unit3(_vector(getattr(target, "Axis3", None), _cross3(ax, ay)), (0.0, 0.0, 1.0))
+        frame = (tuple(shift), tuple(c * scale for c in ax), tuple(c * scale for c in ay),
+                 tuple(c * scale for c in az))
+        moved = [_apply(frame, _apply(origin, q)) for q in inner["points3d"]]
+        return _solid(moved, "mapped item: " + inner["method"], inner["profile_count"]), None
     if kind == "IFCEXTRUDEDAREASOLID":
         profile = item.SweptArea
         profile_kind = profile.is_a().upper()
         if profile_kind in ("IFCARBITRARYCLOSEDPROFILEDEF", "IFCARBITRARYPROFILEDEFWITHVOIDS"):
-            points = _points_of(profile.OuterCurve)
+            points = [q[:2] for q in _points_of(profile.OuterCurve)]
         elif profile_kind == "IFCRECTANGLEPROFILEDEF":
             x, y = profile.XDim / 2.0, profile.YDim / 2.0
-            points = [(-x, -y), (x, -y), (x, y), (-x, y), (-x, -y)]
+            points = [(-x, -y), (x, -y), (x, y), (-x, y)]
         elif profile_kind == "IFCCIRCLEPROFILEDEF":
-            import math
-            r = float(profile.Radius)
-            points = [(r * math.cos(2 * math.pi * i / 16), r * math.sin(2 * math.pi * i / 16)) for i in range(16)]
+            points = _circle(float(profile.Radius))
         elif getattr(profile, "OverallWidth", None) and getattr(profile, "OverallDepth", None):
             # Every I, L, T, U, C and Z profile carries its overall size. The plan wants the
             # column's footprint, and the bounding rectangle of the section is that footprint.
             x, y = float(profile.OverallWidth) / 2.0, float(profile.OverallDepth) / 2.0
-            points = [(-x, -y), (x, -y), (x, y), (-x, y), (-x, -y)]
+            points = [(-x, -y), (x, -y), (x, y), (-x, y)]
         else:
             return None, f"profile {profile.is_a()}"
+        if len(points) > 1 and points[0] == points[-1]:
+            points = points[:-1]
         if len(points) < 3:
             return None, f"profile {profile.is_a()} with {len(points)} points"
-        origin = item.Position.Location.Coordinates if item.Position else (0, 0, 0)
-        return {"footprint": [[p[0] + origin[0], p[1] + origin[1]] for p in points],
-                "z0": round(origin[2], 1), "z1": round(origin[2] + float(item.Depth), 1),
-                "method": "extruded profile"}, None
+        # profile placement (where the section sits), then the solid's own placement, then the
+        # extrusion along ITS direction: a beam is extruded sideways, not upwards.
+        section = _frame(getattr(profile, "Position", None))
+        placed = _frame(getattr(item, "Position", None))
+        base = [_apply(placed, _apply(section, q)) for q in points]
+        d = _unit3(_vector(getattr(item, "ExtrudedDirection", None), (0.0, 0.0, 1.0)), (0.0, 0.0, 1.0))
+        _o, x_, y_, z_ = placed
+        step = tuple((x_[i] * d[0] + y_[i] * d[1] + z_[i] * d[2]) * float(item.Depth) for i in range(3))
+        top = [tuple(q[i] + step[i] for i in range(3)) for q in base]
+        return _solid(base + top, "extruded profile", len(base)), None
     if kind in ("IFCTRIANGULATEDFACESET", "IFCTRIANGULATEDFACESETWITHNORMALS", "IFCPOLYGONALFACESET"):
-        # A mesh: the vertices are the geometry, and their bounding rectangle is the plan
-        # outline. The file may carry thousands of triangles per element, which is why the
-        # reader takes the box rather than the triangles.
+        # A mesh: the vertices are the geometry, and their hull is the plan outline.
         coordinates = getattr(item, "Coordinates", None)
         rows = getattr(coordinates, "CoordList", None) or []
         points = [(float(r[0]), float(r[1]), float(r[2]) if len(r) > 2 else 0.0) for r in rows]
         if not points:
             return None, f"{item.is_a()} with no coordinates"
-        zs = [p[2] for p in points]
-        return _bbox_footprint([(p[0], p[1]) for p in points], min(zs), max(zs)), None
+        return _solid(points, "bounding box of the solid (convex outline)"), None
     if kind in ("IFCFACETEDBREP", "IFCADVANCEDBREP", "IFCMANIFOLDSOLIDBREP",
                 "IFCSHELLBASEDSURFACEMODEL", "IFCFACETEDBREPWITHVOIDS"):
         points = []
@@ -104,24 +181,22 @@ def _item_geometry(item, depth=0):
         for face in getattr(shell, "CfsFaces", None) or []:
             for bound in getattr(face, "Bounds", None) or []:
                 for vertex in getattr(getattr(bound, "Bound", None), "Polygon", None) or []:
-                    points.append(tuple(vertex.Coordinates))
+                    points.append(tuple(float(c) for c in vertex.Coordinates))
         for face in getattr(item, "Faces", None) or []:
             for loop in getattr(face, "Bounds", None) or []:
                 for vertex in getattr(loop, "Bound", None).Polygon if getattr(loop, "Bound", None) else []:
-                    points.append(tuple(vertex.Coordinates))
+                    points.append(tuple(float(c) for c in vertex.Coordinates))
         if not points:
             return None, f"{item.is_a()} with no readable vertices"
-        zs = [p[2] for p in points]
-        return _bbox_footprint([(p[0], p[1]) for p in points], min(zs), max(zs)), None
+        return _solid(points, "bounding box of the solid (convex outline)"), None
     if kind == "IFCSWEPTDISKSOLID":
-        points = _points_of(item.Directrix)
-        if not points:
+        line = [(list(q) + [0.0, 0.0, 0.0])[:3] for q in _points_of(item.Directrix)]
+        if not line:
             return None, f"{item.is_a()} with no readable centreline"
         radius = float(getattr(item, "Radius", 0) or 0)
-        zs = [0.0]
-        return {"footprint": [[p[0] - radius, p[1] - radius] for p in points[:1]] +
-                             [[p[0] + radius, p[1] + radius] for p in points[-1:]],
-                "z0": round(min(zs), 1), "z1": round(max(zs) + 2 * radius, 1), "method": "swept disk"}, None
+        points = [(x + dx, y + dy, z + dz) for x, y, z in line for dx, dy in _circle(radius, 8)
+                  for dz in (-radius, radius)]
+        return _solid(points, "swept disk"), None
     return None, item.is_a()
 
 
@@ -144,23 +219,18 @@ def _placement_matrix(product):
 
 
 def _place(built, matrix):
-    """The outline and elevations moved by the product's placement."""
+    """The solid's 3D corners moved by the product's placement, then flattened to plan."""
     if matrix is None:
         return built
     try:
         m = matrix
-        moved = []
-        for point in built["footprint"]:
-            x, y = float(point[0]), float(point[1])
-            moved.append([m[0][0] * x + m[0][1] * y + m[0][3],
-                          m[1][0] * x + m[1][1] * y + m[1][3]])
-        built["footprint"] = moved
-        lift = float(m[2][3])
-        built["z0"] = round(float(built.get("z0") or 0.0) + lift, 1)
-        built["z1"] = round(float(built.get("z1") or 0.0) + lift, 1)
+        moved = [tuple(float(m[i][0] * x + m[i][1] * y + m[i][2] * z + m[i][3]) for i in range(3))
+                 for x, y, z in built["points3d"]]
+        built.update(_flatten(moved, built.get("profile_count", 0)))
+        built["points3d"] = moved
         built["placed"] = True
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001 - say so rather than leave it at the origin silently
+        built["placement_failed"] = f"{type(exc).__name__}: {exc}"
     return built
 
 
@@ -170,16 +240,30 @@ def _footprint(product):
     if not representation:
         return None
     defeated = []
-    for rep in representation.Representations:
+    reps = sorted(representation.Representations,
+                  key=lambda rep: getattr(rep, "RepresentationIdentifier", "") != "Body")
+    for rep in reps:
         for item in rep.Items:
             built, why = _item_geometry(item)
             if built:
                 built["representation"] = item.is_a()
-                return _place(built, _placement_matrix(product))
+                built = _place(built, _placement_matrix(product))
+                built.pop("points3d", None)
+                built.pop("profile_count", None)
+                return built
             defeated.append(why)
     if defeated:
         return {"defeated": sorted(set(defeated))}
     return None
+
+
+def _host_of(product):
+    """The element a door or window sits in: it fills an opening that voids that element."""
+    for filling in getattr(product, "FillsVoids", None) or []:
+        opening = getattr(filling, "RelatingOpeningElement", None)
+        for void in getattr(opening, "VoidsElements", None) or []:
+            return getattr(void.RelatingBuildingElement, "GlobalId", "") or ""
+    return ""
 
 
 #: What one of the file's own length units is worth in millimetres, by SI prefix.
@@ -280,6 +364,8 @@ def main(argv=None) -> int:
             storey = getattr(rel.RelatingStructure, "Name", "") or ""
         entry = {"type": kind, "guid": product.GlobalId, "name": product.Name or "",
                  "category": category, "storey": storey}
+        if category in ("door", "window"):
+            entry["host"] = _host_of(product)
         if built and "footprint" in built:
             entry.update(built)
         elif built and "defeated" in built:

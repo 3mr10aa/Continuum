@@ -13,7 +13,8 @@ NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "https://github.com/3mr10aa/Continuum
 
 CLASSES = {"wall": "IFCWALL", "column": "IFCCOLUMN", "beam": "IFCBEAM", "slab": "IFCSLAB",
            "door": "IFCDOOR", "window": "IFCWINDOW", "pipe": "IFCPIPESEGMENT", "duct": "IFCDUCTSEGMENT",
-           "tray": "IFCCABLECARRIERSEGMENT", "space": "IFCSPACE"}
+           "tray": "IFCCABLECARRIERSEGMENT", "space": "IFCSPACE", "stair": "IFCSTAIR",
+           "foundation": "IFCFOOTING"}
 
 
 def ifc_guid(key: str) -> str:
@@ -159,7 +160,7 @@ def write_ifc(model: dict, path, timestamp: str = "2000-01-01T00:00:00") -> dict
         place = w.placement(storey["place"])
         shape = solid(element, storey["z"])
         head = [guid, None, label, None, None, place, shape]
-        cls = CLASSES[category]
+        cls = CLASSES.get(category, "IFCBUILDINGELEMENTPROXY")
         if category == "space":
             ref = w.add(cls, guid, None, element["props"].get("name") or label, None, None, place, shape,
                         None, Raw(".ELEMENT."), None, None)

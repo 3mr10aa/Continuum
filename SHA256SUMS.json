@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-26T17:33Z",
+ "generated_at": "2027-01-01T10:05Z",
  "root": "continuum",
  "excludes": [
   "MANIFEST.json",
@@ -11,7 +11,7 @@
   "native/*/obj/",
   "native/revit-appbundle/Contents/*.dll"
  ],
- "total_bytes": 43301221,
+ "total_bytes": 44001746,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -130,6 +130,521 @@
    "sha256": "6dd2eb81b3eec64200800e81775aac7df2da116590173ff860a82d060a78a88c"
   },
   {
+   "path": ".github/scripts/01-both-scripts-parse.ps1",
+   "bytes": 2026,
+   "sha256": "01c2a54f7ec733840bd0faafa0149b9e09c9269e6caaf317d5b8eb104b2e568d"
+  },
+  {
+   "path": ".github/scripts/02-a-child-s-exit-code-survives-the-hand-back-to-its-caller.ps1",
+   "bytes": 678,
+   "sha256": "9fcda1ed03399b5ad1b99a2b698cc62f3700e45f6185299f2f68f9881749f8e9"
+  },
+  {
+   "path": ".github/scripts/03-every-step-of-the-build-s-own-script-parses.ps1",
+   "bytes": 918,
+   "sha256": "57f19b14280960fe78ee642206897f2adbb482a01d3ca7cb9cf39ad44dc3fa19"
+  },
+  {
+   "path": ".github/scripts/04-install-the-signing-library.ps1",
+   "bytes": 152,
+   "sha256": "588bd8602e18306df58a766a4f60137cd2562422a9e6549e08f1390c72db1938"
+  },
+  {
+   "path": ".github/scripts/05-the-key-is-in-the-repository-secrets-and-it-is-rsa-2048.ps1",
+   "bytes": 680,
+   "sha256": "83c51c61d4eb27017ce632024f64f56338ecc175e0edffb2618bf6dc8e140f4a"
+  },
+  {
+   "path": ".github/scripts/06-sign-a-manifest-and-prove-the-shipped-verifier-accepts-it.ps1",
+   "bytes": 799,
+   "sha256": "905de42e41fa3a978cfed43a1c0036a830f469d589e8c9506d41f00f019f71f6"
+  },
+  {
+   "path": ".github/scripts/07-the-same-verifier-must-refuse-a-manifest-that-changed-by-one.ps1",
+   "bytes": 922,
+   "sha256": "3214c5e67def2c4806ae73a93bac8c85d2bf830e904c1fbaffceb88921878226"
+  },
+  {
+   "path": ".github/scripts/08-the-local-manifest-option-does-not-widen-where-a-feed-may-po.ps1",
+   "bytes": 187,
+   "sha256": "80f9ab636e85fdedde6ac4b7c3b38452889529ebff774ef65b03b1be7e17deda"
+  },
+  {
+   "path": ".github/scripts/09-remove-the-key-from-the-machine.ps1",
+   "bytes": 164,
+   "sha256": "40cd6de28eff911ac6e3ad4a77246953e68fdeb8080aa48573d119a37d145a93"
+  },
+  {
+   "path": ".github/scripts/10-preflight-the-version-the-binary-name-and-the-engine-package.ps1",
+   "bytes": 6239,
+   "sha256": "7ba6155c3b2cf74a007683f2426ab6a9a736acb1e58eab7524af77494951069b"
+  },
+  {
+   "path": ".github/scripts/100-what-out-holds-before-anything-asks-for-it.ps1",
+   "bytes": 708,
+   "sha256": "1d3c8fa7d8b33f3d3d20fc22b65fdcda96c2be16672c1e00e18a9280abccff75"
+  },
+  {
+   "path": ".github/scripts/108-does-the-engine-have-a-tier-for-the-model-under-test.ps1",
+   "bytes": 486,
+   "sha256": "b58431afd7ed710f91c7130f3800f8006093689d3b5dcf34f02538b94ec5fca8"
+  },
+  {
+   "path": ".github/scripts/109-the-chat-and-the-working-behind-an-answer-photographed-with-no-mouse.ps1",
+   "bytes": 2469,
+   "sha256": "df620d6f340fa7df2681b21c96dfd66ddd6ae31db8da9775e62bd35af005f05b"
+  },
+  {
+   "path": ".github/scripts/11-the-mark-record-adds-up.ps1",
+   "bytes": 73,
+   "sha256": "ad45ae23dc8466558c75e6a515dced73aa85abce489889ee16fca1c6a27d2db8"
+  },
+  {
+   "path": ".github/scripts/12-build-the-second-interface-release-msvc.ps1",
+   "bytes": 1154,
+   "sha256": "bedd21f3bb8cbc0acdc4b146d3c3d6f20d096d7663b7761b07d1f494b929e9aa"
+  },
+  {
+   "path": ".github/scripts/13-the-rust-test-suite.ps1",
+   "bytes": 2546,
+   "sha256": "487c3199553ec592ff4dead051f9c07ee1673b2252581470110ff97860673d93"
+  },
+  {
+   "path": ".github/scripts/13b-the-gate-counts-a-failure-it-was-handed.ps1",
+   "bytes": 3646,
+   "sha256": "ed93c2de4c3483afa8adb7bc917fff2825c2544bf140221afe813088716c32ef"
+  },
+  {
+   "path": ".github/scripts/14-the-windows-half-of-the-storage-controls-a-stop-that-stops-a.ps1",
+   "bytes": 7489,
+   "sha256": "423cd007fa133edba28007e2b6a2a75c0d498e9ac3a97c235d97d47984ac9d2f"
+  },
+  {
+   "path": ".github/scripts/15-the-clear-clears-local-data-and-leaves-the-program-alone.ps1",
+   "bytes": 7239,
+   "sha256": "cb1e66f70813057e218a72c4d3b46913b6bd46dff8c88bd1de7d899de60e4271"
+  },
+  {
+   "path": ".github/scripts/16-the-full-wipe-takes-the-program-s-files-and-says-what-it-lef.ps1",
+   "bytes": 7076,
+   "sha256": "53ae6bb83b9e2760604e847abe77ecd2e82c39d84183f71c5f551bdab8796e00"
+  },
+  {
+   "path": ".github/scripts/17-check-the-frame-hooks-are-in-the-binary-this-run-photographs.ps1",
+   "bytes": 1221,
+   "sha256": "da9024eb33a97b5d87c593d597f109ed75ac2dd1004a9f24a934f0a297b2d68c"
+  },
+  {
+   "path": ".github/scripts/18-check-1-the-binary-is-a-real-pe32-x86-64-windows-executable.ps1",
+   "bytes": 1335,
+   "sha256": "9823fd47996ab29eb0ead641be0c4b2725b6dcf35fac52972a74d672403da593"
+  },
+  {
+   "path": ".github/scripts/19-the-shipped-lock-and-the-measured-lock-agree-on-what-the-app.ps1",
+   "bytes": 286,
+   "sha256": "09f2f0ef3d2657f133c1280a644aad98969a623139e7a56339c25e3c6fc6b8c1"
+  },
+  {
+   "path": ".github/scripts/20-numpy-pinned-installed-once-above-everything-that-compares-f.ps1",
+   "bytes": 167,
+   "sha256": "bc53c3e8c8b08614eb30c57004c527b2cb053554acae1cb0b9f2c3dd62092f25"
+  },
+  {
+   "path": ".github/scripts/21-the-c-mel-front-end-matches-the-same-five-references.ps1",
+   "bytes": 1083,
+   "sha256": "7f9652729924f111cbe9659e36de7f5b609243da8c471716f7882bba3e92f2f1"
+  },
+  {
+   "path": ".github/scripts/22-the-mel-front-end-still-matches-its-references.ps1",
+   "bytes": 825,
+   "sha256": "d396fd709dd0b979bb9cd3e438325cf59e8902469bef414cf24438ee87766549"
+  },
+  {
+   "path": ".github/scripts/23-the-voice-runtime-s-decoder-built-with-its-self-test-run.ps1",
+   "bytes": 2914,
+   "sha256": "f2514d7431f84232dbdbd9bf3c1872c6c5e62042cc5e1649e9d4edaa66b144cd"
+  },
+  {
+   "path": ".github/scripts/24-the-self-test-can-fail-one-expectation-flipped-and-the-step.ps1",
+   "bytes": 2431,
+   "sha256": "390276d9a553f35b02d6fbe89550837b5af8a68d5cb70f3edee9c56217b998bb"
+  },
+  {
+   "path": ".github/scripts/25-the-geometry-kernel-the-pinned-upstream-build-checked-agains.ps1",
+   "bytes": 2207,
+   "sha256": "02cef338122ab4fa283533814ee99bfd8efa8c5f87ac686b77a0cc8879462702"
+  },
+  {
+   "path": ".github/scripts/26-assemble-the-app-folder.ps1",
+   "bytes": 9962,
+   "sha256": "142207e864590dca44ae4d47eb82f0fc12bbc39295256561711193fef7fd25d6"
+  },
+  {
+   "path": ".github/scripts/27-the-payload-says-which-version-it-is-and-it-is-the-one-being.ps1",
+   "bytes": 882,
+   "sha256": "be56fe4a97cf328562ef992c0c9b7c7d6a35864f5ab5b136ab10c2f77186ed14"
+  },
+  {
+   "path": ".github/scripts/28-the-dwg-converter-goes-into-the-payload-libredwg-s-dwg2dxf-p.ps1",
+   "bytes": 5000,
+   "sha256": "4c051a7f39ead8c1d92599403b2b6bceca4d916df673cb83fa948830113e42b0"
+  },
+  {
+   "path": ".github/scripts/29-check-every-import-the-payload-needs-is-in-the-payload.ps1",
+   "bytes": 705,
+   "sha256": "6c5b1c781c10d92be3bfabcf9cb4a75c78a793f0e3eb4bac17f404df203853cb"
+  },
+  {
+   "path": ".github/scripts/30-check-ezdxf-answers-from-inside-the-payload-and-the-wheel-is.ps1",
+   "bytes": 1104,
+   "sha256": "224279e4c8c36d92732d4e35adfa283ed0e088414fe30f1a9ad6ae65430e4ab5"
+  },
+  {
+   "path": ".github/scripts/31-check-2-the-packaged-interpreter-imports-what-the-engine-nee.ps1",
+   "bytes": 1764,
+   "sha256": "ae4fe6a8b8706e1ddb57cb4083578b6e84a3d11f060505fb995a07e28c7ebb90"
+  },
+  {
+   "path": ".github/scripts/32-check-8-the-payload-reads-a-real-ifc-through-its-own-reader.ps1",
+   "bytes": 686,
+   "sha256": "04c26bffe0fb06de1f8abdf0448360fb416d200b3497ab90ec9d97b600161e37"
+  },
+  {
+   "path": ".github/scripts/33-the-settings-screen-photographed-with-no-mouse.ps1",
+   "bytes": 2782,
+   "sha256": "a05822f81493635e217c4efd35a2e95b8361ab7749094085a0812d065c7e9793"
+  },
+  {
+   "path": ".github/scripts/34-the-keys-page-photographed-with-no-mouse.ps1",
+   "bytes": 7120,
+   "sha256": "c74e267e326cc56494c1f5bd4c7adc831261908d9a4ec3bf36e61e3a682da181"
+  },
+  {
+   "path": ".github/scripts/35-the-core-page-its-plan-and-its-solid-view-photographed-with.ps1",
+   "bytes": 4371,
+   "sha256": "28f80614731f7b603751d6386ba14b7142327d687a7e6b3a60f72a409eaf1ddf"
+  },
+  {
+   "path": ".github/scripts/36-the-about-page-photographed-with-no-mouse-and-checked-where.ps1",
+   "bytes": 2144,
+   "sha256": "a85bd825aa3c984ae1f6f08c15b71bf616128a6c9ce2ab09bcb7ac5840636d49"
+  },
+  {
+   "path": ".github/scripts/37-the-head-row-closed-and-open-photographed-with-no-mouse.ps1",
+   "bytes": 1307,
+   "sha256": "b0464c5201ef859f25251eab8efdb689dfe54f963cfaa220e3a9b1654a94bee0"
+  },
+  {
+   "path": ".github/scripts/38-the-chat-transcript-on-windows-day-and-night-photographed-wi.ps1",
+   "bytes": 2789,
+   "sha256": "bcdf62ac0e2621ff15055c984274c06d05009f78f31ed5cb8569b98b42af6f91"
+  },
+  {
+   "path": ".github/scripts/39-the-update-prompt-over-a-real-waiting-state-file-with-no-mou.ps1",
+   "bytes": 1646,
+   "sha256": "692440bd778c13a63f0999832901744a1c10d0306ad7aeecdabc7b3c6cd2a413"
+  },
+  {
+   "path": ".github/scripts/40-the-arena-open-and-after-the-swap-photographed-with-no-mouse.ps1",
+   "bytes": 1519,
+   "sha256": "b03dbd4274d9791a0ed4390739bf8268625e6b6814ee58ea34416df4b4211334"
+  },
+  {
+   "path": ".github/scripts/41-check-3-and-4-the-engine-answers-and-the-shell-starts-and-st.ps1",
+   "bytes": 3330,
+   "sha256": "771625b33af9dadaba2af675112afc3db568183510f55135fe128e221568386b"
+  },
+  {
+   "path": ".github/scripts/42-check-6-the-voice-path-driven-from-a-file-instead-of-the-mic.ps1",
+   "bytes": 6369,
+   "sha256": "3fedad031315b63a1017126db5c14d1b46c54170030d5d2fb9617718f63337ee"
+  },
+  {
+   "path": ".github/scripts/43-check-7-the-runner-and-the-model-that-ship-through-the-engin.ps1",
+   "bytes": 1362,
+   "sha256": "e20f2509b7972ab603b39e5e8e7a7e9c47410a866713140f7636ed9e71cf4c41"
+  },
+  {
+   "path": ".github/scripts/44-the-terms-list-reaches-the-decoder-the-same-clip-with-it-and.ps1",
+   "bytes": 1890,
+   "sha256": "5f8505ec2ca327544f8c2f0abc3759c65dff312d3a2ebd1076d95a188823ef1c"
+  },
+  {
+   "path": ".github/scripts/45-the-glossary-on-his-own-clips-term-recall-with-it-and-withou.ps1",
+   "bytes": 3023,
+   "sha256": "959b14b2f305adc5aa2d52e9f9c97c823a714648c8b09debbaf9541e4f870440"
+  },
+  {
+   "path": ".github/scripts/46-each-voice-route-is-proved-separately-on-the-payload-that-is.ps1",
+   "bytes": 1895,
+   "sha256": "3a15ea6e72f233e91b939eeea76f8bdc686d9a71278f93b5cf7158ea160f3abe"
+  },
+  {
+   "path": ".github/scripts/47-clean-the-payload-nothing-of-this-build-machine-travels.ps1",
+   "bytes": 3309,
+   "sha256": "12ae485cd8144ead906428918fc216a0cd03a1b70dd1ba2628de392f91c0ca17"
+  },
+  {
+   "path": ".github/scripts/48-check-5-every-model-that-ships-is-a-model-the-app-loads.ps1",
+   "bytes": 2761,
+   "sha256": "c04ee5e958a4d15fb680d132d811243e21b507efcd3eab9a1d748fe602bde860"
+  },
+  {
+   "path": ".github/scripts/49-install-inno-setup.ps1",
+   "bytes": 358,
+   "sha256": "3fe5f1ddc22bc1c68b9726ae5bf114d25d333a5b9e09c83b1420de2ebd1558e1"
+  },
+  {
+   "path": ".github/scripts/50-llama-cpp-goes-into-the-payload-the-server-its-dlls-and-noth.ps1",
+   "bytes": 5524,
+   "sha256": "92bd9530a8d90fa44761be6ee5133e92656fb0d406f707fb503695a00af725d5"
+  },
+  {
+   "path": ".github/scripts/51-the-vulkan-llama-cpp-build-goes-in-beside-the-cpu-one.ps1",
+   "bytes": 6721,
+   "sha256": "f213c9372b5c2895062e5189b32fa8980d4d1056fde98465895a0d7c0f582c26"
+  },
+  {
+   "path": ".github/scripts/52-check-the-engine-finds-the-vulkan-build-in-the-payload-and-c.ps1",
+   "bytes": 1139,
+   "sha256": "fd7e69be42df3b6c06e26e61d6661818f7aab8cfa98fcf2dad62ba4fd7ef8f67"
+  },
+  {
+   "path": ".github/scripts/53-what-the-payload-is-one-hash-per-file-for-the-setup-to-check.ps1",
+   "bytes": 3414,
+   "sha256": "38e0e1f7ff32132adfad2047762738eb86ae73423318078cf4cbd9a67d146114"
+  },
+  {
+   "path": ".github/scripts/54-build-the-installer.ps1",
+   "bytes": 526,
+   "sha256": "eb95683bcfc727e34a0b29d3805fa3ee7b52a80ad3b1d1cd8698b685274caaee"
+  },
+  {
+   "path": ".github/scripts/55-the-installer-is-named-after-the-version-and-its-size-and-sh.ps1",
+   "bytes": 466,
+   "sha256": "63fbb666388b1cb11528e1dd4f4e30f3dc457d34bfdd2fba55c5d815348935a5"
+  },
+  {
+   "path": ".github/scripts/56-the-setup-installs-exactly-the-files-the-payload-manifest-na.ps1",
+   "bytes": 3419,
+   "sha256": "271c93367890cc102760a91981b132da6283d3b83b9c459b2e5eef6ba63c38e8"
+  },
+  {
+   "path": ".github/scripts/57-install-it-silently-the-way-a-person-s-machine-would-get-it.ps1",
+   "bytes": 6204,
+   "sha256": "79592e091a069d16fc9399cafc43800b935fc536115768abb28665eac8067c0c"
+  },
+  {
+   "path": ".github/scripts/58-the-portable-folder-the-same-install-zipped-for-a-machine-th.ps1",
+   "bytes": 3751,
+   "sha256": "7a2835c34f51efa256b9e7702308c14a4777b6f91c5a5ba3daf452066b37437e"
+  },
+  {
+   "path": ".github/scripts/59-dwg-round-trip-dxf2dwg-must-return-the-same-drawing.ps1",
+   "bytes": 352,
+   "sha256": "81e61b13be70baf9a51849fbc851acb817d5260b0f308fc437a0aa38ed3c8add"
+  },
+  {
+   "path": ".github/scripts/60-a-setup-that-finds-a-file-it-did-not-write-says-so-once-and.ps1",
+   "bytes": 3044,
+   "sha256": "d5b9c405eff7c8c72a93f6ef9972406476b223a6ece2b7dbc072bae59a0177be"
+  },
+  {
+   "path": ".github/scripts/61-launch-it-the-way-the-shortcut-does-and-wait-for-its-window.ps1",
+   "bytes": 4522,
+   "sha256": "cf202dfd96da267e12ebd35e6933dc8ef8f48e720e980bdba3b81077a24e7d7d"
+  },
+  {
+   "path": ".github/scripts/62-check-the-window-is-running.ps1",
+   "bytes": 2569,
+   "sha256": "cf0ebe98ea09af77caece0ebb3410d0189ebfb5a299b521c4f6d0fddb4952e8a"
+  },
+  {
+   "path": ".github/scripts/63-check-no-console-window-appeared-while-it-started.ps1",
+   "bytes": 771,
+   "sha256": "c5f2faff8b916fcbe7cfe8bfb64f03ab075d83f71da8271daafd9c08605a4290"
+  },
+  {
+   "path": ".github/scripts/64-check-the-shipped-kernel-makes-a-solid-through-the-installed.ps1",
+   "bytes": 4292,
+   "sha256": "7884847692991b7e08a3682381ba54cf15f177e8f0b4d7a84ab0a1084036876a"
+  },
+  {
+   "path": ".github/scripts/65-the-tick-log-read-out-of-the-event-log-the-app-writes.ps1",
+   "bytes": 5617,
+   "sha256": "3207433f5beb11729917bad0d6c563ebecc4700d4249bf4544a4dc3582cfd8ea"
+  },
+  {
+   "path": ".github/scripts/66-check-a-key-saved-on-the-installed-build-reaches-the-store-a.ps1",
+   "bytes": 3401,
+   "sha256": "ac849fdab5ca40a1ed93feb5169b03c8189450bc486204f63c810a945599d29d"
+  },
+  {
+   "path": ".github/scripts/67-check-the-engine-behind-the-window-answers-and-it-is-the-ins.ps1",
+   "bytes": 3049,
+   "sha256": "52804339adbf43940c83d99578d3237c9202521187eb6537e6ba1b96974f01c7"
+  },
+  {
+   "path": ".github/scripts/68-the-installed-app-s-settings-screen-photographed-with-no-mou.ps1",
+   "bytes": 3316,
+   "sha256": "59127f6f3bc9148fbe992dc4bfcea01420789e383947f04a5cbc34f37dbb7dfb"
+  },
+  {
+   "path": ".github/scripts/69-the-storage-card-with-the-wipe-list-open-photographed.ps1",
+   "bytes": 3989,
+   "sha256": "e54da3abedcd86290d6d29d9206d484c6e2e8508ae001e0613af9cc1e1d4cf72"
+  },
+  {
+   "path": ".github/scripts/70-the-glossary-leaves-correct-arabic-alone-the-shipped-matcher.ps1",
+   "bytes": 1331,
+   "sha256": "b688a9d25b12d3e391579f8e30887538a4a9c4832870e2eee044fe359d2fd53d"
+  },
+  {
+   "path": ".github/scripts/71-the-pill-s-start-works-from-the-installed-app-without-the-sh.ps1",
+   "bytes": 4882,
+   "sha256": "84e0240efe468445a6185c988a7f65ccc298b4a8ab0488bf10ee10aa283cf3b0"
+  },
+  {
+   "path": ".github/scripts/72-the-installed-app-answers-the-microphone-with-the-words-in-t.ps1",
+   "bytes": 7311,
+   "sha256": "b942308e4a76d60df6d77599ccf0f7970c19bd21645ee439f9f11a4cda1b787f"
+  },
+  {
+   "path": ".github/scripts/73-the-installed-app-asks-the-release-feed-what-the-latest-vers.ps1",
+   "bytes": 1044,
+   "sha256": "96635693819caf05d1b748d5afe84776f381a79acd994c90c45fcff0a012f2d2"
+  },
+  {
+   "path": ".github/scripts/74-every-failure-says-what-failed-in-one-sentence.ps1",
+   "bytes": 3835,
+   "sha256": "b1e338d0b4770e6d4d1b8389e75ccf226cfd14f79b1944bcfc8a572eaac5523d"
+  },
+  {
+   "path": ".github/scripts/75-write-and-sign-the-update-feed.ps1",
+   "bytes": 2197,
+   "sha256": "ceae36d5817f812edc721e5e86f77bc6337733c385586076115527dc1a0a60c4"
+  },
+  {
+   "path": ".github/scripts/76-the-drawing-tests-run-and-one-failure-is-one-red-step.ps1",
+   "bytes": 2320,
+   "sha256": "456e7b2276ded770b8dbf7d3c5602052e9e8cf33a675a786b59479bdb7018843"
+  },
+  {
+   "path": ".github/scripts/77-the-installed-app-now-asks-the-published-feed-again.ps1",
+   "bytes": 482,
+   "sha256": "51ee8deaa85e0c780d722d749f15eb3861ca10933d45f514960df25cfad6fcd1"
+  },
+  {
+   "path": ".github/scripts/78-the-updater-s-own-folder-check-can-say-no.ps1",
+   "bytes": 195,
+   "sha256": "1d1ef181c8dc5f765e36c665f85f6cbadb8fe78639e9e7f3ed3384649c635991"
+  },
+  {
+   "path": ".github/scripts/79-the-update-downloads-and-stops-there-nothing-installs-and-no.ps1",
+   "bytes": 13456,
+   "sha256": "08dd18f6c739e9cac49f62ce498192311f226adc1487871a8cec5408487741d9"
+  },
+  {
+   "path": ".github/scripts/80-a-cut-install-is-not-believed-one-updater-runs-at-a-time-and.ps1",
+   "bytes": 7857,
+   "sha256": "093c3f1fb55ea8b733b5032a9edd07a20b56e7d95ce035d346c9d7fd9acb8d6f"
+  },
+  {
+   "path": ".github/scripts/81-the-portable-folder-repairs-a-folder-the-setup-would-have-to.ps1",
+   "bytes": 2859,
+   "sha256": "a8cd25d0f06ed2eff04dc9abe5b2990573362bc11325166910739d8b8ecf3347"
+  },
+  {
+   "path": ".github/scripts/82-prove-the-update-path-install-the-previous-release-let-it-up.ps1",
+   "bytes": 193,
+   "sha256": "5e8b2a78f8dd787afc246c609f176ecd8fae129469539f91a66ecfd0e0655f24"
+  },
+  {
+   "path": ".github/scripts/83-this-build-s-setup-over-an-existing-install-with-the-app-run.ps1",
+   "bytes": 16549,
+   "sha256": "38dabd949809419d1bcd47d210656f47474fc4e31aa664f742f2bbb3cfefab65"
+  },
+  {
+   "path": ".github/scripts/84-the-upgraded-install-opens-and-its-engine-answers.ps1",
+   "bytes": 3742,
+   "sha256": "d6411a8573e976d26a627014ca25ba58b251fd244012a63d33feb19452ed646e"
+  },
+  {
+   "path": ".github/scripts/85-the-network-is-taken-away-from-the-two-programs-that-answer.ps1",
+   "bytes": 3148,
+   "sha256": "5c8c818b12570b2406e49012df8c3b3f15644fcf705dde5f8225e8ff7895311b"
+  },
+  {
+   "path": ".github/scripts/86-the-upgraded-install-s-own-runtime-answers-the-local-model-w.ps1",
+   "bytes": 7668,
+   "sha256": "6d53e57ef4a2870d9eda19b6c12aa1b6773863e4e0e7c2685bd99882bbd250a3"
+  },
+  {
+   "path": ".github/scripts/87-the-network-is-given-back.ps1",
+   "bytes": 1906,
+   "sha256": "aa80d25cf54ddd9ae2c2b9fd2683e06a8be4bf8a216fa26574c62e18a826cfd1"
+  },
+  {
+   "path": ".github/scripts/88-the-update-s-third-case-a-stored-pick-the-new-build-no-longe.ps1",
+   "bytes": 1610,
+   "sha256": "7bb86206cd969f4547f0ac0ecf8204c91fd0ef4e0b7c66cfa94486096713b56e"
+  },
+  {
+   "path": ".github/scripts/89-promote-the-release-only-on-an-explicit-word-and-only-after.ps1",
+   "bytes": 4756,
+   "sha256": "ce95d2f013b3be8e8e2d26d8d45d9b6901f0a53cc7985c5133996abf0dd4d966"
+  },
+  {
+   "path": ".github/scripts/90-uninstall-it-the-way-settings-apps-does.ps1",
+   "bytes": 1668,
+   "sha256": "a1fe1d6d64c43a8ae48200aa9f371d6d2d4db3bda247263e538a094ead4d804f"
+  },
+  {
+   "path": ".github/scripts/91-the-pictures-the-artifact-must-carry-are-there.ps1",
+   "bytes": 882,
+   "sha256": "1028456125ff339b48291787020c588d998646438a52110974f80bcedab26242"
+  },
+  {
+   "path": ".github/scripts/92-the-stock-previous-release-upgrades-itself-to-this-build-wit.ps1",
+   "bytes": 10608,
+   "sha256": "d719d3f12ddca2bc2884e3e3d64835a778a9c1e6ca3ab821ff59ca10632ccbdb"
+  },
+  {
+   "path": ".github/scripts/93-gate-a-walled-plan-comes-back-with-walls.ps1",
+   "bytes": 879,
+   "sha256": "b8c88de02a914f3496e14536c702ce470ef17faeca003bfca371f9b9b3b1fd00"
+  },
+  {
+   "path": ".github/scripts/94-frames-in-the-log-as-base64.ps1",
+   "bytes": 305,
+   "sha256": "af269f98ee46cecf370df09ae934f25717298d40989208132a6a099ee4551bd4"
+  },
+  {
+   "path": ".github/scripts/95-the-chain-one-message-a-drawing-read-the-page-showing-it.ps1",
+   "bytes": 4023,
+   "sha256": "fd9375900955d9e18817dd77fbf545c4c2088983fb5f7b92679b3fcd9e745a6b"
+  },
+  {
+   "path": ".github/scripts/96-a-drawing-attached-to-a-chat-is-read-by-the-drawing-reader-a.ps1",
+   "bytes": 7155,
+   "sha256": "12bdad04a98b5a0ef3346432a8b2f783c4fb2677c227d8bda422db6f227b60dd"
+  },
+  {
+   "path": ".github/scripts/97-the-attachment-s-lifetime-tests-and-the-callable-file-inside.ps1",
+   "bytes": 4638,
+   "sha256": "96bf61392d894c8fbe266d70b4f13bd9b4de2b8c4356d834cf89edff1d3866ae"
+  },
+  {
+   "path": ".github/scripts/98-the-ticket-gate-a-write-the-chat-asks-for-and-the-person-s-y.ps1",
+   "bytes": 3737,
+   "sha256": "97f3780eed8291584c59dd247bd52893bf08e10c154a2313158ebae3248f831c"
+  },
+  {
+   "path": ".github/scripts/99-the-local-model-answers-offline-the-runtime-from-the-payload.ps1",
+   "bytes": 5971,
+   "sha256": "ba694a2a9e44bb3f8cd00213c7a41ff333db55a807cfecf1769b5160b91172d1"
+  },
+  {
    "path": ".github/scripts/about_shot.py",
    "bytes": 23998,
    "sha256": "0b06282080d02d3b2d9ea62f0788b5313c50078f82b321ca76cf3f992f8ef03e"
@@ -166,8 +681,8 @@
   },
   {
    "path": ".github/scripts/chat_shot.py",
-   "bytes": 15247,
-   "sha256": "9e357e1b345ebad36b7065d4324e625729d853082f45461b9208f5f211ff65a2"
+   "bytes": 16134,
+   "sha256": "3871d9f2e921659c0f5136d4f4db81b5d0cf267101ba69de65bad6881ad808d8"
   },
   {
    "path": ".github/scripts/choice_probe.py",
@@ -176,13 +691,13 @@
   },
   {
    "path": ".github/scripts/core_shot.py",
-   "bytes": 14508,
-   "sha256": "9a9bba72bedfdacd0db41be8a505f1829b4f5e01f3e91e6ed60f9fdda8613c92"
+   "bytes": 24362,
+   "sha256": "f401da27b852de299a737cff6a0f69307998d2ed57ee7f717a5893fbfac9c6cf"
   },
   {
    "path": ".github/scripts/drawing_gate.py",
-   "bytes": 39333,
-   "sha256": "471c0e33db14e36498628858a30e82b0f2daec6bb69f54f9d5fbf563f6d4b6dd"
+   "bytes": 50439,
+   "sha256": "3f5e62543ac59a7470a9acafe64ee07aed0334c68c41c21d78eeaf8329f7e5e8"
   },
   {
    "path": ".github/scripts/dwg_measure.py",
@@ -205,9 +720,14 @@
    "sha256": "ec4ceb72b95ce10fe48a1c85362e7c8ade09746b03e65991da4769fe68396a13"
   },
   {
+   "path": ".github/scripts/frame_diff.py",
+   "bytes": 7284,
+   "sha256": "3d602d0bebd3afed5b912675c982716eac896f8b29fe73420ee0723bde1ceacb"
+  },
+  {
    "path": ".github/scripts/frame_gate.py",
-   "bytes": 26714,
-   "sha256": "9ba97b53af5606c05373f17cac50bce729ee4edb4a6d8015e4494fa9a6e4e2cf"
+   "bytes": 27091,
+   "sha256": "77248458c837adcd6d43e33f220ca2de4c8f2ae3900527ef46d87e94d36da5f9"
   },
   {
    "path": ".github/scripts/gate.sh",
@@ -215,9 +735,14 @@
    "sha256": "45639e49e9456729b7232aeeee063b8a0c7aa72bd1cc4b0a9c8d245d373579d9"
   },
   {
+   "path": ".github/scripts/gate_log.py",
+   "bytes": 2513,
+   "sha256": "9c9d036a304e1afa55be0caa6852e1e1cf63a72dce5459d4069ce510fa5e0c65"
+  },
+  {
    "path": ".github/scripts/gate_photo.py",
-   "bytes": 8279,
-   "sha256": "95d79f8b2342b53b3499a3b4fc3dfca4cd2e5fcd277eda29b3e65e178502ca76"
+   "bytes": 43771,
+   "sha256": "9ae80357c57224e883fbcf36ac1e151547a9bff86be7fa53559759411c458bc7"
   },
   {
    "path": ".github/scripts/handback-child.ps1",
@@ -236,8 +761,8 @@
   },
   {
    "path": ".github/scripts/installed_shot.py",
-   "bytes": 13083,
-   "sha256": "d7a2de6c7e54e532019589ba54b28441b0a76779f90d6048bab33e43d037c873"
+   "bytes": 13340,
+   "sha256": "1a9b28682253029c37b4e7a427dae82b95e5d0c747c14d8dc88c3389a8c72651"
   },
   {
    "path": ".github/scripts/local_request_probe.py",
@@ -251,8 +776,8 @@
   },
   {
    "path": ".github/scripts/premerge.sh",
-   "bytes": 5737,
-   "sha256": "c2a3cbfbeb721af2c5aa32fa81e6585cc3bb171084dcf91720bbc5826ec11090"
+   "bytes": 6355,
+   "sha256": "fd3925e05d83549689c61c90dc071853be454fedaa6cc20ef1638114def00481"
   },
   {
    "path": ".github/scripts/product_questions.py",
@@ -276,13 +801,13 @@
   },
   {
    "path": ".github/scripts/screen7_shot.py",
-   "bytes": 5749,
-   "sha256": "919be71ed2ba7712c6eed7430637564fad83a3748c346eb192e6539a203f869c"
+   "bytes": 6680,
+   "sha256": "3202500a4e2aae9fc51c39adb7daf28e833f9db118ffd95546a964c26260106e"
   },
   {
    "path": ".github/scripts/steps_parse.py",
-   "bytes": 3068,
-   "sha256": "93b8d9eec7fdd0de29c60beb25996f5a48654c5c615084032678635612cbf357"
+   "bytes": 3948,
+   "sha256": "7a3062126e3f40ad9bbaaf9878a645d4d0171fdbebf41f81085b31464aaf9032"
   },
   {
    "path": ".github/scripts/struct_parity.py",
@@ -331,8 +856,8 @@
   },
   {
    "path": ".github/workflows/build-windows.yml",
-   "bytes": 500046,
-   "sha256": "3b702861a749e11414b2958f4c406115579a430ae3d29473cb89201f48295c73"
+   "bytes": 171531,
+   "sha256": "75373bfa97f6df0aa042d70d6c310ba931d5f5dc6e27f7ee25ebeb4ab7827e7d"
   },
   {
    "path": ".github/workflows/engine-tests.yml",
@@ -396,8 +921,8 @@
   },
   {
    "path": "CREDITS.md",
-   "bytes": 23199,
-   "sha256": "ec864fa469a9b4cba4aa5cbad80045c4f2c2d4810657839dfe35cd5e2e354738"
+   "bytes": 25941,
+   "sha256": "5e37cff326bb48582f71638e5b11ba0b70825b6f468bd23277898ee6a819c7cb"
   },
   {
    "path": "LICENSE",
@@ -441,8 +966,8 @@
   },
   {
    "path": "NOTICE",
-   "bytes": 2918,
-   "sha256": "3827296943a2ae82bf9bf2122fd4a24ca22c60c566a2f93b2740ec5aaa8618bf"
+   "bytes": 9301,
+   "sha256": "b761702bd480e4ffb4d176f87c0ab119ec22e79d2721a731a0185b51adea90d1"
   },
   {
    "path": "README-ar.md",
@@ -580,6 +1105,16 @@
    "sha256": "dcc336c8e344586a727cbd8634bc0224638f8318a558a61f3644db173b846174"
   },
   {
+   "path": "ci/dwg-sample-ids.json",
+   "bytes": 1657,
+   "sha256": "46e736b85ff402d7a50b46d754546aa62a7cec028858e25639fa55ffcc17f759"
+  },
+  {
+   "path": "ci/dwg-sample.py",
+   "bytes": 9995,
+   "sha256": "7fc68af9b32a1273a5f800d64e75b85f4eb599cc7311df58d9a9ba81fcf178bb"
+  },
+  {
    "path": "ci/dwg_roundtrip.py",
    "bytes": 24134,
    "sha256": "9f014b89c6067d7b559dc8a6e3d8fec732cea62f25e82f68eb12f667e51d0019"
@@ -696,8 +1231,8 @@
   },
   {
    "path": "docs/dwg-roundtrip.md",
-   "bytes": 2307,
-   "sha256": "2efec5292db799b1ebaa05f83627610f1b19f09730047333c8ada4f600454529"
+   "bytes": 2784,
+   "sha256": "d183d45c621b352eb23d9311cd7f4330a045e3fdc24a9f4184f0932607450ec2"
   },
   {
    "path": "docs/images/core-2d-plan.jpg",
@@ -920,6 +1455,11 @@
    "sha256": "66e750e3fe0610a4d483c10cf29799ce1055bc318157f026a0b504da5f3cc59d"
   },
   {
+   "path": "engine/continuum_mcp/backup.py",
+   "bytes": 16488,
+   "sha256": "621c137d7bd420d393f3512b688e7785ad09b355f7eac87ee1350a3c41b44f86"
+  },
+  {
    "path": "engine/continuum_mcp/collector.py",
    "bytes": 4737,
    "sha256": "63c514baee6ea64a1d56a0139930e8cb02de03154f785e35c3bedb996a755700"
@@ -936,8 +1476,8 @@
   },
   {
    "path": "engine/continuum_mcp/core_geometry.py",
-   "bytes": 49428,
-   "sha256": "0d61222aeccb6df193760ed366e82ac64f920f39ead6d7f0dcb994f4b9ac0d2b"
+   "bytes": 53227,
+   "sha256": "a89d4699c27918dd5a43585b3b393fe2c49dade806ad2f484b3d18427baf2376"
   },
   {
    "path": "engine/continuum_mcp/da_core.py",
@@ -1211,8 +1751,8 @@
   },
   {
    "path": "engine/continuum_mcp/http_api.py",
-   "bytes": 249609,
-   "sha256": "41939b1f0a65d2156e128b3da0be345c26284a59010111e6e0863e259209ab8c"
+   "bytes": 263028,
+   "sha256": "8510057e5b5a978efac77afc5f8784e5d9ae2e37b054f3aaf28e66552ee2ea29"
   },
   {
    "path": "engine/continuum_mcp/images.py",
@@ -1301,8 +1841,8 @@
   },
   {
    "path": "engine/continuum_mcp/local_runtime/libredwg.py",
-   "bytes": 6379,
-   "sha256": "b51e54bcb80033c0d8cbc1058c02a859750d73cf6ce187d44df1566bf3441860"
+   "bytes": 7068,
+   "sha256": "6a7ead6e05f315ddf5c78074489725ad54758909213f584f03866de5366d0b43"
   },
   {
    "path": "engine/continuum_mcp/local_runtime/manifest.py",
@@ -1321,8 +1861,8 @@
   },
   {
    "path": "engine/continuum_mcp/model_listing.py",
-   "bytes": 9296,
-   "sha256": "56db61272e59c53089ffdb27263fa67c279a4584c0f7e405d126039498b9f1fa"
+   "bytes": 10224,
+   "sha256": "5e4d583fd805c9093e13c184734d81a58cd5e021777003d3c5e8e342ea2e322d"
   },
   {
    "path": "engine/continuum_mcp/models.py",
@@ -1661,13 +2201,13 @@
   },
   {
    "path": "engine/continuum_mcp/programs/unified/checks.py",
-   "bytes": 14969,
-   "sha256": "1299fce35703cf90ae2439bae7ed419713927c44c9842c3e70c7faeb3206af77"
+   "bytes": 15579,
+   "sha256": "b600cfa1f402cf4b2b465a1c0a3a7d67ebb3e08bb2509bb8aeb56cac3a2c3093"
   },
   {
    "path": "engine/continuum_mcp/programs/unified/contract.py",
-   "bytes": 38195,
-   "sha256": "01f0328d2be1db9f81d6a4f663f6d53693193dc32e5bce7a39492afc335b9388"
+   "bytes": 42967,
+   "sha256": "b9dc03948cd07663890a8823539e259813df1d8cefb37b3f9746bfe9af6185bb"
   },
   {
    "path": "engine/continuum_mcp/programs/unified/data/revit_builtin_parameters.json",
@@ -1676,8 +2216,8 @@
   },
   {
    "path": "engine/continuum_mcp/programs/unified/dxf_reader.py",
-   "bytes": 89924,
-   "sha256": "63f23ca9ebd8e4912425c2cf3773e2f84f0b2a3e9a34fc649762715e660338b6"
+   "bytes": 92605,
+   "sha256": "72c5a66cffa4d857bf4ac5abd4e3382a9898396b29819f51e7175d585f60aa31"
   },
   {
    "path": "engine/continuum_mcp/programs/unified/examples/__init__.py",
@@ -1711,8 +2251,8 @@
   },
   {
    "path": "engine/continuum_mcp/programs/unified/export_ifc.py",
-   "bytes": 9555,
-   "sha256": "268118831edbf3306fcaaa4a10e82dab3538dc62c370ae1b8e15793b4d6fef04"
+   "bytes": 9646,
+   "sha256": "66e4a736fed1ded5c95679e4f43f18d01290c92fe6e242cb36552bc019097187"
   },
   {
    "path": "engine/continuum_mcp/programs/unified/export_svg.py",
@@ -1726,8 +2266,8 @@
   },
   {
    "path": "engine/continuum_mcp/programs/unified/ezdxf_worker.py",
-   "bytes": 10455,
-   "sha256": "3cdc56432ddcd0595f9ca44e2e6de51a2e112f597d672f07ee9b3e5238cee567"
+   "bytes": 10743,
+   "sha256": "cb2c988e2c70437f43763b9ce6bd854b4c39217769e212e711ed3531819ed5a6"
   },
   {
    "path": "engine/continuum_mcp/programs/unified/gateway.py",
@@ -1746,8 +2286,8 @@
   },
   {
    "path": "engine/continuum_mcp/programs/unified/ifc_worker.py",
-   "bytes": 15946,
-   "sha256": "3aac705610d242271dec670dfffd1cebf3616abe9c992ef790d56646de41e001"
+   "bytes": 19903,
+   "sha256": "ea9aeea3bd95ae91f85598694d4eb3472b7c66d8d66d882147215fcf7c4253ae"
   },
   {
    "path": "engine/continuum_mcp/programs/unified/index.py",
@@ -1756,8 +2296,8 @@
   },
   {
    "path": "engine/continuum_mcp/programs/unified/model.py",
-   "bytes": 34109,
-   "sha256": "a4a494a7bedd7eb581e447e871bd71b16c92e39f2f039b0a1c5b537c7aef4ef6"
+   "bytes": 36826,
+   "sha256": "d5b977d85b4bb667a1c2be9555ae89628997c43137a72a8a2d4b8fcef4c002a4"
   },
   {
    "path": "engine/continuum_mcp/programs/unified/pdf_reader.py",
@@ -1840,6 +2380,11 @@
    "sha256": "090f3598f69dde3eb969041b65a62903fc19d70c5a1cb8e64c61ac123ea4a42b"
   },
   {
+   "path": "engine/continuum_mcp/programs/unified/tests/test_converter_lookup.py",
+   "bytes": 2524,
+   "sha256": "6a8906025695cc30bf3012dff7fc6b2946def5d8a7242019ef4ecae51afde3bc"
+  },
+  {
    "path": "engine/continuum_mcp/programs/unified/tests/test_dxf_pure_reader_unchanged.py",
    "bytes": 1970,
    "sha256": "7dcc1988e90ebe5c2e5fc8fc1ec5cabb72f31d78fdee5c12ac9ad59e3759bbf9"
@@ -1870,6 +2415,11 @@
    "sha256": "b87272871bc07e21a00c3f4586baa2ed8742e6189ac15e1a3e8afb9a1c751e7c"
   },
   {
+   "path": "engine/continuum_mcp/progress.py",
+   "bytes": 8189,
+   "sha256": "ed0970abe062401f352774be1f8cae4fd39f64f756f5e8d37d467303e132137b"
+  },
+  {
    "path": "engine/continuum_mcp/progress_bridge.py",
    "bytes": 4601,
    "sha256": "9e1e5f6309f904da83e0ae66549534f6883702408a7537731af31f93e30daef9"
@@ -1896,8 +2446,8 @@
   },
   {
    "path": "engine/continuum_mcp/reader/drawing.py",
-   "bytes": 63047,
-   "sha256": "2b1ba05975dd141f8c670d6fba00dc43d61a100d49bf6d7d05960b4697b4a758"
+   "bytes": 67387,
+   "sha256": "ed40596787f82836efbbe09627c87ed6fb1b73796c23764b682b446e9a513b1b"
   },
   {
    "path": "engine/continuum_mcp/reader/fidelity.py",
@@ -1911,8 +2461,8 @@
   },
   {
    "path": "engine/continuum_mcp/reader/hatch.py",
-   "bytes": 10506,
-   "sha256": "cc6242e7a13b068c917ccca623bde2dc4c9c91a7e33c4c958375a597e3bf37b2"
+   "bytes": 15179,
+   "sha256": "6c537112739e4677da3f2538e6b440c655f05e362e6f5ec3932550eea262db0e"
   },
   {
    "path": "engine/continuum_mcp/reader/identity.py",
@@ -1921,13 +2471,13 @@
   },
   {
    "path": "engine/continuum_mcp/reader/model.py",
-   "bytes": 121096,
-   "sha256": "410fec52dba14395f74415d111405443652f90ab782bd09b9f5db88e873a2bf3"
+   "bytes": 124439,
+   "sha256": "2c470d691adf029433cf42391de5b38fc356c625970c565d83ce5d6bb509883a"
   },
   {
    "path": "engine/continuum_mcp/reader/plan.py",
-   "bytes": 308279,
-   "sha256": "f91e03cf468978a1a95b8a686594d969a4c725f05bb5e7d9efebe0fbea2f7755"
+   "bytes": 365579,
+   "sha256": "2c2b522abde97cf65babef80b9f71053df375004de7dad81961637f3c8bc0836"
   },
   {
    "path": "engine/continuum_mcp/reader/render.py",
@@ -2125,6 +2675,11 @@
    "sha256": "762d85fa1d05e94297d9eca910faeafc329abb382c632c9af99d20913359d618"
   },
   {
+   "path": "engine/continuum_mcp/reader/tests/test_wall_hatch_index.py",
+   "bytes": 8228,
+   "sha256": "37ccb8fdd9e0da58bb3a6c04dc38e9d3f69c417e25698e7ed3ada93ce5a3a691"
+  },
+  {
    "path": "engine/continuum_mcp/reader/tests/test_wall_lengths_add_up.py",
    "bytes": 3186,
    "sha256": "f6a8c806907850471b517da9b022df0b83b1ad0e17baadc6d1d8afb38bcfaed2"
@@ -2150,6 +2705,11 @@
    "sha256": "9da8a4b2cdf4e7f9368eac7cdadbe1cced48115f9306ce9cdc3a7af33cb5a3a0"
   },
   {
+   "path": "engine/continuum_mcp/security/capability.py",
+   "bytes": 3998,
+   "sha256": "0b10e87627453a46e2a908bd645b513db25f0bb7e2cbd65359d8e2b3d3c8b561"
+  },
+  {
    "path": "engine/continuum_mcp/security/clarify.py",
    "bytes": 1736,
    "sha256": "46110c2de06a744f72d2a92f0eb149202217ac7c67599fd222f67e5bec45a118"
@@ -2166,13 +2726,13 @@
   },
   {
    "path": "engine/continuum_mcp/security/keystore.py",
-   "bytes": 7331,
-   "sha256": "a2f35b710ff2f16e70909c869a896e71867a88348b173b492017a46922c878b2"
+   "bytes": 8901,
+   "sha256": "92ec26a3610aaf513e5bbdf2196e71fa43d5d61a68a760a613ed74604f3a7d80"
   },
   {
    "path": "engine/continuum_mcp/security/model_call.py",
-   "bytes": 32077,
-   "sha256": "6432d43037fcef7aa208b274ca7a05de329488da4db1fc2e0e02aca9501260d6"
+   "bytes": 35139,
+   "sha256": "670a090b7fc9c97b48895c7fbf00e28e8073e76f43f5badad2eeac9c50ca4bfc"
   },
   {
    "path": "engine/continuum_mcp/security/permission.py",
@@ -2186,8 +2746,8 @@
   },
   {
    "path": "engine/continuum_mcp/security/redaction.py",
-   "bytes": 1865,
-   "sha256": "52b4b15d0cdeec36821a2c4923c38ff3be9e0ddaed6d00c709ad809d28c66d96"
+   "bytes": 2120,
+   "sha256": "68f3d8a80076f328abe541afbd3e57dc307a119da526e3c27f9ca423fa356daf"
   },
   {
    "path": "engine/continuum_mcp/security/runlog.py",
@@ -2201,8 +2761,13 @@
   },
   {
    "path": "engine/continuum_mcp/server.py",
-   "bytes": 63453,
-   "sha256": "46b712796c1fa235c1d503ef008daa3760f21b223013f8b8ff80a96d96223bf0"
+   "bytes": 63538,
+   "sha256": "70bb1191384fc40976b1a360a86d198ef6142244376a6455bcad32bc770a034c"
+  },
+  {
+   "path": "engine/continuum_mcp/slowread.py",
+   "bytes": 4136,
+   "sha256": "7e60d3549d7fddf35794bb94d923661471c22dd96c500e3fa2da8b0a08668c13"
   },
   {
    "path": "engine/continuum_mcp/solid.py",
@@ -2221,8 +2786,8 @@
   },
   {
    "path": "engine/continuum_mcp/utcp.py",
-   "bytes": 4876,
-   "sha256": "302309c7e1b831e987bb4c2c5f3cc15a251191b52f2f494261dceccb8a8432d1"
+   "bytes": 7631,
+   "sha256": "731600ce17f0c0a522e1eeeb5b4bcf763c2a1c3dcc2d91a6ce30994dcd0331a8"
   },
   {
    "path": "engine/continuum_mcp/vectorstores/__init__.py",
@@ -2660,6 +3225,26 @@
    "sha256": "c23d7c9b601b1bd6a26aa4c12ea93327082c80f18db8258905175309687210d3"
   },
   {
+   "path": "engine/tests/test_a_backup_restores_what_it_copied.py",
+   "bytes": 8221,
+   "sha256": "cbade2501d132b668ff24ebae6826ff53a461e26af87441316a1975483b67e7a"
+  },
+  {
+   "path": "engine/tests/test_a_face_is_joined_before_it_is_paired.py",
+   "bytes": 3609,
+   "sha256": "0805b60be3d34a557928bcc94647c0e3bf51c3dd7840472627c7a88cdac663b9"
+  },
+  {
+   "path": "engine/tests/test_a_gate_failure_in_the_app_fails_the_frame.py",
+   "bytes": 4759,
+   "sha256": "9bcf77da7cdac6952d29d2992b6ac9b33bde2dfd2e948f8f615863e0005414a8"
+  },
+  {
+   "path": "engine/tests/test_a_write_keeps_the_version_it_replaces.py",
+   "bytes": 2547,
+   "sha256": "dfa525c50d7a04a7fe548d148f91c5681af64d17f901b003b3319714fa213ce7"
+  },
+  {
    "path": "engine/tests/test_answered_providers.py",
    "bytes": 3968,
    "sha256": "1bab6af13f7ef0600fcbe3e9f895b2481356ba255472b3a85e00ef2a455be160"
@@ -2705,9 +3290,14 @@
    "sha256": "80006f5847a331b0230303ae9f91fa3277755ace1e29e61500ac14365b83505f"
   },
   {
+   "path": "engine/tests/test_attachment_tokens.py",
+   "bytes": 7856,
+   "sha256": "d0a2dd9b856b613610972192edd4aa02a4f420bfb7228508c2930190b822660d"
+  },
+  {
    "path": "engine/tests/test_attachments_set_aside.py",
-   "bytes": 2021,
-   "sha256": "55cc1650c20091df86fe6bbd75a0eea2cfb0a529fc2d3332982b1e0c975d0d39"
+   "bytes": 3337,
+   "sha256": "357767cc2b514eee15e7a8fe746dd7f15f46cc8a6a8fa934f09b68f5852236ab"
   },
   {
    "path": "engine/tests/test_autodesk_program.py",
@@ -2731,8 +3321,8 @@
   },
   {
    "path": "engine/tests/test_build_workflow_contract.py",
-   "bytes": 1527,
-   "sha256": "5c6c29f9c36e323ffb76ef6e707742b986789a0f4733d78b24241d2b50951f19"
+   "bytes": 3402,
+   "sha256": "81da4c945aea95fc92399d3a60b745d17d66ff79c0c640cdbebeb34bf684681d"
   },
   {
    "path": "engine/tests/test_callable_is_a_prediction.py",
@@ -2850,6 +3440,11 @@
    "sha256": "c9d6ae3192beed9354133182e0f236325fcda6af63760d940e6e7f133bb783db"
   },
   {
+   "path": "engine/tests/test_every_plan_field_has_a_fate.py",
+   "bytes": 2491,
+   "sha256": "aa804619c8a3f1e89ace9b911f67f0ee39698574c97c5e3d0077f54ecc39f4b8"
+  },
+  {
    "path": "engine/tests/test_facade_is_one_surface_per_stack.py",
    "bytes": 3545,
    "sha256": "09e46eaf2f8e3ff48ca8239df9c2af8dd6ba965c0d1e166ef48fd27083d9a08a"
@@ -2865,6 +3460,21 @@
    "sha256": "07805635b096bb10a01f7cab78422ae75eb2da80c1db42ce73c6ac293f08263c"
   },
   {
+   "path": "engine/tests/test_format_refusals.py",
+   "bytes": 1730,
+   "sha256": "86f5d3349b08862961471c1d235595f988766000154a461c3bf6029d613c9aec"
+  },
+  {
+   "path": "engine/tests/test_frame_ink_states.py",
+   "bytes": 3089,
+   "sha256": "0bb5f63fb0664f47700675d7704dea613679c2b03423de370402e113779df2b6"
+  },
+  {
+   "path": "engine/tests/test_geometry_progress.py",
+   "bytes": 3025,
+   "sha256": "0588c0b184bfd15d80e1c3a4a944fbe220a91c1a275b9b128925d59c7f6302df"
+  },
+  {
    "path": "engine/tests/test_geometry_route.py",
    "bytes": 17098,
    "sha256": "ff16fd913e789ddf4fb281f0509156e4e7b3129628919cdc860a480f439ed555"
@@ -2875,14 +3485,24 @@
    "sha256": "922fcdc27f648b407c6cebe9b52574d21f3f0314bccdd0349a99f33039e30e5d"
   },
   {
+   "path": "engine/tests/test_hatch_boundary_forms.py",
+   "bytes": 3093,
+   "sha256": "af19f3ff6f24f03fc482c5c6532954f26b2605a7f5d3d876081fdd290fa5edcb"
+  },
+  {
    "path": "engine/tests/test_hatch_fills.py",
-   "bytes": 4489,
-   "sha256": "a8215656b157161a8f619226665c6fb4a0b9de14293351c301c907ed8d29fe1c"
+   "bytes": 5707,
+   "sha256": "9f09093046bbaf7693e1ebaad799f0a0e6bad9295556d8a859d62231857ed3dc"
   },
   {
    "path": "engine/tests/test_header_names_its_sets.py",
-   "bytes": 1469,
-   "sha256": "49e64b0731f2186fe618fbe4f99a45125f517a64ff80d6b6cdfec7abf3f91300"
+   "bytes": 2308,
+   "sha256": "691d0b991acbd8f498f1686b2a674a455337b93a89710e89c43f6039b9d06f0b"
+  },
+  {
+   "path": "engine/tests/test_height_default.py",
+   "bytes": 1430,
+   "sha256": "c3503202d4b4fec9b254e667a45d7d854fc511bc53cd65f17adcdf0c4c00d7e8"
   },
   {
    "path": "engine/tests/test_http_api.py",
@@ -2961,8 +3581,13 @@
   },
   {
    "path": "engine/tests/test_keyless.py",
-   "bytes": 7588,
-   "sha256": "da568aef13d8c5344e2625190b61f2b62826abff23a2c2f8821dbf44716586e9"
+   "bytes": 8279,
+   "sha256": "06022a523d3b5a1e3636a28f38dcb904ef62c6c040d08cc791c07a512f31864c"
+  },
+  {
+   "path": "engine/tests/test_licence_scan_counts_git.py",
+   "bytes": 2818,
+   "sha256": "23dff4d188d4db138e6dc792a13e9c8ffbb353400625da901d8acfd1c0791b71"
   },
   {
    "path": "engine/tests/test_local_agent.py",
@@ -3001,8 +3626,8 @@
   },
   {
    "path": "engine/tests/test_model_call_body_shapes.py",
-   "bytes": 6542,
-   "sha256": "61b8e378531f4c9636f34e1757dc59c93e43c2fc5adf16674a0ee6ad816af93a"
+   "bytes": 11059,
+   "sha256": "5fee83d7a858c02202fedfc0ec8dc54f901cd4358fa751795e70bcc35b247570"
   },
   {
    "path": "engine/tests/test_model_candidates.py",
@@ -3010,9 +3635,19 @@
    "sha256": "6fabe5fe0e3f1fc2923aa8f1d04f001b25d56d45adc6686acbcc2fea305818db"
   },
   {
+   "path": "engine/tests/test_model_capability.py",
+   "bytes": 2887,
+   "sha256": "a15d487df836dd57e330a6283e771905605af33bd61eb47643230fe9b8c59778"
+  },
+  {
    "path": "engine/tests/test_model_health_lock.py",
    "bytes": 3149,
    "sha256": "f414d6d021d8e4c27458a74ff9eba3e0af401c01e3ae85605c375a5a624ce2fe"
+  },
+  {
+   "path": "engine/tests/test_model_listing_vision.py",
+   "bytes": 1495,
+   "sha256": "ededd04a3cc8433dd84ad996bdf5bee7e66238c4d667009b2a735ff834dd584c"
   },
   {
    "path": "engine/tests/test_model_rollover.py",
@@ -3135,6 +3770,11 @@
    "sha256": "3bd69d82d3587620ed1c586a7d0b0f58e6ccae5424b511945c183f8c36453582"
   },
   {
+   "path": "engine/tests/test_redact_provider_words.py",
+   "bytes": 3201,
+   "sha256": "50f4773daf278ed7e38a2f5931fc5bcbda76d189019b428424526ac9a68fd856"
+  },
+  {
    "path": "engine/tests/test_refusals_name_a_cause.py",
    "bytes": 4551,
    "sha256": "23d8814f641d92af15919d58f6b81d64efae815d5b1e0fe4d05b834931c205db"
@@ -3235,6 +3875,31 @@
    "sha256": "4278bae06e4f4a3eedb8efb1cc42ca39002203bb3b398cb8f7e98abfc3a2bc66"
   },
   {
+   "path": "engine/tests/test_the_backup_routes_copy_check_and_put_back.py",
+   "bytes": 5915,
+   "sha256": "f9e901c56f463534a908b5164459cde4ddfeb338d6726fa60cce01798eee3b33"
+  },
+  {
+   "path": "engine/tests/test_the_loading_frame_is_skipped_when_the_read_is_over.py",
+   "bytes": 4324,
+   "sha256": "73bf989da2a0db76d34ddbb0ab31287f230f91d5f326669e0995189e1e79d764"
+  },
+  {
+   "path": "engine/tests/test_the_named_steps_cannot_be_green_when_they_fail.py",
+   "bytes": 3621,
+   "sha256": "d47c13308c5f2d809ed6e371c17e223e987fe6b5f1457b7e845a5f271e3c154a"
+  },
+  {
+   "path": "engine/tests/test_the_operations_row_is_a_child_of_the_answer.py",
+   "bytes": 5938,
+   "sha256": "828abc209a58ca2f61e0381bf1a052cc6e7a668213f171c01a0ef2463eeff17b"
+  },
+  {
+   "path": "engine/tests/test_the_turn_is_measured_by_what_it_leaves.py",
+   "bytes": 4059,
+   "sha256": "ae0384d189fb3d3898487f33ff55c965e6233877de8ebbba49091e61641371cd"
+  },
+  {
    "path": "engine/tests/test_tool_call_from_text.py",
    "bytes": 2680,
    "sha256": "8de896173ece35692592f17fe13c501bd0236521afb65c64162057a99447d924"
@@ -3263,6 +3928,11 @@
    "path": "engine/tests/test_utcp.py",
    "bytes": 4481,
    "sha256": "0b6e2b06e6b0f05264e0b24cf3e8aef4160a6827a66229f800913dab5dc999e6"
+  },
+  {
+   "path": "engine/tests/test_utcp_requires.py",
+   "bytes": 1733,
+   "sha256": "c213347e2b2ed6683c5ee5ee51c35cdfecc1847b892979d5c525b6f174515414"
   },
   {
    "path": "engine/tests/test_vendored_rvt.py",
@@ -7281,8 +7951,8 @@
   },
   {
    "path": "shell-slint/src/core/mod.rs",
-   "bytes": 92396,
-   "sha256": "dc722edf63b1891712fe48d6a82018c845238453d2628174086d084c43ac61f3"
+   "bytes": 98386,
+   "sha256": "2b74d1449838ac9c900ef6bc62e9a29ade0b0b446e75591861808a3f736a7974"
   },
   {
    "path": "shell-slint/src/core/model_json.rs",
@@ -7356,8 +8026,8 @@
   },
   {
    "path": "shell-slint/src/core/page/sheet.rs",
-   "bytes": 52169,
-   "sha256": "1c1b8abb011e86255e10906057893c30cced93ce402b332b3c20c6c061d31235"
+   "bytes": 53420,
+   "sha256": "9598db4e9a15b454928c10ed0176666e0379ef1464dd41a183fccd8fc9be742a"
   },
   {
    "path": "shell-slint/src/core/page/snap.rs",
@@ -7366,13 +8036,13 @@
   },
   {
    "path": "shell-slint/src/core/page/state.rs",
-   "bytes": 61440,
-   "sha256": "f6c5ba09d2ff4d872f857cda787e23ce5523ecafc676eaf816531bd57d9b51a2"
+   "bytes": 75696,
+   "sha256": "be49d7ab03e5a40dd3c0300fdccfd18f6809fc9819bc5331a61b91a033ba17de"
   },
   {
    "path": "shell-slint/src/core/page/view2d.rs",
-   "bytes": 12435,
-   "sha256": "49b610d76496bfce3ea163f4543b8fea647419ece53a285b00b593ca2719a7bb"
+   "bytes": 16355,
+   "sha256": "e104c7f34069c4453f54dc4d00aa63b46e4e04be63590cff138ef2c8ff4d999a"
   },
   {
    "path": "shell-slint/src/core/page/view3d.rs",
@@ -7381,8 +8051,8 @@
   },
   {
    "path": "shell-slint/src/core/raster.rs",
-   "bytes": 76462,
-   "sha256": "48f36de381d6bbf87e2b62c604d4e352eeb1949e5370408ca2d2336e002cd0f1"
+   "bytes": 82194,
+   "sha256": "612f2cda26dcb19ee2f5ddcb53868a8d3bbc808edf83121cdea85df9c4c76a83"
   },
   {
    "path": "shell-slint/src/core/tools.rs",
@@ -7396,13 +8066,13 @@
   },
   {
    "path": "shell-slint/src/lib.rs",
-   "bytes": 1214995,
-   "sha256": "405323b7518ac42dd69a28ed117ad53d27adddbfba6f95104af0df796fc96b36"
+   "bytes": 1265061,
+   "sha256": "8d49a3a7f8281b1c9d26dab87e31def038410ecfcd3ae62db4373cd1ac0a89eb"
   },
   {
    "path": "shell-slint/src/main.rs",
-   "bytes": 428,
-   "sha256": "f584116e0205d553947bf99a8a378e67d5e5977ef3d389f461d5a2dae048a51c"
+   "bytes": 671,
+   "sha256": "4b21e178db6a786abd02555c2ec9a8c473413e39b23a5c0518bbd7d25a7879fc"
   },
   {
    "path": "shell-slint/src/md.rs",
@@ -7438,6 +8108,21 @@
    "path": "shell-slint/tests/core_integration_source_check.py",
    "bytes": 4974,
    "sha256": "a17ac2865dc334b4cb63fb353c24bea24995f156de552e2a510a9c1bbbe730e2"
+  },
+  {
+   "path": "shell-slint/tests/frames/baseline/README.md",
+   "bytes": 2013,
+   "sha256": "19efd66294812f765f07daacf059729b66575b74e5e1bd46a301b9b6c1e00487"
+  },
+  {
+   "path": "shell-slint/tests/frames/baseline/baseline.json",
+   "bytes": 766,
+   "sha256": "870615a783737b803f053a985c2ba85b3108e586dc034df2a440279da9744c5f"
+  },
+  {
+   "path": "shell-slint/tests/frames/baseline/gate-user-drawing.png",
+   "bytes": 281467,
+   "sha256": "8b470d9fd7e5012ccd155028942e2699623d7b9e464365dbdf281c5c8e370784"
   },
   {
    "path": "shell-slint/tools/pkgconfig/fontconfig.pc",
@@ -8016,8 +8701,8 @@
   },
   {
    "path": "tools/check-licences.py",
-   "bytes": 4221,
-   "sha256": "c6610f75385338750222f13818769340cd4873698105b3db8f8fca965b1c0a50"
+   "bytes": 13419,
+   "sha256": "dd7d6d19571c3bc1d72008a6ef1e6f32bae177c41004a0999d0ae3e00763ff07"
   },
   {
    "path": "tools/check-payload.py",

@@ -34,49 +34,56 @@ REVIT_FAMILY_SUFFIXES = (".rfa",)
 #: English (A-WALL) and Arabic. A rule that matches nothing leaves the layer as "other",
 #: which the ledger counts rather than hides.
 _ROLE_RULES = (
-    ("wall", re.compile(r"(^|[_.\-\s])(drywall|masonry|concrete|wall|walls|partition)([_.\-\s]|$)"
-                        r"|a-wal|جدار|حوائط|حائط|مباني|duvar|duvarlar|dolgu"
-                        r"|pared|paredes|parede|muro|muros|tabique|tabiques"
-                        r"|alvenaria|alvenarias|parete|pareti|tramezzo|tramezzi"
-                        r"|mur|murs|cloison|cloisons|wand|waende|wände|mauer|trennwand"
+    # Checked first: a demolished wall or a beam is not a wall, whatever else its name says.
+    ("demolition", re.compile(r"(^|[_.\-\s])(demo|demol|demolish|demolished|demolition)([_.\-\s]|$)"
+                              r"|هدم|مهدوم|تكسير|ازاله", re.I)),
+    ("beam", re.compile(r"(^|[_.\-\s])(beam|beams)([_.\-\s]|$)|s-beam|كمر", re.I)),
+    ("wall", re.compile(r"(^|[_.\-\s])(drywall|masonry|concrete|wall|walls|partition|partitions|brick"
+                        r"|blockwork)([_.\-\s]|$)"
+                        r"|a-wal|جدار|جدران|حوائط|حائط|حيطان|حيطه|مباني|طوب|duvar|duvarlar|dolgu"
+                        r"|(^|[_.\-\s\d])(pared|paredes|parede|muro|muros|mur|murs)(?![a-z])"
+                        r"|tabique|tabiques|alvenaria|alvenarias|parete|pareti|tramezzo|tramezzi"
+                        r"|cloison|cloisons|wand|waende|wände|mauer|trennwand"
                         r"|стен|перегородк", re.I)),
     ("column", re.compile(r"(^|[_.\-\s])(col|cols|column|columns|stütze|stuetze)([_.\-\s]|$)"
-                          r"|s-cols|عمود|أعمدة|اعمدة|kolon|kolonlar"
+                          r"|s-cols|عمود|اعمده|kolon|kolonlar"
                           r"|pilar|pilares|columna|columnas|coluna|colunas"
                           r"|poteau|poteaux|colonne|colonnes|pilastro|pilastri|колонн|стоек",
                           re.I)),
-    ("door", re.compile(r"(^|[_.\-\s])(door|doors|tür|tuer|dr)([_.\-\s]|$)|a-door|باب|أبواب"
+    ("door", re.compile(r"(^|[_.\-\s])(door|doors|tür|tuer|dr)([_.\-\s]|$)|a-door|(?<!ش)باب|ابواب|بيبان"
                          r"|kapi|kapı|kapilar|kapılar"
                          r"|puerta|puertas|porta|portas|porte|portes|двер", re.I)),
-    ("window", re.compile(r"(^|[_.\-\s])(window|windows|fenster|win)([_.\-\s]|$)|a-glaz|شباك|نافذة"
+    ("window", re.compile(r"(^|[_.\-\s])(window|windows|fenster|win)([_.\-\s]|$)|a-glaz|شباك|شبابيك|نافذه|نوافذ"
                            r"|pencere|pencereler|ventana|ventanas|ventanario|ventanarios"
                            r"|janela|janelas|fenetre|fenêtre|fenetres|fenêtres"
                            r"|finestra|finestre|окн", re.I)),
     # A floor is a space: its closed boundary is the room, measured, not a room inferred from
     # the walls around it. A-FLOR, A-FLOOR, S-FLOR, PAV, and the same word in Arabic.
+    ("stair", re.compile(r"(^|[_.\-\s])strs([_.\-\s]|$)", re.I)),     # A-FLOR-STRS is a stair layer
     ("floor", re.compile(r"(^|[_.\-\s])(flor|floor|floors|slab|pav|pavimento|suelo|piso|boden)"
-                         r"([_.\-\s]|$)|a-flor|s-flor|أرضية|أرضيات|ارضية|ارضيات|zemin",
+                         r"([_.\-\s]|$)|a-flor|s-flor|ارضيه|ارضيات|zemin",
                          re.I)),
     ("glass", re.compile(r"glass|verre|زجاج|vidrio|cristal|vidro|vetro|(^|[_.\-\s])glas([_.\-\s]|$)",
                          re.I)),
-    ("aluminium", re.compile(r"alu|aluminium|aluminum|ألمنيوم|الومنيوم|aluminio|alumínio|alluminio",
+    ("aluminium", re.compile(r"(^|[_.\-\s])alu([_.\-\s]|$)|alumin|الومنيوم|alumínio|alluminio",
                              re.I)),
     ("stair", re.compile(r"stair|stairs|treppe|سلم|سلالم|درج|merdiven"
-                         r"|escalera|escaleras|escala|escada|escadas|escalier|escaliers"
-                         r"|scala|scale|лестниц", re.I)),
-    ("axis", re.compile(r"axis|axes|raster|achse|محور|محاور|(^|[_.\-\s])aks([_.\-\s]|$)"
-                        r"|eje|ejes|eixo|eixos|(^|[_.\-\s])axe([_.\-\s]|$)|asse|assi|ось|оси",
+                         r"|escalera|escaleras|escada|escadas|escalier|escaliers"
+                         r"|(^|[_.\-\s])(escala|scala|scale)(?![a-z])(?![_.\-\s]?bar)|(^|[_.\-\s])strs([_.\-\s]|$)|лестниц", re.I)),
+    ("axis", re.compile(r"axis|axes|raster(?![_.\-\s]?image)|achse|محور|محاور|(^|[_.\-\s])aks([_.\-\s]|$)"
+                        r"|eje|ejes|eixo|eixos|(^|[_.\-\s])(axe|asse|assi)([_.\-\s]|$)|ось|оси"
+                        r"|^(?!.*(clng|ceil|hatch|patt|tile|flor|floor)).*(^|[_.\-\s])grid(s|line|lines)?([_.\-\s]|$)",
                         re.I)),
-    ("dimension", re.compile(r"dim|bem|بعد|أبعاد|ابعاد|ölçü|olcu"
+    ("dimension", re.compile(r"dim(?!mer)|bem|^بعد$|ابعاد|مقاسات|ölçü|olcu"
                              r"|cota|cotas|acotacion|acotación|cotation|cotations|quota|quote"
                              r"|размер", re.I)),
-    ("fill", re.compile(r"floorcover|floor|boden|belag|hatch|fill|تغطية|أرضية|tarama"
+    ("fill", re.compile(r"floorcover|floor|boden|belag|hatch|fill|تغطيه|ارضيه|tarama"
                         r"|sombreado|relleno|piso|suelo|pavimento|hachura|hachure"
                         r"|revetement|revêtement|tratteggio", re.I)),
-    ("text", re.compile(r"text|lettering|beschrift|نص|كتابة|metin"
+    ("text", re.compile(r"text|lettering|beschrift|نص|كتابه|metin"
                         r"|texto|textos|rotulo|rótulo|rotulos|letrero|letreros"
                         r"|texte|textes|testo|testi|текст", re.I)),
-    ("frame", re.compile(r"frame|plankopf|rahmen|border|إطار"
+    ("frame", re.compile(r"frame|plankopf|rahmen|border|اطار"
                          r"|marco|cajetin|cajetín|cuadro|moldura|carimbo|cadre|cartouche"
                          r"|cornice|cartiglio", re.I)),
     ("steel", re.compile(r"steel|stahl|حديد|acero|aço|aco|acier|acciaio|сталь", re.I)),
@@ -84,7 +91,7 @@ _ROLE_RULES = (
                          r"|pietra|marmo", re.I)),
     ("insulation", re.compile(r"insulation|dämm|damm|عزل|aislante|aislamiento|isolation"
                               r"|isolamento", re.I)),
-    ("facing", re.compile(r"facing|verkleid|تشطيب|واجهة|revestimiento|fachada|façade|facade"
+    ("facing", re.compile(r"facing|verkleid|تشطيب|واجهه|revestimiento|fachada|façade|facade"
                           r"|facciata", re.I)),
     ("detail", re.compile(r"detail|تفاصيل|تفصيل|detalle|detalles|detalhe|detalhes|détail|détails"
                           r"|dettaglio|dettagli|детал", re.I)),
@@ -113,10 +120,22 @@ class Refusal(Exception):
         self.message = message
 
 
+#: Arabic spellings one drafter writes many ways: hamza on the alef, taa marbuta against haa,
+#: alef maqsura against yaa, short vowels and the elongation mark. The rules above are written in
+#: the folded form and every name is folded before it is matched.
+_ARABIC_FOLD = str.maketrans({"أ": "ا", "إ": "ا", "آ": "ا", "ة": "ه", "ى": "ي", "ـ": None,
+                              **{chr(code): None for code in range(0x064B, 0x0653)}})
+
+
+def fold_name(name: str) -> str:
+    return (name or "").translate(_ARABIC_FOLD)
+
+
 def layer_role(name: str) -> str:
     """What the drawing uses this layer for, from the layer's own name."""
+    folded = fold_name(name)
     for role, pattern in _ROLE_RULES:
-        if pattern.search(name or ""):
+        if pattern.search(folded):
             return role
     return "other"
 
@@ -464,7 +483,11 @@ def _implied_unit_mm(prims, layers, declared):
         return {"chosen": None, "runner_up": None, "reason": "too_little_wall_linework",
                 "evidence": {"segments": len(segs)}}
     table, qualifying = {}, []
-    for unit in UNITS_MM:
+    # The unit the file declares is always a candidate: a header saying decimetres (100 mm)
+    # was overruled by feet simply because 100 was not on the list to be tried.
+    # A unit within 0.1% of the declared one is the same unit (US survey feet against feet).
+    candidates_mm = tuple(u for u in UNITS_MM if not declared or not math.isclose(u, declared, rel_tol=1e-3))
+    for unit in candidates_mm + ((declared,) if declared else ()):
         factor = unit / declared if declared else 1.0
         scaled = [dict(seg, a=seg["a"] * factor, b=seg["b"] * factor, off=seg["off"] * factor)
                   for seg in segs]
@@ -596,8 +619,10 @@ def _from_dxf(path: Path, progress: str = "") -> Drawing:
     _w = round(max(_xs) - min(_xs), 1) if _xs else 0.0
     _h = round(max(_ys) - min(_ys), 1) if _ys else 0.0
     _declared = read.get("insunits")
-    _unit_names = {0: "absent", 1: "inches", 2: "feet", 4: "millimetres", 5: "centimetres",
-                   6: "metres", 14: "decimetres"}
+    _unit_names = {0: "absent", 1: "inches", 2: "feet", 3: "miles", 4: "millimetres", 5: "centimetres",
+                   6: "metres", 7: "kilometres", 9: "mils", 10: "yards", 13: "microns", 14: "decimetres",
+                   15: "decametres", 16: "hectometres", 21: "US survey feet", 22: "US survey inches",
+                   23: "US survey yards", 24: "US survey miles"}
     _unit = _unit_names.get(_declared, f"INSUNITS {_declared}")
     declared_unit = {"insunits": _declared, "name": _unit,
                      "source": (f"DXF header $INSUNITS {_declared}" if _declared
@@ -736,18 +761,22 @@ def _from_dxf(path: Path, progress: str = "") -> Drawing:
             "the file declares no drawing unit and its own size does not decide one "
             f"({units.get('choice_reason')}): the numbers on this page are in the file's own "
             "units, and the unit is unknown")
+    declared_code = int(read.get("insunits") or 0)
     if read.get("units_assumed"):
-        notes.append("the file declares no drawing unit ($INSUNITS=0); lengths are read as "
-                     f"{read['scale_mm']:.0f} mm per unit")
+        why = ("the file declares no drawing unit ($INSUNITS=0)" if declared_code == 0 else
+               f"the file declares $INSUNITS={declared_code}, which this build cannot convert")
+        notes.append(f"{why}; lengths are read as {read['scale_mm']:g} mm per unit")
     paper_scale = read.get("paper_scale_mm", 1.0)
-    if paper_scale != read["scale_mm"]:
+    if paper_scale != read["scale_mm"] and any(p.get("space") == "paper" for p in prims):
         notes.append(
             f"the sheet is drawn in paper units: paper space was converted at {paper_scale:g} mm "
             f"per unit, not at the model's {read['scale_mm']:g}, because a sheet is not drawn in "
             "the model's unit")
     if units["derived_from_walls"]:
-        notes.append(f"the file declares no drawing unit; the walls measure it: "
-                     f"{units['applied_mm']:g} mm per unit ({units.get('choice_reason')}), "
+        lead = ("the file declares no drawing unit; the walls measure it" if read.get("units_assumed") else
+                f"the header declares {declared_unit['name']} ({units['declared_mm']:g} mm per unit) "
+                "but the walls measure another unit")
+        notes.append(f"{lead}: {units['applied_mm']:g} mm per unit ({units.get('choice_reason')}), "
                      "applied to every coordinate")
     if units["unresolved"]:
         notes.append(f"the header declares {units['declared_mm']:g} mm per unit and the walls "
@@ -858,7 +887,9 @@ def converter_roots(module_file: str, executable: str | None = None,
             roots.append(here.parents[index])
     exe = Path(executable or sys.executable).resolve()
     roots.extend([exe.parent, exe.parent.parent])
-    roots.append(Path(cwd or Path.cwd()).resolve())
+    # The working folder is NOT searched: it is wherever the drawings are, and a project folder
+    # received from outside carrying `dwg/dwg2dxf` would be run on the next DWG opened there.
+    # `cwd` stays in the signature for callers that pass it.
     seen, ordered = set(), []
     for root in roots:
         key = str(root).lower()
@@ -866,6 +897,17 @@ def converter_roots(module_file: str, executable: str | None = None,
             seen.add(key)
             ordered.append(root)
     return ordered
+
+
+def which_outside_cwd(name: str) -> str | None:
+    """`shutil.which`, never answering with a program that sits in the working folder (Windows
+    searches it first, ahead of PATH)."""
+    import shutil
+
+    found = shutil.which(name)
+    if found and Path(found).resolve().parent == Path.cwd().resolve():
+        return None
+    return found
 
 
 def converter(name: str = "dwg2dxf", env_var: str = "DWG2DXF",
@@ -880,7 +922,6 @@ def converter(name: str = "dwg2dxf", env_var: str = "DWG2DXF",
        running program and the working folder.
     """
     import os
-    import shutil
 
     named = (os.environ.get(env_var) or "").strip()
     if named and Path(named).exists():
@@ -892,7 +933,7 @@ def converter(name: str = "dwg2dxf", env_var: str = "DWG2DXF",
             found = root / "dwg" / candidate
             if found.exists():
                 return found
-    on_path = shutil.which(name) or shutil.which(f"{name}.exe")
+    on_path = which_outside_cwd(name) or which_outside_cwd(f"{name}.exe")
     if on_path:
         return Path(on_path)
     for root in ordered:
@@ -937,10 +978,14 @@ def _from_dwg(path: Path, progress: str = "") -> Drawing:
             "by DWG2DXF, and not in this build's own dwg folder. Install LibreDWG, or save the "
             "drawing as DXF and open that.")
     # The converter finds its own libraries beside itself, and the DXF walk finds the converter
-    # on PATH: the folder it was found in goes on PATH for the length of this read, so both are
-    # true without either of them being told about the other.
-    os.environ["PATH"] = str(tool.parent) + os.pathsep + os.environ.get("PATH", "")
-    return _from_dxf(path, progress=progress)
+    # on PATH: the folder it was found in goes on PATH for the length of this read only, and the
+    # caller's PATH is put back afterwards.
+    before = os.environ.get("PATH", "")
+    os.environ["PATH"] = str(tool.parent) + os.pathsep + before
+    try:
+        return _from_dxf(path, progress=progress)
+    finally:
+        os.environ["PATH"] = before
 
 
 def _from_ifc(path: Path) -> Drawing:
@@ -959,7 +1004,7 @@ def _from_ifc(path: Path) -> Drawing:
     mm_per_unit = unit.get("mm_per_unit")
     scale = float(mm_per_unit) if mm_per_unit else 1.0
     products = [p for p in (record.get("products") or ()) if len(p.get("footprint") or []) >= 3]
-    reclassified = _proxy_walls(products)
+    reclassified = _proxy_walls(products, mm_per_unit=scale)
     for product in products:
         layer = f"IFC/{product.get('type', 'element')}"
         if product.get("guid") in reclassified:
@@ -1103,7 +1148,7 @@ def _from_pdf(path: Path, scale: float | None) -> Drawing:
     return Drawing(path, prims, layers, meta,
                    [f"PDF has no layers and no units; it was read at the scale you gave (1:{scale:g})"])
 
-def _proxy_walls(products):
+def _proxy_walls(products, mm_per_unit: float = 1000.0):
     """The elements the file does not call walls but that are walls, and the ones that are not.
 
     Revit exports a lot of a building as IfcBuildingElementProxy and IfcBeam, so a reader that
@@ -1133,8 +1178,8 @@ def _proxy_walls(products):
         width, depth = x1 - x0, y1 - y0
         if width <= 0 or depth <= 0:
             continue
-        long_side, short_side = max(width, depth), min(width, depth) * 1000.0
-        if long_side / (short_side / 1000.0) < 10 or not 80 <= short_side <= 600:
+        long_side, short_side = max(width, depth), min(width, depth) * mm_per_unit
+        if long_side * mm_per_unit / short_side < 10 or not 80 <= short_side <= 600:
             rejected["shape"] += 1
             continue
         candidates.append((long_side, guid, x0, y0, x1, y1))
@@ -1156,7 +1201,7 @@ def _proxy_walls(products):
                for wall in true_walls):
             rejected["duplicate"] += 1
             continue
-        if not near(box, accepted_boxes, 0.5):
+        if not near(box, accepted_boxes, 500.0 / mm_per_unit):
             rejected["alone"] += 1
             continue
         accepted[guid] = box

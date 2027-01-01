@@ -19,7 +19,10 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-INSUNITS_TO_MM = {1: 25.4, 2: 304.8, 4: 1.0, 5: 10.0, 6: 1000.0, 14: 100.0}
+INSUNITS_TO_MM = {1: 25.4, 2: 304.8, 3: 1609344.0, 4: 1.0, 5: 10.0, 6: 1000.0, 7: 1000000.0,
+                  9: 0.0254, 10: 914.4, 13: 0.001, 14: 100.0, 15: 10000.0, 16: 100000.0,
+                  # US survey units (AutoCAD 2017+), common in American site and civil files
+                  21: 304.8006096, 22: 25.4000508, 23: 914.4018288, 24: 1609347.2186944}
 MAX_BYTES = 200 * 1024 * 1024
 #: A memory guard, not a limit on what a drawing may contain: this machine holds about a
 #: million primitives, so a drawing that expands past the guard is refused by name instead of
@@ -946,7 +949,11 @@ def _converter() -> str | None:
                 return str(candidate)
     # `shutil.which` appends PATHEXT on Windows only, and a PATH entry can carry the name with
     # the extension on any system, so both spellings are asked for.
-    return shutil.which("dwg2dxf") or shutil.which("dwg2dxf.exe")
+    found = shutil.which("dwg2dxf") or shutil.which("dwg2dxf.exe")
+    # never a copy in the working folder, which is wherever the drawings came from
+    if found and Path(found).resolve().parent == Path.cwd().resolve():
+        return None
+    return found
 
 
 def _dwg2dxf_path() -> str | None:

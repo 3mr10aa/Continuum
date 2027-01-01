@@ -36,6 +36,8 @@ RULES = {  # code: (severity, title, suggestion)
     "COLUMN_OVERLAP": ("major", "عمودين متداخلين", "امسح المكرر أو صحّح المكان."),
     "ARCH_STRUCT_COLUMN_MISMATCH": ("major", "عمود المعماري لا يطابق الإنشائي", "وحّد مكان ومقاس العمود بين اللوحتين."),
     "DUPLICATE": ("minor", "عنصر مكرر", "امسح النسخة الزيادة."),
+    "GRID_MISMATCH": ("critical", "محاور غير متطابقة بين لوحتين",
+                      "وحّد نقطة الأصل أو اضبط offset/rotation للوحة في ملف المشروع."),
     "FILES_MISALIGNED": ("critical", "لوحة مش متطابقة مع باقي اللوحات", "وحّد نقطة الأصل أو اضبط offset/rotation في ملف المشروع."),
 }
 
@@ -159,6 +161,12 @@ def run_checks(model: dict, rules: dict | None = None) -> list:
             off = math.dist(g.centroid(nearest["footprint"]), g.centroid(a["footprint"]))
             report("ARCH_STRUCT_COLUMN_MISMATCH", [a, nearest], center(a),
                    f"أقرب عمود إنشائي لـ {label(a)} بعيد {off:.0f} مم أو مقاسه مختلف.")
+
+    # ---- the same grid line drawn in two places: the drawings are not registered
+    for c in model.get("grid_conflicts") or []:
+        report("GRID_MISMATCH", [], (c["at"][0], c["at"][1], 0),
+               f"محور {c['label']} في لوحة {c['drawing']} بعيد {c['distance_mm']:.0f} مم عن نفس المحور "
+               f"في لوحة {c['against']}.", level=c["level"])
 
     # ---- drawings on the same level must occupy the same place
     for source in model["sources"]:

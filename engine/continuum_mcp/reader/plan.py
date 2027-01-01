@@ -33,6 +33,7 @@ import math
 import os
 import re
 from collections import Counter, defaultdict
+from types import SimpleNamespace
 
 TOL = 1.0            # mm: two coordinates closer than this are the same line
 # A plan is turned against the world more often than it is drawn square: a survey, a rotated
@@ -1511,55 +1512,64 @@ def _has_a_buildings_evidence(drawing) -> bool:
                if (drawing.layers.get(prim.get("layer")) or {}).get("role") == "dimension") >= 20
 
 
-def _walls(segs, bands=None, allow_fallback=True, refused=None, duplicates=None, merge=None):
+def _wall_entry(body):
+    """The record of one wall body: axis, both faces, and the lines it was measured from."""
+    if body["o"] == "H":
+        start, end = (body["a"], body["off"]), (body["b"], body["off"])
+    else:
+        start, end = (body["off"], body["a"]), (body["off"], body["b"])
+    # The axis and the two faces, named: a wall is a centreline with a thickness, and every
+    # number that depends on it - where an opening sits, which room a face bounds - is
+    # measured on one of the three. Leaving them to be derived is how a face gets used as an
+    # axis and every opening ends up a metre off.
+    if body["o"] == "H":
+        axis = [[round(body["a"], 1), round(body["off"], 1)],
+                [round(body["b"], 1), round(body["off"], 1)]]
+        face_left = [[round(body["a"], 1), round(body["f1"], 1)],
+                     [round(body["b"], 1), round(body["f1"], 1)]]
+        face_right = [[round(body["a"], 1), round(body["f2"], 1)],
+                      [round(body["b"], 1), round(body["f2"], 1)]]
+    else:
+        axis = [[round(body["off"], 1), round(body["a"], 1)],
+                [round(body["off"], 1), round(body["b"], 1)]]
+        face_left = [[round(body["f1"], 1), round(body["a"], 1)],
+                     [round(body["f1"], 1), round(body["b"], 1)]]
+        face_right = [[round(body["f2"], 1), round(body["a"], 1)],
+                      [round(body["f2"], 1), round(body["b"], 1)]]
+    entry = {
+        "start": [round(start[0], 1), round(start[1], 1)],
+        "end": [round(end[0], 1), round(end[1], 1)],
+        "axis": axis,
+        "face_left": face_left,
+        "face_right": face_right,
+        "thickness": body["t"],
+        "length": round(body["b"] - body["a"], 1),
+        "layer": body["layer"],
+        # The primitives this wall was measured from, by id: a wall you cannot trace back
+        # to the lines it came from is a number without a source. One primitive once: a
+        # closed polyline supplies both faces of a wall, and listing its id twice made 20
+        # walls of 26-3 claim two primitives where they had one.
+        "prims": list(dict.fromkeys(face.get("id") for face in body.get("faces") or []
+                                    if face.get("id"))),
+        # The file's own handles for the two faces, as written in the DXF. A wall numbered
+        # W001 by this reader is this reader's name for it; the handle is the drawing's, and
+        # it is the only thing two readers of the same file can compare by name.
+        "handles": [face.get("handle") for face in body.get("faces") or [] if face.get("handle")],
+    }
+    return entry
+
+
+def _walls(segs, bands=None, allow_fallback=True, refused=None, duplicates=None, merge=None,
+           keep=None):
     if bands is None:
         bands = _bands_for(segs)
-    bodies = _merge(_bodies(segs, bands, allow_fallback=allow_fallback, refused=refused),
-                    stats=merge)
+    read = _bodies(segs, bands, allow_fallback=allow_fallback, refused=refused)
+    if keep is not None:
+        read = [body for body in read if keep(body)]
+    bodies = _merge(read, stats=merge)
     walls, plates = [], []
     for body in bodies:
-        if body["o"] == "H":
-            start, end = (body["a"], body["off"]), (body["b"], body["off"])
-        else:
-            start, end = (body["off"], body["a"]), (body["off"], body["b"])
-        # The axis and the two faces, named: a wall is a centreline with a thickness, and every
-        # number that depends on it - where an opening sits, which room a face bounds - is
-        # measured on one of the three. Leaving them to be derived is how a face gets used as an
-        # axis and every opening ends up a metre off.
-        if body["o"] == "H":
-            axis = [[round(body["a"], 1), round(body["off"], 1)],
-                    [round(body["b"], 1), round(body["off"], 1)]]
-            face_left = [[round(body["a"], 1), round(body["f1"], 1)],
-                         [round(body["b"], 1), round(body["f1"], 1)]]
-            face_right = [[round(body["a"], 1), round(body["f2"], 1)],
-                          [round(body["b"], 1), round(body["f2"], 1)]]
-        else:
-            axis = [[round(body["off"], 1), round(body["a"], 1)],
-                    [round(body["off"], 1), round(body["b"], 1)]]
-            face_left = [[round(body["f1"], 1), round(body["a"], 1)],
-                         [round(body["f1"], 1), round(body["b"], 1)]]
-            face_right = [[round(body["f2"], 1), round(body["a"], 1)],
-                          [round(body["f2"], 1), round(body["b"], 1)]]
-        entry = {
-            "start": [round(start[0], 1), round(start[1], 1)],
-            "end": [round(end[0], 1), round(end[1], 1)],
-            "axis": axis,
-            "face_left": face_left,
-            "face_right": face_right,
-            "thickness": body["t"],
-            "length": round(body["b"] - body["a"], 1),
-            "layer": body["layer"],
-            # The primitives this wall was measured from, by id: a wall you cannot trace back
-            # to the lines it came from is a number without a source. One primitive once: a
-            # closed polyline supplies both faces of a wall, and listing its id twice made 20
-            # walls of 26-3 claim two primitives where they had one.
-            "prims": list(dict.fromkeys(face.get("id") for face in body.get("faces") or []
-                                        if face.get("id"))),
-            # The file's own handles for the two faces, as written in the DXF. A wall numbered
-            # W001 by this reader is this reader's name for it; the handle is the drawing's, and
-            # it is the only thing two readers of the same file can compare by name.
-            "handles": [face.get("handle") for face in body.get("faces") or [] if face.get("handle")],
-        }
+        entry = _wall_entry(body)
         if _is_slab_edge(bodies, segs, body):
             entry["kind"] = "slab_edge"
             entry["id"] = f"P{len(plates) + 1:03d}"
@@ -1972,11 +1982,85 @@ def _columns(drawing, column_layers):
     return columns
 
 
+def _tread_chains(prims):
+    """Runs of parallel lines one going apart that overlap each other: the treads of a flight."""
+    chains = []
+    for direction in (0, 1):                      # 0: horizontal lines, 1: vertical lines
+        lines = []
+        for prim in prims:
+            pts = prim.get("pts") or []
+            if prim["type"] not in ("line", "poly") or len(pts) < 2:
+                continue
+            closed = prim.get("closed") and len(pts) > 2
+            for first, second in zip(pts, list(pts[1:]) + (list(pts[:1]) if closed else [])):
+                along = (first[direction], second[direction])
+                across = (first[1 - direction], second[1 - direction])
+                if abs(across[0] - across[1]) <= TOL and 500.0 <= abs(along[1] - along[0]) <= 3500.0:
+                    lines.append((across[0], min(along), max(along), prim, first, second))
+        lines.sort(key=lambda line: line[:3])
+        taken = set()
+        for index, line in enumerate(lines):
+            if index in taken:
+                continue
+            chain, step, at = [index], None, index
+            while True:
+                off, a, b = lines[at][:3]
+                found = None
+                for other in range(at + 1, len(lines)):
+                    gap = lines[other][0] - off
+                    if gap > 450.0:
+                        break
+                    if other in taken or gap < 200.0 or (step and abs(gap - step) > 0.1 * step):
+                        continue
+                    a2, b2 = lines[other][1:3]
+                    if min(b, b2) - max(a, a2) >= 0.6 * min(b - a, b2 - a2):
+                        found = other
+                        break
+                if found is None:
+                    break
+                step = step or lines[found][0] - off
+                chain.append(found)
+                at = found
+            if len(chain) >= 4:
+                taken.update(chain)
+                # A nosing drawn as a second line just beside each tread is the same tread.
+                for member in chain:
+                    off, a, b = lines[member][:3]
+                    taken.update(i for i, other in enumerate(lines)
+                                 if abs(other[0] - off) <= 80.0 and min(b, other[2]) - max(a, other[1]) > 0.6 * (b - a))
+                chains.append([lines[i] for i in chain])
+    return chains
+
+
 def _stairs(drawing, stair_layers):
-    """A stair is a flight: a run of parallel treads. One tread line is not a stair."""
+    """A stair is a flight: a run of parallel treads. One tread line is not a stair.
+
+    Treads are found by their spacing, so a flight drawn without side lines is a flight and side
+    lines are not counted as treads. A group that has no evenly spaced run keeps the older rule,
+    six lines that touch, for the stairs that are drawn some other way.
+    """
     prims = [p for p in drawing.prims if p["layer"] in stair_layers]
     flights = []
+    covered = []
+    for chain in _tread_chains(prims):
+        points = [point for line in chain for point in line[4:6]]
+        x0, x1 = min(p[0] for p in points), max(p[0] for p in points)
+        y0, y1 = min(p[1] for p in points), max(p[1] for p in points)
+        inside = []
+        for prim in prims:
+            pts = prim.get("pts") or []
+            if pts and all(x0 - CLUSTER <= x <= x1 + CLUSTER and y0 - CLUSTER <= y <= y1 + CLUSTER for x, y in pts):
+                inside.append(prim.get("id"))
+        covered.append((x0, y0, x1, y1))
+        flights.append({"bbox": [round(v, 1) for v in (x0, y0, x1, y1)],
+                        "width": round(min(x1 - x0, y1 - y0), 1),
+                        "length": round(max(x1 - x0, y1 - y0), 1),
+                        "treads": len(chain),
+                        "prims": [i for i in dict.fromkeys([line[3].get("id") for line in chain] + inside) if i]})
     for group in _cluster(prims):
+        gx0, gy0, gx1, gy1 = group["bbox"]
+        if any(gx0 < x1 and x0 < gx1 and gy0 < y1 and y0 < gy1 for x0, y0, x1, y1 in covered):
+            continue
         treads = 0
         for prim in group["prims"]:
             pts = prim.get("pts") or []
@@ -1985,10 +2069,9 @@ def _stairs(drawing, stair_layers):
                 if abs(y1 - y2) <= TOL or abs(x1 - x2) <= TOL:
                     treads += 1
         if treads >= 6:
-            x0, y0, x1, y1 = group["bbox"]
             flights.append({"bbox": [round(v, 1) for v in group["bbox"]],
-                            "width": round(min(x1 - x0, y1 - y0), 1),
-                            "length": round(max(x1 - x0, y1 - y0), 1),
+                            "width": round(min(gx1 - gx0, gy1 - gy0), 1),
+                            "length": round(max(gx1 - gx0, gy1 - gy0), 1),
                             "treads": treads,
                             "prims": [p.get("id") for p in group["prims"] if p.get("id")]})
     return flights
@@ -3384,6 +3467,14 @@ def _dominant_rotation(prims, layers=None) -> float:
                 score += length
         if score > best_score:
             best_angle, best_score = candidate, score
+    # Turn the drawing only when the turned direction clearly carries more of the walls than the
+    # axes do: a 45-degree hatch on a wall layer outweighed the walls by a tenth and turned the
+    # whole plan, so the hatch was read as walls and the walls were lost. Walls at other angles
+    # are read on their own afterwards.
+    upright = sum(length for angle, length, layer in segments
+                  if (not wall_layers or layer in wall_layers) and abs((angle + 45.0) % 90.0 - 45.0) <= 1.0)
+    if upright * 1.5 >= best_score:
+        return 0.0
     num = den = 0.0
     for angle, length, layer in segments:
         if wall_layers and layer not in wall_layers:
@@ -3427,54 +3518,66 @@ class _Rotated:
         return getattr(self._drawing, name)
 
 
+_POINT_KEYS = {"start", "end", "at", "center", "centroid", "axis_point", "from", "to"}
+_PATH_KEYS = {"axis", "face_left", "face_right", "path", "boundary", "pts", "points"}
+_BOX_KEYS = {"bbox"}
+
+
 def _turn_back(plan: dict, deg: float) -> None:
     """Put every reported coordinate back in the file's own space.
 
-    The pipeline runs on geometry turned by -deg, so putting it back is a turn by +deg. It was
-    a turn by -deg, which turned a wall at 5 degrees into one at 10: every coordinate of a
-    turned plan was reported twice as far round as the drawing is, and the numbers looked
-    plausible because they were still walls in roughly the right place.
+    The pipeline runs on geometry turned by -deg, so putting it back is a turn by +deg. Every
+    point, path and box anywhere in the model is turned: naming the fields one list at a time
+    left wall axes, faces, room outlines and opening points in the turned frame beside starts
+    and ends in the file's own.
     """
     cos_a = math.cos(math.radians(deg))
     sin_a = math.sin(math.radians(deg))
 
     def turn(point):
-        if not point or len(point) < 2:
-            return point
         x, y = _turn(point[:2], cos_a, sin_a)
         return [round(x, 1), round(y, 1)]
 
     def turn_box(box):
-        if not box or len(box) < 4:
-            return box
         x0, y0, x1, y1 = box[:4]
         corners = [_turn(c, cos_a, sin_a) for c in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))]
         xs = [c[0] for c in corners]
         ys = [c[1] for c in corners]
         return [round(min(xs), 1), round(min(ys), 1), round(max(xs), 1), round(max(ys), 1)]
 
-    for key in ("walls", "plates", "curved_walls"):
-        for element in plan.get(key) or ():
-            if "start" in element:
-                element["start"] = turn(element["start"])
-            if "end" in element:
-                element["end"] = turn(element["end"])
-            if element.get("path"):
-                element["path"] = [turn(point) for point in element["path"]]
-    for key in ("openings", "columns", "legend_items"):
-        for element in plan.get(key) or ():
-            if element.get("center"):
-                element["center"] = turn(element["center"])
-            if element.get("bbox"):
-                element["bbox"] = turn_box(element["bbox"])
-    for element in plan.get("stairs") or ():
-        if element.get("bbox"):
-            element["bbox"] = turn_box(element["bbox"])
-    for element in plan.get("rooms") or ():
-        if element.get("bbox"):
-            element["bbox"] = turn_box(element["bbox"])
-        if element.get("centroid"):
-            element["centroid"] = turn(element["centroid"])
+    def is_point(value):
+        return isinstance(value, (list, tuple)) and len(value) == 2 and all(
+            isinstance(v, (int, float)) and not isinstance(v, bool) for v in value)
+
+    seen = set()
+
+    def walk(node):
+        if id(node) in seen:
+            return
+        seen.add(id(node))
+        if isinstance(node, dict):
+            for key, value in list(node.items()):
+                if key in _POINT_KEYS and is_point(value):
+                    node[key] = turn(value)
+                elif key in _PATH_KEYS and isinstance(value, (list, tuple)) and value and all(map(is_point, value)):
+                    node[key] = [turn(point) for point in value]
+                elif key in _BOX_KEYS and isinstance(value, (list, tuple)) and len(value) == 4 and all(
+                        isinstance(v, (int, float)) for v in value):
+                    node[key] = turn_box(value)
+                elif key == "axis_coordinate_mm":
+                    node[key] = None    # one number cannot place a wall that is not on an axis
+                else:
+                    walk(value)
+        elif isinstance(node, list):
+            for item in node:
+                walk(item)
+
+    for key, value in plan.items():
+        if key != "grid":
+            walk(value)
+    for wall in plan.get("walls") or ():
+        if wall.get("angle_deg") is not None:
+            wall["angle_deg"] = round((wall["angle_deg"] + deg) % 180.0, 2)
     for line in plan.get("grid") or ():
         if line.get("o") == "H":
             start, end = (line["a"], line["off"]), (line["b"], line["off"])
@@ -3556,6 +3659,351 @@ def _ends(body):
     return ((body["off"], body["a"]), (body["off"], body["b"]))
 
 
+def _butts(point, other, slack=25.0) -> bool:
+    """The point lies on the other wall body: on its face, inside it, or on its axis."""
+    x, y = point
+    along, across = (x, y - other["off"]) if other["o"] == "H" else (y, x - other["off"])
+    reach = other["t"] / 2.0 + slack
+    return abs(across) <= reach and other["a"] - reach <= along <= other["b"] + reach
+
+
+def _continued(body, side, others, gap=2500.0) -> bool:
+    """The same wall carries on past a door: a collinear piece within a door's width."""
+    for other in others:
+        if other is body or other["o"] != body["o"] or abs(other["off"] - body["off"]) > 10.0 \
+                or abs(other["t"] - body["t"]) > 10.0:
+            continue
+        distance = other["a"] - body["b"] if side else body["a"] - other["b"]
+        if 0.0 <= distance <= gap:
+            return True
+    return False
+
+
+def _without_dangling(candidates, anchors):
+    """Drop, repeatedly, every body with an end that meets nothing.
+
+    A partition stops at walls, or at a door and carries on beyond it. A wardrobe front or a
+    table edge stops in the middle of a room.
+    """
+    kept = list(candidates)
+    while True:
+        spine = anchors + kept
+        alive = [body for body in kept if all(
+            any(other is not body and _butts(point, other) for other in spine) or _continued(body, side, spine)
+            for side, point in enumerate(_ends(body)))]
+        if len(alive) == len(kept):
+            return kept
+        kept = alive
+
+
+def _claim_lines(bodies, taken):
+    """The bodies whose two face lines nothing earlier has used, longest first."""
+    won = []
+    for body in sorted(bodies, key=lambda item: item["a"] - item["b"]):
+        lines = [(body["o"], round(body[face] / 5.0)) for face in ("f1", "f2")]
+        if any(min(body["b"], high) - max(body["a"], low) > 50.0
+               for line in lines for low, high in taken[line]):
+            continue
+        for line in lines:
+            taken[line].append((body["a"], body["b"]))
+        won.append(body)
+    return won
+
+
+def _runs(bodies):
+    """Connected groups: bodies joined end to face."""
+    runs, unseen = [], set(range(len(bodies)))
+    while unseen:
+        stack, run = [unseen.pop()], []
+        while stack:
+            body = bodies[stack.pop()]
+            run.append(body)
+            near = [i for i in unseen
+                    if any(_butts(point, bodies[i]) for point in _ends(body))
+                    or any(_butts(point, body) for point in _ends(bodies[i]))]
+            unseen.difference_update(near)
+            stack.extend(near)
+        runs.append(run)
+    return runs
+
+
+def _extent(bodies):
+    points = [point for body in bodies for point in _ends(body)]
+    return (max(p[0] for p in points) - min(p[0] for p in points),
+            max(p[1] for p in points) - min(p[1] for p in points))
+
+
+def _structural_subset(bodies, segs):
+    """The wall pairs of a layer that also carries things that are not walls.
+
+    A layer with walls and furniture together fails the whole-layer test: a table edge pairs
+    with a wall face 600 mm away and the pairs stop agreeing on a thickness, so every wall was
+    dropped with the table. The walls are the thickness whose pairs make the widest connected
+    structure; a face line a wall uses is not used again; and a pair of any other thickness
+    stays only when neither of its ends hangs free. What is left has to span most of the layer.
+    """
+    if len(bodies) < 4 or not segs:
+        return []
+    clusters = []
+    for body in sorted(bodies, key=lambda item: item["t"]):
+        if clusters and body["t"] - clusters[-1][0]["t"] <= max(10.0, 0.08 * body["t"]):
+            clusters[-1].append(body)
+        else:
+            clusters.append([body])
+    clusters.sort(key=lambda group: -sum(item["b"] - item["a"] for item in group))
+
+    def reach(group):
+        won = _claim_lines(group, defaultdict(list))
+        return max((w * h for w, h in (_extent(run) for run in _runs(won))), default=0.0)
+
+    main = max(clusters[:4], key=reach)
+    taken = defaultdict(list)
+    walls = _claim_lines(main, taken)
+    others = [body for group in clusters if group is not main for body in group
+              if not any(min(body["b"], high) - max(body["a"], low) > 50.0
+                         for face in ("f1", "f2") for low, high in taken[(body["o"], round(body[face] / 5.0))])]
+    walls += _claim_lines(_without_dangling(others, walls), taken)
+    xs = [v for seg in segs for v in ((seg["a"], seg["b"]) if seg["o"] == "H" else (seg["off"],))]
+    ys = [v for seg in segs for v in ((seg["a"], seg["b"]) if seg["o"] == "V" else (seg["off"],))]
+    runs = [run for run in _runs(walls) if len(run) >= 3]
+    if not runs:
+        return []
+    runs.sort(key=lambda run: -sum(item["b"] - item["a"] for item in run))
+    main_w, main_h = _extent(runs[0])
+    if len(runs[0]) < 4 or main_w < 0.6 * (max(xs) - min(xs)) or main_h < 0.6 * (max(ys) - min(ys)):
+        return []
+    return [body for run in runs if max(_extent(run)) >= 3000.0 for body in run]
+
+
+_NOT_A_WALL_LAYER = re.compile(
+    r"furn|equip|fixt|sanit|plumb|elec|light|mech|duct|pipe|stair|hatch|patt|dim|text|anno|axis|grid|"
+    r"title|frame|demo|فرش|أثاث|اثاث|صحي|كهرب|تكييف|سلم|سلالم|هدم|محور|أبعاد|ابعاد", re.I)
+
+
+def _spine(walls):
+    """The horizontal and vertical walls read so far, as bodies other bodies can butt into."""
+    spine = []
+    for wall in walls:
+        (x1, y1), (x2, y2) = wall.get("axis") or (wall["start"], wall["end"])
+        if abs(y1 - y2) <= TOL:
+            spine.append({"o": "H", "off": y1, "a": min(x1, x2), "b": max(x1, x2), "t": wall["thickness"]})
+        elif abs(x1 - x2) <= TOL:
+            spine.append({"o": "V", "off": x1, "a": min(y1, y2), "b": max(y1, y2), "t": wall["thickness"]})
+    return spine
+
+
+def _thin_partitions(walls, segs, layers):
+    """Partitions on a wall layer at a thickness the layer uses too rarely to be counted.
+
+    A thickness becomes one of a layer's own when its faces repeat it, or when three end caps
+    close on it. One 100 mm partition among 200 mm walls does neither, so it was refused and
+    left no wall behind. Here the shape carries it instead: both ends closed, by a wall it runs
+    into or by its own end line, one of them by a wall, and neither face already part of another
+    wall, which is what keeps the gap between two walls from being read as a third.
+    """
+    spine = _spine(walls)
+    segs = [seg for seg in segs if seg["layer"] in layers]
+    if len(spine) < 2 or not segs:
+        return []
+    hatch = _hatch_like(segs)
+    lines = [seg for seg in segs if id(seg) not in hatch]
+    taken = defaultdict(list)
+    for wall in spine:
+        for face in (wall["off"] - wall["t"] / 2.0, wall["off"] + wall["t"] / 2.0):
+            taken[(wall["o"], round(face / 5.0))].append((wall["a"], wall["b"]))
+
+    def on_wall(body):
+        return any(other["o"] == body["o"] and abs(other["off"] - body["off"]) < (other["t"] + body["t"]) / 2.0
+                   and min(other["b"], body["b"]) - max(other["a"], body["a"]) > 50.0
+                   for other in spine)
+
+    partition = {"lo": 75.0, "hi": 250.0, "values": None}
+    candidates = [body for body in _bodies(lines, {layer: partition for layer in layers})
+                  if body["b"] - body["a"] >= MIN_WALL]
+    # A face line serves one wall: longest first, thinnest among equals, so that the space
+    # between two partitions is not read as a third. This drops the pairs made of faces the
+    # walls already use, cheaply, before anything is compared with every wall.
+    candidates = _claim_lines(sorted(candidates, key=lambda body: body["t"]), taken)
+    candidates = [body for body in candidates if not on_wall(body)]
+    if not candidates:
+        return []
+    across = defaultdict(list)
+    for seg in lines:
+        across[seg["o"]].append(seg)
+
+    def capped(body, at):
+        low, high = sorted((body["f1"], body["f2"]))
+        return any(abs(seg["off"] - at) <= 25.0 and abs(seg["a"] - low) <= 25.0 and abs(seg["b"] - high) <= 25.0
+                   for seg in across["V" if body["o"] == "H" else "H"])
+
+    kept = list(candidates)
+    while True:
+        alive = []
+        for body in kept:
+            closed = True
+            for side, (point, at) in enumerate(zip(_ends(body), (body["a"], body["b"]))):
+                if not (any(other is not body and _butts(point, other) for other in spine + kept)
+                        or capped(body, at) or _continued(body, side, spine + kept)):
+                    closed = False
+                    break
+            if closed:
+                alive.append(body)
+        if len(alive) == len(kept):
+            break
+        kept = alive
+    return [body for run in _runs(kept)
+            if any(_butts(point, wall) for one in run for point in _ends(one) for wall in spine)
+            for body in run]
+
+
+def _connected_partitions(building, walls, claimed_layers, roles):
+    """Partitions drawn on a layer that does not say walls, found because they close the plan.
+
+    The geometry search used to run only when the named layers gave fewer than four walls, so
+    a partition drawn on layer 0 disappeared without a word. A pair counts here only when it
+    is partition-thick or as thick as the walls already read, does not lie on one of them, and
+    both of its ends butt into a wall.
+    """
+    spine = _spine(walls)
+    if len(spine) < 2:
+        return [], []
+    known = sorted({item["t"] for item in spine})
+
+    def on_wall(body):
+        return any(other["o"] == body["o"] and abs(other["off"] - body["off"]) < (other["t"] + body["t"]) / 2.0
+                   and min(other["b"], body["b"]) - max(other["a"], body["a"]) > 0.5 * (body["b"] - body["a"])
+                   for other in spine)
+
+    candidates, layer_segs = [], {}
+    for name in building.layers:
+        if name in claimed_layers or (roles.get(name) or "other") != "other" or _NOT_A_WALL_LAYER.search(name):
+            continue
+        segs = _join_collinear(_segments(building, {name}))
+        if len(segs) < 2 or len(segs) > 5000:
+            continue
+        for body in _bodies(segs):
+            thickness = body["t"]
+            usual = 75.0 <= thickness <= 150.0 or any(abs(thickness - t) <= 0.1 * t for t in known)
+            if usual and thickness <= 400.0 and body["b"] - body["a"] >= MIN_WALL and not on_wall(body):
+                candidates.append(body)
+                layer_segs[name] = segs
+    attached = [body for run in _runs(_without_dangling(candidates, spine))
+                if any(_butts(point, wall) for one in run for point in _ends(one) for wall in spine)
+                for body in run]
+    accepted = _claim_lines(attached, defaultdict(list))
+    faces = {id(face) for body in accepted for face in body["faces"]}
+    return accepted, [seg for name in layer_segs for seg in layer_segs[name] if id(seg["prim"]) in faces]
+
+
+def _hatch_like(segs, run=5):
+    """Segments that belong to five or more equally spaced parallel lines: hatching or treads."""
+    drop = set()
+    for direction in ("H", "V"):
+        lines = [seg for seg in segs if seg["o"] == direction]
+        offsets = sorted({round(seg["off"]) for seg in lines})
+        first = 0
+        while first < len(offsets) - 1:
+            step = offsets[first + 1] - offsets[first]
+            last = first + 1
+            while last + 1 < len(offsets) and abs((offsets[last + 1] - offsets[last]) - step) <= max(2.0, 0.05 * step):
+                last += 1
+            if last - first + 1 >= run:
+                inside = set(offsets[first:last + 1])
+                drop.update(id(seg) for seg in lines if round(seg["off"]) in inside)
+                first = last
+            else:
+                first += 1
+    return drop
+
+
+def _joins(first, second, slack=100.0) -> bool:
+    """An end of one wall reaches the other wall, whatever direction either runs."""
+    for one, other in ((first, second), (second, first)):
+        a, b = other["axis"]
+        for end in one["axis"]:
+            if _point_to_segment(end, a, b) <= other["thickness"] / 2.0 + one["thickness"] / 2.0 + slack:
+                return True
+    return False
+
+
+def _angled_walls(building, layers, walls, bands, tol_deg=0.3):
+    """Walls drawn at an angle the drawing's two main axes do not cover.
+
+    The pairing reads horizontal and vertical faces only. Every other direction the wall layers
+    draw is turned onto the axes, read by the same rules and turned back. An angled pair counts
+    only when it joins the walls already read, or three or more of them join each other, and its
+    thickness is one the plan already uses.
+    """
+    prims = [prim for prim in building.prims
+             if prim["layer"] in layers and prim["type"] in ("line", "poly")
+             and not prim.get("fill") and prim.get("pattern") is None]
+    angles = []
+    for prim in prims:
+        pts = prim.get("pts") or []
+        closed = prim.get("closed") and len(pts) > 2
+        for (x1, y1), (x2, y2) in zip(pts, list(pts[1:]) + (list(pts[:1]) if closed else [])):
+            length = math.hypot(x2 - x1, y2 - y1)
+            angle = math.degrees(math.atan2(y2 - y1, x2 - x1)) % 90.0
+            if length >= MIN_OVERLAP and min(angle, 90.0 - angle) > tol_deg:
+                angles.append((angle, length))
+    groups = []
+    for angle, length in sorted(angles):
+        if groups and angle - groups[-1][0][0] <= tol_deg:
+            groups[-1].append((angle, length))
+        else:
+            groups.append([(angle, length)])
+    known = sorted({wall["thickness"] for wall in walls})
+    found = []
+    for group in groups:
+        total = sum(length for _, length in group)
+        if total < 4 * MIN_WALL:
+            continue
+        theta = sum(angle * length for angle, length in group) / total
+        cos_in, sin_in = math.cos(math.radians(-theta)), math.sin(math.radians(-theta))
+        cos_out, sin_out = math.cos(math.radians(theta)), math.sin(math.radians(theta))
+        turned = []
+        for prim in prims:
+            copy = dict(prim)
+            copy["pts"] = [_turn(point, cos_in, sin_in) for point in (prim.get("pts") or ())]
+            copy["_source"] = prim
+            turned.append(copy)
+        segs = _join_collinear(_segments(SimpleNamespace(prims=turned), layers))
+        hatch = _hatch_like(segs)
+        segs = [seg for seg in segs if id(seg) not in hatch]
+        for body in _claim_lines(_merge(_bodies(segs, bands)), defaultdict(list)):
+            thickness = body["t"]
+            usual = (any(abs(thickness - t) <= 0.1 * t for t in known) if known else True) \
+                or 75.0 <= thickness <= 150.0
+            if not usual or body["b"] - body["a"] < MIN_WALL:
+                continue
+            entry = _wall_entry(body)
+            for key in ("start", "end"):
+                entry[key] = [round(v, 1) for v in _turn(entry[key], cos_out, sin_out)]
+            for key in ("axis", "face_left", "face_right"):
+                entry[key] = [[round(v, 1) for v in _turn(point, cos_out, sin_out)] for point in entry[key]]
+            (x1, y1), (x2, y2) = entry["axis"]
+            entry["angle_deg"] = round(math.degrees(math.atan2(y2 - y1, x2 - x1)) % 180.0, 2)
+            entry["_faces"] = [face.get("_source", face) for face in body.get("faces") or ()]
+            found.append(entry)
+    if not found:
+        return []
+    # Only the angled walls are walked: joining every wall to every other grows with the square
+    # of the plan and took seconds on drawings that have nothing at an angle.
+    anchored = {index for index, wall in enumerate(found) if any(_joins(wall, other) for other in walls)}
+    unseen, keep = set(range(len(found))), []
+    while unseen:
+        stack, run = [unseen.pop()], []
+        while stack:
+            index = stack.pop()
+            run.append(index)
+            near = [other for other in unseen if _joins(found[index], found[other])]
+            unseen.difference_update(near)
+            stack.extend(near)
+        if len(run) >= 3 or anchored.intersection(run):
+            keep.extend(found[index] for index in sorted(run))
+    return keep
+
+
 def _walls_by_geometry(building, known_walls, min_pairs=2):
     """Layers that carry walls but do not say so in their name.
 
@@ -3568,6 +4016,7 @@ def _walls_by_geometry(building, known_walls, min_pairs=2):
     found = {}
     rules = {}
     bands = {}
+    subsets = {}
     for name in building.layers:
         if name in known_walls:
             continue
@@ -3637,6 +4086,12 @@ def _walls_by_geometry(building, known_walls, min_pairs=2):
             open_pairs = [body for body in _bodies(segs) if body["b"] - body["a"] >= MIN_WALL]
             if acceptable(open_pairs, "open_pairs"):
                 chosen = (open_pairs, "open_pairs")
+            elif not _NOT_A_WALL_LAYER.search(name):
+                core = _structural_subset(open_pairs, segs)
+                if core:
+                    probe("structural_subset", name, len(segs), len(core), len(open_pairs), None)
+                    chosen = (core, "structural_subset")
+                    subsets[name] = core
         if chosen is None:
             continue
         closed, rule = chosen
@@ -3652,6 +4107,7 @@ def _walls_by_geometry(building, known_walls, min_pairs=2):
             bands[name] = {"lo": min(values), "hi": max(values), "values": values}
     found["_rules"] = rules
     found["_bands"] = bands
+    found["_subsets"] = subsets
     return found
 
 
@@ -4245,7 +4701,8 @@ def _units_from_geometry(drawing, at) -> dict:
     """
     declared = float(drawing.meta.get("scale_mm") or 1.0)
     table = {}
-    for unit in UNITS_MM:
+    candidates_mm = tuple(u for u in UNITS_MM if not math.isclose(u, declared, rel_tol=1e-3))
+    for unit in sorted(candidates_mm + (declared,)):
         factor = unit / declared if declared else 1.0
         found, median = at(factor)
         table[f"{unit:g}"] = {"walls": len(found),
@@ -4507,6 +4964,93 @@ def recognise(drawing, wall_height: float | None = None, progress: str = "") -> 
     return out
 
 
+def _unexplained_linework(building, wall_layers, used, plan, min_length=150.0, step=100.0, tol=10.0):
+    """Lines on wall layers that no wall, column or opening in the plan covers.
+
+    The ledger counted every line on a wall layer as read once its layer was chosen, so two
+    angled walls the pairing never saw were "wall linework" and the plan said complete. This
+    looks at the geometry instead: each line is sampled along its length and a sample is
+    explained only when it lies on something the plan reports.
+    """
+    walls = [w for key in ("walls", "plates", "axis_walls") for w in (plan.get(key) or ()) if w.get("start") and w.get("end")]
+    reach = max([w.get("thickness") or 0.0 for w in walls] or [0.0]) + tol
+    cells, size = defaultdict(list), 2000.0
+
+    def index(test, x0, y0, x1, y1):
+        for i in range(int(math.floor(x0 / size)), int(math.floor(x1 / size)) + 1):
+            for j in range(int(math.floor(y0 / size)), int(math.floor(y1 / size)) + 1):
+                cells[(i, j)].append(test)
+
+    for wall in walls:
+        (x1, y1), (x2, y2) = wall.get("axis") or (wall["start"], wall["end"])
+        length = math.hypot(x2 - x1, y2 - y1)
+        if not length:
+            continue
+        ux, uy = (x2 - x1) / length, (y2 - y1) / length
+        offsets = [0.0]
+        for key in ("face_left", "face_right"):
+            if wall.get(key):
+                fx, fy = wall[key][0]
+                offsets.append((fx - x1) * -uy + (fy - y1) * ux)
+        low, high = min(offsets) - tol, max(offsets) + tol
+
+        def on_wall(x, y, x1=x1, y1=y1, ux=ux, uy=uy, low=low, high=high, length=length):
+            along = (x - x1) * ux + (y - y1) * uy
+            across = (x - x1) * -uy + (y - y1) * ux
+            return low <= across <= high and -reach <= along <= length + reach
+
+        pad = reach + max(abs(low), abs(high))
+        index(on_wall, min(x1, x2) - pad, min(y1, y2) - pad, max(x1, x2) + pad, max(y1, y2) + pad)
+    for column in plan.get("columns") or ():
+        if not column.get("center"):
+            continue
+        cx, cy = column["center"]
+        hw, hd = (column.get("width") or 0.0) / 2.0 + tol, (column.get("depth") or 0.0) / 2.0 + tol
+        index(lambda x, y, cx=cx, cy=cy, hw=hw, hd=hd: abs(x - cx) <= hw and abs(y - cy) <= hd,
+              cx - hw, cy - hd, cx + hw, cy + hd)
+    for opening in plan.get("openings") or ():
+        centre = opening.get("axis_point") or opening.get("center")
+        if not centre:
+            continue
+        cx, cy = centre
+        radius = (opening.get("width") or opening.get("clear_width_mm") or 1000.0) / 2.0 + reach
+        index(lambda x, y, cx=cx, cy=cy, radius=radius: math.hypot(x - cx, y - cy) <= radius,
+              cx - radius, cy - radius, cx + radius, cy + radius)
+    for ring in plan.get("curved_walls") or ():
+        if not ring.get("center") or not ring.get("radius"):
+            continue
+        (cx, cy), radius = ring["center"], ring["radius"]
+        band = (ring.get("thickness") or 0.0) + tol
+        index(lambda x, y, cx=cx, cy=cy, radius=radius, band=band: abs(math.hypot(x - cx, y - cy) - radius) <= band,
+              cx - radius - band, cy - radius - band, cx + radius + band, cy + radius + band)
+
+    lines, total = [], 0.0
+    for prim in building.prims:
+        if prim["layer"] not in wall_layers or prim["type"] not in ("line", "poly") or prim.get("fill") \
+                or prim.get("pattern") is not None or used.get(id(prim)) not in (None, "wall-layer linework", "wall face"):
+            continue
+        pts = list(prim.get("pts") or ())
+        if prim.get("closed") and len(pts) > 2:
+            pts.append(pts[0])
+        for (ax, ay), (bx, by) in zip(pts, pts[1:]):
+            length = math.hypot(bx - ax, by - ay)
+            if length < min_length:
+                continue
+            count = max(3, int(length / step) + 1)
+            missing = 0
+            for k in range(count):
+                x, y = ax + (bx - ax) * k / (count - 1), ay + (by - ay) * k / (count - 1)
+                if not any(test(x, y) for test in cells.get((int(math.floor(x / size)), int(math.floor(y / size))), ())):
+                    missing += 1
+            uncovered = length * missing / count
+            if uncovered >= min_length:
+                total += uncovered
+                lines.append({"layer": prim["layer"], "from": [round(ax, 1), round(ay, 1)],
+                              "to": [round(bx, 1), round(by, 1)], "handle": prim.get("handle"),
+                              "length_mm": round(uncovered, 1)})
+    return {"count": len(lines), "length_mm": round(total, 1), "lines": lines[:200]}
+
+
 def _recognise(drawing, wall_height: float | None = None, progress: str = "") -> dict:
     """The pipeline itself, on geometry already aligned to the drawing's own axes."""
     roles = {name: state.get("role") for name, state in drawing.layers.items()}
@@ -4544,10 +5088,12 @@ def _recognise(drawing, wall_height: float | None = None, progress: str = "") ->
                    and _linework(name) >= 20}
     geometry_rules = {}
     geometry_bands = {}
+    subsets = {}
     if len(named_walls) < 4 or empty_named:
         by_geometry = _walls_by_geometry(building, cut_wall_layers)
         geometry_rules = by_geometry.pop("_rules", {})
         geometry_bands = by_geometry.pop("_bands", {})
+        subsets = by_geometry.pop("_subsets", {})
         if by_geometry:
             cut_wall_layers = set(cut_wall_layers) | set(by_geometry)
             segs = _segments(building, cut_wall_layers)
@@ -4566,8 +5112,15 @@ def _recognise(drawing, wall_height: float | None = None, progress: str = "") ->
     refused_face_pairs = {}
     duplicate_walls = []
     merge_counts = {}
+    def _kept(body):
+        core = subsets.get(body["layer"])
+        return core is None or any(other["o"] == body["o"] and abs(other["off"] - body["off"]) <= 1.0
+                                   and abs(other["t"] - body["t"]) <= 1.0
+                                   and min(other["b"], body["b"]) - max(other["a"], body["a"]) > 100.0 for other in core)
+
     walls, plates, bodies = _walls(segs, thickness_bands, refused=refused_face_pairs,
-                                   duplicates=duplicate_walls, merge=merge_counts)
+                                   duplicates=duplicate_walls, merge=merge_counts,
+                                   keep=_kept if subsets else None)
     # A facade's second face is not on a wall layer. On 26-3 the outer face of the curtain wall
     # sits on `a_bu_drywall_s` and its partner 200 mm inside on `a_bu_steel_e` (and the glass 280
     # mm inside on `a_bu_glass_s`). The pairing above only joins faces on wall layers, so the
@@ -4584,6 +5137,26 @@ def _recognise(drawing, wall_height: float | None = None, progress: str = "") ->
     partner_segs = _segments(building, partner_layers) if partner_layers else []
     facade_walls, facade_counts = _facade_walls(segs, walls, roles, partner_segs)
     walls = walls + facade_walls
+    partitions, partition_segs = _connected_partitions(building, walls, cut_wall_layers | partner_layers, roles)
+    for body in partitions:
+        entry = _wall_entry(body)
+        entry.update({"form": "wall", "id": f"W{len(walls) + 1:03d}", "source": "connected_partition"})
+        walls.append(entry)
+    bodies = bodies + partitions
+    segs = segs + partition_segs
+    thin = _thin_partitions(walls, segs, cut_wall_layers)
+    for body in thin:
+        entry = _wall_entry(body)
+        entry.update({"form": "wall", "id": f"W{len(walls) + 1:03d}", "source": "thin_partition"})
+        walls.append(entry)
+    bodies = bodies + thin
+    angled_faces = []
+    joinable = [wall for wall in walls if wall.get("axis")]
+    for entry in _angled_walls(building, cut_wall_layers, joinable, thickness_bands):
+        angled_faces.extend(entry.pop("_faces"))
+        entry.update({"form": "wall", "id": f"W{len(walls) + 1:03d}", "source": "angled"})
+        entry["prims"] = list(dict.fromkeys(face.get("id") for face in angled_faces[-2:] if face.get("id")))
+        walls.append(entry)
     # Every wall says where it came from and how much of its own evidence is present.
     #
     # The parent's decision, 07:35: recognition comes from the geometry, and a layer is a hint
@@ -4729,6 +5302,24 @@ def _recognise(drawing, wall_height: float | None = None, progress: str = "") ->
     # named for walls and empty, and which layers do carry wall-like face pairs, so a zero has
     # a reason written next to it instead of a shrug.
     wall_layer_warnings = []
+    for name in sorted({body["layer"] for body in thin}):
+        sizes = sorted({body["t"] for body in thin if body["layer"] == name})
+        count = sum(1 for body in thin if body["layer"] == name)
+        wall_layer_warnings.append({
+            "layer": name, "primitives": _linework(name), "walls": count,
+            "note": (f"layer {name}: {count} partitions at {', '.join(f'{t:g}' for t in sizes)} mm, a thickness "
+                     f"the layer rarely uses, were read because their ends close on the walls. Check them.")})
+    for name in sorted({body["layer"] for body in partitions}):
+        count = sum(1 for body in partitions if body["layer"] == name)
+        wall_layer_warnings.append({
+            "layer": name, "primitives": _linework(name), "walls": count,
+            "note": (f"layer {name} does not say walls, and {count} partitions on it were read because "
+                     f"both of their ends butt into the walls. Check them.")})
+    for name in sorted(subsets):
+        wall_layer_warnings.append({
+            "layer": name, "primitives": _linework(name), "walls": sum(1 for w in walls if w.get("layer") == name),
+            "note": (f"layer {name} mixes walls with other linework: only the connected wall runs were read "
+                     f"as walls, and the rest of the layer is not explained. Check them.")})
     # A wall layer outside the cut plane is left out of the plan on purpose - a wall above the
     # cut is not drawn on the floor plan - and the exclusion was silent: on 26-3 three layers
     # named for walls carry 168 walls between them by the same rules, and nothing said so. The
@@ -4793,6 +5384,8 @@ def _recognise(drawing, wall_height: float | None = None, progress: str = "") ->
                      f"wall analysis"),
         })
     used = {}
+    for prim in angled_faces:
+        used[id(prim)] = "wall face"
     # A dimension record is read: it is the measurement, and its block is the drawing of it.
     # Without this the ledger called 560 dimensions unread while the model carried all 560.
     for body in bodies:
@@ -4890,7 +5483,7 @@ def _recognise(drawing, wall_height: float | None = None, progress: str = "") ->
             if prim is not None:
                 used.setdefault(id(prim), "door swing arc")
         gap_openings, leaves, used_symbols = _openings_from_gaps(
-            walls, named + arcs, prims=drawing.prims,
+            [wall for wall in walls if not wall.get("angle_deg")], named + arcs, prims=drawing.prims,
             texts=_opening_texts(drawing, text_layers))
         # The gap is the opening; the symbols inside it are the leaves it is filled with. What
         # the symbols said about the kind is kept on the opening, and a symbol with no gap is
@@ -4913,6 +5506,22 @@ def _recognise(drawing, wall_height: float | None = None, progress: str = "") ->
             # the page that the drawing cannot support. They stay leaves, and the frame says
             # how many and why.
             openings = []
+        angled = [wall for wall in walls if wall.get("angle_deg") is not None]
+        if angled:
+            symbols_by_prims = {tuple(symbol.get("prims") or ()): symbol for symbol in named + arcs}
+            for opening in openings:
+                symbol = symbols_by_prims.get(tuple(opening.get("prims") or ()))
+                if opening.get("source") != "symbol_without_a_wall" or symbol is None:
+                    continue
+                placed = _attach_hosts(angled, [dict(symbol)])[0]
+                wall = next((w for w in angled if w["id"] == placed.get("host")), None)
+                if wall is None or abs(placed.get("lateral_mm") or 0.0) > wall["thickness"] / 2.0 + 900.0:
+                    continue
+                for key in ("host", "host_type", "station_mm", "axis_point", "lateral_mm", "inside_wall"):
+                    opening[key] = placed.get(key)
+                opening.update({"width": placed.get("clear_width_mm") or opening.get("width"),
+                                "source": "symbol_on_angled_wall", "cut_by": "symbol",
+                                "measured_from": "symbol extent on the angled wall's axis"})
         opening_leaves = leaves
         if legend_items:
             gone = {id(o) for o in legend_items}
@@ -5809,6 +6418,17 @@ def _recognise(drawing, wall_height: float | None = None, progress: str = "") ->
                         "stair": sorted(stair_layers), "axis": sorted(axis_layers)},
     }
     _name_by_handle(out, drawing)
+    stray = _unexplained_linework(building, cut_wall_layers, used, out)
+    out["ledger"]["unexplained_linework"] = stray
+    if stray["count"]:
+        out["ledger"]["complete"] = False
+        for name in sorted({line["layer"] for line in stray["lines"]}):
+            mine = [line for line in stray["lines"] if line["layer"] == name]
+            out["wall_layer_warnings"].append({
+                "layer": name, "primitives": len(mine), "walls": sum(1 for w in out["walls"] if w.get("layer") == name),
+                "note": (f"{len(mine)} lines on layer {name} "
+                         f"({sum(line['length_mm'] for line in mine) / 1000.0:.1f} m) are not part of any wall, "
+                         f"column or opening in this model")})
     # The memo is emptied where the drawing's recognition ends, so nothing it learned
     # waits here for the next drawing to ask the same question.
     _CAPS_MEMO.clear()
@@ -5840,6 +6460,23 @@ def _name_by_handle(out, drawing):
 def _is_cut(name: str) -> bool:
     from .drawing import is_cut_layer
     return is_cut_layer(name)
+
+def _oriented_size(points):
+    """(long, short) sides of the tightest rectangle around an outline, at any angle."""
+    best = None
+    for index, a in enumerate(points):
+        b = points[(index + 1) % len(points)]
+        length = math.hypot(b[0] - a[0], b[1] - a[1])
+        if length < 1e-6:
+            continue
+        ux, uy = (b[0] - a[0]) / length, (b[1] - a[1]) / length
+        along = [p[0] * ux + p[1] * uy for p in points]
+        across = [p[1] * ux - p[0] * uy for p in points]
+        sides = (max(along) - min(along), max(across) - min(across))
+        if best is None or sides[0] * sides[1] < best[0] * best[1] - 1e-6:
+            best = sides
+    return (max(best), min(best)) if best else (0.0, 0.0)
+
 
 def _bim_elements(drawing):
     """Elements from a model's own outlines: a wall's solid, a column's section, an opening.
@@ -5891,8 +6528,9 @@ def _bim_elements(drawing):
                                    "thickness": round(thickness, 1), "layer": prim["layer"],
                                    "form": "bim outline", "source": "ifc"})
         elif role == "column":
+            long_side, short_side = _oriented_size(pts)
             found["columns"].append({"center": [round(cx, 1), round(cy, 1)],
-                                     "width": round(width, 1), "depth": round(depth, 1),
+                                     "width": round(long_side, 1), "depth": round(short_side, 1),
                                      "block": handle, "layer": prim["layer"]})
         elif role == "slab":
             # A slab is a floor plate, not a wall line: it is carried with its own outline and
@@ -5905,7 +6543,7 @@ def _bim_elements(drawing):
         elif role == "space":
             # A model names its rooms. A drawing leaves you to close them from the walls.
             found["rooms"].append({"bbox": [round(x0, 1), round(y0, 1), round(x1, 1), round(y1, 1)],
-                                   "area": round(width * depth / 1e6, 2), "layer": prim["layer"]})
+                                   "area": round(_polygon_area(pts) / 1e6, 2), "layer": prim["layer"]})
         elif role == "stair":
             found["stairs"].append({"bbox": [round(x0, 1), round(y0, 1), round(x1, 1), round(y1, 1)],
                                     "width": round(min(width, depth), 1),
@@ -5915,7 +6553,7 @@ def _bim_elements(drawing):
             found["openings"].append({"id": handle or f"ifc-opening-{len(found['openings'])}",
                                       "kind": "door" if role == "door" else "window",
                                       "center": [round(cx, 1), round(cy, 1)],
-                                      "width": round(width if role == "door" else width, 1),
+                                      "width": round(_oriented_size(pts)[0], 1),
                                       "layer": prim["layer"], "source": "ifc",
                                       "symbol": None, "host": None, "offset": None})
     return found
