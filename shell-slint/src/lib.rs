@@ -1904,7 +1904,18 @@ slint::slint! {
                                         source: p.thumb;
                                         image-fit: cover;
                                     }
-                                    if p.thumb.width <= 0 : Path {
+                                    if p.thumb.width <= 0 && p.kind == "video" : Path {
+                                        // A triangle in a rounded frame: the shape everyone
+                                        // reads as "press this and it plays", drawn rather than
+                                        // taken from a font that may not carry it.
+                                        x: parent.width / 2 - parent.width * 0.12;
+                                        y: parent.height / 2 - parent.width * 0.12;
+                                        width: parent.width * 0.24; height: parent.width * 0.24;
+                                        viewbox-width: 24; viewbox-height: 24;
+                                        stroke: root.dim; stroke-width: 1.4px; fill: transparent;
+                                        commands: "M2 2 H22 V22 H2 Z M9 7 L18 12 L9 17 Z";
+                                    }
+                                    if p.thumb.width <= 0 && p.kind != "video" : Path {
                                         // A page for a document, a wave for a recording:
                                         // drawn, not a font glyph.
                                         x: parent.width / 2 - parent.width * 0.11;
@@ -15176,8 +15187,10 @@ pub fn run() -> Result<(), slint::PlatformError> {
                     Some(a) => {
                         let total: u64 = held.iter().map(|x| x.size).sum::<u64>() + a.size;
                         if total > MAX_ATT_BYTES {
-                            note = trf(format!("المرفقات {} — الحد ٨ ميجا", human_size(total)),
-                                       format!("attachments are {} — the limit is 8 MB", human_size(total)));
+                            // The number is the file's own size, and the sentence says what to do
+                            // about it: a limit with no way past it reads as a broken feature.
+                            note = trf(format!("المرفقات {} — الحد ٦ ميجا للرسالة الواحدة. شيل ملف أو ابعت مقطع أقصر", human_size(total)),
+                                       format!("attachments are {} — one message carries 6 MB. Remove a file or send a shorter clip", human_size(total)));
                         } else {
                             held.push(a);
                         }
@@ -18251,8 +18264,8 @@ fn build_attachments(files: &[Att]) -> Result<Vec<serde_json::Value>, String> {
     }
     let total: u64 = files.iter().map(|a| a.size).sum();
     if total > MAX_ATT_BYTES {
-        return Err(trf(format!("المرفقات {} — الحد ٨ ميجا. شيل واحد أو صغّره", human_size(total)),
-                       format!("attachments are {} — the limit is 8 MB. Remove one or shrink it", human_size(total))));
+        return Err(trf(format!("المرفقات {} — الحد ٦ ميجا للرسالة الواحدة. شيل ملف أو ابعت مقطع أقصر", human_size(total)),
+                       format!("attachments are {} — one message carries 6 MB. Remove a file or send a shorter clip", human_size(total))));
     }
     let mut out = Vec::new();
     for a in files {
@@ -18271,6 +18284,17 @@ fn build_attachments(files: &[Att]) -> Result<Vec<serde_json::Value>, String> {
                                      format!("cannot read the file: {} ({e})", a.name)))?;
                 out.push(serde_json::json!({
                     "kind": "text", "name": a.name, "text": String::from_utf8_lossy(&data)
+                }));
+            }
+            "audio" | "video" => {
+                // The bytes travel, the same way an image's do, and the engine keeps the file
+                // for the session so a tool can open it. Nothing here transcribes or watches it:
+                // the model is told what arrived and where it is, and says so if it cannot tell.
+                let data = std::fs::read(&a.path)
+                    .map_err(|e| trf(format!("مش قادر أقرأ الملف: {} ({e})", a.name),
+                                     format!("cannot read the file: {} ({e})", a.name)))?;
+                out.push(serde_json::json!({
+                    "kind": a.kind, "name": a.name, "mime": a.mime, "data_b64": b64(&data)
                 }));
             }
             other => {
@@ -18306,8 +18330,12 @@ fn pics_of(files: &[Att]) -> Vec<Pic> {
         } else {
             slint::Image::default()
         };
-        let kind = if a.mime.starts_with("audio/") || matches!(a.kind.as_str(), "mp3" | "wav" | "m4a" | "ogg") {
+        let kind = if a.mime.starts_with("audio/") || a.kind == "audio" {
             "audio"
+        } else if a.mime.starts_with("video/") || a.kind == "video" {
+            // A play mark, not a page: a film drawn as a document reads as one more file that
+            // cannot be opened, which is what it was before its bytes travelled.
+            "video"
         } else if is_image {
             "image"
         } else {

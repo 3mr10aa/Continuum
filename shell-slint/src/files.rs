@@ -16,7 +16,14 @@ pub struct Att {
 }
 
 pub const MAX_ATT: usize = 10;                   // the engine's MAX_ATTACHMENTS
-pub const MAX_ATT_BYTES: u64 = 8 * 1024 * 1024;  // the engine's MAX_ATTACHMENT_BYTES
+/// What one message may carry, in the file's OWN bytes.
+///
+/// The engine's ceiling is 8 MB on what it receives, and what it receives is base64: three bytes
+/// of payload for every four of file. So 6 MB of file is 8 MB on the wire, and this is the number
+/// the person is told, because "8 MB" of encoded text is a number nobody can check against a file
+/// on their disk. Set to the engine's 8 MB directly, a 7 MB video was refused by the engine after
+/// the shell had said it was fine - the two limits have to be the same limit.
+pub const MAX_ATT_BYTES: u64 = 6 * 1024 * 1024;
 
 /// What a file is, from its own name. Nothing is guessed from its contents: an
 /// extension this module does not know becomes its own kind, and the engine says
@@ -36,6 +43,17 @@ pub fn att_of(path: &str) -> Option<Att> {
         "bmp" => ("image", "image/bmp"),
         "webp" => ("image", "image/webp"),
         "txt" | "md" | "csv" | "json" | "log" | "rs" | "py" | "js" | "ts" | "html" | "css" => ("text", ""),
+        // Sound and film are their own kinds now, with the mime the model is told about. They
+        // were carried as the extension itself ("mp4", "m4a") and refused by the engine as an
+        // unsupported kind: the chip named the file and nothing ever read it.
+        "m4a" => ("audio", "audio/mp4"),
+        "mp3" => ("audio", "audio/mpeg"),
+        "wav" => ("audio", "audio/wav"),
+        "ogg" | "opus" => ("audio", "audio/ogg"),
+        "mp4" | "m4v" => ("video", "video/mp4"),
+        "mov" => ("video", "video/quicktime"),
+        "webm" => ("video", "video/webm"),
+        "mkv" => ("video", "video/x-matroska"),
         _ => (ext.as_str(), ""),
     };
     Some(Att { path: path.to_string(), name, size: meta.len(), kind: kind.to_string(),

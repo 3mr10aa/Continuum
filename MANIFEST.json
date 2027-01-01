@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2026-12-31T22:38Z",
+ "generated_at": "2027-01-01T04:25Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -677,8 +677,8 @@
   },
   {
    "path": ".github/scripts/chat_shot.py",
-   "bytes": 16134,
-   "sha256": "3871d9f2e921659c0f5136d4f4db81b5d0cf267101ba69de65bad6881ad808d8",
+   "bytes": 16534,
+   "sha256": "99c51955635bb7f56c995585d1ad17a1e39a41dcf1b6f8060b0299750c2d51c9",
    "state": "unclassified"
   },
   {
@@ -1961,8 +1961,8 @@
   },
   {
    "path": "engine/continuum_mcp/http_api.py",
-   "bytes": 263028,
-   "sha256": "8510057e5b5a978efac77afc5f8784e5d9ae2e37b054f3aaf28e66552ee2ea29",
+   "bytes": 266076,
+   "sha256": "13a044f60ecef1bcd086d425228a693c969b0a8c1a9d02d3eeff40f10b9c0eb6",
    "state": "unclassified"
   },
   {
@@ -4079,8 +4079,8 @@
   },
   {
    "path": "engine/tests/test_http_contract_v2.py",
-   "bytes": 11639,
-   "sha256": "d51df3b8574e087544626dcdc73edef5724d77dc1a4d9145d76d35474dabd438",
+   "bytes": 11970,
+   "sha256": "c1a2d7d395b888d6dc8838c0e09a2049354f84d0d7e4ee1c6626af9b367c90fe",
    "state": "unclassified"
   },
   {
@@ -4207,6 +4207,12 @@
    "path": "engine/tests/test_manifest_needs_a_flag.py",
    "bytes": 971,
    "sha256": "9a4132de94d92299c7f4149a11cea8bdf8d007f84c5c2f1a2b22a5174252cb42",
+   "state": "unclassified"
+  },
+  {
+   "path": "engine/tests/test_media_attachments.py",
+   "bytes": 3645,
+   "sha256": "39b209d48c39fefc633171f1413a873a55008ef1ef825fde932f1c4b983c1117",
    "state": "unclassified"
   },
   {
@@ -9533,14 +9539,14 @@
   },
   {
    "path": "shell-slint/src/files.rs",
-   "bytes": 5520,
-   "sha256": "8039ff7aedac4024f7277ade65c8a884606ca47fbef1e1814132694a64ff20be",
+   "bytes": 6647,
+   "sha256": "5a06fb9f80fcd4493cb75d866f1855a078537e8f1e05790789cf7d46ac89f8bd",
    "state": "unclassified"
   },
   {
    "path": "shell-slint/src/lib.rs",
-   "bytes": 1265061,
-   "sha256": "8d49a3a7f8281b1c9d26dab87e31def038410ecfcd3ae62db4373cd1ac0a89eb",
+   "bytes": 1267362,
+   "sha256": "293dd56ef78f4487eea36818f1800b82d416314686c46b4d00fcf892b5ce542c",
    "state": "unclassified"
   },
   {
@@ -11302,6 +11308,7 @@
   "engine/tests/test_local_runtime.py",
   "engine/tests/test_local_runtime_libredwg.py",
   "engine/tests/test_manifest_needs_a_flag.py",
+  "engine/tests/test_media_attachments.py",
   "engine/tests/test_model_call_body_shapes.py",
   "engine/tests/test_model_candidates.py",
   "engine/tests/test_model_capability.py",

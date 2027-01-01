@@ -116,18 +116,23 @@ class SurfaceTests(unittest.TestCase):
         # It used to refuse the whole message with a 400: one unusable file took the
         # person's question with it. The file is now named in the reply instead, and the
         # question is answered without it.
+        #
+        # The example was a video, and a video is a kind the engine carries now - it came back
+        # as "arrived without usable bytes", which is a true sentence about this request and a
+        # different fact. A spreadsheet is still a kind nothing reads, which is what this test
+        # is about.
         status, body = self.raw("POST", "/v1/chat", {
             "model": {"provider": self.provider, "base_url": "http://127.0.0.1:9", "model": "m"},
             "message": "hi",
-            "attachments": [{"kind": "video", "name": "clip.mp4"}]})
+            "attachments": [{"kind": "spreadsheet", "name": "costs.xlsx"}]})
         self.assertEqual(status, 200)
         done = [json.loads(line[len("data: "):]) for line in body.splitlines()
                 if line.startswith("data: ") and '"done"' in line]
         self.assertTrue(done, "the reply still finishes")
         set_aside = done[-1].get("set_aside") or []
-        self.assertEqual([row["name"] for row in set_aside], ["clip.mp4"])
+        self.assertEqual([row["name"] for row in set_aside], ["costs.xlsx"])
         self.assertEqual(set_aside[0]["reason"], "unsupported_kind")
-        self.assertIn("video", set_aside[0]["said"])
+        self.assertIn("spreadsheet", set_aside[0]["said"])
 
     def test_more_than_ten_attachments_is_refused(self):
         items = [{"kind": "text", "name": f"n{i}.txt", "text": "x"} for i in range(11)]

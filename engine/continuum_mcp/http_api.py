@@ -3846,7 +3846,12 @@ class ApiServer:
 
 
 MAX_ATTACHMENTS = 10
-MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024
+# What one message carries, in the file's own bytes. It was 8 MB, and the shell read the same
+# number as 8 MB of file - but this side receives base64, three bytes of payload for every four
+# of file, so the two limits were never the same limit: a 7 MB video passed the shell and would
+# have been refused here after the message was built. 6 MB of file is 8 MB on the wire, and that
+# is the number both doors say out loud.
+MAX_ATTACHMENT_BYTES = 6 * 1024 * 1024
 
 
 # What a file that was left out says in the reply, keyed on the reason and written in one
@@ -3861,7 +3866,12 @@ SET_ASIDE_SAID = {
     "unreadable_drawing": "{name}: the drawing arrived without usable bytes, so it was left out",
     "unreadable_image": "{name}: the image arrived without usable data, so it was left out",
     "unreadable_text": "{name}: the text file arrived without its text, so it was left out",
-    "too_large": "{name}: the files together are over the 8 MB limit, so it was left out",
+    # The limit is stated in the file's own bytes, because that is the number a person can check
+    # against the file on their disk. What the engine receives is base64, a third larger, so 8 MB
+    # on the wire is 6 MB of file - and the sentence says what to do about it, because a refusal
+    # with no way past it reads as a broken feature rather than a limit.
+    "too_large": "{name}: the files together are over the 6 MB one message carries, so it was left out - send a shorter clip, or send the sound on its own",
+    "unreadable_media": "{name}: the sound or film arrived without usable bytes, so it was left out",
     "not_an_object": "attachment {index}: it did not arrive as a file, so it was left out",
     "unsupported_drawing": "{name}: the reader does not know this drawing format, so it was left out",
     "drawing_read_failed": "{name}: the reader could not open this drawing, so it was left out",
@@ -4131,6 +4141,42 @@ def _with_attachments(messages: list, attachments: list, session_id: str = "",
                 "Answer from these numbers: they come from the same reader the canvas draws "
                 f"with. The file is at {target} for anything that opens files; dwg.inspect reads "
                 "the drawing open in the CAD application, not this one, so do not send it there.")})
+        elif kind in ("audio", "video"):
+            # Sound and film: the bytes are kept for the session and the model is told what
+            # arrived, where it is, and that nothing has read it. No transcription, no frame
+            # sampling, no claim of having watched or heard it - a model that says what a clip
+            # contains without a tool that opened it is guessing, and the sentence below is what
+            # stops that guess from being made in the app's voice.
+            raw = item.get("data_b64")
+            if not raw:
+                put_aside(name, kind, "unreadable_media")
+                continue
+            try:
+                payload = base64.b64decode(raw, validate=True)
+            except Exception:  # noqa: BLE001 - bytes that will not decode are a set-aside
+                put_aside(name, kind, "unreadable_media")
+                continue
+            if total + len(payload) > MAX_ATTACHMENT_BYTES:
+                put_aside(name, kind, "too_large")
+                continue
+            total += len(payload)
+            ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+            sweep_attachments(keep=session_id)
+            target = session_attachments_dir(session_id) / _safe_file_name(name, index, ext or kind)
+            try:
+                target.write_bytes(payload)
+            except OSError as exc:
+                logging.getLogger("continuum.attachments").info(
+                    "%s %s could not be saved: %s", kind, name, exc)
+                put_aside(name, kind, "unreadable_media")
+                continue
+            what = "sound" if kind == "audio" else "film"
+            parts.append({"type": "text", "text": (
+                f"[{what}: {name}] saved at {target}, {len(payload)} bytes"
+                f"{', ' + str(item.get('mime')) if item.get('mime') else ''}. "
+                "Nothing has listened to or watched it: the file is there for a tool that opens "
+                f"it. If you have no such tool, say so and ask what to do with it - do not "
+                "describe what is in it.")})
         else:
             put_aside(name, kind, "unsupported_kind")
     if not parts:

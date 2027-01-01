@@ -160,6 +160,12 @@ def make_default_fixture(workdir):
     recording = os.path.join(workdir, "voice-note.m4a")
     with open(recording, "w", encoding="utf-8") as handle:
         handle.write("a recording, so the chip is the wave\n")
+    # A film, so the frame carries the third chip shape: a play mark, not a page. It is a name
+    # and a few bytes - the frame is about what the chip draws, and the bytes only travel when a
+    # message is sent.
+    film = os.path.join(workdir, "مقطع-الموقع.mp4")
+    with open(film, "wb") as handle:
+        handle.write(b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 64)
 
     return {
         "messages": [
@@ -180,8 +186,8 @@ def make_default_fixture(workdir):
                  {"what": "model_fallback",
                   "said": "P1/a did not answer, so the next model in the chain answered"},
              ]},
-            {"mine": True, "text": "ومعاها الفاتورة والتسجيل",
-             "files": [document, recording]},
+            {"mine": True, "text": "ومعاها الفاتورة والتسجيل والمقطع",
+             "files": [document, recording, film]},
             {"mine": True, "text": "and the second picture, with an English name",
              "files": [photos[1]]},
             # A table with one cell that has to wrap: the case he reported on 13 December, where
