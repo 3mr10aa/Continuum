@@ -9011,17 +9011,29 @@ fn run_updater(script: &std::path::Path, dir: &std::path::Path) -> (i32, String)
 
 /// A link is opened by the system's own handler, never by a browser this app chooses.
 fn open_link(url: &str) {
+    let _ = open_link_checked(url);
+}
+
+/// The same open, with the answer kept.
+///
+/// A press that does nothing is the defect this file keeps finding: the video chip draws a play
+/// mark, the press calls `start`, and if there is no player or the file was moved the window says
+/// nothing at all. The caller here has a line to put it on, so the failure is said rather than
+/// dropped. `start` reports asynchronously, so what this catches is what can be known before the
+/// shell takes over: a path that is not there, and a command that would not start.
+fn open_link_checked(url: &str) -> std::io::Result<()> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        let _ = std::process::Command::new("cmd")
+        std::process::Command::new("cmd")
             .args(["/C", "start", "", url])
             .creation_flags(0x08000000)
-            .spawn();
+            .spawn()
+            .map(|_| ())
     }
     #[cfg(not(windows))]
     {
-        let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+        std::process::Command::new("xdg-open").arg(url).spawn().map(|_| ())
     }
 }
 
@@ -16581,8 +16593,23 @@ pub fn run() -> Result<(), slint::PlatformError> {
         // Pressing what was attached opens the file itself, with whatever the system
         // uses for it. The path is the one the file was read from, so a picture opens
         // at its real size rather than at the size of its thumbnail.
+        let open_ui = ui.as_weak();
         ui.on_open_media(move |path: slint::SharedString| {
-            open_link(&path.to_string());
+            let path = path.to_string();
+            let said = if !std::path::Path::new(&path).exists() {
+                // The chip is drawn from the message, and the file behind it can be swept or
+                // deleted between the two. Saying so is the difference between "the app is
+                // broken" and "the file moved".
+                Some(trf(format!("مش لاقي الملف ده: {path}"),
+                         format!("that file is not there any more: {path}")))
+            } else {
+                open_link_checked(&path).err().map(|e| {
+                    trf(format!("مقدرتش أفتح الملف: {e}"), format!("could not open the file: {e}"))
+                })
+            };
+            if let (Some(said), Some(ui)) = (said, open_ui.upgrade()) {
+                ui.set_status(said.into());
+            }
         });
     }
     {
