@@ -82,6 +82,16 @@ def platform_key(system: str | None = None, machine: str | None = None) -> str:
     elif system.startswith("linux") and machine in ("x86_64", "amd64"):
         # The platform is known and the package deliberately does not carry it: PLATFORM_TAGS
         # is the only thing that decides what ships.
+        #
+        # Why there is no Linux wheel, measured rather than assumed (1 January 2027, a 1,992 MB
+        # Linux x86_64 machine, Rust 1.101.0): rvt-rs 0.31.0 is published as a Cargo source
+        # archive, and building the `rvt` crate from it was killed by the kernel at every
+        # profile tried - release with LTO off and 4 codegen units, release with 2, and the
+        # dev profile with -j1 and 16 codegen units (33 s in, `signal: 9, SIGKILL`, on
+        # `rustc --crate-name rvt`). The crate does not fit in this machine's memory, so
+        # "build it from source" is not a route on a box like this one, and the refusal below
+        # is the honest answer: the wheel that ships is win_amd64, and a Linux install needs
+        # either a machine with more memory to build on or a prebuilt manylinux wheel.
         key = "manylinux_x86_64"
     if key is not None and key in PLATFORM_TAGS:
         return key
@@ -89,7 +99,9 @@ def platform_key(system: str | None = None, machine: str | None = None) -> str:
         f"no rvt wheel ships for {system} {machine}: this package carries "
         f"{', '.join(sorted(PLATFORM_TAGS))} only, because that is the platform the app ships "
         f"to. On a Linux machine the reader is installed from requirements-optional.txt, and "
-        f"`load()` uses it when it is there")
+        f"`load()` uses it when it is there. Building it from source was tried and the `rvt` "
+        f"crate was killed by the kernel on a 1,992 MB machine at every profile, so a Linux "
+        f"install needs a machine with more memory to build on or a prebuilt wheel")
 
 
 def wheel_for(key: str | None = None) -> dict:
