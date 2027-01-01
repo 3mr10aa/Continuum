@@ -431,6 +431,14 @@ def _inferred(element, rule, drawing_discipline=None):
     return out
 
 
+#: What a grid line's label looks like: one or two letters (A, B, AA) or one to three digits
+#: (1, 12, 101). "Any text of three characters or fewer beside the longest line" is what produced
+#: `[`, `600`, `3M`, `20`, `2|3` and `C.J` as axis names - a dimension's number and a piece of a
+#: mangled annotation are not the name of an axis, and a grid whose labels are those cannot be
+#: compared with another sheet at all.
+_AXIS_LABEL = re.compile(r"^(?:[A-Za-z]{1,2}|\d{1,3})$")
+
+
 def _grids(model, d, classed, texts):
     """The grid lines of one drawing, and the one test that says two sheets are not registered.
 
@@ -454,7 +462,7 @@ def _grids(model, d, classed, texts):
             continue
         label, best = None, 1500.0
         for t in texts:
-            if len(t["text"]) <= 3:
+            if _AXIS_LABEL.match((t["text"] or "").strip()):
                 distance = min(math.dist(t["pts"][0], a), math.dist(t["pts"][0], b))
                 if distance < best:
                     label, best = t["text"], distance
