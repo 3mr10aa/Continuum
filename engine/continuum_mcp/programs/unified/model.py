@@ -320,7 +320,7 @@ def _read_any(d, project):
 def _segments_of(entity):
     pts = entity["pts"]
     pairs = list(zip(pts, pts[1:]))
-    if entity["closed"] and len(pts) > 2:
+    if entity.get("closed") and len(pts) > 2:
         pairs.append((pts[-1], pts[0]))
     return [(a, b) for a, b in pairs if math.dist(a, b) > 1]
 
@@ -581,13 +581,17 @@ def _areas(d, cfg, classed, texts, floor, height, add):
         if category not in ("column", "slab", "space"):
             continue
         if e["type"] == "insert":
-            c, a = e["center"], e["angle"]
-            u = (math.cos(a) * e["width"] / 2, math.sin(a) * e["width"] / 2)
-            footprint = g.run_footprint((c[0] - u[0], c[1] - u[1]), (c[0] + u[0], c[1] + u[1]), e["depth"]) \
-                if e["width"] > 1 and e["depth"] > 1 else []
+            c, a = e["center"], e.get("angle") or 0.0
+            width, depth = e.get("width") or 0.0, e.get("depth") or 0.0
+            u = (math.cos(a) * width / 2, math.sin(a) * width / 2)
+            footprint = g.run_footprint((c[0] - u[0], c[1] - u[1]), (c[0] + u[0], c[1] + u[1]), depth) \
+                if width > 1 and depth > 1 else []
         else:
             pts = list(e["pts"])
-            closed = e["closed"] or (len(pts) > 3 and math.dist(pts[0], pts[-1]) < 2)
+            # A reader that had no "closed" to report leaves the key out entirely: an entity whose
+            # ends meet is closed by its geometry, and one whose ends do not is open. Reaching for
+            # the key stopped the whole model on a real drawing (`eval-24.dxf`, KeyError: 'closed').
+            closed = bool(e.get("closed")) or (len(pts) > 3 and math.dist(pts[0], pts[-1]) < 2)
             if closed and math.dist(pts[0], pts[-1]) < 2:
                 pts = pts[:-1]
             footprint = g.ccw(pts) if closed and len(pts) > 2 else []

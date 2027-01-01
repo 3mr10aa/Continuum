@@ -41,6 +41,12 @@
    "env": "HOLDOUT_DIR",
    "directory": true,
    "sha256": null
+  },
+  {
+   "name": "eval-24",
+   "file": "eval-24.dxf",
+   "sha256": "e26d4a49d4aa917fab63758485c6c92b3a91b0e619e915f559a902e2d45c2321",
+   "note": "A real drawing whose reader output carries no \"closed\" key on some outlines: it stopped the whole unified model with KeyError: 'closed' until _areas and _segments_of stopped reaching for the key."
   }
  ]
 }
