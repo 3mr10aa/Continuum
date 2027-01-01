@@ -1,7 +1,7 @@
 {
  "package": "continuum",
  "form": "repository tree",
- "generated_at": "2027-01-01T04:58Z",
+ "generated_at": "2027-01-01T07:56Z",
  "files": [
   {
    "path": ".gitattributes",
@@ -1961,8 +1961,8 @@
   },
   {
    "path": "engine/continuum_mcp/http_api.py",
-   "bytes": 266076,
-   "sha256": "13a044f60ecef1bcd086d425228a693c969b0a8c1a9d02d3eeff40f10b9c0eb6",
+   "bytes": 266077,
+   "sha256": "9fe3dd71ce84e59ae5f6e8e766e5963c1bee424aba9e5f608f4f1cb89072ae5b",
    "state": "unclassified"
   },
   {
@@ -2047,6 +2047,12 @@
    "path": "engine/continuum_mcp/lifecycle.py",
    "bytes": 813,
    "sha256": "7fad6d1164e6caef4061f2a712719438a1a312f3a32272cfd91efc8cbef58dcd",
+   "state": "unclassified"
+  },
+  {
+   "path": "engine/continuum_mcp/limits.py",
+   "bytes": 1127,
+   "sha256": "26e96285707dcdbc40acbd2942b65f9da9980730b8d27bd4efdc235b7356d4d6",
    "state": "unclassified"
   },
   {
@@ -4270,6 +4276,12 @@
    "state": "unclassified"
   },
   {
+   "path": "engine/tests/test_one_attachment_limit.py",
+   "bytes": 2181,
+   "sha256": "bf8fc2f18a44508bb787c6efea13e861ce10c43e72001708c4f14dec8a082b79",
+   "state": "unclassified"
+  },
+  {
    "path": "engine/tests/test_one_tool_surface.py",
    "bytes": 11749,
    "sha256": "8e6d9cf13316b703c945de2e77c37d5a9fb21e04fced26a4032da6c19640d7ee",
@@ -5227,6 +5239,12 @@
    "path": "native/tools/check-reader-status.py",
    "bytes": 2797,
    "sha256": "316f702ce60637db1b21589f9cd151c98ca6294ba1fd17d3ac15cbc296abab35",
+   "state": "unclassified"
+  },
+  {
+   "path": "native/tools/gen-attachment-limit.py",
+   "bytes": 2695,
+   "sha256": "ce0a8e5ab97bae94084f3fae77235068846a9f300be0efc393a610d53ad920d8",
    "state": "unclassified"
   },
   {
@@ -9400,6 +9418,12 @@
    "state": "unclassified"
   },
   {
+   "path": "shell-slint/src/attachment_limit.rs",
+   "bytes": 382,
+   "sha256": "2b855c305a3a222001dbd8da71f18aad970a563431c6f227de0559f1ba533c2f",
+   "state": "unclassified"
+  },
+  {
    "path": "shell-slint/src/core/geom.rs",
    "bytes": 160018,
    "sha256": "583a961fe124d2b8a0b24f1954c7bfd3a8fdb578905721c2166be5c60b21eadd",
@@ -9539,8 +9563,8 @@
   },
   {
    "path": "shell-slint/src/files.rs",
-   "bytes": 6647,
-   "sha256": "5a06fb9f80fcd4493cb75d866f1855a078537e8f1e05790789cf7d46ac89f8bd",
+   "bytes": 6435,
+   "sha256": "55c3fa7d1875d590fce0b16e8c9a9cf1ab7b103027322f9f89c8bac2b9dfa58b",
    "state": "unclassified"
   },
   {
@@ -10948,6 +10972,7 @@
   "engine/continuum_mcp/knowledge/retrieval.py",
   "engine/continuum_mcp/legacy_protocol.py",
   "engine/continuum_mcp/lifecycle.py",
+  "engine/continuum_mcp/limits.py",
   "engine/continuum_mcp/local_review.py",
   "engine/continuum_mcp/local_runtime/__init__.py",
   "engine/continuum_mcp/local_runtime/fetch.py",
@@ -11318,6 +11343,7 @@
   "engine/tests/test_module_behaviour_inventory.py",
   "engine/tests/test_no_duplicate_dict_keys.py",
   "engine/tests/test_offline_route.py",
+  "engine/tests/test_one_attachment_limit.py",
   "engine/tests/test_one_tool_surface.py",
   "engine/tests/test_orchestration.py",
   "engine/tests/test_permission_scope.py",
@@ -11478,6 +11504,7 @@
   "native/tools/api-dump/Program.cs",
   "native/tools/check-claims.py",
   "native/tools/check-reader-status.py",
+  "native/tools/gen-attachment-limit.py",
   "native/tools/make-manifest.py",
   "native/tools/readme-counts.py",
   "native/tools/refprobe/Program.cs",
@@ -12173,6 +12200,7 @@
   "shell-slint/icon-c.png",
   "shell-slint/scripts/no-invented-numbers.sh",
   "shell-slint/scripts/shot-slab.sh",
+  "shell-slint/src/attachment_limit.rs",
   "shell-slint/src/core/geom.rs",
   "shell-slint/src/core/mod.rs",
   "shell-slint/src/core/model_json.rs",

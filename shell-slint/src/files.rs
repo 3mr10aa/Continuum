@@ -16,14 +16,11 @@ pub struct Att {
 }
 
 pub const MAX_ATT: usize = 10;                   // the engine's MAX_ATTACHMENTS
-/// What one message may carry, in the file's OWN bytes.
-///
-/// The engine's ceiling is 8 MB on what it receives, and what it receives is base64: three bytes
-/// of payload for every four of file. So 6 MB of file is 8 MB on the wire, and this is the number
-/// the person is told, because "8 MB" of encoded text is a number nobody can check against a file
-/// on their disk. Set to the engine's 8 MB directly, a 7 MB video was refused by the engine after
-/// the shell had said it was fine - the two limits have to be the same limit.
-pub const MAX_ATT_BYTES: u64 = 6 * 1024 * 1024;
+// The size is not written here: it is generated from the engine's own number by
+// native/tools/gen-attachment-limit.py, and engine/tests/test_one_attachment_limit.py fails if
+// this file and that number disagree. Two hand-written constants of the same name is how a 7 MB
+// video came to pass this door and be refused at the engine's.
+include!("attachment_limit.rs");
 
 /// What a file is, from its own name. Nothing is guessed from its contents: an
 /// extension this module does not know becomes its own kind, and the engine says

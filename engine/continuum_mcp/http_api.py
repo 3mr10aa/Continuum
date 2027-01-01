@@ -3846,12 +3846,11 @@ class ApiServer:
 
 
 MAX_ATTACHMENTS = 10
-# What one message carries, in the file's own bytes. It was 8 MB, and the shell read the same
-# number as 8 MB of file - but this side receives base64, three bytes of payload for every four
-# of file, so the two limits were never the same limit: a 7 MB video passed the shell and would
-# have been refused here after the message was built. 6 MB of file is 8 MB on the wire, and that
-# is the number both doors say out loud.
-MAX_ATTACHMENT_BYTES = 6 * 1024 * 1024
+# The size is not written here any more: it is `MAX_ATTACHMENT_BYTES` in limits.py, and the
+# shell's copy is generated from that same line by native/tools/gen-attachment-limit.py. Two
+# hand-written constants of the same name is how a 7 MB video came to pass one door and be
+# refused at the other. Imported, so every reader of this module still finds the name here.
+from .limits import MAX_ATTACHMENT_BYTES  # noqa: E402 - the constant belongs beside the limits
 
 
 # What a file that was left out says in the reply, keyed on the reason and written in one
