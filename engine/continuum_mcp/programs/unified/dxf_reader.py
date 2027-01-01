@@ -60,6 +60,13 @@ IDENTITY = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)  # x' = a*x + c*y + e ; y' = b*x + d*y
 EXIT_READ, EXIT_REFUSED, EXIT_PARTIAL, EXIT_MISSING, EXIT_FAILED, EXIT_TIMEOUT = 0, 2, 3, 4, 5, 6
 
 
+#: Records that structure a DXF rather than draw in it. A BLOCK or an ENDBLK is not an entity
+#: the reader failed to read, and counting one as unsupported puts a defect in the ledger for
+#: every drawing that defines a block.
+NOT_AN_ENTITY = {"BLOCK", "ENDBLK", "SEQEND", "SECTION", "ENDSEC", "EOF", "TABLE", "ENDTAB",
+                 "CLASS", "BLOCK_RECORD"}
+
+
 class DxfError(ValueError):
     """A read that did not happen. `exit_code` carries the boundary's number."""
 
@@ -853,6 +860,12 @@ class _Expander:
                     prim["space"] = "paper"
                 if len(self.out) > before or r.kind in ("HATCH", "INSERT"):
                     continue
+                if r.kind in NOT_AN_ENTITY:
+                    # A BLOCK, an ENDBLK and the rest of the structure are not entities the
+                    # reader failed to read: they are the file's own punctuation. Counting them
+                    # as unsupported made every drawing with a block definition report a record
+                    # it could not read - a defect named where there was none.
+                    continue
                 self.unsupported[r.kind] = self.unsupported.get(r.kind, 0) + 1
                 self.unsupported_records.append({"kind": r.kind, "handle": r.first(5, "").strip()})
                 continue
@@ -935,6 +948,10 @@ class _Expander:
                 continue
             e = self._block_layer(_primitive(r), layer)
             if e is None:
+                if r.kind in NOT_AN_ENTITY:
+                    # The BLOCKS section's own punctuation, walked as part of a definition: a
+                    # BLOCK record draws nothing and is not a record the reader failed to read.
+                    continue
                 self.unsupported[r.kind] = self.unsupported.get(r.kind, 0) + 1
                 self.unsupported_records.append({"kind": r.kind, "handle": r.first(5, "").strip()})
                 continue
