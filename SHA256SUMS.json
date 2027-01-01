@@ -1,5 +1,5 @@
 {
- "generated_at": "2027-01-01T10:33Z",
+ "generated_at": "2027-01-01T10:40Z",
  "root": "continuum",
  "excludes": [
   "MANIFEST.json",
@@ -11,7 +11,7 @@
   "native/*/obj/",
   "native/revit-appbundle/Contents/*.dll"
  ],
- "total_bytes": 44020644,
+ "total_bytes": 44024502,
  "build_dependencies": [
   {
    "tool": ".NET SDK",
@@ -2216,8 +2216,8 @@
   },
   {
    "path": "engine/continuum_mcp/programs/unified/dxf_reader.py",
-   "bytes": 92605,
-   "sha256": "72c5a66cffa4d857bf4ac5abd4e3382a9898396b29819f51e7175d585f60aa31"
+   "bytes": 94261,
+   "sha256": "2ec17878b8003f2277fe5db4559d98050277eee1250a0a075a0091fddec29d36"
   },
   {
    "path": "engine/continuum_mcp/programs/unified/examples/__init__.py",
@@ -2368,6 +2368,11 @@
    "path": "engine/continuum_mcp/programs/unified/tests/test_a_drawing_with_no_closed_key.py",
    "bytes": 3720,
    "sha256": "1c9cef0aebf9e18a90e1da064b249cc4abcede8c863b99c5287164e77f36f900"
+  },
+  {
+   "path": "engine/continuum_mcp/programs/unified/tests/test_a_malformed_dxf_is_named.py",
+   "bytes": 2202,
+   "sha256": "99a209a433769b929b312de1c995e5e29e21db426791cd754b7acb59457716a4"
   },
   {
    "path": "engine/continuum_mcp/programs/unified/tests/test_all.py",
